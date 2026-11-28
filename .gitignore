@@ -21,6 +21,8 @@
 !Training/source/isaaclab/isaaclab/utils/datasets/*
 
 # Python
+.venvs/
+third_party/
 .DS_Store
 **/*.egg-info/
 **/__pycache__/
@@ -105,6 +107,11 @@ TrajGen/motions*/*
 .aws/
 .vscode/
 .github/
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/package.yml
 
 !Training/assets/**/*.usd
 

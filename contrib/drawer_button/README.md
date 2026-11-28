@@ -25,6 +25,13 @@ silently apply action-encoder rescaling or a task-trained warm start.
 
 ## Installation
 
+For the consolidated public-release setup, install the repository-root
+`dreamvla` distribution and use its separate environment profiles. See
+[the environment guide](../../docs/ENVIRONMENTS.md). It includes this package
+under the same `dreamvla_drawer_button` import name and `dreamvla-tasks` command.
+Do not also install this standalone distribution into that same environment.
+The instructions below are retained for standalone and historical setups.
+
 Use separate existing environments for Isaac, OmniControl and GR00T; keep a
 single Isaac Sim installation. Follow the upstream projects' installation and
 license requirements first. Do not install the GR00T stack into Isaac's Python.

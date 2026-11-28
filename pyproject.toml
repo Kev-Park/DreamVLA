@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dreamvla"
+version = "0.1.0"
+description = "Humanoid reference generation, residual control and VLA distillation"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+dependencies = ["numpy>=1.24,<3", "PyYAML>=6,<7"]
+
+[project.optional-dependencies]
+dev = ["build>=1.2", "pytest>=8,<10"]
+
+[project.scripts]
+dreamvla = "dreamvla.__main__:main"
+dreamvla-tasks = "dreamvla_drawer_button.__main__:main"
+
+[tool.setuptools]
+packages = ["dreamvla", "dreamvla.environments", "dreamvla_drawer_button", "dreamvla_drawer_button.isaac", "vla_sonic"]
+include-package-data = false
+license-files = ["LICENSE", "contrib/drawer_button/NOTICE.md", "contrib/drawer_button/LICENSES/*.txt"]
+
+[tool.setuptools.package-dir]
+dreamvla = "src/dreamvla"
+dreamvla_drawer_button = "contrib/drawer_button/dreamvla_drawer_button"
+vla_sonic = "Training/scripts/reinforcement_learning/rsl_rl/vla_sonic"
+
+[tool.setuptools.package-data]
+"dreamvla.environments" = ["*.json", "*.lock"]
+
+[tool.pytest.ini_options]
+testpaths = ["checks"]

@@ -1,0 +1,122 @@
+# Recreating DreamVLA environments
+
+The root `dreamvla` distribution installs the common CLI, `vla_sonic`, and
+`dreamvla_drawer_button`. Simulation, model inference/training, and data export
+use different environments because their pinned Torch/NumPy/LeRobot requirements
+conflict. Installing all of them together is unsupported.
+
+## Captured profiles
+
+`src/dreamvla/environments/profiles.json` records the installed distribution
+versions and external source revisions captured on 2026-11-28. The adjacent
+lock files contain exact package versions, immutable Git commit references, and
+the original direct wheel URLs where relevant. No workstation paths are used
+in these files. Each profile has a distinct lock and Python minor version.
+
+- **simulation:** Python 3.12, Isaac Sim 6.2.0.0, Torch 2.11.0+cu128,
+  RSL-RL 3.0.1, current patched Isaac Lab packages and CPU JAX reference utilities.
+- **groot:** Python 3.10, Torch 2.7.1+cu128, NumPy 1.26.4, the matching
+  FlashAttention wheel, and the pinned Isaac-GR00T fork. TensorRT is not added
+  by the common installer when absent from the captured installation.
+- **conversion:** Python 3.12, Torch 2.6.0+cpu, the pinned LeRobot exporter
+  and SONIC export helpers. This profile does not contain Isaac.
+
+Original Python patch versions are recorded for provenance; recreation requires
+the same minor version and records the interpreter selected by uv. These are
+Linux x86_64 profiles requiring glibc >=2.35. A compatible NVIDIA driver and
+Vulkan/graphics support are additional simulator requirements. Package version
+checks cannot establish those capabilities. Adroit's RHEL host needs an
+appropriate container; the old Isaac 5.1 container is not implicitly upgraded.
+
+The captures are not resolver-generated proofs of dependency closure. Existing
+installations can contain upstream metadata inconsistencies or custom optional
+dependency choices. Installation uses `--no-deps` deliberately to preserve the
+captured versions rather than allowing an upstream installer to select a new
+stack. Run `uv pip check --python PREFIX/bin/python` separately and inspect its
+output. A successful `env check` means the captured versions match; it does not
+replace that metadata check or runtime tests.
+
+## Prepare dependency source checkouts
+
+Use dedicated clean checkouts, rather than changing an active experiment's code:
+
+```bash
+git clone https://github.com/Kev-Park/GR00T-WholeBodyControl.git /path/to/sonic
+git -C /path/to/sonic checkout --detach 81c7a50c803bc095f5cef5404472786c5b363aed
+git clone https://github.com/Kev-Park/Isaac-GR00T.git /path/to/groot
+git -C /path/to/groot checkout --detach 29c95b9cda2249b5285c84460c789d4fe3841d97
+```
+
+The SONIC revision is the actual installed `gear-client` export used by the
+validated simulator/converter, not the sibling repository's newer HEAD. The
+installer checks each supplied dependency's HEAD and tracked cleanliness and
+never checks out another revision itself. Keep these source directories after
+installation: their packages are editable.
+
+## Plan, then create new environments
+
+Run from the full DreamVLA checkout. `uv` must already be available. Installation
+can consume substantial disk/network/CPU resources; review the host's account-wide
+usage and storage first. These commands do not allocate GPUs, submit jobs or
+change other users' processes.
+
+```bash
+python tools/environment.py plan simulation --prefix /new/envs/dreamvla-sim \
+    --sonic-source /path/to/sonic
+python tools/environment.py create simulation --prefix /new/envs/dreamvla-sim \
+    --sonic-source /path/to/sonic
+
+python tools/environment.py create groot --prefix /new/envs/dreamvla-groot \
+    --groot-source /path/to/groot
+
+python tools/environment.py create conversion --prefix /new/envs/dreamvla-conversion \
+    --sonic-source /path/to/sonic
+```
+
+Each command creates a new environment, installs that profile's frozen packages,
+installs only its required editable sources plus the common DreamVLA package,
+and checks captured versions. An existing destination is rejected. A partial
+failed installation is retained with `dreamvla_environment_receipt.json`; it is
+not silently reused or deleted. The receipt contains the command plan, lock
+hash and completion state. It is not a scientific-run receipt.
+The current DreamVLA commit and dependency commits are included. Commit tracked
+source edits before `create`; source identity and cleanliness are checked again
+before editable installation in case a checkout changed during downloads.
+
+The simulator profile installs the current project-owned Isaac Lab packages
+from `Training/source`, not the latest Isaac Lab from PyPI. Moving all task and
+compatibility code outside that fork is not part of this first packaging step.
+
+## Configure code and asset locations
+
+Set these in the shell that launches a workflow, replacing example paths:
+
+```bash
+export DREAMVLA_ROOT=/path/to/DreamVLA
+export DREAMVLA_SONIC_REPO=/path/to/sonic
+export GR00T_WHOLEBODYCONTROL_DIR="$DREAMVLA_SONIC_REPO"
+export DREAMVLA_GROOT_REPO=/path/to/groot
+export ISAAC_GROOT_DIR="$DREAMVLA_GROOT_REPO"
+export DREAMVLA_ASSET_ROOT=/path/to/licensed/robot-and-scene-assets
+```
+
+Existing path overrides remain supported. The wheel does not contain the full
+backend, meshes, model weights, references, statistics or datasets; retain the
+source checkout and supply those separately. A checkpoint's companion metadata
+and its original reference/evaluation recipe are required for performance work.
+
+## Verify without starting Isaac
+
+```bash
+/new/envs/dreamvla-sim/bin/python -m dreamvla env check simulation
+/new/envs/dreamvla-groot/bin/python -m dreamvla env check groot
+/new/envs/dreamvla-conversion/bin/python -m dreamvla env check conversion
+```
+
+These commands use installed-package metadata only. They do not initialize
+CUDA, import model weights or claim policy success. The original cluster-specific
+scripts in `cluster/isaac62` remain historical/recovery entry points; they are
+not called by the portable profile installer and can have different package sets.
+
+Legacy OmniControl/retargeting environments are separate tools. They have not
+been collapsed into these profiles or certified as recreated by this step.

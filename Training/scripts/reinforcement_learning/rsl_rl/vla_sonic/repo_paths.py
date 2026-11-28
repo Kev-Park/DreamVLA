@@ -13,6 +13,12 @@ from pathlib import Path
 
 # .../Training/scripts/reinforcement_learning/rsl_rl/vla_sonic/repo_paths.py -> Training
 _CANON = Path(__file__).resolve().parents[4] / "source/isaaclab_tasks/isaaclab_tasks/utils/repo_paths.py"
+if not _CANON.is_file():
+    # A wheel has no Training/ ancestors. Locate the explicit full backend
+    # checkout while retaining the same canonical path-resolution policies.
+    from dreamvla.project import repository_root
+
+    _CANON = repository_root() / "Training/source/isaaclab_tasks/isaaclab_tasks/utils/repo_paths.py"
 _spec = importlib.util.spec_from_file_location("_wbc_repo_paths", _CANON)
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)

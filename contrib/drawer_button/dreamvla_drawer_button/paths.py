@@ -15,7 +15,13 @@ def _repository_root():
     for parent in Path(__file__).resolve().parents:
         if (parent / "Training").is_dir() and (parent / ".git").exists():
             return parent
-    return Path.cwd().resolve()
+    # The consolidated wheel is installed outside the backend checkout.
+    # Standalone legacy installs retain their original fallback.
+    try:
+        from dreamvla.project import repository_root
+    except ImportError:
+        return Path.cwd().resolve()
+    return repository_root()
 
 
 REPOSITORY_ROOT = _repository_root()
