@@ -15,11 +15,13 @@ def main():
   for clip in [3,1,2,4,5,6]:
    state['active_clip']=clip;f=OUT/f'clip{clip:02d}'
    scripts=[] if (f/'collision_audit.json').exists() else ['refine_demo_scene_v4.py']
+   if not scripts and not json.loads((f/'collision_audit.json').read_text()).get('explicit_contact_pairs',0):scripts=['refine_demo_scene_v4.py']
    scripts+=['render_demo_reconstruction.py','render_demo_novel_views.py']
    for script in scripts:
     state['stage']=script;(OUT/'environment_controller.json').write_text(json.dumps(state,indent=2))
     cmd=[str(R/'envs/demo_gvhmr/bin/python'),'-u',str(CODE/script),'--clip',str(clip)]
     if script=='render_demo_reconstruction.py':cmd+=['--output-root',str(OUT)]
+    if script=='refine_demo_scene_v4.py' and (f/'collision_audit.json').exists():cmd+=['--include-object-world']
     with (OUT/f'clip{clip:02d}.log').open('a') as log:subprocess.run(cmd,env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
    state['clips'].append(clip)
   state['complete']=True
