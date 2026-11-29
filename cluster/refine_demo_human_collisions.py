@@ -1,0 +1,110 @@
+"""Refine SMPL-X parameters with explicit human capsule/scene collision constraints.
+The capsules are a documented approximation, not an exact skin-intersection test.
+"""
+import argparse,json,os,sys
+from pathlib import Path
+import xml.etree.ElementTree as ET
+import numpy as np
+import mujoco
+from scipy.spatial.transform import Rotation
+ROOT=Path.home()/'kevin'
+# Endpoints in SMPL24, anatomical radii in human metres.
+PARTS=[('torso',0,12,.15),('head',12,15,.095),('left_upper_arm',16,18,.055),('left_forearm',18,20,.045),('right_upper_arm',17,19,.055),('right_forearm',19,21,.045),('left_thigh',1,4,.085),('left_shin',4,7,.055),('left_foot',7,10,.035),('right_thigh',2,5,.085),('right_shin',5,8,.055),('right_foot',8,11,.035)]
+ADJACENT={(0,1),(0,2),(0,4),(0,6),(0,9),(2,3),(4,5),(6,7),(7,8),(9,10),(10,11)}
+
+def proxy_model(folder,scale):
+ tree=ET.parse(folder/'scene.xml');root=tree.getroot();world=root.find('worldbody')
+ for child in list(world):
+  if child.tag=='body' and child.get('name')=='pelvis':world.remove(child)
+ for tag in ['actuator','sensor','contact','equality','keyframe']:
+  for child in root.findall(tag):root.remove(child)
+ pairs=ET.SubElement(root,'contact')
+ for i,(name,a,b,radius) in enumerate(PARTS):
+  body=ET.SubElement(world,'body',name='human_'+name,mocap='true')
+  ET.SubElement(body,'geom',name='human_'+name,type='capsule',size=f'{radius*scale} .15',group='3',rgba='.4 .8 .4 .4')
+ model=mujoco.MjModel.from_xml_string(ET.tostring(root,encoding='unicode'))
+ human=[mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_GEOM,'human_'+x[0]) for x in PARTS]
+ fixed=[g for g in range(model.ngeom) if g not in human and model.geom_contype[g]]
+ for i,g in enumerate(human):
+  for other in fixed+[human[j] for j in range(i+1,len(human)) if (i,j) not in ADJACENT]:
+   ET.SubElement(pairs,'pair',geom1=mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,g),geom2=mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,other))
+ tree.write(folder/'human_collision_model.xml',encoding='unicode')
+ return mujoco.MjModel.from_xml_path(str(folder/'human_collision_model.xml')),human
+
+def main():
+ p=argparse.ArgumentParser();p.add_argument('--clip',type=int,required=True);a=p.parse_args()
+ folder=ROOT/f'eval_videos/demo_reconstruction_v4/clip{a.clip:02d}';meta=json.loads((folder/'retarget_receipt.json').read_text());scale=meta['human_to_robot_scale']
+ old=dict(np.load(folder/'human_parameters.npz'));objects=np.load(folder/'object_motion.npz')
+ os.chdir(ROOT/'GVHMR');sys.path.insert(0,str(ROOT/'GVHMR'))
+ import torch
+ from hmr4d.utils.body_model.smplx_lite import SmplxLiteSmplN24
+ torch.set_num_threads(2);torch.manual_seed(42);device='cuda'
+ model24=SmplxLiteSmplN24().to(device).eval()
+ params={k:torch.tensor(old['incam_'+k],device=device) for k in ['body_pose','betas','global_orient','transl']}
+ initial={k:v.clone() for k,v in params.items()}
+ for k in ['body_pose','global_orient','transl']:params[k].requires_grad_(True)
+ rotation=torch.tensor(meta['camera_to_robotworld_rotation'],device=device,dtype=torch.float32);position=torch.tensor(meta['camera_position'],device=device,dtype=torch.float32)
+ model,human=proxy_model(folder,scale);data=mujoco.MjData(model);lookup={g:i for i,g in enumerate(human)}
+ mids=[model.body_mocapid[model.geom_bodyid[g]] for g in human]
+ object_mid=model.body_mocapid[mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,'demo_object')]
+ def get_contacts(joints,frame):
+  for index,(_,u,v,radius) in enumerate(PARTS):
+   start,end=joints[u],joints[v];direction=end-start;length=np.linalg.norm(direction)
+   axis=np.cross([0.,0.,1.],direction/max(length,1e-8));cos=direction[2]/max(length,1e-8)
+   if np.linalg.norm(axis)<1e-8:quat=np.array([1.,0.,0.,0.]) if cos>0 else np.array([0.,1.,0.,0.])
+   else:quat=Rotation.from_rotvec(axis/np.linalg.norm(axis)*np.arccos(np.clip(cos,-1,1))).as_quat()[[3,0,1,2]]
+   data.mocap_pos[mids[index]]=(start+end)/2;data.mocap_quat[mids[index]]=quat
+   model.geom_size[human[index],1]=length/2;model.geom_rbound[human[index]]=length/2+radius*scale
+  data.mocap_pos[object_mid]=objects['position'][frame];data.mocap_quat[object_mid]=objects['quaternion_wxyz'][frame]
+  mujoco.mj_kinematics(model,data);mujoco.mj_collision(model,data)
+  rows=[];depths=[];names=[]
+  for c in data.contact:
+   if c.dist>=-.0001:continue
+   weights=np.zeros((24,3));normal=np.array(c.frame[:3])
+   for geom,sign in [(c.geom1,-1),(c.geom2,1)]:
+    if geom not in lookup:continue
+    _,u,v,_=PARTS[lookup[geom]];delta=joints[v]-joints[u]
+    t=np.clip(np.dot(c.pos-joints[u],delta)/max(np.dot(delta,delta),1e-9),0,1)
+    weights[u]+=sign*(1-t)*normal;weights[v]+=sign*t*normal
+   rows.append(weights);depths.append(float(-c.dist));names.append([mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,int(g)) for g in [c.geom1,c.geom2]])
+  return rows,depths,names
+ optimizer=torch.optim.Adam([v for v in params.values() if v.requires_grad],lr=.004)
+ first_max=0.;history=[]
+ for iteration in range(600):
+  optimizer.zero_grad();incam=model24(**params);joints=incam@rotation.T*scale+position
+  detached=joints.detach().cpu().numpy();frames=[];rows=[];depths=[]
+  for frame in range(len(detached)):
+   rr,dd,_=get_contacts(detached[frame],frame);rows+=rr;depths+=dd;frames += [frame]*len(rr)
+  worst=max(depths,default=0.)
+  if iteration==0:first_max=worst
+  if iteration%20==0:print('HUMAN',iteration,'contacts',len(rows),'worst_mm',worst*1000,flush=True);history.append([iteration,len(rows),worst])
+  if not rows:break
+  w=torch.tensor(np.array(rows),device=device,dtype=torch.float32);ids=torch.tensor(frames,device=device)
+  change=((joints[ids]-joints[ids].detach())*w).sum((1,2));required=torch.tensor(depths,device=device,dtype=torch.float32)+.001
+  collision=(required-change).square().mean()*1000
+  prior=1e-4*(params['body_pose']-initial['body_pose']).square().mean()+1e-3*(params['transl']-initial['transl']).square().mean()
+  smooth=(joints[2:]-2*joints[1:-1]+joints[:-2]).square().mean()*.01
+  loss=collision+prior+smooth;loss.backward();optimizer.step()
+  if iteration in [200,400]:
+   for group in optimizer.param_groups:group['lr']*=.5
+ with torch.no_grad():
+  incam=model24(**params).cpu().numpy();skeleton_root=model24.get_skeleton(params['betas'])[:,0].cpu().numpy()
+ # Retain the original fixed camera transform for exported global parameters.
+ c=old['incam_joints_smpl24'][0];w=old['global_joints_smpl24'][0];u,_,vt=np.linalg.svd((c-c.mean(0)).T@(w-w.mean(0)));R=vt.T@u.T
+ if np.linalg.det(R)<0:vt[-1]*=-1;R=vt.T@u.T
+ t=w.mean(0)-R@c.mean(0)
+ export=dict(fps=old['fps'],K_fullimg=old['K_fullimg'],incam_joints_smpl24=incam)
+ for k,v in params.items():export['incam_'+k]=v.detach().cpu().numpy()
+ export['global_body_pose']=export['incam_body_pose'].copy();export['global_betas']=export['incam_betas'].copy()
+ export['global_global_orient']=Rotation.from_matrix(R@Rotation.from_rotvec(export['incam_global_orient']).as_matrix()).as_rotvec().astype(np.float32)
+ export['global_transl']=((export['incam_transl']+skeleton_root)@R.T+t-skeleton_root).astype(np.float32)
+ with torch.no_grad():export['global_joints_smpl24']=model24(**{k:torch.tensor(export['global_'+k],device=device) for k in params}).cpu().numpy()
+ np.savez(folder/'human_parameters_before_collision.npz',**old);np.savez(folder/'human_parameters.npz',**export)
+ world=incam@np.array(meta['camera_to_robotworld_rotation']).T*scale+np.array(meta['camera_position']);issues=[]
+ for frame in range(len(world)):
+  _,depths,names=get_contacts(world[frame],frame)
+  if depths:issues.append(dict(frame=frame,depths_m=depths,pairs=names))
+ motion=dict(np.load(folder/'g1_motion.npz'));motion['target_joints_zup']=world;np.savez(folder/'g1_motion.npz',**motion)
+ report=dict(complete=True,passed=not issues,frames=len(world),max_penetration_before_m=first_max,max_penetration_after_m=max([d for x in issues for d in x['depths_m']],default=0),frames_with_penetration=len(issues),history=history,contacts=issues,collision_parts=PARTS,structural_adjacency_exclusions=sorted(ADJACENT),scope='SMPL-X pose and translation optimized against anatomical capsule proxies and inferred scene/object geometry. Human skin triangle intersections and between-frame clearance not certified.',max_joint_correction_m=float(np.linalg.norm(incam-old['incam_joints_smpl24'],axis=-1).max()),review_required=True)
+ (folder/'human_collision_audit.json').write_text(json.dumps(report,indent=2));print('HUMAN_AUDIT',{k:v for k,v in report.items() if k not in ['contacts','history']},flush=True)
+if __name__=='__main__':main()
