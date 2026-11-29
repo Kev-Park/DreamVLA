@@ -141,6 +141,15 @@ def main():
    print('HUMAN',iteration,'contacts',len(rows),'worst_mm',worst*1000,'pair',worst_pair,flush=True);history.append([iteration,len(rows),worst])
    np.savez(folder/'human_collision_progress.npz',**{k:v.detach().cpu().numpy() for k,v in params.items()})
   if not rows:break
+  # Process a bounded set of independent frame constraints with exact pose
+  # derivatives. This avoids a large momentum step distorting cleared frames.
+  if len(rows)>128:
+   per_frame={}
+   for index,(frame,depth) in enumerate(zip(frames,depths)):
+    key=int(frame)
+    if key not in per_frame or depth>depths[per_frame[key]]:per_frame[key]=index
+   chosen=sorted(per_frame.values(),key=lambda index:(-depths[index],frames[index]))[:128]
+   rows=[rows[i] for i in chosen];depths=[depths[i] for i in chosen];frames=[frames[i] for i in chosen]
   w=torch.tensor(np.array(rows),device=device,dtype=torch.float32);ids=torch.tensor(np.floor(frames),device=device,dtype=torch.long);fraction=torch.tensor(np.array(frames)-np.floor(frames),device=device,dtype=torch.float32)[:,None,None]
   sampled=torch.stack([joints[int(frame)] if frame==int(frame) else middles[frame-int(frame)][int(frame)] for frame in frames])
   change=((sampled-sampled.detach())*w).sum((1,2));required=torch.tensor(depths,device=device,dtype=torch.float32)+.001
