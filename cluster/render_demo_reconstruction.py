@@ -16,7 +16,8 @@ from retarget_demo_g1 import ROOT
 
 def main():
     parser=argparse.ArgumentParser(); parser.add_argument('--clip',type=int,required=True)
-    args=parser.parse_args(); folder=ROOT/f'eval_videos/demo_reconstruction/clip{args.clip:02d}'
+    parser.add_argument('--output-root',type=Path,default=ROOT/'eval_videos/demo_reconstruction')
+    args=parser.parse_args(); folder=args.output_root/f'clip{args.clip:02d}'
     meta=json.loads((folder/'retarget_receipt.json').read_text())
     motion=np.load(folder/'g1_motion.npz'); objects=np.load(folder/'object_motion.npz')
     human=np.load(folder/'human_parameters.npz')
