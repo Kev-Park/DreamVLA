@@ -17,6 +17,7 @@ ROOT=Path.home()/'kevin'
 def materials(folder):
     out=folder/'environment'; params=json.loads((out/'parameters.json').read_text())
     params['texture_mapping']='surface_local'
+    params['status']='candidate; surface-local procedural appearance and inferred hidden geometry'
     params['appearance_provenance']='Observed semantic colors; procedural completion in metric surface coordinates. No camera projection or edge clamping. Logos and unseen detail are not recovered.'
     for s in params['surfaces']:
         source=s['texture']; image=cv2.imread(str(out/(source+'.png')))
@@ -43,10 +44,14 @@ def materials(folder):
 
 def collision_model(folder):
     tree=ET.parse(folder/'scene.xml'); world=tree.getroot().find('worldbody')
+    for geom in list(world):
+        if geom.get('name','').startswith('collision_'):world.remove(geom)
     # Surface render meshes remain separate from thin, solid collision proxies.
     params=json.loads((folder/'environment/parameters.json').read_text())
     exclusions=tree.getroot().find('contact')
     if exclusions is None: exclusions=ET.SubElement(tree.getroot(),'contact')
+    for entry in list(exclusions):
+        if entry.tag=='pair' or (entry.tag=='exclude' and entry.get('body1') in ['left_knee_link','right_knee_link']):exclusions.remove(entry)
     for side in ['left','right']:
         ET.SubElement(exclusions,'exclude',body1=side+'_knee_link',body2=side+'_ankle_roll_link')
     for s in params['surfaces']:
@@ -59,6 +64,23 @@ def collision_model(folder):
     for geom in world.findall('geom'):
         if geom.get('name','').startswith('env_background_robot_'):
             geom.set('contype','1');geom.set('conaffinity','1')
+    # MuJoCo normally filters fixed/mocap versus world contacts. Explicit pairs
+    # ensure object-floor and object-table penetration is audited as well.
+    for index,geom in enumerate(world.iter('geom')):
+        if not geom.get('name'):geom.set('name',f'v4_geom_{index}')
+    draft=mujoco.MjModel.from_xml_string(ET.tostring(tree.getroot(),encoding='unicode'))
+    object_id=mujoco.mj_name2id(draft,mujoco.mjtObj.mjOBJ_BODY,'demo_object')
+    pelvis_id=mujoco.mj_name2id(draft,mujoco.mjtObj.mjOBJ_BODY,'pelvis')
+    def under(body,ancestor):
+        while body:
+            if body==ancestor:return True
+            body=int(draft.body_parentid[body])
+        return False
+    moving=[g for g in range(draft.ngeom) if under(int(draft.geom_bodyid[g]),object_id)]
+    fixed=[g for g in range(draft.ngeom) if not under(int(draft.geom_bodyid[g]),object_id) and not under(int(draft.geom_bodyid[g]),pelvis_id) and draft.geom_contype[g]]
+    for a in moving:
+        for b in fixed:
+            ET.SubElement(exclusions,'pair',geom1=mujoco.mj_id2name(draft,mujoco.mjtObj.mjOBJ_GEOM,a),geom2=mujoco.mj_id2name(draft,mujoco.mjtObj.mjOBJ_GEOM,b))
     tree.write(folder/'scene.xml',encoding='unicode')
     model=mujoco.MjModel.from_xml_path(str(folder/'scene.xml'))
     return model
@@ -166,9 +188,13 @@ def refine(folder,model):
     print('AUDIT', {k:v for k,v in report.items() if k not in ['contacts','interpolated_contacts']},flush=True)
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--clip',type=int,required=True);args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--clip',type=int,required=True);parser.add_argument('--include-object-world',action='store_true');args=parser.parse_args()
     old=ROOT/f'eval_videos/demo_reconstruction_v3/clip{args.clip:02d}'
     folder=ROOT/f'eval_videos/demo_reconstruction_v4/clip{args.clip:02d}'
+    if args.include_object_world:
+        shutil.copy2(folder/'collision_audit.json',folder/'robot_only_collision_audit.json')
+        refine(folder,collision_model(folder))
+        return
     if folder.exists():
         raise RuntimeError('Refusing to overwrite candidate; preserve failed trial under a different name first')
     shutil.copytree(old,folder)
