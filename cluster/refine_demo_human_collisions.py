@@ -161,7 +161,13 @@ def main():
    for value in values:
     gradients=torch.autograd.grad(value,variables,retain_graph=True)
     jac.append(torch.cat([g.reshape(-1) for g in gradients]))
-   J=torch.stack(jac);delta=J.T@torch.linalg.solve(J@J.T+torch.eye(len(rows),device=device)*.001,required)
+   J=torch.stack(jac)
+   if not torch.isfinite(J).all():raise RuntimeError('Nonfinite SMPL collision Jacobian; refusing an invalid correction')
+   # Normalize rows before the damped solve: large pose derivatives can erase
+   # fixed float32 damping and make the Gram matrix numerically singular.
+   J64=J.double();row_scale=J64.norm(dim=1).clamp(min=1.)
+   normalized=J64/row_scale[:,None]
+   delta=(normalized.T@torch.linalg.solve(normalized@normalized.T+torch.eye(len(rows),device=device,dtype=torch.float64)*.001,required.double()/row_scale)).to(J.dtype)
    with torch.no_grad():
     # Uniform trust-region scaling preserves the computed correction direction;
     # clipping individual pose coordinates can reverse its geometric effect.
