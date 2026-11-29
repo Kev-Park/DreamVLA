@@ -196,7 +196,7 @@ def generate(folder,params):
             for face in mesh.faces+1: f.write('f '+' '.join(f'{i}/{i}' for i in face)+'\n')
         ET.SubElement(assets,'texture',name=name,type='2d',file=str(out/f"{surface['texture']}.png"))
         ET.SubElement(assets,'material',name=name,texture=name,texuniform='false',reflectance='0')
-        ET.SubElement(assets,'mesh',name=name,file=str(out/f'{name}.obj'))
+        ET.SubElement(assets,'mesh',name=name,file=str(out/f'{name}.obj'),inertia='shell')
         ET.SubElement(world,'geom',name=name,type='mesh',mesh=name,material=name,contype='0',conaffinity='0',group='2')
     for bspec in params['boxes']:
         ET.SubElement(world,'geom',name='env_'+bspec['name'],type='box',pos=text(bspec['center']),size=text(np.array(bspec['size'])/2),rgba=text(bspec['color']),group='2')
