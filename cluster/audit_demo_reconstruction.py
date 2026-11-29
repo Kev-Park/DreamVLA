@@ -14,6 +14,9 @@ def main():
     root=base/f'demo_reconstruction_v{args.version}'
     status=json.loads((root/'environment_controller.json').read_text())
     assert status.get('complete'),status
+    appearance=root/'appearance_revision.json'
+    if appearance.exists():
+        assert json.loads(appearance.read_text()).get('complete'),'Appearance correction is incomplete'
     results=[]
     for number in range(1,7):
         folder=root/f'clip{number:02d}'
