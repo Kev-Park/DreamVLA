@@ -1,5 +1,6 @@
 """Serve articulated reconstruction playback in Viser (CPU only, loopback)."""
 import argparse
+import json
 from pathlib import Path
 import time
 
@@ -8,6 +9,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 import trimesh
 import viser
+from PIL import Image
 
 
 def geometry(model, i):
@@ -73,38 +75,74 @@ def main():
 
     server = viser.ViserServer(host='127.0.0.1', port=args.port, label='EMBER articulated reconstruction')
     server.scene.set_up_direction('+z')
-    server.gui.add_markdown('**Kinematic reconstruction preview**\n\nScene dimensions are estimated. Flat colors are placeholders; original textures/background are not reconstructed. Object motion follows estimated contact. No physics or success validation.')
+    server.gui.add_markdown('**Kinematic reconstruction candidate**\n\nDimensions and hidden geometry are estimated. Source textures are included where available; inferred regions are recorded in environment mask files. Object motion follows estimated contact. No physics or success validation.')
     selector = server.gui.add_dropdown('Clip', options=[p.name for p in folders])
     play = server.gui.add_checkbox('Play', initial_value=False)
     speed = server.gui.add_slider('Speed', min=.25, max=2., step=.25, initial_value=1.)
     frame_ui = server.gui.add_slider('Frame', min=0, max=1, step=1, initial_value=0)
+    source_camera = server.gui.add_button('Source camera')
+    human_visible = server.gui.add_checkbox('Human skeleton', initial_value=True)
+    @source_camera.on_click
+    def source_view(_):
+        meta=json.loads((args.root/selector.value/'retarget_receipt.json').read_text())
+        R=np.array(meta['camera_to_robotworld_rotation']); C=np.array(meta['camera_position'])
+        for client in server.get_clients().values():
+            client.camera.position=C
+            client.camera.look_at=C+R[:,2]*3
+            client.camera.up_direction=-R[:,1]
+            client.camera.fov=2*np.arctan(960/(2*meta['camera_intrinsics'][1][1]))
 
     @server.on_client_connect
     def camera(client):
         client.camera.position = (3., -3., 2.)
         client.camera.look_at = (0., 0., .7)
 
-    current, handles = None, {}
+    current, handles, static_handles = None, {}, []
+    skeleton=None
     while True:
         started = time.monotonic()
         if selector.value != current:
             for handle in handles.values():
                 handle.remove()
+            for handle in static_handles: handle.remove()
+            static_handles=[]
+            if skeleton is not None: skeleton.remove()
             current = selector.value
             model, data, qpos, fps, pos, quat, geometries = load(args.root / current)
             frame_ui.value = 0
             frame_ui.max = len(qpos) - 1
             handles = {}
+            environment=args.root/current/'environment'
+            textured=set()
+            if (environment/'parameters.json').exists():
+                parameters=json.loads((environment/'parameters.json').read_text())
+                for surface in parameters['surfaces']:
+                    name='env_'+surface['name']; textured.add(name)
+                    lines=(environment/f'{name}.obj').read_text().splitlines()
+                    vertices=np.array([[float(x) for x in line.split()[1:]] for line in lines if line.startswith('v ')])
+                    uv=np.array([[float(x) for x in line.split()[1:]] for line in lines if line.startswith('vt ')])
+                    faces=np.array([[int(x.split('/')[0])-1 for x in line.split()[1:]] for line in lines if line.startswith('f ')])
+                    mesh=trimesh.Trimesh(vertices,faces,process=False)
+                    mesh.visual=trimesh.visual.texture.TextureVisuals(uv=uv,image=Image.open(environment/f"{surface['texture']}.png"))
+                    static_handles.append(server.scene.add_mesh_trimesh(f'/environment/{name}',mesh))
             for i, (vertices, faces) in geometries.items():
+                if mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,i) in textured: continue
                 color = tuple(int(v * 255) for v in np.clip(model.geom_rgba[i, :3], 0, 1))
                 handles[i] = server.scene.add_mesh_simple(f'/reconstruction/geom_{i}', vertices, faces,
                     color=color, opacity=float(model.geom_rgba[i, 3]))
+            with np.load(args.root/current/'g1_motion.npz') as archive:
+                human=archive['target_joints_zup'].copy()
+            parents=[-1,0,0,0,1,2,3,4,5,6,7,8,9,9,9,12,13,14,16,17,18,19,20,21]
+            pairs=np.array([[i,p] for i,p in enumerate(parents) if p>=0])
+            skeleton=server.scene.add_line_segments('/human',points=human[0,pairs],colors=(70,255,100),line_width=3)
             print('Loaded', current, len(qpos), 'frames', flush=True)
         frame = min(int(frame_ui.value), len(qpos) - 1)
         data.qpos[:] = qpos[frame]
         data.mocap_pos[0], data.mocap_quat[0] = pos[frame], quat[frame]
         mujoco.mj_forward(model, data)
         with server.atomic():
+            skeleton.points=human[frame,pairs]
+            skeleton.visible=human_visible.value
             for i, handle in handles.items():
                 handle.position = data.geom_xpos[i]
                 handle.wxyz = Rotation.from_matrix(data.geom_xmat[i].reshape(3, 3)).as_quat()[[3, 0, 1, 2]]
