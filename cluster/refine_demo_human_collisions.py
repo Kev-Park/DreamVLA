@@ -109,10 +109,14 @@ def main():
   for frame in range(len(detached)):
    rr,dd,nn=get_contacts(detached[frame],frame,resolve=True);rows+=rr;depths+=dd;frames += [frame]*len(rr)
    if dd and max(dd)>worst_depth:worst_depth=max(dd);worst_pair=[frame,nn[int(np.argmax(dd))]]
+  middles={}
   if iteration%10==0 or not rows:
+   for fraction in [.25,.5,.75]:
+    middle=model24(**{k:(1-fraction)*v[:-1]+fraction*v[1:] for k,v in params.items()})
+    middles[fraction]=middle@rotation.T*scale+position
    for frame in range(len(detached)-1):
     for fraction in [.25,.5,.75]:
-     rr,dd,_=get_contacts((1-fraction)*detached[frame]+fraction*detached[frame+1],frame+fraction,resolve=True)
+     rr,dd,_=get_contacts(middles[fraction][frame].detach().cpu().numpy(),frame+fraction,resolve=True)
      rows+=rr;depths+=dd;frames += [frame+fraction]*len(rr)
   worst=max(depths,default=0.)
   if iteration==0:first_max=worst
@@ -121,7 +125,7 @@ def main():
    np.savez(folder/'human_collision_progress.npz',**{k:v.detach().cpu().numpy() for k,v in params.items()})
   if not rows:break
   w=torch.tensor(np.array(rows),device=device,dtype=torch.float32);ids=torch.tensor(np.floor(frames),device=device,dtype=torch.long);fraction=torch.tensor(np.array(frames)-np.floor(frames),device=device,dtype=torch.float32)[:,None,None]
-  sampled=(1-fraction)*joints[ids]+fraction*joints[(ids+1).clamp(max=len(joints)-1)]
+  sampled=torch.stack([joints[int(frame)] if frame==int(frame) else middles[frame-int(frame)][int(frame)] for frame in frames])
   change=((sampled-sampled.detach())*w).sum((1,2));required=torch.tensor(depths,device=device,dtype=torch.float32)+.001
   if len(rows)<=200:
    # Resolve the sparse final contacts with the actual SMPL parameter Jacobian,
