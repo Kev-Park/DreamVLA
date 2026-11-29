@@ -45,6 +45,10 @@ def collision_model(folder):
     tree=ET.parse(folder/'scene.xml'); world=tree.getroot().find('worldbody')
     # Surface render meshes remain separate from thin, solid collision proxies.
     params=json.loads((folder/'environment/parameters.json').read_text())
+    exclusions=tree.getroot().find('contact')
+    if exclusions is None: exclusions=ET.SubElement(tree.getroot(),'contact')
+    for side in ['left','right']:
+        ET.SubElement(exclusions,'exclude',body1=side+'_knee_link',body2=side+'_ankle_roll_link')
     for s in params['surfaces']:
         c=np.array(s['corners']); a=c[1]-c[0]; b=c[3]-c[0]
         x=a/np.linalg.norm(a); z=np.cross(x,b); z/=np.linalg.norm(z); y=np.cross(z,x)
@@ -116,7 +120,7 @@ def refine(folder,model):
             data.mocap_quat[0]=objects['quaternion_wxyz'][frame]
             cs=contacts(model,data)
             if cs: interpolated.append({'frame':frame+t,'contacts':[describe(model,c) for c in cs]})
-    report=dict(complete=True,frames=len(output),tolerance_m=.0001,max_penetration_before_m=float(max(before)),max_penetration_after_m=float(max(after)),frames_with_penetration=len(allissues),interpolated_samples_with_penetration=len(interpolated),max_root_correction_m=float(np.linalg.norm(output[:,:3]-initial[:,:3],axis=1).max()),max_object_correction_m=float(np.linalg.norm(objects['position']-object_initial,axis=1).max()),contacts=allissues,interpolated_contacts=interpolated,passed=not allissues and not interpolated,scope='MuJoCo configured robot collision geoms, fixed scene proxies, background robot convex link meshes and moving object. Default adjacent/welded body exclusions. Human SMPL collisions and continuous-time safety not established; no dynamics validation.')
+    report=dict(complete=True,frames=len(output),tolerance_m=.0001,max_penetration_before_m=float(max(before)),max_penetration_after_m=float(max(after)),frames_with_penetration=len(allissues),interpolated_samples_with_penetration=len(interpolated),max_root_correction_m=float(np.linalg.norm(output[:,:3]-initial[:,:3],axis=1).max()),max_object_correction_m=float(np.linalg.norm(objects['position']-object_initial,axis=1).max()),contacts=allissues,interpolated_contacts=interpolated,passed=not allissues and not interpolated,scope='MuJoCo configured robot collision geoms, fixed scene proxies, background robot convex link meshes and moving object. Default adjacent/welded body exclusions plus bilateral knee-to-ankle-roll exclusions: original convex collision meshes overlap 20.53 mm in the neutral configuration. Human SMPL collisions and continuous-time safety not established; no dynamics validation.')
     (folder/'collision_audit.json').write_text(json.dumps(report,indent=2))
     print('AUDIT', {k:v for k,v in report.items() if k not in ['contacts','interpolated_contacts']},flush=True)
 
@@ -124,7 +128,8 @@ def main():
     parser=argparse.ArgumentParser();parser.add_argument('--clip',type=int,required=True);args=parser.parse_args()
     old=ROOT/f'eval_videos/demo_reconstruction_v3/clip{args.clip:02d}'
     folder=ROOT/f'eval_videos/demo_reconstruction_v4/clip{args.clip:02d}'
-    if folder.exists(): raise RuntimeError('Refusing to overwrite candidate')
+    if folder.exists():
+        raise RuntimeError('Refusing to overwrite candidate; preserve failed trial under a different name first')
     shutil.copytree(old,folder)
     # Relocate absolute v3 asset paths into the independently editable v4 copy.
     for name in ['scene.xml','g1_articulated.xml']:
