@@ -9,7 +9,7 @@ import mujoco
 from scipy.spatial.transform import Rotation
 ROOT=Path.home()/'kevin'
 # Endpoints in SMPL24, anatomical radii in human metres.
-PARTS=[('torso',0,12,.15),('head',12,15,.095),('left_upper_arm',16,18,.055),('left_forearm',18,20,.045),('right_upper_arm',17,19,.055),('right_forearm',19,21,.045),('left_thigh',1,4,.085),('left_shin',4,7,.055),('left_foot',7,10,.035),('right_thigh',2,5,.085),('right_shin',5,8,.055),('right_foot',8,11,.035)]
+PARTS=[('torso',0,12,.15),('head',15,15,.095),('left_upper_arm',16,18,.055),('left_forearm',18,20,.045),('right_upper_arm',17,19,.055),('right_forearm',19,21,.045),('left_thigh',1,4,.085),('left_shin',4,7,.055),('left_foot',7,10,.035),('right_thigh',2,5,.085),('right_shin',5,8,.055),('right_foot',8,11,.035)]
 ADJACENT={(0,1),(0,2),(0,4),(0,6),(0,9),(2,3),(4,5),(6,7),(7,8),(9,10),(10,11)}
 
 def proxy_model(folder,scale):
