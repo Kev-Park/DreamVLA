@@ -76,6 +76,10 @@ def main():
     server = viser.ViserServer(host='127.0.0.1', port=args.port, label='EMBER articulated reconstruction')
     server.scene.set_up_direction('+z')
     server.gui.add_markdown('**Kinematic reconstruction candidate**\n\nDimensions and hidden geometry are estimated. Source textures are included where available; inferred regions are recorded in environment mask files. Object motion follows estimated contact. No physics or success validation.')
+    roots={p.name:p for p in args.root.parent.glob('demo_reconstruction*') if p.is_dir() and (p/'clip01/scene.xml').exists()}
+    roots.setdefault(args.root.name,args.root)
+    revision=server.gui.add_dropdown('Revision',options=sorted(roots),initial_value=args.root.name)
+    def selected_root(): return roots[revision.value]
     selector = server.gui.add_dropdown('Clip', options=[p.name for p in folders])
     play = server.gui.add_checkbox('Play', initial_value=False)
     speed = server.gui.add_slider('Speed', min=.25, max=2., step=.25, initial_value=1.)
@@ -84,7 +88,7 @@ def main():
     human_visible = server.gui.add_checkbox('Human skeleton', initial_value=True)
     @source_camera.on_click
     def source_view(_):
-        meta=json.loads((args.root/selector.value/'retarget_receipt.json').read_text())
+        meta=json.loads((selected_root()/selector.value/'retarget_receipt.json').read_text())
         R=np.array(meta['camera_to_robotworld_rotation']); C=np.array(meta['camera_position'])
         for client in server.get_clients().values():
             client.camera.position=C
@@ -94,7 +98,7 @@ def main():
 
     @server.on_client_connect
     def camera(client):
-        meta=json.loads((args.root/selector.value/'retarget_receipt.json').read_text())
+        meta=json.loads((selected_root()/selector.value/'retarget_receipt.json').read_text())
         R=np.array(meta['camera_to_robotworld_rotation']); C=np.array(meta['camera_position'])
         client.camera.position=C
         client.camera.look_at=C+R[:,2]*3
@@ -102,21 +106,23 @@ def main():
         client.camera.fov=2*np.arctan(960/(2*meta['camera_intrinsics'][1][1]))
 
     current, handles, static_handles = None, {}, []
+    current_root=None
     skeleton=None
     while True:
         started = time.monotonic()
-        if selector.value != current:
+        if selector.value != current or current_root != selected_root():
             for handle in handles.values():
                 handle.remove()
             for handle in static_handles: handle.remove()
             static_handles=[]
             if skeleton is not None: skeleton.remove()
             current = selector.value
-            model, data, qpos, fps, pos, quat, geometries = load(args.root / current)
+            current_root=selected_root()
+            model, data, qpos, fps, pos, quat, geometries = load(current_root / current)
             frame_ui.value = 0
             frame_ui.max = len(qpos) - 1
             handles = {}
-            environment=args.root/current/'environment'
+            environment=current_root/current/'environment'
             textured=set()
             if (environment/'parameters.json').exists():
                 parameters=json.loads((environment/'parameters.json').read_text())
@@ -135,7 +141,7 @@ def main():
                 color = tuple(int(v * 255) for v in np.clip(model.geom_rgba[i, :3], 0, 1))
                 handles[i] = server.scene.add_mesh_simple(f'/reconstruction/geom_{i}', vertices, faces,
                     color=color, opacity=float(model.geom_rgba[i, 3]))
-            with np.load(args.root/current/'g1_motion.npz') as archive:
+            with np.load(current_root/current/'g1_motion.npz') as archive:
                 human=archive['target_joints_zup'].copy()
             parents=[-1,0,0,0,1,2,3,4,5,6,7,8,9,9,9,12,13,14,16,17,18,19,20,21]
             pairs=np.array([[i,p] for i,p in enumerate(parents) if p>=0])
