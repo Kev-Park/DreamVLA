@@ -126,7 +126,24 @@ def main():
   collision=(required-change).square().mean()*1000
   prior=1e-4*(params['body_pose']-initial['body_pose']).square().mean()+1e-3*(params['transl']-initial['transl']).square().mean()
   smooth=(joints[2:]-2*joints[1:-1]+joints[:-2]).square().mean()*.01
-  loss=collision+prior+smooth;loss.backward();optimizer.step()
+  # This is a projection from an already fitted trajectory. Pulling cleared
+  # frames back toward the penetrating reference creates a limit cycle.
+  loss=collision;loss.backward()
+  active=torch.zeros(len(joints),device=device,dtype=torch.bool);active[ids]=True;active[(ids+1).clamp(max=len(joints)-1)]=True
+  previous={k:v.detach().clone() for k,v in params.items() if v.requires_grad}
+  for value in params.values():
+   if not value.requires_grad:continue
+   value.grad[~active]=0
+   for state_key in ['exp_avg','exp_avg_sq']:
+    if state_key in optimizer.state[value]:optimizer.state[value][state_key][~active]=0
+  optimizer.step()
+  with torch.no_grad():
+   maximum=torch.zeros(len(joints),device=device)
+   for index,depth in zip(frames,depths):
+    lo=int(index);hi=min(lo+1,len(joints)-1);maximum[lo]=torch.maximum(maximum[lo],maximum.new_tensor(depth));maximum[hi]=torch.maximum(maximum[hi],maximum.new_tensor(depth))
+   for key,old_value in previous.items():
+    bound=(maximum/scale*(.25 if key=='transl' else .5)).clamp(min=1e-5)[:,None]
+    params[key].copy_(old_value+(params[key]-old_value).clamp(min=-bound,max=bound))
   if iteration in [200,400]:
    for group in optimizer.param_groups:group['lr']*=.5
  with torch.no_grad():
