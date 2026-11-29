@@ -15,6 +15,10 @@ if [ ! -x "$ENV/bin/python" ]; then
   "$HOME/miniconda3/bin/conda" create -y -p "$ENV" python=3.10 pip
 fi
 cd "$REPO"
+# Chumpy's published setup.py imports pip; build it in this dedicated environment
+# with explicit build dependencies rather than modifying its source.
+"$ENV/bin/python" -m pip install 'setuptools==70.3.0' wheel 'numpy==1.23.5' scipy cython
+"$ENV/bin/python" -m pip install --no-build-isolation chumpy
 "$ENV/bin/python" -m pip install -r requirements.txt
 "$ENV/bin/python" -m pip install -e .
 "$ENV/bin/python" -m pip freeze > "$ROOT/eval_videos/demo_reconstruction/environment.txt"
