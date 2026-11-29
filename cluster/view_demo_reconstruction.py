@@ -107,6 +107,7 @@ def main():
 
     current, handles, static_handles = None, {}, []
     current_root=None
+    last_frame=None
     skeleton=None
     while True:
         started = time.monotonic()
@@ -117,6 +118,7 @@ def main():
             static_handles=[]
             if skeleton is not None: skeleton.remove()
             current = selector.value
+            last_frame=None
             current_root=selected_root()
             model, data, qpos, fps, pos, quat, geometries = load(current_root / current)
             frame_ui.value = 0
@@ -148,6 +150,10 @@ def main():
             skeleton=server.scene.add_line_segments('/human',points=human[0,pairs],colors=(70,255,100),line_width=3)
             print('Loaded', current, len(qpos), 'frames', flush=True)
         frame = min(int(frame_ui.value), len(qpos) - 1)
+        skeleton.visible=human_visible.value
+        if frame==last_frame and not play.value:
+            time.sleep(.03)
+            continue
         data.qpos[:] = qpos[frame]
         data.mocap_pos[0], data.mocap_quat[0] = pos[frame], quat[frame]
         mujoco.mj_forward(model, data)
@@ -159,6 +165,7 @@ def main():
                 handle.wxyz = Rotation.from_matrix(data.geom_xmat[i].reshape(3, 3)).as_quat()[[3, 0, 1, 2]]
         if play.value:
             frame_ui.value = (frame + 1) % len(qpos)
+        last_frame=frame
         time.sleep(max(.001, 1 / (fps * speed.value) - (time.monotonic() - started)))
 
 
