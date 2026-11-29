@@ -59,6 +59,11 @@ def populate(clip):
     for element in list(world):
         if element.get('name') in ['env_hoist_overhead','env_hoist_motor']:
             world.remove(element)
+    contact = xml.find('contact')
+    if contact is not None:
+        for pair in list(contact):
+            if any(pair.get(key) in ['env_hoist_overhead','env_hoist_motor'] for key in ['geom1','geom2']):
+                contact.remove(pair)
     beam('hoist_boom',point([48,170]),point([225,-8]),.035,steel)
     beam('hoist_winch_arm',point([22,132]),point([105,118]),.014,orange)
     box('hoist_winch',point([20,126]),[.12,.09,.13],orange)
