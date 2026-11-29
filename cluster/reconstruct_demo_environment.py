@@ -140,16 +140,25 @@ def main():
     box('hoist_vertical',pole+[0,0,height/2],[.055*scale,.055*scale,height],[.08,.08,.08,1])
     box('hoist_overhead',pole+[.3*scale,0,height],[.7*scale,.06*scale,.06*scale],[.15,.15,.15,1])
     box('hoist_motor',pole+[0,0,height],[.17*scale,.16*scale,.17*scale],[.85,.48,.10,1])
-    params['background_robot']={'ground_position':robot.tolist(),'scale':scale,'yaw':float(np.arctan2(C[1]-robot[1],C[0]-robot[0])),'pose':'neutral articulated G1 approximation; joint transforms retained in generated hierarchy'}
+    params['background_robot']={'ground_position':robot.tolist(),'scale':scale,'yaw':float(np.arctan2(C[1]-robot[1],C[0]-robot[0])),'joint_positions':[0.]*29,'pose':'estimated neutral G1; editable joint angles regenerate the visual caches'}
     table=scene['table']; rt=Rotation.from_euler('z',table['yaw_radians']).as_matrix()
     corners=np.array([[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0]])*np.array([table['length']/2,table['width']/2,1])
     corners=corners@rt.T+np.array([*table['center_xy'],table['height']+.001])
     params['surfaces'].append(dict(name='table_appearance',corners=corners.tolist(),texture='table',ripple=0))
+    for index in range(4):
+        p=corners[index]; q=corners[(index+1)%4]
+        normal=np.cross(q-p,[0,0,-1.])
+        if np.dot(normal,C-(p+q)/2)>0:
+            apron=[(p-[0,0,.1*scale]).tolist(),(q-[0,0,.1*scale]).tolist(),q.tolist(),p.tolist()]
+            params['surfaces'].append(dict(name=f'table_apron_{index}',corners=apron,texture='observed_background',ripple=0))
     for offset in [-.3,.3]:
         center=np.array([offset*table['length'],0,table['height']*.35])@rt.T+np.array([*table['center_xy'],0])
         box(f'table_support_{offset}',center,[.04,table['width']*.8,.04],[.08,.08,.08,1])
     params['props']=[dict(name='table_ball',type='sphere',center=ground([1023,430],table['height']+.016*scale).tolist(),size=[.016*scale],color=[.9,.9,.85,1]),
         dict(name='paddle_head',type='ellipsoid',center=ground([940,442],table['height']+.006*scale).tolist(),size=[.08*scale,.07*scale,.006*scale],color=[.8,.06,.04,1])]
+    for x in [-.4,.4]:
+        for y in [-.4,.4]:
+            params['props'].append(dict(name=f'stand_wheel_{x}_{y}',type='sphere',center=(stand+[x*scale,y*scale,.035*scale]).tolist(),size=[.035*scale],color=[.65,.65,.6,1]))
     (out/'parameters.json').write_text(json.dumps(params,indent=2))
     generate(folder,params)
 
@@ -186,8 +195,15 @@ def generate(folder,params):
     # Reuse actual G1 visual link geometry with editable rigid placement. This
     # background robot is static; the demonstrated robot remains fully articulated.
     model=mujoco.MjModel.from_xml_path(str(folder/'g1_articulated.xml')); data=mujoco.MjData(model); mujoco.mj_forward(model,data)
+    data.qpos[7:]=params['background_robot'].get('joint_positions',[0.]*29)
+    mujoco.mj_forward(model,data)
     rz=Rotation.from_euler('z',params['background_robot']['yaw']).as_matrix()
-    bottom=min(data.geom_xpos[i,2]-model.geom_rbound[i] for i in range(model.ngeom) if model.geom_group[i]==1)
+    bottom=np.inf
+    for i in range(model.ngeom):
+        if model.geom_group[i]==1 and model.geom_type[i]==mujoco.mjtGeom.mjGEOM_MESH:
+            mi=model.geom_dataid[i]; va=model.mesh_vertadr[mi]
+            vertices=model.mesh_vert[va:va+model.mesh_vertnum[mi]]@data.geom_xmat[i].reshape(3,3).T+data.geom_xpos[i]
+            bottom=min(bottom,vertices[:,2].min())
     for i in range(model.ngeom):
         if model.geom_group[i]!=1 or model.geom_type[i]!=mujoco.mjtGeom.mjGEOM_MESH: continue
         mi=model.geom_dataid[i]; va=model.mesh_vertadr[mi]; fa=model.mesh_faceadr[mi]
