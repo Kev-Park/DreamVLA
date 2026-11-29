@@ -7,12 +7,13 @@ import subprocess
 import time
 
 ROOT=Path.home()/'kevin'
-OUT=ROOT/'eval_videos/demo_reconstruction_v2'
+VERSION=os.environ.get('DEMO_RECONSTRUCTION_VERSION','2')
+OUT=ROOT/f'eval_videos/demo_reconstruction_v{VERSION}'
 
 
 def main():
     OUT.mkdir(parents=True,exist_ok=True)
-    registry=ROOT/'dline/gpu_slots.json'; owner=os.getpid(); gpu=8
+    registry=ROOT/'dline/gpu_slots.json'; owner=os.getpid(); gpu=6
     with (ROOT/'dline/gpu_slots.lock').open('a+') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         entries=json.loads(registry.read_text())

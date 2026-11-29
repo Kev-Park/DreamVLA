@@ -5,6 +5,7 @@ OBJ files are render caches, not the authoritative scene representation.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -82,7 +83,8 @@ def main():
     parser=argparse.ArgumentParser(); parser.add_argument('--clip',type=int,required=True)
     parser.add_argument('--rebuild',action='store_true',help='Regenerate geometry from edited environment/parameters.json')
     args=parser.parse_args(); clip=args.clip
-    folder=ROOT/f'eval_videos/demo_reconstruction_v2/clip{clip:02d}'
+    version=os.environ.get('DEMO_RECONSTRUCTION_VERSION','2')
+    folder=ROOT/f'eval_videos/demo_reconstruction_v{version}/clip{clip:02d}'
     out=folder/'environment'; out.mkdir(exist_ok=True)
     if args.rebuild:
         generate(folder,json.loads((out/'parameters.json').read_text()))

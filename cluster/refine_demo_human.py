@@ -20,7 +20,8 @@ def main():
     torch.set_num_threads(2)
     torch.manual_seed(42)
     source = root / f'eval_videos/demo_reconstruction/clip{args.clip:02d}'
-    dest = root / f'eval_videos/demo_reconstruction_v2/clip{args.clip:02d}'
+    version=os.environ.get('DEMO_RECONSTRUCTION_VERSION','2')
+    dest = root / f'eval_videos/demo_reconstruction_v{version}/clip{args.clip:02d}'
     dest.mkdir(parents=True, exist_ok=True)
     old = np.load(source / 'human_parameters.npz')
     detector = torch.load(source / 'preprocess/vitpose.pt', map_location='cpu').cuda()
@@ -31,6 +32,16 @@ def main():
     for key in ('body_pose', 'global_orient', 'transl'):
         params[key].requires_grad_(True)
     body = SmplxLiteCoco17().cuda().eval()
+    with torch.no_grad():
+        initial_joints=body(**params)
+    stationary=[]
+    for joint in [15,16]:
+        valid=detector[:,joint,2]>.6
+        pixels=detector[valid,joint,:2]
+        if len(pixels)>len(detector)*.8:
+            spread=torch.quantile(torch.linalg.norm(pixels-pixels.median(0).values,dim=-1),.9)
+            if float(spread)<12: stationary.append(joint)
+    anchors=initial_joints[:15,stationary].median(0).values if stationary else None
     K = torch.tensor(old['K_fullimg'], device='cuda')
     weight = detector[..., 2].clamp(0, 1).square() * (detector[..., 2] >= .5)
     assert weight.sum() > 0
@@ -54,7 +65,11 @@ def main():
         for key in ('body_pose', 'global_orient', 'transl'):
             value = params[key]
             smooth += (value[2:] - 2 * value[1:-1] + value[:-2]).square().mean()
-        loss = reprojection + prior + .15 * smooth
+        contact=0
+        if stationary:
+            current_joints=body(**params)
+            contact=.3*((current_joints[:,stationary]-anchors)/.05).square().mean()
+        loss = reprojection + prior + .15 * smooth + contact
         loss.backward()
         optimizer.step()
         if iteration % 60 == 0:
@@ -92,6 +107,8 @@ def main():
         median_detector_error_after_px=float(np.median(after[valid])),
         p95_detector_error_before_px=float(np.percentile(before[valid], 95)),
         p95_detector_error_after_px=float(np.percentile(after[valid], 95)),
+        stationary_coco_ankles=stationary,
+        contact_method='3D anchor when >80% confident frames and 90th-percentile image displacement <12 px',
         limitations=['detector agreement is not ground-truth accuracy', 'occluded joints and depth remain ambiguous',
                      'intrinsics and metric scale are still estimated', 'hands not recovered'])
     (dest / 'human_receipt.json').write_text(json.dumps(receipt, indent=2))

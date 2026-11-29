@@ -7,7 +7,8 @@ import subprocess
 import time
 
 ROOT=Path.home()/'kevin'
-OUT=ROOT/'eval_videos/demo_reconstruction_v2'
+VERSION=os.environ.get('DEMO_RECONSTRUCTION_VERSION','2')
+OUT=ROOT/f'eval_videos/demo_reconstruction_v{VERSION}'
 
 
 def main():
