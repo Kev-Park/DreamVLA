@@ -42,7 +42,7 @@ def main():
  model24=SmplxLiteSmplN24().to(device).eval()
  params={k:torch.tensor(old['incam_'+k],device=device) for k in ['body_pose','betas','global_orient','transl']}
  initial={k:v.clone() for k,v in params.items()}
- if not a.audit_only and (folder/'human_collision_progress.npz').exists():
+ if not a.audit_only and (folder/'human_collision_progress.npz').exists() and not (folder/'human_parameters_before_collision.npz').exists():
   progress=np.load(folder/'human_collision_progress.npz')
   params={k:torch.tensor(progress[k],device=device) for k in params}
  for k in ['body_pose','global_orient','transl']:params[k].requires_grad_(True)
@@ -136,7 +136,7 @@ def main():
      rr,dd,_=get_contacts(middles[fraction][frame].detach().cpu().numpy(),frame+fraction,resolve=True)
      rows+=rr;depths+=dd;frames += [frame+fraction]*len(rr)
   worst=max(depths,default=0.)
-  if iteration==0:first_max=worst
+  if iteration==0:first_max=max([depth for frame in range(len(detached)) for depth in get_contacts(detached[frame],frame)[1]],default=0.)
   if iteration%20==0:
    print('HUMAN',iteration,'contacts',len(rows),'worst_mm',worst*1000,'pair',worst_pair,flush=True);history.append([iteration,len(rows),worst])
    np.savez(folder/'human_collision_progress.npz',**{k:v.detach().cpu().numpy() for k,v in params.items()})
