@@ -123,6 +123,20 @@ def main():
   w=torch.tensor(np.array(rows),device=device,dtype=torch.float32);ids=torch.tensor(np.floor(frames),device=device,dtype=torch.long);fraction=torch.tensor(np.array(frames)-np.floor(frames),device=device,dtype=torch.float32)[:,None,None]
   sampled=(1-fraction)*joints[ids]+fraction*joints[(ids+1).clamp(max=len(joints)-1)]
   change=((sampled-sampled.detach())*w).sum((1,2));required=torch.tensor(depths,device=device,dtype=torch.float32)+.001
+  if len(rows)<=200:
+   # Resolve the sparse final contacts with the actual SMPL parameter Jacobian,
+   # rather than momentum steps which can oscillate across thin obstacles.
+   variables=[params[k] for k in ['body_pose','global_orient','transl']]
+   values=(sampled*w).sum((1,2));jac=[]
+   for value in values:
+    gradients=torch.autograd.grad(value,variables,retain_graph=True)
+    jac.append(torch.cat([g.reshape(-1) for g in gradients]))
+   J=torch.stack(jac);delta=J.T@torch.linalg.solve(J@J.T+torch.eye(len(rows),device=device)*.001,required)
+   with torch.no_grad():
+    offset=0
+    for variable in variables:
+     size=variable.numel();variable.add_(delta[offset:offset+size].reshape_as(variable).clamp(-.025,.025)*.8);offset+=size
+   continue
   collision=(required-change).square().mean()*1000
   prior=1e-4*(params['body_pose']-initial['body_pose']).square().mean()+1e-3*(params['transl']-initial['transl']).square().mean()
   smooth=(joints[2:]-2*joints[1:-1]+joints[:-2]).square().mean()*.01
