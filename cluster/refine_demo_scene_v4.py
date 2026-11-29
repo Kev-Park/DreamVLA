@@ -229,7 +229,7 @@ def main():
         materials(folder,regenerate=False)
         return
     if args.include_object_world:
-        shutil.copy2(folder/'collision_audit.json',folder/'robot_only_collision_audit.json')
+        if not (folder/'robot_only_collision_audit.json').exists():shutil.copy2(folder/'collision_audit.json',folder/'robot_only_collision_audit.json')
         refine(folder,collision_model(folder))
         return
     if folder.exists():

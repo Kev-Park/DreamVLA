@@ -17,12 +17,20 @@ def main():
  try:
   for clip in a.clips:
    state['active_clip']=clip;state['stage']='human_collision';state_path.write_text(json.dumps(state,indent=2))
+   robot_report=OUT/f'clip{clip:02d}/collision_audit.json'
+   if not json.loads(robot_report.read_text()).get('collision_detection_enabled',False):
+    state['stage']='robot_object_reaudit';state_path.write_text(json.dumps(state,indent=2))
+    with (OUT/f'human_clip{clip:02d}.log').open('a') as log:subprocess.run([str(R/'envs/demo_gvhmr/bin/python'),'-u',str(CODE/'refine_demo_scene_v4.py'),'--clip',str(clip),'--include-object-world'],env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
+   robot=json.loads(robot_report.read_text())
+   if not robot.get('collision_detection_enabled') or not robot['passed']:raise RuntimeError(f'Clip {clip}: robot/object audit has unresolved penetrations')
+   state['stage']='human_collision';state_path.write_text(json.dumps(state,indent=2))
    with (OUT/f'human_clip{clip:02d}.log').open('a') as log:subprocess.run([str(R/'envs/demo_gvhmr/bin/python'),'-u',str(CODE/'refine_demo_human_collisions.py'),'--clip',str(clip)],env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
    result=json.loads((OUT/f'clip{clip:02d}/human_collision_audit.json').read_text())
-   if not result['passed']:raise RuntimeError(f'Human clip {clip}: unresolved penetrations; review before continuation')
+   if not result.get('collision_detection_enabled') or not result['passed']:raise RuntimeError(f'Human clip {clip}: unresolved penetrations; review before continuation')
    state['stage']='render';state_path.write_text(json.dumps(state,indent=2))
    with (OUT/f'human_clip{clip:02d}.log').open('a') as log:
     subprocess.run([str(R/'envs/demo_gvhmr/bin/python'),'-u',str(CODE/'render_demo_reconstruction.py'),'--clip',str(clip),'--output-root',str(OUT)],env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
+    subprocess.run([str(R/'envs/demo_gvhmr/bin/python'),'-u',str(CODE/'render_demo_novel_views.py'),'--clip',str(clip)],env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
    state['clips'].append(clip)
   state['complete']=True
  except Exception as e:state['error']=str(e);raise
