@@ -44,6 +44,11 @@ def materials(folder):
 
 def collision_model(folder):
     tree=ET.parse(folder/'scene.xml'); world=tree.getroot().find('worldbody')
+    option=tree.getroot().find('option')
+    if option is None:option=ET.SubElement(tree.getroot(),'option')
+    flag=option.find('flag')
+    if flag is None:flag=ET.SubElement(option,'flag')
+    flag.set('constraint','disable')  # Kinematic replay; allow mocap/world contact queries without a dynamics solve.
     for geom in list(world):
         if geom.get('name','').startswith('collision_'):world.remove(geom)
     # Surface render meshes remain separate from thin, solid collision proxies.
@@ -86,7 +91,9 @@ def collision_model(folder):
     return model
 
 def contacts(model,data):
-    mujoco.mj_forward(model,data)
+    mujoco.mj_kinematics(model,data)
+    mujoco.mj_comPos(model,data)
+    mujoco.mj_collision(model,data)
     return [c for c in data.contact if c.dist < -.0001]
 
 def describe(model,c):
