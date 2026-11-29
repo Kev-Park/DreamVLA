@@ -129,7 +129,7 @@ def main():
   # This is a projection from an already fitted trajectory. Pulling cleared
   # frames back toward the penetrating reference creates a limit cycle.
   loss=collision;loss.backward()
-  active=torch.zeros(len(joints),device=device,dtype=torch.bool);active[ids]=True;active[(ids+1).clamp(max=len(joints)-1)]=True
+  active=torch.zeros(len(joints),device=device,dtype=torch.bool);active[ids]=True;active[(ids[fraction[:,0,0]>0]+1).clamp(max=len(joints)-1)]=True
   previous={k:v.detach().clone() for k,v in params.items() if v.requires_grad}
   for value in params.values():
    if not value.requires_grad:continue
@@ -140,7 +140,7 @@ def main():
   with torch.no_grad():
    maximum=torch.zeros(len(joints),device=device)
    for index,depth in zip(frames,depths):
-    lo=int(index);hi=min(lo+1,len(joints)-1);maximum[lo]=torch.maximum(maximum[lo],maximum.new_tensor(depth));maximum[hi]=torch.maximum(maximum[hi],maximum.new_tensor(depth))
+    lo=int(index);hi=min(lo+1,len(joints)-1) if index>lo else lo;maximum[lo]=torch.maximum(maximum[lo],maximum.new_tensor(depth));maximum[hi]=torch.maximum(maximum[hi],maximum.new_tensor(depth))
    for key,old_value in previous.items():
     bound=(maximum/scale*(.25 if key=='transl' else .5)).clamp(min=1e-5)[:,None]
     params[key].copy_(old_value+(params[key]-old_value).clamp(min=-bound,max=bound))
