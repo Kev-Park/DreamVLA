@@ -188,8 +188,12 @@ def generate(folder,params):
         if e.tag=='geom' and e.get('type')=='plane': world.remove(e)
     for surface in params['surfaces']:
         mesh=grid_surface(surface['corners'],surface['ripple']); name='env_'+surface['name']
-        camera=(mesh.vertices-C)@R; px=camera@K.T; px=px[:,:2]/np.maximum(px[:,2:],.001)
-        uv=np.stack([px[:,0]/1220,1-px[:,1]/960],axis=-1); uv=np.clip(uv,.001,.999)
+        if params.get('texture_mapping') == 'surface_local':
+            u,v=np.meshgrid(np.linspace(0,1,40),np.linspace(0,1,40))
+            uv=np.stack([u,v],axis=-1).reshape(-1,2)
+        else:
+            camera=(mesh.vertices-C)@R; px=camera@K.T; px=px[:,:2]/np.maximum(px[:,2:],.001)
+            uv=np.stack([px[:,0]/1220,1-px[:,1]/960],axis=-1); uv=np.clip(uv,.001,.999)
         # OBJ render caches keep UVs; parameters.json remains the source geometry.
         with (out/f'{name}.obj').open('w') as f:
             for v in mesh.vertices: f.write('v '+text(v)+'\n')
