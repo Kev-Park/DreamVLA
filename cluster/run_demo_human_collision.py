@@ -4,8 +4,8 @@ from pathlib import Path
 R=Path.home()/'kevin';OUT=R/'eval_videos/demo_reconstruction_v4';CODE=Path(__file__).parent
 
 def main():
- p=argparse.ArgumentParser();p.add_argument('--clips',nargs='+',type=int,default=[3,1,2,4,5,6]);a=p.parse_args()
- owner=os.getpid();gpu=8;registry=R/'dline/gpu_slots.json'
+ p=argparse.ArgumentParser();p.add_argument('--clips',nargs='+',type=int,default=[3,1,2,4,5,6]);p.add_argument('--gpu',type=int,default=8);a=p.parse_args()
+ owner=os.getpid();gpu=a.gpu;registry=R/'dline/gpu_slots.json';state_path=OUT/f'human_controller_gpu{gpu}.json'
  with (R/'dline/gpu_slots.lock').open('a+') as lock:
   fcntl.flock(lock,fcntl.LOCK_EX);entries=json.loads(registry.read_text());assert not any(e['gpu']==gpu and Path('/proc',str(e['owner'])).exists() for e in entries)
   registry.write_text(json.dumps(entries+[dict(owner=owner,gpu=gpu,mb=6000,study='demo_human_collision_v4')]))
@@ -13,15 +13,18 @@ def main():
  env=dict(os.environ,CUDA_VISIBLE_DEVICES=str(gpu),MUJOCO_GL='egl',MUJOCO_EGL_DEVICE_ID=str(gpu),OMP_NUM_THREADS='2',OPENBLAS_NUM_THREADS='2',MKL_NUM_THREADS='2')
  try:
   for clip in a.clips:
-   state['active_clip']=clip;state['stage']='human_collision';(OUT/'human_controller.json').write_text(json.dumps(state,indent=2))
+   state['active_clip']=clip;state['stage']='human_collision';state_path.write_text(json.dumps(state,indent=2))
    with (OUT/f'human_clip{clip:02d}.log').open('a') as log:subprocess.run([str(R/'envs/demo_gvhmr/bin/python'),'-u',str(CODE/'refine_demo_human_collisions.py'),'--clip',str(clip)],env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
    result=json.loads((OUT/f'clip{clip:02d}/human_collision_audit.json').read_text())
    if not result['passed']:raise RuntimeError(f'Human clip {clip}: unresolved penetrations; review before continuation')
+   state['stage']='render';state_path.write_text(json.dumps(state,indent=2))
+   with (OUT/f'human_clip{clip:02d}.log').open('a') as log:
+    subprocess.run([str(R/'envs/demo_gvhmr/bin/python'),'-u',str(CODE/'render_demo_reconstruction.py'),'--clip',str(clip),'--output-root',str(OUT)],env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
    state['clips'].append(clip)
   state['complete']=True
  except Exception as e:state['error']=str(e);raise
  finally:
-  state['finished']=time.time();(OUT/'human_controller.json').write_text(json.dumps(state,indent=2))
+  state['finished']=time.time();state_path.write_text(json.dumps(state,indent=2))
   with (R/'dline/gpu_slots.lock').open('a+') as lock:
    fcntl.flock(lock,fcntl.LOCK_EX);registry.write_text(json.dumps([e for e in json.loads(registry.read_text()) if e['owner']!=owner]))
 if __name__=='__main__':main()
