@@ -73,9 +73,10 @@ def main():
  first_max=0.;history=[]
  for iteration in range(0 if a.audit_only else 600):
   optimizer.zero_grad();incam=model24(**params);joints=incam@rotation.T*scale+position
-  detached=joints.detach().cpu().numpy();frames=[];rows=[];depths=[]
+  detached=joints.detach().cpu().numpy();frames=[];rows=[];depths=[];worst_pair=None;worst_depth=0
   for frame in range(len(detached)):
-   rr,dd,_=get_contacts(detached[frame],frame);rows+=rr;depths+=dd;frames += [frame]*len(rr)
+   rr,dd,nn=get_contacts(detached[frame],frame);rows+=rr;depths+=dd;frames += [frame]*len(rr)
+   if dd and max(dd)>worst_depth:worst_depth=max(dd);worst_pair=[frame,nn[int(np.argmax(dd))]]
   if iteration%10==0 or not rows:
    for frame in range(len(detached)-1):
     for fraction in [.25,.5,.75]:
@@ -83,7 +84,9 @@ def main():
      rows+=rr;depths+=dd;frames += [frame+fraction]*len(rr)
   worst=max(depths,default=0.)
   if iteration==0:first_max=worst
-  if iteration%20==0:print('HUMAN',iteration,'contacts',len(rows),'worst_mm',worst*1000,flush=True);history.append([iteration,len(rows),worst])
+  if iteration%20==0:
+   print('HUMAN',iteration,'contacts',len(rows),'worst_mm',worst*1000,'pair',worst_pair,flush=True);history.append([iteration,len(rows),worst])
+   np.savez(folder/'human_collision_progress.npz',**{k:v.detach().cpu().numpy() for k,v in params.items()})
   if not rows:break
   w=torch.tensor(np.array(rows),device=device,dtype=torch.float32);ids=torch.tensor(np.floor(frames),device=device,dtype=torch.long);fraction=torch.tensor(np.array(frames)-np.floor(frames),device=device,dtype=torch.float32)[:,None,None]
   sampled=(1-fraction)*joints[ids]+fraction*joints[(ids+1).clamp(max=len(joints)-1)]
