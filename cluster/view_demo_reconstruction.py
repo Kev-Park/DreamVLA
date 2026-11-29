@@ -94,8 +94,12 @@ def main():
 
     @server.on_client_connect
     def camera(client):
-        client.camera.position = (3., -3., 2.)
-        client.camera.look_at = (0., 0., .7)
+        meta=json.loads((args.root/selector.value/'retarget_receipt.json').read_text())
+        R=np.array(meta['camera_to_robotworld_rotation']); C=np.array(meta['camera_position'])
+        client.camera.position=C
+        client.camera.look_at=C+R[:,2]*3
+        client.camera.up_direction=-R[:,1]
+        client.camera.fov=2*np.arctan(960/(2*meta['camera_intrinsics'][1][1]))
 
     current, handles, static_handles = None, {}, []
     skeleton=None
@@ -123,7 +127,8 @@ def main():
                     uv=np.array([[float(x) for x in line.split()[1:]] for line in lines if line.startswith('vt ')])
                     faces=np.array([[int(x.split('/')[0])-1 for x in line.split()[1:]] for line in lines if line.startswith('f ')])
                     mesh=trimesh.Trimesh(vertices,faces,process=False)
-                    mesh.visual=trimesh.visual.texture.TextureVisuals(uv=uv,image=Image.open(environment/f"{surface['texture']}.png"))
+                    material=trimesh.visual.material.PBRMaterial(baseColorTexture=Image.open(environment/f"{surface['texture']}.png"),metallicFactor=0,roughnessFactor=1,doubleSided=True)
+                    mesh.visual=trimesh.visual.texture.TextureVisuals(uv=uv,material=material)
                     static_handles.append(server.scene.add_mesh_trimesh(f'/environment/{name}',mesh))
             for i, (vertices, faces) in geometries.items():
                 if mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,i) in textured: continue
