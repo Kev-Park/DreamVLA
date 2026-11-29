@@ -42,12 +42,16 @@ def main():
  model24=SmplxLiteSmplN24().to(device).eval()
  params={k:torch.tensor(old['incam_'+k],device=device) for k in ['body_pose','betas','global_orient','transl']}
  initial={k:v.clone() for k,v in params.items()}
+ if not a.audit_only and (folder/'human_collision_progress.npz').exists():
+  progress=np.load(folder/'human_collision_progress.npz')
+  params={k:torch.tensor(progress[k],device=device) for k in params}
  for k in ['body_pose','global_orient','transl']:params[k].requires_grad_(True)
  rotation=torch.tensor(meta['camera_to_robotworld_rotation'],device=device,dtype=torch.float32);position=torch.tensor(meta['camera_position'],device=device,dtype=torch.float32)
  model,human=proxy_model(folder,scale);data=mujoco.MjData(model);lookup={g:i for i,g in enumerate(human)}
  mids=[model.body_mocapid[model.geom_bodyid[g]] for g in human]
  object_mid=model.body_mocapid[mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,'demo_object')]
- def get_contacts(joints,frame):
+ table_geom=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_GEOM,'table_top');sides={}
+ def get_contacts(joints,frame,resolve=False):
   for index,(_,u,v,radius) in enumerate(PARTS):
    start,end=joints[u],joints[v];direction=end-start;length=np.linalg.norm(direction)
    axis=np.cross([0.,0.,1.],direction/max(length,1e-8));cos=direction[2]/max(length,1e-8)
@@ -58,9 +62,29 @@ def main():
   lo=int(frame);hi=min(lo+1,len(objects['position'])-1);fraction=frame-lo
   data.mocap_pos[object_mid]=(1-fraction)*objects['position'][lo]+fraction*objects['position'][hi];data.mocap_quat[object_mid]=objects['quaternion_wxyz'][lo]
   mujoco.mj_kinematics(model,data);mujoco.mj_collision(model,data)
-  rows=[];depths=[];names=[]
+  rows=[];depths=[];names=[];handled=set()
   for c in data.contact:
    if c.dist>=-.0001:continue
+   if resolve and table_geom in [c.geom1,c.geom2]:
+    human_geom=c.geom2 if c.geom1==table_geom else c.geom1
+    if human_geom in lookup:
+     if human_geom in handled:continue
+     handled.add(human_geom);part=lookup[human_geom];_,u,v,radius=PARTS[part]
+     center=data.geom_xpos[table_geom];basis=data.geom_xmat[table_geom].reshape(3,3);size=model.geom_size[table_geom]
+     key=(frame,part)
+     if key not in sides:
+      options=[]
+      for axis in range(3):
+       for sign in [-1,1]:
+        normal=basis[:,axis]*sign;bound=np.dot(center,normal)+size[axis]+radius*scale
+        options.append((bound-min(np.dot(joints[u],normal),np.dot(joints[v],normal)),axis,sign))
+      _,axis,sign=min(options);sides[key]=(axis,sign)
+     axis,sign=sides[key];normal=basis[:,axis]*sign;bound=np.dot(center,normal)+size[axis]+radius*scale
+     for joint in [u,v]:
+      depth=bound-np.dot(joints[joint],normal)
+      if depth>0:
+       weight=np.zeros((24,3));weight[joint]=normal;rows.append(weight);depths.append(float(depth));names.append(['human_'+PARTS[part][0],'table_top_halfspace'])
+     continue
    weights=np.zeros((24,3));normal=np.array(c.frame[:3])
    for geom,sign in [(c.geom1,-1),(c.geom2,1)]:
     if geom not in lookup:continue
@@ -75,12 +99,12 @@ def main():
   optimizer.zero_grad();incam=model24(**params);joints=incam@rotation.T*scale+position
   detached=joints.detach().cpu().numpy();frames=[];rows=[];depths=[];worst_pair=None;worst_depth=0
   for frame in range(len(detached)):
-   rr,dd,nn=get_contacts(detached[frame],frame);rows+=rr;depths+=dd;frames += [frame]*len(rr)
+   rr,dd,nn=get_contacts(detached[frame],frame,resolve=True);rows+=rr;depths+=dd;frames += [frame]*len(rr)
    if dd and max(dd)>worst_depth:worst_depth=max(dd);worst_pair=[frame,nn[int(np.argmax(dd))]]
   if iteration%10==0 or not rows:
    for frame in range(len(detached)-1):
     for fraction in [.25,.5,.75]:
-     rr,dd,_=get_contacts((1-fraction)*detached[frame]+fraction*detached[frame+1],frame+fraction)
+     rr,dd,_=get_contacts((1-fraction)*detached[frame]+fraction*detached[frame+1],frame+fraction,resolve=True)
      rows+=rr;depths+=dd;frames += [frame+fraction]*len(rr)
   worst=max(depths,default=0.)
   if iteration==0:first_max=worst
