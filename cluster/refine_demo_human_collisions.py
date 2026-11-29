@@ -51,6 +51,21 @@ def main():
  mids=[model.body_mocapid[model.geom_bodyid[g]] for g in human]
  object_mid=model.body_mocapid[mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,'demo_object')]
  table_geom=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_GEOM,'table_top');sides={}
+ common_table_side=None
+ if a.clip in [3,4]:
+  # These are floor-bottle reaches outside the table. Independent per-limb
+  # above/below choices can demand contradictory positions of a shared elbow.
+  mujoco.mj_kinematics(model,data)
+  with torch.no_grad():reference_world=(model24(**initial)@rotation.T*scale+position).cpu().numpy()
+  center=data.geom_xpos[table_geom];basis=data.geom_xmat[table_geom].reshape(3,3);size=model.geom_size[table_geom];choices=[]
+  for axis in [0,1]:
+   for sign in [-1,1]:
+    normal=basis[:,axis]*sign
+    if np.dot(np.array(meta['camera_position'])-center,normal)<=0:continue
+    bound=np.dot(center,normal)+size[axis]
+    needed=max(bound+radius*scale-np.min(reference_world[:,[u,v]]@normal) for _,u,v,radius in PARTS)
+    choices.append((needed,axis,sign))
+  _,axis,sign=min(choices);common_table_side=(axis,sign)
  def get_contacts(joints,frame,resolve=False):
   for index,(_,u,v,radius) in enumerate(PARTS):
    start,end=joints[u],joints[v];direction=end-start;length=np.linalg.norm(direction)
@@ -80,6 +95,7 @@ def main():
      handled.add(human_geom);part=lookup[human_geom];_,u,v,radius=PARTS[part]
      center=data.geom_xpos[table_geom];basis=data.geom_xmat[table_geom].reshape(3,3);size=model.geom_size[table_geom]
      key=(frame,part)
+     if common_table_side is not None:sides[key]=common_table_side
      if key not in sides:
       options=[]
       for axis in range(3):
