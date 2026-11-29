@@ -21,5 +21,6 @@ cd "$REPO"
 "$ENV/bin/python" -m pip install --no-build-isolation chumpy
 "$ENV/bin/python" -m pip install -r requirements.txt
 "$ENV/bin/python" -m pip install -e .
+"$ENV/bin/python" -m pip install 'mujoco==3.3.7' 'numpy==1.23.5'
 "$ENV/bin/python" -m pip freeze > "$ROOT/eval_videos/demo_reconstruction/environment.txt"
 touch "$ROOT/eval_videos/demo_reconstruction/setup.complete"
