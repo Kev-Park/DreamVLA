@@ -229,9 +229,11 @@ def generate(folder,params):
         name=f'env_background_robot_{i}'; mesh.export(out/f'{name}.obj')
         ET.SubElement(assets,'mesh',name=name,file=str(out/f'{name}.obj'))
         ET.SubElement(world,'geom',name=name,type='mesh',mesh=name,rgba=text(model.geom_rgba[i]),group='2',contype='0',conaffinity='0')
-    tree.write(folder/'scene.xml',encoding='unicode')
-    check=mujoco.MjModel.from_xml_path(str(folder/'scene.xml'))
+    temporary=folder/'scene_rebuild.tmp.xml'
+    tree.write(temporary,encoding='unicode')
+    check=mujoco.MjModel.from_xml_path(str(temporary))
     assert check.nq==36
+    temporary.replace(folder/'scene.xml')
     (out/'receipt.json').write_text(json.dumps(dict(complete=True,geometries=check.ngeom,parameters=str(out/'parameters.json'),review_required=True),indent=2))
     print('ENVIRONMENT_READY',folder.name,check.ngeom,flush=True)
 

@@ -18,10 +18,11 @@ def materials(folder):
     out=folder/'environment'; params=json.loads((out/'parameters.json').read_text())
     params['texture_mapping']='surface_local'
     params['status']='candidate; surface-local procedural appearance and inferred hidden geometry'
-    params['appearance_provenance']='Observed semantic colors; procedural completion in metric surface coordinates. No camera projection or edge clamping. Logos and unseen detail are not recovered.'
+    params['appearance_provenance']='Surface-local UV atlases with rectified observed pixels where supported; procedural completion elsewhere. No view-dependent projection or edge clamping. Unseen detail is inferred.'
     for s in params['surfaces']:
-        source=s['texture']; image=cv2.imread(str(out/(source+'.png')))
-        mask=cv2.imread(str(out/(source+'_observed_mask.png')),0)
+        source=s.get('source_texture',s['texture']); image=cv2.imread(str(out/(source+'.png')))
+        mask_path=out/(source+'_observed_mask.png')
+        mask=cv2.imread(str(mask_path),0) if mask_path.exists() else None
         colors=image[mask>0] if mask is not None and np.any(mask) else image.reshape(-1,3)
         color=np.median(colors,axis=0)
         corners=np.array(s['corners']); width=np.linalg.norm(corners[1]-corners[0]); height=np.linalg.norm(corners[3]-corners[0])
@@ -36,9 +37,33 @@ def materials(folder):
             # Standard table-tennis white perimeter and centre stripe, in metres.
             line=(u*width<.02)|((1-u)*width<.02)|(v*height<.02)|((1-v)*height<.02)|(np.abs(v-.5)*height<.0015)
             atlas[line]=235
+        # Bake source evidence into an intrinsic atlas once. Geometry and UVs
+        # subsequently remain independent of the viewing camera. Invalid or
+        # unobserved texels use the completed material, never clamped edge pixels.
+        coverage=np.zeros((h,w),np.uint8)
+        if image.shape[:2]==(960,1220) and source!='table':
+            camera=params['camera'];K=np.array(camera['K']);R=np.array(camera['R_camera_to_world']);C=np.array(camera['position'])
+            # Image row zero corresponds to OBJ v=1.
+            vv=1-v
+            world=((1-u)*(1-vv))[...,None]*corners[0]+(u*(1-vv))[...,None]*corners[1]+(u*vv)[...,None]*corners[2]+((1-u)*vv)[...,None]*corners[3]
+            camera_points=(world-C)@R;projected=camera_points@K.T
+            xy=projected[...,:2]/np.maximum(projected[...,2:],1e-6)
+            source_valid=np.ones((960,1220),np.uint8)*255 if mask is None else mask.copy()
+            missing=cv2.imread(str(out/'inferred_texture_mask.png'),0)
+            source_valid[missing>0]=0
+            source_valid=cv2.erode(source_valid,np.ones((3,3),np.uint8))
+            observed=cv2.remap(image,xy[...,0].astype(np.float32),xy[...,1].astype(np.float32),cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT)
+            valid=cv2.remap(source_valid,xy[...,0].astype(np.float32),xy[...,1].astype(np.float32),cv2.INTER_NEAREST,borderMode=cv2.BORDER_CONSTANT)
+            valid[camera_points[...,2]<=.1]=0
+            # Suppress grazing projections whose appearance is poorly constrained.
+            normal=np.cross(corners[1]-corners[0],corners[3]-corners[0]);normal/=np.linalg.norm(normal)
+            rays=C-world;cosine=np.abs(rays@normal)/np.maximum(np.linalg.norm(rays,axis=-1),1e-6);valid[cosine<.2]=0
+            alpha=cv2.GaussianBlur(valid.astype(np.float32)/255,(0,0),1.5);alpha[valid==0]=0
+            atlas=np.clip(atlas*(1-alpha[...,None])+observed*alpha[...,None],0,255).astype(np.uint8);coverage=valid
         s['source_texture']=source; s['texture']='uv_'+s['name']
-        s['material_provenance']={'method':'procedural completion from observed median color','observed_color_bgr':color.tolist(),'surface_extent_m':[width,height],'inferred_detail':True}
+        s['material_provenance']={'method':'surface-rectified observed evidence plus procedural completion','observed_color_bgr':color.tolist(),'surface_extent_m':[width,height],'observed_texel_fraction':float((coverage>0).mean()),'inferred_detail':True,'table_markings':'metric procedural approximation' if source=='table' else None}
         cv2.imwrite(str(out/(s['texture']+'.png')),atlas,[cv2.IMWRITE_PNG_COMPRESSION,0])
+        cv2.imwrite(str(out/(s['texture']+'_observed_mask.png')),coverage,[cv2.IMWRITE_PNG_COMPRESSION,0])
     (out/'parameters.json').write_text(json.dumps(params,indent=2))
     generate(folder,params)
 
@@ -195,9 +220,12 @@ def refine(folder,model):
     print('AUDIT', {k:v for k,v in report.items() if k not in ['contacts','interpolated_contacts']},flush=True)
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--clip',type=int,required=True);parser.add_argument('--include-object-world',action='store_true');args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--clip',type=int,required=True);parser.add_argument('--include-object-world',action='store_true');parser.add_argument('--appearance-only',action='store_true');args=parser.parse_args()
     old=ROOT/f'eval_videos/demo_reconstruction_v3/clip{args.clip:02d}'
     folder=ROOT/f'eval_videos/demo_reconstruction_v4/clip{args.clip:02d}'
+    if args.appearance_only:
+        materials(folder)
+        return
     if args.include_object_world:
         shutil.copy2(folder/'collision_audit.json',folder/'robot_only_collision_audit.json')
         refine(folder,collision_model(folder))
