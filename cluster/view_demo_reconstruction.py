@@ -28,6 +28,9 @@ def geometry(model, i):
         mesh = trimesh.creation.cylinder(radius=size[0], height=2 * size[1])
     elif kind == mujoco.mjtGeom.mjGEOM_SPHERE:
         mesh = trimesh.creation.icosphere(subdivisions=2, radius=size[0])
+    elif kind == mujoco.mjtGeom.mjGEOM_ELLIPSOID:
+        mesh = trimesh.creation.icosphere(subdivisions=2)
+        mesh.apply_scale(size)
     elif kind == mujoco.mjtGeom.mjGEOM_CAPSULE:
         mesh = trimesh.creation.capsule(radius=size[0], height=2 * size[1])
     else:
