@@ -82,6 +82,11 @@ def refine(folder,model):
     for frame,q in enumerate(initial):
         data.qpos[:]=q; data.mocap_pos[0]=objects['position'][frame]; data.mocap_quat[0]=objects['quaternion_wxyz'][frame]
         cs=contacts(model,data); before.append(max([-c.dist for c in cs],default=0))
+        if frame:
+            correction=np.zeros(model.nv)
+            mujoco.mj_differentiatePos(model,correction,1,initial[frame-1],output[frame-1])
+            mujoco.mj_integratePos(model,data.qpos,correction,.95)
+            data.mocap_pos[0]+=.95*(objects['position'][frame-1]-object_initial[frame-1])
         # Sequential projections of contact inequalities with a bounded update.
         # Both robot and demonstrated object can move; fixed room stays fixed.
         for iteration in range(160):
@@ -106,6 +111,42 @@ def refine(folder,model):
         if cs: allissues.append({'frame':frame,'contacts':[describe(model,c) for c in cs]})
         output[frame]=data.qpos; objects['position'][frame]=data.mocap_pos[0]; bodypos.append(data.xpos.copy())
         if frame%30==0: print('FRAME',frame,'before_mm',before[-1]*1000,'after_mm',after[-1]*1000,flush=True)
+    # Project violations at interpolated samples onto both bracketing keyframes.
+    # Checking frames alone misses a hand crossing through a thigh between them.
+    velocity=np.zeros(model.nv)
+    for sweep in range(20):
+        count=0
+        for frame in range(len(output)-1):
+            for t in [0.,.25,.5,.75,1.]:
+                mujoco.mj_differentiatePos(model,velocity,1,output[frame],output[frame+1])
+                data.qpos[:]=output[frame];mujoco.mj_integratePos(model,data.qpos,velocity,t)
+                data.mocap_pos[0]=(1-t)*objects['position'][frame]+t*objects['position'][frame+1]
+                data.mocap_quat[0]=objects['quaternion_wxyz'][frame]
+                cs=contacts(model,data)
+                if not cs: continue
+                count+=1
+                rows=[];rhs=[]
+                for c in cs:
+                    j1=np.zeros((3,model.nv));j2=j1.copy()
+                    b1=int(model.geom_bodyid[c.geom1]);b2=int(model.geom_bodyid[c.geom2]);normal=np.array(c.frame[:3])
+                    mujoco.mj_jac(model,data,j1,None,c.pos,b1);mujoco.mj_jac(model,data,j2,None,c.pos,b2)
+                    row=np.r_[normal@(j2-j1),normal*((b2==obj)-(b1==obj))]
+                    if np.linalg.norm(row)>1e-9:rows.append(row);rhs.append(.001-c.dist)
+                if not rows:continue
+                J=np.array(rows);delta=J.T@np.linalg.solve(J@J.T+np.eye(len(J))*.002,np.array(rhs));delta=np.clip(delta,-.025,.025)
+                denom=(1-t)**2+t*t
+                for index,weight in [(frame,1-t),(frame+1,t)]:
+                    mujoco.mj_integratePos(model,output[index],delta[:model.nv],weight/denom*.8)
+                    objects['position'][index]+=delta[model.nv:]*weight/denom*.8
+                    for j in limited:
+                        qi=model.jnt_qposadr[j];output[index,qi]=np.clip(output[index,qi],*model.jnt_range[j])
+        print('TEMPORAL_SWEEP',sweep,'violating_samples',count,flush=True)
+        if count==0:break
+    bodypos=[];after=[];allissues=[]
+    for frame,q in enumerate(output):
+        data.qpos[:]=q;data.mocap_pos[0]=objects['position'][frame];data.mocap_quat[0]=objects['quaternion_wxyz'][frame]
+        cs=contacts(model,data);after.append(max([-c.dist for c in cs],default=0));bodypos.append(data.xpos.copy())
+        if cs:allissues.append({'frame':frame,'contacts':[describe(model,c) for c in cs]})
     source.update(qpos=output,root_translation=output[:,:3],root_quaternion_wxyz=output[:,3:7],joint_positions=output[:,7:],body_positions=np.array(bodypos),body_names=np.array([mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_BODY,i) or 'world' for i in range(model.nbody)]))
     # Old IK residuals are no longer authoritative after constraint projection.
     for key in ['fit_errors_m','orientation_errors_radians']: source.pop(key,None)
