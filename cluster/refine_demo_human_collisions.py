@@ -65,6 +65,14 @@ def main():
   rows=[];depths=[];names=[];handled=set()
   for c in data.contact:
    if c.dist>=-.0001:continue
+   # The proximal thigh capsule caps both occupy the shared pelvis envelope.
+   # Exempt only that joint region, not distal thigh/thigh crossings.
+   if c.geom1 in lookup and c.geom2 in lookup and {lookup[c.geom1],lookup[c.geom2]}=={6,9}:
+    fractions=[]
+    for part in [6,9]:
+     _,u,v,_=PARTS[part];axis=joints[v]-joints[u]
+     fractions.append(np.dot(c.pos-joints[u],axis)/max(np.dot(axis,axis),1e-9))
+    if max(fractions)<.15:continue
    if resolve and table_geom in [c.geom1,c.geom2]:
     human_geom=c.geom2 if c.geom1==table_geom else c.geom1
     if human_geom in lookup:
@@ -148,6 +156,6 @@ def main():
     _,depths,names=get_contacts(middle[frame],frame+fraction)
     if depths:interpolated.append(dict(frame=frame+fraction,depths_m=depths,pairs=names))
  motion=dict(np.load(folder/'g1_motion.npz'));motion['target_joints_zup']=world;np.savez(folder/'g1_motion.npz',**motion)
- report=dict(complete=True,passed=not issues and not interpolated,frames=len(world),max_penetration_before_m=first_max,max_penetration_after_m=max([d for x in issues+interpolated for d in x['depths_m']],default=0),frames_with_penetration=len(issues),interpolated_samples_with_penetration=len(interpolated),history=history,contacts=issues,interpolated_contacts=interpolated,collision_parts=PARTS,structural_adjacency_exclusions=sorted(ADJACENT),scope='SMPL-X pose and translation optimized against anatomical capsule proxies and inferred scene/object geometry. Stored poses and 3 parameter-interpolated samples per interval tested. Human skin triangle intersections and continuous-time clearance not certified.',max_joint_correction_m=float(np.linalg.norm(incam-np.load(folder/'human_parameters_before_collision.npz')['incam_joints_smpl24'],axis=-1).max()),review_required=True)
+ report=dict(complete=True,passed=not issues and not interpolated,frames=len(world),max_penetration_before_m=first_max,max_penetration_after_m=max([d for x in issues+interpolated for d in x['depths_m']],default=0),frames_with_penetration=len(issues),interpolated_samples_with_penetration=len(interpolated),history=history,contacts=issues,interpolated_contacts=interpolated,collision_parts=PARTS,structural_adjacency_exclusions=sorted(ADJACENT),pelvis_envelope_exclusion='Thigh/thigh contacts within proximal 15 percent of both thigh capsule axes only',scope='SMPL-X pose and translation optimized against anatomical capsule proxies and inferred scene/object geometry. Stored poses and 3 parameter-interpolated samples per interval tested. Human skin triangle intersections and continuous-time clearance not certified.',max_joint_correction_m=float(np.linalg.norm(incam-np.load(folder/'human_parameters_before_collision.npz')['incam_joints_smpl24'],axis=-1).max()),review_required=True)
  (folder/'human_collision_audit.json').write_text(json.dumps(report,indent=2));print('HUMAN_AUDIT',{k:v for k,v in report.items() if k not in ['contacts','interpolated_contacts','history']},flush=True)
 if __name__=='__main__':main()
