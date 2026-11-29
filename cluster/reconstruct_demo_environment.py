@@ -122,6 +122,10 @@ def main():
         cv2.imwrite(str(out/f'{name}.png'),texture,[cv2.IMWRITE_PNG_COMPRESSION,0])
         cv2.imwrite(str(out/f'{name}_observed_mask.png'),valid.astype(np.uint8)*255,[cv2.IMWRITE_PNG_COMPRESSION,0])
     a=ground([0,550]); b=ground([1220,480]); top=np.array([0,0,2.2*scale])
+    cv2.imwrite(str(out/'inferred_wall.png'),np.full((4,4,3),165,np.uint8),[cv2.IMWRITE_PNG_COMPRESSION,0])
+    along=b-a; inward=np.cross(along,[0,0,1.]); inward/=np.linalg.norm(inward)
+    if np.dot(inward,C-(a+b)/2)<0: inward=-inward
+    front_a=a+inward*4*scale; front_b=b+inward*4*scale; roof=np.array([0,0,3.2*scale])
     params={'status':'candidate; visible surfaces projected, hidden geometry inferred',
         'camera':{'K':K.tolist(),'R_camera_to_world':R.tolist(),'position':C.tolist()},
         'surfaces':[
@@ -133,6 +137,10 @@ def main():
             'geometry':'estimated from source-image landmarks, assumed floor and model-estimated camera; hidden surfaces inferred',
             'textures':'original video pixels; mask files identify observed versus inferred regions',
             'not_validated':['metric calibration','novel-view fidelity','contact physics']}}
+    for name,corners in [('inferred_left_wall',[a,front_a,front_a+roof,a+roof]),
+                         ('inferred_right_wall',[front_b,b,b+roof,front_b+roof]),
+                         ('inferred_ceiling',[a+roof,b+roof,front_b+roof,front_a+roof])]:
+        params['surfaces'].append(dict(name=name,corners=np.asarray(corners).tolist(),texture='inferred_wall',ripple=0,provenance='inferred room envelope; not observed/calibrated'))
     def box(name,center,size,color):
         params['boxes'].append(dict(name=name,center=list(center),size=list(size),color=color))
     stand=ground([215,640]); pole=ground([60,610]); robot=ground([275,625]); height=2.2*scale
