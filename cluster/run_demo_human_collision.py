@@ -5,9 +5,12 @@ R=Path.home()/'kevin';OUT=R/'eval_videos/demo_reconstruction_v4';CODE=Path(__fil
 
 def main():
  p=argparse.ArgumentParser();p.add_argument('--clips',nargs='+',type=int,default=[3,1,2,4,5,6]);p.add_argument('--gpu',type=int,default=8);a=p.parse_args()
- owner=os.getpid();gpu=a.gpu;registry=R/'dline/gpu_slots.json';state_path=OUT/f'human_controller_gpu{gpu}.json'
+ owner=os.getpid();gpu=a.gpu;registry=R/'dline/gpu_slots.json';state_path=OUT/f'human_controller_clip{a.clips[0]:02d}_gpu{gpu}.json'
  with (R/'dline/gpu_slots.lock').open('a+') as lock:
-  fcntl.flock(lock,fcntl.LOCK_EX);entries=json.loads(registry.read_text());assert not any(e['gpu']==gpu and Path('/proc',str(e['owner'])).exists() for e in entries)
+  fcntl.flock(lock,fcntl.LOCK_EX);entries=json.loads(registry.read_text())
+  live=[e for e in entries if e['gpu']==gpu and Path('/proc',str(e['owner'])).exists()]
+  assert all(e['study']=='demo_human_collision_v4' and Path('/proc',str(e['owner'])).stat().st_uid==os.getuid() for e in live)
+  assert sum(e['mb'] for e in live)+6000<=40000
   registry.write_text(json.dumps(entries+[dict(owner=owner,gpu=gpu,mb=6000,study='demo_human_collision_v4')]))
  state=dict(pid=owner,complete=False,clips=[],started=time.time())
  env=dict(os.environ,CUDA_VISIBLE_DEVICES=str(gpu),MUJOCO_GL='egl',MUJOCO_EGL_DEVICE_ID=str(gpu),OMP_NUM_THREADS='2',OPENBLAS_NUM_THREADS='2',MKL_NUM_THREADS='2')
