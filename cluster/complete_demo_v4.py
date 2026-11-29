@@ -4,7 +4,7 @@ from pathlib import Path
 R=Path.home()/'kevin';OUT=R/'eval_videos/demo_reconstruction_v4';CODE=Path(__file__).parent
 
 def main():
- owner=os.getpid();gpu=6;registry=R/'dline/gpu_slots.json'
+ owner=os.getpid();gpu=int(os.environ.get('DEMO_GPU','6'));registry=R/'dline/gpu_slots.json'
  with (R/'dline/gpu_slots.lock').open('a+') as lock:
   fcntl.flock(lock,fcntl.LOCK_EX);entries=json.loads(registry.read_text())
   assert not any(e['gpu']==gpu and Path('/proc',str(e['owner'])).exists() for e in entries)

@@ -14,7 +14,7 @@ from reconstruct_demo_environment import generate, text
 
 ROOT=Path.home()/'kevin'
 
-def materials(folder):
+def materials(folder,regenerate=True):
     out=folder/'environment'; params=json.loads((out/'parameters.json').read_text())
     params['texture_mapping']='surface_local'
     params['status']='candidate; surface-local procedural appearance and inferred hidden geometry'
@@ -62,10 +62,11 @@ def materials(folder):
             atlas=np.clip(atlas*(1-alpha[...,None])+observed*alpha[...,None],0,255).astype(np.uint8);coverage=valid
         s['source_texture']=source; s['texture']='uv_'+s['name']
         s['material_provenance']={'method':'surface-rectified observed evidence plus procedural completion','observed_color_bgr':color.tolist(),'surface_extent_m':[width,height],'observed_texel_fraction':float((coverage>0).mean()),'inferred_detail':True,'table_markings':'metric procedural approximation' if source=='table' else None}
-        cv2.imwrite(str(out/(s['texture']+'.png')),atlas,[cv2.IMWRITE_PNG_COMPRESSION,0])
+        temporary=out/(s['texture']+'.tmp.png')
+        cv2.imwrite(str(temporary),atlas,[cv2.IMWRITE_PNG_COMPRESSION,0]);temporary.replace(out/(s['texture']+'.png'))
         cv2.imwrite(str(out/(s['texture']+'_observed_mask.png')),coverage,[cv2.IMWRITE_PNG_COMPRESSION,0])
     (out/'parameters.json').write_text(json.dumps(params,indent=2))
-    generate(folder,params)
+    if regenerate:generate(folder,params)
 
 def collision_model(folder):
     tree=ET.parse(folder/'scene.xml'); world=tree.getroot().find('worldbody')
@@ -224,7 +225,7 @@ def main():
     old=ROOT/f'eval_videos/demo_reconstruction_v3/clip{args.clip:02d}'
     folder=ROOT/f'eval_videos/demo_reconstruction_v4/clip{args.clip:02d}'
     if args.appearance_only:
-        materials(folder)
+        materials(folder,regenerate=False)
         return
     if args.include_object_world:
         shutil.copy2(folder/'collision_audit.json',folder/'robot_only_collision_audit.json')
