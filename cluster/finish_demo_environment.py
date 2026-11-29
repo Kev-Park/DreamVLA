@@ -13,6 +13,11 @@ OUT=ROOT/f'eval_videos/demo_reconstruction_v{VERSION}'
 
 def main():
     status={'pid':os.getpid(),'stage':'waiting_for_motion','clips':[],'complete':False}
+    receipt=OUT/'environment_controller.json'
+    if receipt.exists():
+        previous=json.loads(receipt.read_text())
+        if previous.get('finished'):
+            status['clips']=previous.get('clips',[])
     registry=ROOT/'dline/gpu_slots.json'; reserved=False
     try:
         while True:
@@ -30,6 +35,7 @@ def main():
             reserved=True
         env=dict(os.environ,CUDA_VISIBLE_DEVICES='8',MUJOCO_GL='egl',MUJOCO_EGL_DEVICE_ID='8',OMP_NUM_THREADS='2',OPENBLAS_NUM_THREADS='2',MKL_NUM_THREADS='2')
         for clip in [5,3,1,2,4,6]:
+            if clip in status['clips']: continue
             status['clip']=clip
             for script in ['reconstruct_demo_environment.py','render_demo_reconstruction.py']:
                 if script.startswith('reconstruct') and (OUT/f'clip{clip:02d}/environment/receipt.json').exists(): continue
