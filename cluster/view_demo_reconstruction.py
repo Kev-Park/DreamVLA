@@ -78,7 +78,7 @@ def main():
 
     server = viser.ViserServer(host='127.0.0.1', port=args.port, label='EMBER articulated reconstruction')
     server.scene.set_up_direction('+z')
-    server.gui.add_markdown('**Kinematic reconstruction candidate**\n\nDimensions and hidden geometry are estimated. Source textures are included where available; inferred regions are recorded in environment mask files. Object motion follows estimated contact. No physics or success validation.')
+    server.gui.add_markdown('**Kinematic reconstruction candidate**\n\nDimensions and hidden geometry are estimated. Appearance provenance is recorded in environment/parameters.json; v4 uses surface-local completed materials. Motion corrections and collision coverage are in collision_audit.json. Human collision clearance and dynamic validity are not established.')
     roots={p.name:p for p in args.root.parent.glob('demo_reconstruction*') if p.is_dir() and (p/'clip01/scene.xml').exists()}
     roots.setdefault(args.root.name,args.root)
     revision=server.gui.add_dropdown('Revision',options=sorted(roots),initial_value=args.root.name)
