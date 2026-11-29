@@ -153,9 +153,25 @@ def main():
     jac.append(torch.cat([g.reshape(-1) for g in gradients]))
    J=torch.stack(jac);delta=J.T@torch.linalg.solve(J@J.T+torch.eye(len(rows),device=device)*.001,required)
    with torch.no_grad():
-    offset=0
-    for variable in variables:
-     size=variable.numel();variable.add_(delta[offset:offset+size].reshape_as(variable).clamp(-.025,.025)*.8);offset+=size
+    # Uniform trust-region scaling preserves the computed correction direction;
+    # clipping individual pose coordinates can reverse its geometric effect.
+    originals=[v.clone() for v in variables];factor=min(.8,.025/max(float(delta.abs().max()),1e-9))
+    reference_values=(sampled.detach()*w).sum((1,2));before=float(required.square().sum());accepted=False
+    for trial in range(8):
+     offset=0
+     for variable,old_value in zip(variables,originals):
+      size=variable.numel();variable.copy_(old_value+delta[offset:offset+size].reshape_as(variable)*factor);offset+=size
+     frac=fraction[:,0,:]
+     candidate_params={k:(1-frac)*v[ids]+frac*v[(ids+1).clamp(max=len(joints)-1)] for k,v in params.items()}
+     candidate=model24(**candidate_params)@rotation.T*scale+position
+     movement=(candidate*w).sum((1,2))-reference_values
+     after=float((required-movement).square().sum())
+     if after<before:
+      accepted=True;break
+     factor*=.5
+    if not accepted:
+     for variable,old_value in zip(variables,originals):variable.copy_(old_value)
+    if iteration%20==0:print('PROJECTION',iteration,'accepted',accepted,'scale',factor,'residual_ratio',after/max(before,1e-12),flush=True)
    continue
   collision=(required-change).square().mean()*1000
   prior=1e-4*(params['body_pose']-initial['body_pose']).square().mean()+1e-3*(params['transl']-initial['transl']).square().mean()
