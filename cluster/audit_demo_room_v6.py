@@ -47,4 +47,6 @@ def main():
   report=dict(clip=clip,frames=len(world),tolerance_m=.0001,collision_detection_enabled=True,robot_and_object=robot,human=human_report,passed=robot['frames_with_penetration']==0 and human_report['frames_with_penetration']==0,scope='Stored poses only; configured G1/scene geoms and 12 human capsule proxies. Adjacent anatomical parts and proximal thigh shared-pelvis envelope excluded. Original G1 knee/ankle convex-hull exclusions retained. No skin, dynamics or continuous-time guarantee.',motion_changed=False)
   (out/f'clip{clip:02d}.json').write_text(json.dumps(report,indent=2));print('AUDIT',clip,robot['frames_with_penetration'],human_report['frames_with_penetration'],flush=True)
  (out/'complete.json').write_text(json.dumps(dict(complete=True,clips=6)))
-if __name__=='__main__':main()
+if __name__=='__main__':
+ import argparse
+ parser=argparse.ArgumentParser();parser.add_argument('--root',type=Path,default=ROOT);args=parser.parse_args();ROOT=args.root;main()
