@@ -103,6 +103,8 @@ def build(clip):
  for n in removed:params['material_geometries'].pop('v6_'+n,None)
  params['inventory']=g['inventory'];(folder/'environment/parameters.json').write_text(json.dumps(params,indent=2));(folder/'scene_inventory.json').write_text(json.dumps(g['inventory'],indent=2))
  tree.write(folder/'scene.xml',encoding='unicode');m=mujoco.MjModel.from_xml_path(str(folder/'scene.xml'));assert m.nq==36
+ appearance=json.loads((folder/'texture_revision.json').read_text());appearance['geometry_identical_v6']=False;appearance['geometry_superseded_by']='v8 support reconstruction; see support_audit.json';(folder/'texture_revision.json').write_text(json.dumps(appearance,indent=2))
+ (folder/'environment_completion.json').write_text(json.dumps(dict(complete=True,revision=8,geometries=m.ngeom,source=7,physical_support_audit='compiled_support_checks.json',collision_diagnostics='../collision_review',review_required=True),indent=2))
  for file in ['g1_motion.npz','human_parameters.npz','object_motion.npz']:
   assert hashlib.sha256((folder/file).read_bytes()).digest()==hashlib.sha256((source/file).read_bytes()).digest()
  checks=g['support_revision']['checks'];assert all(abs(c['gap_m'])<1e-8 for c in checks)
