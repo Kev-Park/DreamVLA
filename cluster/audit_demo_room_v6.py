@@ -10,6 +10,7 @@ ROOT=Path.home()/'kevin/eval_videos/demo_reconstruction_v6'
 
 def main():
  out=ROOT/'collision_review';out.mkdir(exist_ok=True)
+ (out/'complete.json').write_text(json.dumps(dict(complete=False,clips=0)))
  for clip in range(1,7):
   folder=ROOT/f'clip{clip:02d}';motion=np.load(folder/'g1_motion.npz');obj=np.load(folder/'object_motion.npz');meta=json.loads((folder/'retarget_receipt.json').read_text());scale=meta['human_to_robot_scale']
   with tempfile.TemporaryDirectory(prefix='audit_model_',dir=out) as temporary:
