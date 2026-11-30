@@ -184,7 +184,7 @@ def build(clip):
  table_body=world.find("body[@name='demo_table']")
  for side in [-1,1]:
   for axis in [0,1]:
-   pos=[0.,0.,b['height']-.045];pos[axis]=side*(b['length'] if axis==0 else b['width'])/2
+   pos=[0.,0.,b['height']-.045];pos[axis]=side*((b['length'] if axis==0 else b['width'])/2-.014)
    size=[b['length']/2,b['width']/2,.045];size[axis]=.012
    ET.SubElement(table_body,'geom',name=f'v6_table_apron_backing_{axis}_{side}',type='box',pos=text(pos),size=text(size),rgba='.035 .04 .04 1',group='2')
  # Table top: complete blue playing surface, white perimeter and centre stripe.
