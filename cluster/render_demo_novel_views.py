@@ -7,8 +7,8 @@ import mujoco
 import numpy as np
 
 def main():
- p=argparse.ArgumentParser();p.add_argument('--clip',type=int,required=True);a=p.parse_args()
- f=Path.home()/f'kevin/eval_videos/demo_reconstruction_v4/clip{a.clip:02d}'
+ p=argparse.ArgumentParser();p.add_argument('--clip',type=int,required=True);p.add_argument('--output-root',type=Path,default=Path.home()/'kevin/eval_videos/demo_reconstruction_v4');a=p.parse_args()
+ f=a.output_root/f'clip{a.clip:02d}'
  m=mujoco.MjModel.from_xml_path(str(f/'scene.xml'));d=mujoco.MjData(m)
  motion=np.load(f/'g1_motion.npz');obj=np.load(f/'object_motion.npz');frame=len(motion['qpos'])//2
  d.qpos[:]=motion['qpos'][frame];d.mocap_pos[0]=obj['position'][frame];d.mocap_quat[0]=obj['quaternion_wxyz'][frame];mujoco.mj_forward(m,d)
