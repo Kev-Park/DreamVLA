@@ -30,7 +30,7 @@ def main():
         rows.append(dict(clip=clip,frames=fit['frames'],phase_labels=False,
             fitting_contact_distance_m=fit['human_history'][-1]['contact_m'],
             contact_metric_note='Last logged optimization residual, evidence-weighted wrist-to-box distance; not a measured grasp-quality score',
-            robot_mean_target_error_cm=fit['robot']['mean_fit_cm'],
+            robot_mean_target_error_cm=float(motion['fit_errors_m'].mean()*100),
             robot_and_object=audit['robot_and_object'],human=audit['human'],metrics=metrics,
             depth_correction=json.loads((folder/'object_depth_clearance.json').read_text())))
     report=dict(complete=True,clips=rows,review_required=True,

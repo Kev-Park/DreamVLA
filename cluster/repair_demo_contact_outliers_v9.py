@@ -8,6 +8,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 from refine_demo_scene_v4 import contacts
+from retarget_demo_g1 import MAP
 
 ROOT=Path.home()/'kevin/eval_videos/demo_reconstruction_v9'
 
@@ -41,6 +42,8 @@ def main():
         bodies=[];after=[]
         for i,p in enumerate(q):after.append(error(i,p));bodies.append(data.xpos.copy())
         source.update(qpos=q,root_translation=q[:,:3],root_quaternion_wxyz=q[:,3:7],joint_positions=q[:,7:],body_positions=np.asarray(bodies))
+        ids=[mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,name) for _,name,_ in MAP]
+        source['fit_errors_m']=np.linalg.norm(source['target_joints_zup'][:,[i for i,_,_ in MAP]]-source['body_positions'][:,ids],axis=-1)
         # Preserve the pre-repair parametric candidate for an exact comparison.
         original_path=folder/'g1_motion_before_outlier_repair.npz'
         if original_path.exists():raise RuntimeError('Refusing to replace repair provenance')
