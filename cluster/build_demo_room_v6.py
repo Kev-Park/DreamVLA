@@ -153,7 +153,7 @@ def build(clip):
   for e in list(contacts):
    if e.tag=='pair':contacts.remove(e)
  params=json.loads((source/'environment/parameters.json').read_text());params['surfaces']=[]
- params['shared_scene']=dict(file='../shared_scene.json',canonical_clip=1,scale=s,rotation=rot.tolist(),translation=translation.tolist(),alignment='Table yaw/height/center similarity; not joint multiview bundle adjustment')
+ params['shared_scene']=dict(file='../../shared_scene.json',canonical_clip=1,scale=s,rotation=rot.tolist(),translation=translation.tolist(),alignment='Table yaw/height/center similarity; not joint multiview bundle adjustment')
  params['inventory']=graph['inventory'];params['texture_mapping']='surface_local'
  for spec in graph['parts']:
   d=copy.deepcopy(spec);d.pop('assembly');d['name']='v6_'+d['name']
@@ -169,6 +169,18 @@ def build(clip):
  cloth=np.clip(35+4*np.sin(xx*.11)+rng.normal(0,.6,(1024,1024)),0,255).astype(np.uint8)
  for name,img in [('v6_floor',floor),('v6_curtain',cloth)]:cv2.imwrite(str(env/(name+'.png')),np.repeat(img[...,None],3,axis=2),[cv2.IMWRITE_PNG_COMPRESSION,0])
  surfaces=copy.deepcopy(graph['surfaces'])
+ # Preserve rectified observed table-apron appearance (including visible labels)
+ # on its actual surface, with inferred solid backing around all four edges.
+ source_params=json.loads((source/'environment/parameters.json').read_text())
+ for apron in source_params['surfaces']:
+  if 'apron' in apron['name']:
+   item=copy.deepcopy(apron);item['local']=True;item['evidence']='Rectified visible table apron from source video';surfaces.append(item)
+ table_body=world.find("body[@name='demo_table']")
+ for side in [-1,1]:
+  for axis in [0,1]:
+   pos=[0.,0.,b['height']-.045];pos[axis]=side*(b['length'] if axis==0 else b['width'])/2
+   size=[b['length']/2,b['width']/2,.045];size[axis]=.012
+   ET.SubElement(table_body,'geom',name=f'v6_table_apron_backing_{axis}_{side}',type='box',pos=text(pos),size=text(size),rgba='.035 .04 .04 1',group='2')
  # Table top: complete blue playing surface, white perimeter and centre stripe.
  t=b;rt=Rotation.from_euler('z',t['yaw_radians']).as_matrix();cs=np.array([[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0]])*np.array([t['length']/2,t['width']/2,1]);cs=cs@rt.T+[*t['center_xy'],t['height']+.001]
  image=read_frame(ROOT/'incoming/demo_vid/clip01.mov');hsv=cv2.cvtColor(image,cv2.COLOR_BGR2HSV);mask=(np.indices(hsv.shape[:2])[0]>510)&(np.indices(hsv.shape[:2])[1]>850)&(hsv[:,:,0]>90)&(hsv[:,:,0]<120)&(hsv[:,:,1]>40)
