@@ -136,6 +136,7 @@ def main():
         client.camera.fov=2*np.arctan(960/(2*meta['camera_intrinsics'][1][1]))
 
     current, handles, static_handles = None, {}, []
+    room_material_handles=[]
     current_root=None
     last_frame=None
     skeleton=None
@@ -146,6 +147,7 @@ def main():
                 handle.remove()
             for handle in static_handles: handle.remove()
             static_handles=[]
+            room_material_handles=[]
             if skeleton is not None: skeleton.remove()
             current = selector.value
             last_frame=None
@@ -171,17 +173,33 @@ def main():
                     if 'pbr' in surface:material=pbr_material(environment,surface['pbr'])
                     mesh.visual=trimesh.visual.texture.TextureVisuals(uv=uv,material=material)
                     static_handles.append(server.scene.add_mesh_trimesh(f'/environment/{name}',mesh))
+            material_groups={}
             for i, (vertices, faces) in geometries.items():
                 name=mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,i)
                 if name in textured: continue
                 if name in material_geometries:
                     spec=material_geometries[name];mesh,uv=metric_uv_mesh(vertices,faces,spec['meters_per_tile'])
+                    if model.geom_bodyid[i]==0:
+                        # One GLB per material, not a multi-MB copy for every bolt.
+                        q=model.geom_quat[i];mesh.vertices=mesh.vertices@Rotation.from_quat(q[[1,2,3,0]]).as_matrix().T+model.geom_pos[i]
+                        key=(spec['basecolor'],name.startswith('v6_room_'))
+                        material_groups.setdefault(key,[]).append((mesh,uv,spec))
+                        continue
                     mesh.visual=trimesh.visual.texture.TextureVisuals(uv=uv,material=pbr_material(environment,spec))
                     handles[i]=server.scene.add_mesh_trimesh(f'/reconstruction/geom_{i}',mesh)
                     continue
                 color = tuple(int(v * 255) for v in np.clip(model.geom_rgba[i, :3], 0, 1))
                 handles[i] = server.scene.add_mesh_simple(f'/reconstruction/geom_{i}', vertices, faces,
                     color=color, opacity=float(model.geom_rgba[i, 3]))
+            for (name,is_shell),entries in material_groups.items():
+                vertices=[];faces=[];uvs=[];offset=0
+                for mesh,uv,spec in entries:
+                    vertices.append(mesh.vertices);faces.append(mesh.faces+offset);uvs.append(uv);offset+=len(mesh.vertices)
+                mesh=trimesh.Trimesh(np.concatenate(vertices),np.concatenate(faces),process=False)
+                mesh.visual=trimesh.visual.texture.TextureVisuals(uv=np.concatenate(uvs),material=pbr_material(environment,entries[0][2]))
+                handle=server.scene.add_mesh_trimesh(f'/environment/material_{name}_{is_shell}',mesh)
+                static_handles.append(handle)
+                if is_shell:room_material_handles.append(handle)
             with np.load(current_root/current/'g1_motion.npz') as archive:
                 human=archive['target_joints_zup'].copy()
             parents=[-1,0,0,0,1,2,3,4,5,6,7,8,9,9,9,12,13,14,16,17,18,19,20,21]
@@ -190,6 +208,7 @@ def main():
             print('Loaded', current, len(qpos), 'frames', flush=True)
         frame = min(int(frame_ui.value), len(qpos) - 1)
         skeleton.visible=human_visible.value
+        for handle in room_material_handles:handle.visible=room_shell.value
         for i,handle in handles.items():
             name=mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,i) or ''
             if name.startswith('v6_room_'):handle.visible=room_shell.value
