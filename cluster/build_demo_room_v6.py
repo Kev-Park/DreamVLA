@@ -137,6 +137,12 @@ def build(clip):
  if not shared.exists():shared.write_text(json.dumps(canonical(),indent=2))
  graph=json.loads(shared.read_text());source=BASE/f'demo_reconstruction_v5/clip{clip:02d}';folder=OUT/f'clip{clip:02d}'
  if not folder.exists():shutil.copytree(source,folder)
+ for name in ['novel_views.png','novel_views_receipt.json','view_60.png','view_90.png','view_120.png']:
+  inherited=folder/name
+  if inherited.exists():
+   assert hashlib.sha256(inherited.read_bytes()).digest()==hashlib.sha256((source/name).read_bytes()).digest()
+   archive=folder/'inherited_v5_previews';archive.mkdir(exist_ok=True)
+   inherited.replace(archive/name)
  env=folder/'environment';scene=json.loads((source/'scene_parameters.json').read_text());a=graph['table'];b=scene['table']
  s=b['height']/a['height'];rot=Rotation.from_euler('z',b['yaw_radians']-a['yaw_radians']).as_matrix();translation=np.array([*b['center_xy'],0])-s*rot@np.array([*a['center_xy'],0])
  def point(p):return (np.asarray(p)@rot.T*s+translation)
