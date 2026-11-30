@@ -18,6 +18,10 @@ def main():
         assert motion['body_positions'].shape[1]==model.nbody
         motion['body_names']=np.array([mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_BODY,i) or 'world' for i in range(model.nbody)])
         np.savez(folder/'g1_motion.npz',**motion)
+        metadata=json.loads((folder/'retarget_receipt.json').read_text())
+        metadata['mean_fit_cm']=float(motion['fit_errors_m'].mean()*100)
+        metadata['fit_diagnostics_stage']='after bounded outlier repair'
+        (folder/'retarget_receipt.json').write_text(json.dumps(metadata,indent=2))
         metrics={}
         for version in [8,9]:
             p=ROOT/f'demo_reconstruction_v{version}/clip{clip:02d}'
