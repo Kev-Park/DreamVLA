@@ -24,9 +24,15 @@ def main():
   quat=Rotation.from_matrix(orientation).as_quat()[[3,0,1,2]]
   ET.SubElement(world,'camera',name='review_'+name,pos=' '.join(map(str,pos)),quat=' '.join(map(str,quat)),fovy=str(np.degrees(2*np.arctan(960/(2*meta['camera_intrinsics'][1][1])))) if name=='source' else '55')
  m=mujoco.MjModel.from_xml_string(ET.tostring(tree.getroot(),encoding='unicode'));d=mujoco.MjData(m);d.qpos[:]=q['qpos'][frame];d.mocap_pos[0]=o['position'][frame];d.mocap_quat[0]=o['quaternion_wxyz'][frame];mujoco.mj_forward(m,d)
- m.vis.global_.offwidth=800;m.vis.global_.offheight=600;renderer=mujoco.Renderer(m,width=800,height=600);images=[]
+ m.vis.global_.offwidth=800;m.vis.global_.offheight=600;renderer=mujoco.Renderer(m,width=800,height=600);images=[];checks=[]
  for name,pos,look in cameras:
   renderer.update_scene(d,camera='review_'+name);im=cv2.cvtColor(renderer.render(),cv2.COLOR_RGB2BGR)
+  camera_id=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_CAMERA,'review_'+name)
+  assert np.allclose(d.cam_xpos[camera_id],pos,atol=1e-6)
+  forward=(look-pos)/np.linalg.norm(look-pos)
+  assert np.allclose(-d.cam_xmat[camera_id].reshape(3,3)[:,2],forward,atol=1e-6)
+  contrast=float(im.mean(axis=2).std());assert contrast>1.,f'{name}: nearly uniform render'
+  checks.append(dict(camera=name,position_and_direction_match=True,spatial_intensity_std=contrast))
   cv2.putText(im,name,(15,28),cv2.FONT_HERSHEY_SIMPLEX,.7,(255,255,255),1)
   cv2.imwrite(str(folder/f'room_{name}.png'),im,[cv2.IMWRITE_PNG_COMPRESSION,0]);images.append(im)
  renderer.close();cv2.imwrite(str(folder/'room_views.png'),np.concatenate([np.concatenate(images[:3],axis=1),np.concatenate(images[3:],axis=1)],axis=0),[cv2.IMWRITE_PNG_COMPRESSION,0])
@@ -38,6 +44,6 @@ def main():
    x1,y1,x2,y2=entry['source_region_clip01'];cv2.rectangle(im,(x1,y1),(min(x2,1219),min(y2,959)),(40,200,240),2)
    cv2.putText(im,f'{i}: '+entry['name'],(x1+4,min(y1+20,940)),cv2.FONT_HERSHEY_SIMPLEX,.45,(40,200,240),1)
   cv2.imwrite(str(folder/'source_inventory.png'),im,[cv2.IMWRITE_PNG_COMPRESSION,0])
- (folder/'room_views_receipt.json').write_text(json.dumps(dict(frame=frame,cameras=[dict(name=n,position=p.tolist(),target=t.tolist()) for n,p,t in cameras],dimensions_each=[800,600],review_required=True),indent=2))
+ (folder/'room_views_receipt.json').write_text(json.dumps(dict(frame=frame,cameras=[dict(name=n,position=p.tolist(),target=t.tolist()) for n,p,t in cameras],dimensions_each=[800,600],checks=checks,review_required=True),indent=2))
  print('ROOM_VIEWS',a.clip,flush=True)
 if __name__=='__main__':main()
