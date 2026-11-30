@@ -96,7 +96,7 @@ def main():
 
     server = viser.ViserServer(host='127.0.0.1', port=args.port, label='EMBER articulated reconstruction')
     server.scene.set_up_direction('+z')
-    server.gui.add_markdown('**Kinematic reconstruction candidate**\n\nDimensions and hidden geometry are estimated. v6 uses a shared procedural room with observed/partly observed/inferred assembly labels in scene_inventory.json and shared_scene.json. Hidden layout is a plausible completion, not recovered ground truth. Motion is preserved from v5. New scene geometry has not passed a fresh collision audit; skin clearance, grasp fidelity and dynamic validity are not established.')
+    server.gui.add_markdown('**Kinematic reconstruction candidate**\n\nDimensions and hidden geometry are estimated. v6/v7 use a shared room with observed/partly observed/inferred assembly labels in scene_inventory.json and shared_scene.json. v7 adds matched CC0 PBR materials in surface coordinates; these are appearance approximations, not measured room reflectance. Hidden layout is a plausible completion, not recovered ground truth. Motion is preserved from v5. The v6 collision audit reports unresolved intersections in clips 3-6; v7 retains the same geometry and motion. Skin clearance, grasp fidelity, dynamic validity and sim-to-real transfer are not established.')
     roots={p.name:p for p in args.root.parent.glob('demo_reconstruction*') if p.is_dir() and (p/'clip01/scene.xml').exists()}
     roots.setdefault(args.root.name,args.root)
     revision=server.gui.add_dropdown('Revision',options=sorted(roots),initial_value=args.root.name)
