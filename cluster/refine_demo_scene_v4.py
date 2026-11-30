@@ -90,7 +90,7 @@ def collision_model(folder):
         x=a/np.linalg.norm(a); z=np.cross(x,b); z/=np.linalg.norm(z); y=np.cross(z,x)
         rot=np.stack([x,y,z],axis=1); quat=Rotation.from_matrix(rot).as_quat()[[3,0,1,2]]
         # Table already has a solid top; apron is decoration on this assembly.
-        if s['texture'].startswith('uv_table'): continue
+        if s['texture'].startswith('uv_table') or s['name']=='table_appearance' or s['name'].startswith('table_apron_'): continue
         ET.SubElement(world,'geom',name='collision_'+s['name'],type='box',pos=text(c.mean(0)-z*.005),quat=text(quat),size=text([np.linalg.norm(a)/2,np.linalg.norm(b)/2,.005]),group='3',rgba='0 0 0 0')
     for geom in world.findall('geom'):
         if geom.get('name','').startswith('env_background_robot_'):
