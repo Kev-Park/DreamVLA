@@ -226,6 +226,24 @@ def fit_robot(folder, world, objects, hand_weights):
                 if model.jnt_limited[joint]:
                     qi=model.jnt_qposadr[joint];data.qpos[qi]=np.clip(data.qpos[qi],*model.jnt_range[joint])
             if np.linalg.norm(delta)<1e-5:break
+        # Final inequality projection: do not let a pose-fitting benefit pay for
+        # penetration. The tracked object stays fixed during robot correction.
+        for _ in range(160):
+            rows=[];rhs=[]
+            for contact in contacts(model,data):
+                a=np.zeros_like(jac);b=np.zeros_like(jac)
+                mujoco.mj_jac(model,data,a,None,contact.pos,int(model.geom_bodyid[contact.geom1]))
+                mujoco.mj_jac(model,data,b,None,contact.pos,int(model.geom_bodyid[contact.geom2]))
+                row=contact.frame[:3]@(b-a)
+                if np.linalg.norm(row)>1e-9:rows.append(row);rhs.append(.0005-contact.dist)
+            if not rows:break
+            J=np.asarray(rows);r=np.asarray(rhs)
+            delta=np.linalg.solve(J.T@J+np.eye(model.nv)*.002,J.T@r)
+            delta*=min(.8,.03/max(np.max(np.abs(delta)),1e-9))
+            mujoco.mj_integratePos(model,data.qpos,delta,1.)
+            for joint in range(1,model.njnt):
+                if model.jnt_limited[joint]:
+                    qi=model.jnt_qposadr[joint];data.qpos[qi]=np.clip(data.qpos[qi],*model.jnt_range[joint])
         found=contacts(model,data);allq.append(data.qpos.copy());bodies.append(data.xpos.copy())
         errors.append(np.linalg.norm(target-data.xpos[ids],axis=1));penetrations.append(max([-c.dist for c in found],default=0.))
         if frame%60==0:print('G1',frame,'fit_cm',float(np.mean(errors[-1])*100),'penetration_mm',penetrations[-1]*1000,flush=True)
