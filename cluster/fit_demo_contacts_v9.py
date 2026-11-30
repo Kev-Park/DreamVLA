@@ -75,12 +75,51 @@ def evidence(clip, folder, torch):
     normalized = np.linalg.norm(gap, axis=-1) / np.maximum(boxes[:, 3:4]*.3, 12)
     confidence = detector[:, [9, 10], 2].clip(0, 1)
     weights = np.exp(-normalized**2/2)*confidence**2*quality[:, None]
+    # Reject proximity caused by a stationary hand overlapping a moving object
+    # in the image. This is local motion evidence, not an assigned contact phase.
+    wrist_velocity=gaussian_filter1d(np.gradient(wrists,axis=0),2,axis=0)
+    object_velocity=gaussian_filter1d(np.gradient(centers,axis=0),2,axis=0)
+    mismatch=np.linalg.norm(wrist_velocity-object_velocity[:,None],axis=-1)
+    weights*=np.exp(-.5*(mismatch/4.)**2)
     weights = gaussian_filter1d(weights, 2, axis=0)
+    positions, depth_audit = clear_object_depth(folder, positions, C)
     # No selected grasp hand, phase labels, or event-time overrides.
     np.savez(folder/'interaction_evidence.npz', object_position=positions,
              hand_weight=weights, object_confidence=quality, boxes_xywh=boxes,
              detector=detector, object_half_extent=half)
+    dump(folder/'object_depth_clearance.json',depth_audit)
     return meta, scene, positions, half, weights, detector, track
+
+
+def clear_object_depth(folder, positions, camera):
+    """Search only along viewing rays, so clearance does not move image evidence."""
+    model=collision_model(folder);data=mujoco.MjData(model)
+    obj=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,'demo_object')
+    pelvis=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,'pelvis')
+    def under(body,ancestor):
+        while body:
+            if body==ancestor:return True
+            body=int(model.body_parentid[body])
+        return False
+    robot={g for g in range(model.ngeom) if under(int(model.geom_bodyid[g]),pelvis)}
+    moving={g for g in range(model.ngeom) if under(int(model.geom_bodyid[g]),obj)}
+    def depth(position):
+        data.mocap_pos[0]=position
+        return max([-c.dist for c in contacts(model,data)
+                    if (c.geom1 in moving or c.geom2 in moving) and c.geom1 not in robot and c.geom2 not in robot],default=0.)
+    result=[];changes=[];after=[];previous=0.
+    for position in positions:
+        ray=position-camera;ray/=np.linalg.norm(ray)
+        options=[]
+        for offset in np.linspace(-.8,.8,81):
+            candidate=position+offset*ray;penetration=depth(candidate)
+            cost=offset**2+.5*(offset-previous)**2+1e5*penetration**2
+            options.append((cost,offset,candidate,penetration))
+        _,previous,best,penetration=min(options,key=lambda x:x[0])
+        result.append(best);changes.append(previous);after.append(penetration)
+    return np.asarray(result),dict(method='Per-frame image-ray depth search with temporal depth-offset prior and static-scene nonpenetration penalty',
+        max_depth_adjustment_m=float(np.max(np.abs(changes))),depth_adjustments_m=changes,
+        max_remaining_penetration_m=float(max(after)),review_required=True)
 
 
 def fit_human(folder, meta, scene, objects, half, hand_weights, detector, torch):
