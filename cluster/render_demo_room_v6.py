@@ -7,8 +7,8 @@ from scipy.spatial.transform import Rotation
 from reconstruct_demo_environment import read_frame
 
 def main():
- p=argparse.ArgumentParser();p.add_argument('--clip',type=int,required=True);a=p.parse_args()
- root=Path.home()/'kevin';folder=root/f'eval_videos/demo_reconstruction_v6/clip{a.clip:02d}'
+ p=argparse.ArgumentParser();p.add_argument('--clip',type=int,required=True);p.add_argument('--output-root',type=Path);a=p.parse_args()
+ root=Path.home()/'kevin';folder=(a.output_root or root/'eval_videos/demo_reconstruction_v6')/f'clip{a.clip:02d}'
  m=mujoco.MjModel.from_xml_path(str(folder/'scene.xml'));d=mujoco.MjData(m)
  q=np.load(folder/'g1_motion.npz');o=np.load(folder/'object_motion.npz');frame=len(q['qpos'])//2
  d.qpos[:]=q['qpos'][frame];d.mocap_pos[0]=o['position'][frame];d.mocap_quat[0]=o['quaternion_wxyz'][frame];mujoco.mj_forward(m,d)

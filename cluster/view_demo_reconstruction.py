@@ -12,6 +12,24 @@ import viser
 from PIL import Image
 
 
+def pbr_material(environment, spec):
+    return trimesh.visual.material.PBRMaterial(
+        baseColorTexture=Image.open(environment/spec['basecolor']),
+        normalTexture=Image.open(environment/spec['normal']),
+        metallicRoughnessTexture=Image.open(environment/spec['arm']),
+        occlusionTexture=Image.open(environment/spec['arm']),
+        metallicFactor=spec['metallic'],roughnessFactor=1.,doubleSided=True)
+
+
+def metric_uv_mesh(vertices, faces, meters):
+    # Split at triangle boundaries so each box face has independent local UVs.
+    triangles=np.asarray(vertices)[faces];normal=np.cross(triangles[:,1]-triangles[:,0],triangles[:,2]-triangles[:,0])
+    drop=np.argmax(abs(normal),axis=1);uv=np.empty((len(faces),3,2))
+    for axis in range(3):
+        selected=drop==axis;uv[selected]=triangles[selected][:,:,[i for i in range(3) if i!=axis]]/meters
+    return trimesh.Trimesh(triangles.reshape(-1,3),np.arange(len(faces)*3).reshape(-1,3),process=False),uv.reshape(-1,2)
+
+
 def geometry(model, i):
     kind = model.geom_type[i]
     size = model.geom_size[i]
@@ -138,8 +156,10 @@ def main():
             handles = {}
             environment=current_root/current/'environment'
             textured=set()
+            material_geometries={}
             if (environment/'parameters.json').exists():
                 parameters=json.loads((environment/'parameters.json').read_text())
+                material_geometries=parameters.get('material_geometries',{})
                 for surface in parameters['surfaces']:
                     name='env_'+surface['name']; textured.add(name)
                     lines=(environment/f'{name}.obj').read_text().splitlines()
@@ -148,10 +168,17 @@ def main():
                     faces=np.array([[int(x.split('/')[0])-1 for x in line.split()[1:]] for line in lines if line.startswith('f ')])
                     mesh=trimesh.Trimesh(vertices,faces,process=False)
                     material=trimesh.visual.material.PBRMaterial(baseColorTexture=Image.open(environment/f"{surface['texture']}.png"),metallicFactor=0,roughnessFactor=1,doubleSided=True)
+                    if 'pbr' in surface:material=pbr_material(environment,surface['pbr'])
                     mesh.visual=trimesh.visual.texture.TextureVisuals(uv=uv,material=material)
                     static_handles.append(server.scene.add_mesh_trimesh(f'/environment/{name}',mesh))
             for i, (vertices, faces) in geometries.items():
-                if mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,i) in textured: continue
+                name=mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,i)
+                if name in textured: continue
+                if name in material_geometries:
+                    spec=material_geometries[name];mesh,uv=metric_uv_mesh(vertices,faces,spec['meters_per_tile'])
+                    mesh.visual=trimesh.visual.texture.TextureVisuals(uv=uv,material=pbr_material(environment,spec))
+                    handles[i]=server.scene.add_mesh_trimesh(f'/reconstruction/geom_{i}',mesh)
+                    continue
                 color = tuple(int(v * 255) for v in np.clip(model.geom_rgba[i, :3], 0, 1))
                 handles[i] = server.scene.add_mesh_simple(f'/reconstruction/geom_{i}', vertices, faces,
                     color=color, opacity=float(model.geom_rgba[i, 3]))
