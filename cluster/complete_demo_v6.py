@@ -1,10 +1,14 @@
 """Serial v6 assembly and rendering with explicit failure state."""
-import json,os,subprocess,time
+import fcntl,json,os,subprocess,time
 from pathlib import Path
 R=Path.home()/'kevin';OUT=R/'eval_videos/demo_reconstruction_v6';CODE=Path(__file__).parent
 def main():
  OUT.mkdir(exist_ok=True);owner=os.getpid()
- state=dict(pid=owner,complete=False,clips=[],started=time.time(),renderer='OSMesa CPU');env=dict(os.environ,CUDA_VISIBLE_DEVICES='',MUJOCO_GL='osmesa',LP_NUM_THREADS='2',OMP_NUM_THREADS='2',OPENBLAS_NUM_THREADS='2',MKL_NUM_THREADS='2')
+ registry=R/'dline/gpu_slots.json'
+ with (R/'dline/gpu_slots.lock').open('a+') as lock:
+  fcntl.flock(lock,fcntl.LOCK_EX);entries=json.loads(registry.read_text());assert not any(e['gpu']==0 and Path('/proc',str(e['owner'])).exists() for e in entries)
+  registry.write_text(json.dumps(entries+[dict(owner=owner,gpu=0,mb=1500,study='demo_scene_v6')]))
+ state=dict(pid=owner,complete=False,clips=[],started=time.time(),renderer='EGL GPU0');env=dict(os.environ,CUDA_VISIBLE_DEVICES='0',MUJOCO_GL='egl',MUJOCO_EGL_DEVICE_ID='0',OMP_NUM_THREADS='2',OPENBLAS_NUM_THREADS='2',MKL_NUM_THREADS='2')
  try:
   for clip in range(1,7):
    state['active_clip']=clip
@@ -18,4 +22,6 @@ def main():
  except Exception as e:state['error']=str(e);raise
  finally:
   state['finished']=time.time();(OUT/'environment_controller.json').write_text(json.dumps(state,indent=2))
+  with (R/'dline/gpu_slots.lock').open('a+') as lock:
+   fcntl.flock(lock,fcntl.LOCK_EX);registry.write_text(json.dumps([e for e in json.loads(registry.read_text()) if e['owner']!=owner]))
 if __name__=='__main__':main()
