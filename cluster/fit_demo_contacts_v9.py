@@ -18,7 +18,7 @@ from scipy.spatial.transform import Rotation
 
 from retarget_demo_g1 import MAP
 from refine_demo_scene_v4 import collision_model, contacts
-from refine_demo_human_collisions import PARTS
+from refine_demo_human_collisions import PARTS, ADJACENT
 
 ROOT = Path.home() / 'kevin'
 OUT = ROOT / 'eval_videos/demo_reconstruction_v9'
@@ -132,6 +132,7 @@ def fit_human(folder, meta, scene, objects, half, hand_weights, detector, torch)
     for k in ['body_pose','global_orient','transl']: params[k].requires_grad_(True)
     R=tensor(meta['camera_to_robotworld_rotation']); C=tensor(meta['camera_position']); scale=meta['human_to_robot_scale']
     obj=tensor(objects); extent=tensor(half); hw=tensor(hand_weights)
+    wrist_extent=extent+.045*scale
     with torch.no_grad(): original=body(**params)@R.T*scale+C
     feet=original[:,[7,8,10,11]]
     speed=torch.linalg.vector_norm(torch.diff(feet,dim=0,prepend=feet[:1]),dim=-1)*float(old['fps'])
@@ -148,12 +149,12 @@ def fit_human(folder, meta, scene, objects, half, hand_weights, detector, torch)
         # Closest point on an upright object's bounding surface, re-evaluated
         # every iteration. No hand is pinned during an assigned time interval.
         with torch.no_grad():
-            nearest=delta.clamp(-extent,extent)
-            inside=(delta.abs()<extent).all(-1)
-            axis=(extent-delta.abs()).argmin(-1)
+            nearest=delta.clamp(-wrist_extent,wrist_extent)
+            inside=(delta.abs()<wrist_extent).all(-1)
+            axis=(wrist_extent-delta.abs()).argmin(-1)
             for a in range(3):
                 mask=inside&(axis==a)
-                nearest[:,:,a]=torch.where(mask,torch.where(delta[:,:,a]>=0,extent[a],-extent[a]),nearest[:,:,a])
+                nearest[:,:,a]=torch.where(mask,torch.where(delta[:,:,a]>=0,wrist_extent[a],-wrist_extent[a]),nearest[:,:,a])
             target=obj[:,None]+nearest
         touch=(((hands-target)**2).sum(-1)*hw).sum()/hw.sum().clamp(min=1)
         pixel=coco(**params)@K.transpose(1,2)
@@ -167,9 +168,27 @@ def fit_human(folder, meta, scene, objects, half, hand_weights, detector, torch)
             sdf=q.clamp(min=0).norm(dim=-1)+q.max(-1).values.clamp(max=0)
             collision+=torch.relu(radius*scale-sdf).square().mean()
             collision+=torch.relu(radius*scale-points[:,:,2]).square().mean()
+            q=(points-obj[:,None]).abs()-extent
+            object_sdf=q.clamp(min=0).norm(dim=-1)+q.max(-1).values.clamp(max=0)
+            collision+=torch.relu(radius*scale-object_sdf).square().mean()
+        self_collision=world.new_tensor(0.)
+        for i,(_,a,b,ra) in enumerate(PARTS):
+            for j,(_,c,d,rb) in enumerate(PARTS[i+1:],i+1):
+                if (i,j) in ADJACENT or (i,j)==(6,9):continue
+                # Closest points of capsule segments; alternating clamped
+                # projections handle zero-length head and parallel segments.
+                u=world[:,b]-world[:,a];v=world[:,d]-world[:,c]
+                aa=(u*u).sum(-1).clamp(min=1e-8);bb=(v*v).sum(-1).clamp(min=1e-8)
+                t=world.new_zeros(len(world))
+                for _ in range(4):
+                    s=(((world[:,c]+t[:,None]*v-world[:,a])*u).sum(-1)/aa).clamp(0,1)
+                    t=(((world[:,a]+s[:,None]*u-world[:,c])*v).sum(-1)/bb).clamp(0,1)
+                separation=(world[:,a]+s[:,None]*u-world[:,c]-t[:,None]*v).norm(dim=-1)
+                self_collision+=torch.relu((ra+rb)*scale+.002-separation).square().mean()
         pose_prior=sum((params[k]-prior[k]).square().mean() for k in ['body_pose','global_orient','transl'])
         smooth=((world[2:]-2*world[1:-1]+world[:-2])-(original[2:]-2*original[1:-1]+original[:-2])).square().mean()
-        loss=reprojection+80*touch+30*support+100*collision+.05*pose_prior+20*smooth
+        world_prior=(world-original).square().mean()
+        loss=reprojection+80*touch+30*support+2000*collision+2000*self_collision+.05*pose_prior+5*world_prior+20*smooth
         loss.backward()
         if not torch.isfinite(loss) or any(v.grad is not None and not torch.isfinite(v.grad).all() for v in params.values()):
             raise RuntimeError('Nonfinite human fit; candidate not exported')
