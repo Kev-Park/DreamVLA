@@ -10,6 +10,7 @@ from scipy.ndimage import median_filter
 
 ROOT=Path.home()/'kevin';OUT=ROOT/'eval_videos/demo_interaction_review'
 ROIS={1:[750,430,64,150],2:[775,438,65,150],3:[620,750,45,115],4:[620,740,47,115],5:[530,655,280,220],6:[520,650,280,220]}
+END_ROIS={1:[618,380,50,143],2:[625,411,52,150],3:[483,340,45,140],4:[488,320,47,135],5:[622,304,303,196],6:[630,300,300,195]}
 
 def track(frames,start,roi,direction):
  box=np.array(roi,dtype=float);result={start:(box.copy(),1.,0)};previous=cv2.cvtColor(frames[start],cv2.COLOR_BGR2GRAY)
@@ -48,7 +49,16 @@ def process(clip):
   frames.append(f)
  cap.release();assert frames
  start=int(len(frames)*.1);records=track(frames,start,ROIS[clip],1);records.update(track(frames,start,ROIS[clip],-1))
- boxes=np.array([records[i][0] for i in range(len(frames))]);quality=np.array([records[i][1] for i in range(len(frames))]);centers=boxes[:,:2]+boxes[:,2:]/2
+ boxes=np.array([records[i][0] for i in range(len(frames))]);quality=np.array([records[i][1] for i in range(len(frames))])
+ backward=track(frames,len(frames)-1,END_ROIS[clip],-1)
+ reverse=np.array([backward[i][0] for i in range(len(frames))]);reverse_q=np.array([backward[i][1] for i in range(len(frames))])
+ disagreement=np.linalg.norm(boxes[:,:2]+boxes[:,2:]/2-reverse[:,:2]-reverse[:,2:]/2,axis=1)
+ low,high=int(len(frames)*.25),int(len(frames)*.8)
+ join=low+int(np.argmin(disagreement[low:high]));left=max(0,join-8);right=min(len(frames)-1,join+8)
+ for i in range(left,right+1):
+  u=(i-left)/max(1,right-left);u=u*u*(3-2*u);boxes[i]=(1-u)*boxes[i]+u*reverse[i];quality[i]=min(quality[i],reverse_q[i])*np.exp(-disagreement[i]/40)
+ boxes[right+1:]=reverse[right+1:];quality[right+1:]=reverse_q[right+1:]
+ centers=boxes[:,:2]+boxes[:,2:]/2
  centers=median_filter(centers,size=(5,1));speed=np.linalg.norm(np.gradient(centers,axis=0),axis=1)
  baseline=np.median(centers[:start+1],axis=0);departed=(np.linalg.norm(centers-baseline,axis=1)>10)&(quality>.3)
  onset=next((i for i in range(len(frames)-6) if departed[i:i+6].all()),None)
@@ -58,7 +68,7 @@ def process(clip):
    if np.linalg.norm(centers[i]-baseline)>40 and np.percentile(speed[i:],90)<1.2 and np.mean(quality[i:]>.3)>.7:
     settled=i;break
  dest=OUT/f'clip{clip:02d}';dest.mkdir(parents=True,exist_ok=True)
- data=dict(clip=clip,frames=len(frames),fps=30,seed_frame=start,seed_roi=ROIS[clip],boxes_xywh=boxes.tolist(),confidence=quality.tolist(),moving_onset_frame=onset,settled_tail_candidate=settled,low_confidence_frames=np.where(quality<.3)[0].tolist(),method='Forward/backward-checked sparse Lucas-Kanade flow with robust local affine motion; source object ROI manually initialized',limitations=['Occlusion can contaminate/reduce tracked features','Stable tracked texture does not prove release or a grasp','No independent 3D object orientation from this pass'],review_required=True)
+ data=dict(clip=clip,frames=len(frames),fps=30,seed_frame=start,seed_roi=ROIS[clip],end_seed_roi=END_ROIS[clip],join_frame=join,join_disagreement_px=float(disagreement[join]),boxes_xywh=boxes.tolist(),confidence=quality.tolist(),moving_onset_frame=onset,settled_tail_candidate=settled,low_confidence_frames=np.where(quality<.3)[0].tolist(),method='Two source-anchored tracks, from start and end; forward/backward-checked sparse Lucas-Kanade flow with robust local affine motion, reconciled at minimum center discrepancy',limitations=['Occlusion can contaminate/reduce tracked features','Stable tracked texture does not prove release or a grasp','No independent 3D object orientation from this pass'],review_required=True)
  (dest/'tracking.json').write_text(json.dumps(data,indent=2))
  samples=np.linspace(0,len(frames)-1,20).astype(int);tiles=[]
  for i in samples:
