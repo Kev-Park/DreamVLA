@@ -24,7 +24,15 @@ def corrected_graph():
  dark=[.065,.07,.07,1]
  for name in ['detail_rear_cabinet','detail_rear_storage_crate']:
   obj=parts[name];old=copy.deepcopy(obj);obj['quat']=q
-  center=np.array(obj['pos']);half=np.array(obj['size']);bottom=center[2]-half[2]
+  # Original landmarks were placed on the curtain plane. Move storage behind
+  # it along its camera ray, scaling dimensions to preserve projected size.
+  camera=np.array(g['camera']['position']);origin=np.array(g['room_origin'])
+  original_center=np.array(obj['pos']);half=np.array(obj['size'])
+  cy=((camera-origin)@basis)[1];oy=((original_center-origin)@basis)[1]
+  depth_scale=(cy+.055)/(cy-oy-half[1])
+  assert depth_scale>=1
+  center=camera+depth_scale*(original_center-camera);half*=depth_scale
+  obj['pos']=center.tolist();obj['size']=half.tolist();bottom=center[2]-half[2]
   support=name+'_support';top=box(support,center-[0,0,half[2]+.012],[half[0]+.025,half[1]+.025,.012],dark,'floor')
   obj['support_parent']=support
   if name=='detail_rear_cabinet':
@@ -37,7 +45,10 @@ def corrected_graph():
      ztop=bottom-.024
      box(name+f'_leg_{i}_{j}',[*foot[:2],(floor+ztop)/2],[.012,.012,(ztop-floor)/2],dark,'floor')
    top['support_parent']=name+'_leg_0_0'
-  checks.append(dict(object=name,kind='gravity_support',base_z=bottom,support_top_z=top['pos'][2]+top['size'][2],gap_m=bottom-top['pos'][2]-top['size'][2],center_preserved=np.allclose(center,old['pos']),old_quat=old.get('quat'),new_quat=q,source_match='Visible object center retained; gravity-aligned orientation replaces camera-plane orientation. Hidden supporting cabinet/rack is inferred.'))
+  ray_before=original_center-camera;ray_after=center-camera
+  assert np.linalg.norm(np.cross(ray_before,ray_after))<1e-8
+  assert ((center-origin)@basis)[1]+half[1]+.025<-.02
+  checks.append(dict(object=name,kind='gravity_support',base_z=bottom,support_top_z=top['pos'][2]+top['size'][2],gap_m=bottom-top['pos'][2]-top['size'][2],image_center_preserved=True,depth_scale=float(depth_scale),curtain_clearance_m=float(-(((center-origin)@basis)[1]+half[1]+.025)),old_quat=old.get('quat'),new_quat=q,source_match='Moved behind curtain along original camera ray with matching size scaling; image center preserved. Gravity-aligned orientation and hidden cabinet/rack inferred.'))
  # Each disconnected overhead assembly gets a physical ceiling hanger.
  ceiling=g['room_bounds'][5]
  for name,obj in list(parts.items()):
