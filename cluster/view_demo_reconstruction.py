@@ -78,7 +78,7 @@ def main():
 
     server = viser.ViserServer(host='127.0.0.1', port=args.port, label='EMBER articulated reconstruction')
     server.scene.set_up_direction('+z')
-    server.gui.add_markdown('**Kinematic reconstruction candidate**\n\nDimensions and hidden geometry are estimated. Appearance and editable room-part provenance are recorded in environment/parameters.json. v5 adds source-view room details and preserves the v4 motion. The changed v5 scene has not passed a fresh collision audit. Human skin clearance, grasp fidelity, and dynamic validity are not established.')
+    server.gui.add_markdown('**Kinematic reconstruction candidate**\n\nDimensions and hidden geometry are estimated. v6 uses a shared procedural room with observed/partly observed/inferred assembly labels in scene_inventory.json and shared_scene.json. Hidden layout is a plausible completion, not recovered ground truth. Motion is preserved from v5. New scene geometry has not passed a fresh collision audit; skin clearance, grasp fidelity and dynamic validity are not established.')
     roots={p.name:p for p in args.root.parent.glob('demo_reconstruction*') if p.is_dir() and (p/'clip01/scene.xml').exists()}
     roots.setdefault(args.root.name,args.root)
     revision=server.gui.add_dropdown('Revision',options=sorted(roots),initial_value=args.root.name)
@@ -88,7 +88,16 @@ def main():
     speed = server.gui.add_slider('Speed', min=.25, max=2., step=.25, initial_value=1.)
     frame_ui = server.gui.add_slider('Frame', min=0, max=1, step=1, initial_value=0)
     source_camera = server.gui.add_button('Source camera')
+    review_camera = server.gui.add_dropdown('Room review camera',options=['source','left','right','raised','reverse','room_overview'],initial_value='source')
+    room_shell = server.gui.add_checkbox('Show enclosing walls and ceiling',initial_value=True)
     human_visible = server.gui.add_checkbox('Human skeleton', initial_value=True)
+    @review_camera.on_update
+    def review_view(_):
+        receipt=selected_root()/selector.value/'room_views_receipt.json'
+        if not receipt.exists():return
+        item=next(x for x in json.loads(receipt.read_text())['cameras'] if x['name']==review_camera.value)
+        for client in server.get_clients().values():
+            client.camera.position=np.array(item['position']);client.camera.look_at=np.array(item['target']);client.camera.up_direction=np.array([0,0,1.])
     @source_camera.on_click
     def source_view(_):
         meta=json.loads((selected_root()/selector.value/'retarget_receipt.json').read_text())
@@ -154,6 +163,9 @@ def main():
             print('Loaded', current, len(qpos), 'frames', flush=True)
         frame = min(int(frame_ui.value), len(qpos) - 1)
         skeleton.visible=human_visible.value
+        for i,handle in handles.items():
+            name=mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,i) or ''
+            if name.startswith('v6_room_'):handle.visible=room_shell.value
         if frame==last_frame and not play.value:
             time.sleep(.03)
             continue
