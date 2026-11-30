@@ -1,5 +1,5 @@
 """Source-relative and inside-room review cameras; no behavioral scoring."""
-import argparse,json,os
+import argparse,json,os,xml.etree.ElementTree as ET
 from pathlib import Path
 os.environ.setdefault('MUJOCO_GL','egl')
 import cv2,mujoco,numpy as np
@@ -16,12 +16,17 @@ def main():
  table=json.loads((folder/'scene_parameters.json').read_text())['table'];target=(q['qpos'][frame,:3]+np.array([*table['center_xy'],table['height']]))/2
  params=json.loads((folder/'environment/parameters.json').read_text());shared=json.loads((folder.parent/'shared_scene.json').read_text());tr=params['shared_scene'];rot=np.array(tr['rotation']);s=tr['scale'];t=np.array(tr['translation']);basis=np.array(shared['room_basis']);origin=np.array(shared['room_origin']);bd=shared['room_bounds']
  def room(p):return (origin+basis@np.array(p))@rot.T*s+t
- cameras=[('source',C,target),('left',C-R[:,0]*.8,target),('right',C+R[:,0]*.8,target),('raised',C+[0,0,.65],target),('reverse',room([0,-.5,1.9]),target),('room_overview',room([bd[0]+.4,bd[3]-.4,bd[5]-.35]),room([0,bd[3]*.35,.6]))]
+ cameras=[('source',C,C+R[:,2]*3),('left',C-R[:,0]*.8,target),('right',C+R[:,0]*.8,target),('raised',C+[0,0,.65],target),('reverse',room([0,-.5,1.9]),target),('room_overview',room([bd[0]+.4,bd[3]-.4,bd[5]-.35]),room([0,bd[3]*.35,.6]))]
+ tree=ET.parse(folder/'scene.xml');world=tree.getroot().find('worldbody')
+ for name,pos,look in cameras:
+  forward=look-pos;forward/=np.linalg.norm(forward);right=np.cross(forward,[0,0,1.]);right/=np.linalg.norm(right);up=np.cross(right,forward)
+  orientation=R@np.diag([1,-1,-1]) if name=='source' else np.stack([right,up,-forward],axis=1)
+  quat=Rotation.from_matrix(orientation).as_quat()[[3,0,1,2]]
+  ET.SubElement(world,'camera',name='review_'+name,pos=' '.join(map(str,pos)),quat=' '.join(map(str,quat)),fovy=str(np.degrees(2*np.arctan(960/(2*meta['camera_intrinsics'][1][1])))) if name=='source' else '55')
+ m=mujoco.MjModel.from_xml_string(ET.tostring(tree.getroot(),encoding='unicode'));d=mujoco.MjData(m);d.qpos[:]=q['qpos'][frame];d.mocap_pos[0]=o['position'][frame];d.mocap_quat[0]=o['quaternion_wxyz'][frame];mujoco.mj_forward(m,d)
  m.vis.global_.offwidth=800;m.vis.global_.offheight=600;renderer=mujoco.Renderer(m,width=800,height=600);images=[]
  for name,pos,look in cameras:
-  cam=mujoco.MjvCamera();cam.type=mujoco.mjtCamera.mjCAMERA_FREE;cam.lookat[:]=look
-  v=pos-look;cam.distance=np.linalg.norm(v);cam.azimuth=np.degrees(np.arctan2(v[1],v[0]));cam.elevation=-np.degrees(np.arctan2(v[2],np.linalg.norm(v[:2])))
-  renderer.update_scene(d,camera=cam);im=cv2.cvtColor(renderer.render(),cv2.COLOR_RGB2BGR)
+  renderer.update_scene(d,camera='review_'+name);im=cv2.cvtColor(renderer.render(),cv2.COLOR_RGB2BGR)
   cv2.putText(im,name,(15,28),cv2.FONT_HERSHEY_SIMPLEX,.7,(255,255,255),1)
   cv2.imwrite(str(folder/f'room_{name}.png'),im,[cv2.IMWRITE_PNG_COMPRESSION,0]);images.append(im)
  renderer.close();cv2.imwrite(str(folder/'room_views.png'),np.concatenate([np.concatenate(images[:3],axis=1),np.concatenate(images[3:],axis=1)],axis=0),[cv2.IMWRITE_PNG_COMPRESSION,0])
