@@ -39,9 +39,17 @@ def main():
             pending=[pool.submit(fit,clip) for clip in range(1,7)]
             for future in as_completed(pending):
                 state['fitted'].append(future.result());save()
+        if not any((OUT/f'clip{clip:02d}/contact_outlier_repair.json').exists() for clip in range(1,7)):
+            state.update(stage='bounded_contact_outlier_repair');save()
+            with (OUT/'outlier_repair.log').open('w') as log:
+                subprocess.run([str(PYTHON),'-u',str(CODE/'repair_demo_contact_outliers_v9.py')],stdout=log,stderr=subprocess.STDOUT,check=True)
+        elif not all((OUT/f'clip{clip:02d}/contact_outlier_repair.json').exists() for clip in range(1,7)):
+            raise RuntimeError('Partial repair requires review before resuming')
         state.update(stage='full_scene_stored_pose_audit');save()
         with (OUT/'audit.log').open('w') as log:
             subprocess.run([str(PYTHON),'-u',str(CODE/'audit_demo_room_v6.py'),'--root',str(OUT)],stdout=log,stderr=subprocess.STDOUT,check=True)
+        state.update(stage='numeric_comparison');save()
+        subprocess.run([str(PYTHON),'-u',str(CODE/'summarize_demo_contacts_v9.py')],check=True)
         state.update(complete=True,stage='fit_and_audit_complete_render_pending')
     except Exception as exc:
         state['error']=str(exc);raise
