@@ -38,7 +38,7 @@ def prepare(clip):
         raise RuntimeError('Existing candidate must be reviewed before replacement')
     for name in ['human_parameters.npz', 'g1_motion.npz', 'object_motion.npz',
                  'retarget_receipt.json', 'scene_parameters.json', 'scene.xml',
-                 'g1_articulated.xml']:
+                 'g1_articulated.xml', 'scene_inventory.json']:
         shutil.copy2(source / name, dest / name)
     # Immutable appearance assets are shared. Never write through this symlink.
     if not (dest / 'environment').exists():
