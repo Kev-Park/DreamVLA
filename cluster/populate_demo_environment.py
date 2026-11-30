@@ -24,7 +24,7 @@ def populate(clip):
     if not folder.exists():
         shutil.copytree(source, folder)
     env = folder/'environment'
-    params = json.loads((env/'parameters.json').read_text())
+    params = json.loads((source/'environment/parameters.json').read_text())
     camera = params['camera']
     K = np.asarray(camera['K']); R = np.asarray(camera['R_camera_to_world']); C = np.asarray(camera['position'])
     # Register landmarks between videos using static image regions only.
@@ -94,6 +94,8 @@ def populate(clip):
         box(f'ceiling_camera_{i}',point([x,12],back+.6),[.07,.06,.09],dark)
         beam(f'camera_lens_{i}',point([x,12],back+.56),point([x,12],back+.52),.019,[.12,.18,.5,1])
     quat=Rotation.from_matrix(R).as_quat()[[3,0,1,2]]
+    wall_depth=max(float(((corners-C)@R)[:,2].max())+.4,back+.9)
+    box('rear_wall_completion',point([610,60],wall_depth),[1600*wall_depth/K[0,0],400*wall_depth/K[1,1],.04],[.64,.63,.57,1],quat)
     box('rear_cabinet',point([711,90],back+.4),[.28,.18,.25],[.46,.36,.23,1],quat)
     box('rear_storage_crate',point([165,186],back),[.20,.09,.12],[.12,.19,.19,1],quat)
     # Editable table underframe and paddle handle; dimensions follow fitted table.
@@ -112,6 +114,8 @@ def populate(clip):
         ET.SubElement(world,'geom',**attrs)
     params['source_view_details']=dict(parts=parts,landmark_reference='clip01.mov',registration_inliers=int(inliers.sum()),depth_provenance='Estimated depth planes; observed source silhouettes, inferred hidden dimensions',material_provenance='View-independent solid materials; existing surfaces retain UV atlases')
     (env/'parameters.json').write_text(json.dumps(params,indent=2))
+    from refine_demo_scene_v4 import materials
+    materials(folder,regenerate=False)
     temporary=folder/'scene_detail.tmp.xml';tree.write(temporary,encoding='unicode')
     model=mujoco.MjModel.from_xml_path(str(temporary));assert model.nq==36
     temporary.replace(folder/'scene.xml')
