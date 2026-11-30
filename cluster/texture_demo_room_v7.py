@@ -14,7 +14,7 @@ ROOT = Path.home() / 'kevin/eval_videos'
 OUT = ROOT / 'demo_reconstruction_v7'
 RECIPES = {
     'floor': ('rubber_tiles', 'Diffuse', [57,59,60], 2., .02),
-    'cloth': ('fabric_pattern_07', 'col_1', [30,31,33], 1., 0.),
+    'cloth': ('denmin_fabric_02', 'Diffuse', [30,31,33], .7, 0.),
     'wall': ('painted_plaster_wall', 'Diffuse', [190,188,176], 2., 0.),
     'wood': ('wood_table', 'Diffuse', [126,103,76], 1., 0.),
     'metal': ('metal_plate', 'Diffuse', [90,94,96], 1., .7),
@@ -70,7 +70,7 @@ def build(clip,records):
         surface['texture']='v7_'+kind;surface['pbr']=material(kind)
         corners=np.array(surface['corners']);repeat=np.array([np.linalg.norm(corners[1]-corners[0]),np.linalg.norm(corners[3]-corners[0])])/records[kind]['meters_per_tile']
         path=env/('env_'+surface['name']+'.obj');lines=[]
-        for line in path.read_text().splitlines():
+        for line in (source/'environment'/path.name).read_text().splitlines():
             if line.startswith('vt '):line='vt '+' '.join(map(str,np.array([float(x) for x in line.split()[1:]])*repeat))
             lines.append(line)
         path.write_text('\n'.join(lines)+'\n')
