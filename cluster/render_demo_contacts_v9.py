@@ -1,4 +1,5 @@
 """Render completed v9 candidates after an explicit allocation review."""
+import argparse
 import fcntl
 import json
 import os
@@ -12,13 +13,17 @@ CODE=Path(__file__).parent
 
 
 def main():
+    global OUT
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--output-root',type=Path,default=OUT)
+    OUT=parser.parse_args().output_root
     controller=json.loads((OUT/'contact_controller.json').read_text())
     assert controller.get('complete') and 'error' not in controller
     owner=os.getpid();registry=ROOT/'dline/gpu_slots.json'
     with (ROOT/'dline/gpu_slots.lock').open('a+') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX);entries=json.loads(registry.read_text())
         assert not any(e['gpu']==0 and Path('/proc',str(e['owner'])).exists() for e in entries)
-        registry.write_text(json.dumps(entries+[dict(owner=owner,gpu=0,mb=1500,study='demo_contact_v9_render')]))
+        registry.write_text(json.dumps(entries+[dict(owner=owner,gpu=0,mb=1500,study=OUT.name+'_render')]))
     state=dict(pid=owner,complete=False,clips=[],started=time.time())
     def save():
         tmp=OUT/'environment_controller.tmp';tmp.write_text(json.dumps(state,indent=2));tmp.replace(OUT/'environment_controller.json')
