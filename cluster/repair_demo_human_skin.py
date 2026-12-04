@@ -145,8 +145,10 @@ def run(source,destination):
         joints=jmodel(**params);pixels=torch.einsum('fvc,fdc->fvd',joints,K);pixels=pixels[...,:2]/pixels[...,2:]
         reprojection=((pixels-reference_pixels)/20).square().mean()
         regular=((pose-original_pose).square()*body_weights).mean()+(translation-original_translation).square().mean()*1000+(other-other_prior).square().mean()*10
-        temporal=((pose[1:]-pose[:-1])-(prior['body_pose'][1:]-prior['body_pose'][:-1])).square().mean()*2
-        temporal+=((translation[1:]-translation[:-1])-(prior['transl'][1:]-prior['transl'][:-1])).square().mean()*100
+        temporal=pose.new_tensor(0.)
+        if n>1:
+            temporal=((pose[1:]-pose[:-1])-(prior['body_pose'][1:]-prior['body_pose'][:-1])).square().mean()*2
+            temporal+=((translation[1:]-translation[:-1])-(prior['transl'][1:]-prior['transl'][:-1])).square().mean()*100
         support=world.new_tensor(0.)
         if source.name in ['clip01','clip02','clip03','clip04','clip05','clip06']:
             for ids in foot_groups:
