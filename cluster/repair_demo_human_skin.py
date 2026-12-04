@@ -80,12 +80,14 @@ def run(source,destination):
     crate_clip=source.name in ['clip05','clip06']
     if crate_clip:
         for joint in [16,17,18,19,20,21]:pose_radius[:,(joint-1)*3:joint*3]=1.2
+        for joint in [20,21]:pose_radius[:,(joint-1)*3:joint*3]=np.pi
         dimensions=np.array(json.loads((source/'scene_parameters.json').read_text())['object']['dimensions'])
         object_R=Rotation.from_quat(objects['quaternion_wxyz'][:,[1,2,3,0]]).as_matrix()
         wrist_targets=tensor(np.stack([objects['position']+np.einsum('fij,j->fi',object_R,np.array([side*(dimensions[0]/2+.035),0,dimensions[2]/2+.075])) for side in [1,-1]],axis=1))
         settings=json.loads((source/'manual_path_edits.json').read_text())
         if settings.get('grasp_layout')=='front_rim':
             wrist_targets=tensor(np.stack([objects['position']+np.einsum('fij,j->fi',object_R,np.array([side*.07,dimensions[1]/2+.035,dimensions[2]/2+.075])) for side in [1,-1]],axis=1))
+        front_rail_index=max([i for i in object_indices if m.geom_type[geoms[i]]==mujoco.mjtGeom.mjGEOM_BOX and m.geom_size[geoms[i],0]>.1 and m.geom_pos[geoms[i],1]>0],key=lambda i:m.geom_pos[geoms[i],2])
     with torch.no_grad():
         neutral_params=dict(body_pose=torch.zeros_like(pose[:1]),betas=prior['betas'][:1],global_orient=torch.zeros_like(prior['global_orient'][:1]),transl=torch.zeros_like(translation[:1]))
         saved_other=model.other_default_pose;model.other_default_pose=other_prior[:1]
@@ -154,8 +156,8 @@ def run(source,destination):
         support+=(foot_joints_world-foot_joint_targets).square().mean()*2e4
         contact_loss=world.new_tensor(0.)
         if crate_clip:
-            contact_loss=((joints[:,[20,21]]@R.T*scale+C-wrist_targets).square().sum(-1)*contact_gate[:,None]).mean()*500
-            object_distance=torch.stack([distances[i+1] for i in object_indices]).amin(0)
+            contact_loss=((joints[:,[20,21]]@R.T*scale+C-wrist_targets).square().sum(-1)*contact_gate[:,None]).mean()*5000
+            object_distance=distances[front_rail_index+1]
             for ids in digit_groups:
                 nearest=(object_distance[:,ids]-.001).abs().topk(5,dim=1,largest=False).values.mean(1)
                 contact_loss+=(nearest.square()*contact_gate).mean()*1e5
