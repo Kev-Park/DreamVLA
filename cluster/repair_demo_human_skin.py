@@ -82,6 +82,14 @@ def run(source,destination):
         dimensions=np.array(json.loads((source/'scene_parameters.json').read_text())['object']['dimensions'])
         object_R=Rotation.from_quat(objects['quaternion_wxyz'][:,[1,2,3,0]]).as_matrix()
         wrist_targets=tensor(np.stack([objects['position']+np.einsum('fij,j->fi',object_R,np.array([side*(dimensions[0]/2+.035),0,dimensions[2]/2+.075])) for side in [1,-1]],axis=1))
+    with torch.no_grad():
+        reference_params={k:tensor(reference_archive['incam_'+k][:1]) for k in ['body_pose','betas','global_orient','transl']}
+        saved_other=model.other_default_pose;model.other_default_pose=other_prior[:1]
+        initial_skin=model(**reference_params)[0]@R.T*scale+C;model.other_default_pose=saved_other
+    foot_joint_targets=reference_world[:,[7,10,8,11]].clone()
+    for group,indices in zip(foot_groups,[(0,1),(2,3)]):
+        initial_bottom=initial_skin[group,2].min()
+        for index in indices:foot_joint_targets[:,index,2]=float(floor_height)+.002+reference_world[0,[7,10,8,11][index],2]-initial_bottom
     history=[]
     for iteration in range(400):
         optimizer.param_groups[0]['lr']=.003 if iteration<100 else .0005 if iteration<220 else .0001
@@ -128,6 +136,8 @@ def run(source,destination):
             for ids in foot_groups:
                 sole=world[:,ids,2].amin(1)
                 support+=(sole-float(floor_height)-.002).square().mean()*1e4
+        foot_joints_world=joints[:,[7,10,8,11]]@R.T*scale+C
+        support+=(foot_joints_world-foot_joint_targets).square().mean()*2e4
         contact_loss=world.new_tensor(0.)
         if crate_clip:
             contact_loss=((joints[:,[20,21]]@R.T*scale+C-wrist_targets).square().sum(-1)*contact_gate[:,None]).mean()*5e3
