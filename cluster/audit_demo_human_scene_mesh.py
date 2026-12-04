@@ -40,6 +40,7 @@ def run(folder):
     scale = meta['human_to_robot_scale']
     for start in range(0, len(h['incam_body_pose']), 4):
         params = {k:torch.tensor(h['incam_'+k][start:start+4]) for k in ['body_pose','betas','global_orient','transl']}
+        if 'incam_other_pose' in h.files:human.other_default_pose=torch.tensor(h['incam_other_pose'][start:start+4])
         with torch.no_grad():
             vertices = human(**params).numpy() @ rotation.T * scale + meta['camera_position']
         for k, world in enumerate(vertices):
