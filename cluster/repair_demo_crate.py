@@ -12,6 +12,7 @@ import mujoco
 import numpy as np
 from scipy.optimize import minimize, lsq_linear
 from scipy.spatial.transform import Rotation
+from scipy.spatial import ConvexHull
 from scipy.ndimage import gaussian_filter1d
 
 from fit_demo_dreamcontrol_hands import belongs, kin, write
@@ -72,6 +73,21 @@ def run(source, destination, only_frame=None):
     finger_joints=list(range(23,30))+list(range(37,44))
     kin(m,d);floor_z=ground_height(m,d)
     ground_geoms=[g for g in range(m.ngeom) if robot[g] and m.geom_contype[g]]
+    rail=max([g for g in range(m.ngeom) if m.geom_bodyid[g]==oid and m.geom_type[g]==mujoco.mjtGeom.mjGEOM_BOX and m.geom_size[g,0]>.1 and m.geom_pos[g,1]>0],key=lambda g:m.geom_pos[g,2])
+    digit_parts=[]
+    for side in ['right','left']:
+        for digit in ['thumb','index','middle']:
+            parts=[]
+            for g in ground_geoms:
+                name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_BODY,int(m.geom_bodyid[g])) or ''
+                if not name.startswith(side+'_hand_'+digit):continue
+                if m.geom_type[g]==mujoco.mjtGeom.mjGEOM_MESH:
+                    mesh=m.geom_dataid[g];v=m.mesh_vert[m.mesh_vertadr[mesh]:m.mesh_vertadr[mesh]+m.mesh_vertnum[mesh]]
+                    parts.append((g,v[ConvexHull(v).vertices].copy()))
+                elif m.geom_type[g]==mujoco.mjtGeom.mjGEOM_BOX:
+                    grid=np.linspace(-1,1,5);v=np.array(np.meshgrid(grid,grid,grid)).reshape(3,-1).T;v=v[np.max(np.abs(v),axis=1)==1]*m.geom_size[g];parts.append((g,v))
+            digit_parts.append(parts)
+    digit_gaps=[]
     # A deeply embedded slab pose has two possible escape directions. Seed above it.
     for f in range(len(original)):
         d.qpos[:]=original[f];kin(m,d)
@@ -137,11 +153,23 @@ def run(source, destination, only_frame=None):
             d.qpos[adr]=np.clip(target,*m.jnt_range[j])
 
         def residuals():
+            nonlocal digit_gaps
             kin(m, d)
             task_j, task_e, cj, ce = [], [], [], []
             for j,target in zip(finger_joints,finger_target):
-                row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=12.
-                task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*12.)
+                row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=3.
+                task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*3.)
+            digit_gaps=[]
+            if front_rim and blend>.8:
+                RR=d.geom_xmat[rail].reshape(3,3);center=d.geom_xpos[rail];size=m.geom_size[rail]
+                for parts in digit_parts:
+                    candidates=[]
+                    for g,v in parts:
+                        points=v@d.geom_xmat[g].reshape(3,3).T+d.geom_xpos[g];local=(points-center)@RR;nearest=np.clip(local,-size,size);delta=local-nearest;dist=np.linalg.norm(delta,axis=1);idx=int(np.argmin(dist));candidates.append((float(dist[idx]),g,points[idx],delta[idx]))
+                    gap,g,point,delta=min(candidates,key=lambda x:x[0]);digit_gaps.append(gap)
+                    if gap>1e-8:
+                        normal=RR@(delta/gap);mujoco.mj_jac(m,d,j1,None,point,int(m.geom_bodyid[g]));weight=160*((blend-.8)/.2)
+                        task_j.append((normal@j1[:,active])*weight);task_e.append((.0003-gap)*weight)
             point_tasks=[(feet[0],d.xpos[feet[0]],foot_positions[0],200),(feet[1],d.xpos[feet[1]],foot_positions[1],200)]
             point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,160) for hand,offset,target,rotation in targets]
             for body_id,point,target,weight in point_tasks:
@@ -198,7 +226,7 @@ def run(source, destination, only_frame=None):
             A, e, C, gap, worst = residuals()
             feasible_hands=all(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)<.005 for hand,offset,target,rotation in targets)
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.002
-            fingers_settled=max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target))<np.deg2rad(3)
+            fingers_settled=max(digit_gaps,default=0)<.001 if front_rim else max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target))<np.deg2rad(3)
             settled=iteration>=20 and feasible_hands and feasible_feet and fingers_settled
             if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
                 break
@@ -274,6 +302,7 @@ def run(source, destination, only_frame=None):
         q[f] = d.qpos
         _, e, _, gap, worst = residuals()
         row = dict(frame=f, iterations=iteration+1, max_penetration_m=worst,
+                   digit_surface_gaps_m=digit_gaps,
                    both_hand_errors_m=[float(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)) for hand,offset,target,rotation in targets],
                    grip_error_m=float(np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3, 3)@grip_offset-target_grip)),
                    foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
