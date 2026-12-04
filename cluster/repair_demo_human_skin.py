@@ -72,7 +72,7 @@ def run(source,destination):
         contact_gate=torch.maximum(torch.exp(-((reference_world[:,[20,21]].mean(1)-tensor(objects['position'])).norm(dim=-1)/.30).pow(4)),torch.tanh(lift/.04))
     object_indices=[i for i,g in enumerate(geoms) if m.body_mocapid[m.geom_bodyid[g]]>=0]
     faces=torch.tensor(np.asarray(model.faces.detach().cpu() if torch.is_tensor(model.faces) else model.faces,dtype=np.int64),device=device)
-    torso_labels=torch.tensor([0,3,6,9,12,13,14],device=device)
+    torso_labels=torch.tensor([0,1,2,3,4,5,6,9,12,13,14],device=device)
     torso_faces=faces[torch.isin(labels[faces],torso_labels).all(1)][::3]
     arm_vertices=torch.where(torch.isin(labels,torch.tensor([16,17,18,19,20,21]+list(range(25,55)),device=device)))[0][::4]
     pose_radius=torch.full_like(pose,.5)
@@ -97,8 +97,8 @@ def run(source,destination):
     original_pose=tensor(reference_archive['incam_body_pose']);original_translation=tensor(reference_archive['incam_transl'])
     body_weights=torch.full_like(pose,20.);body_weights[:,45:]=.3
     history=[]
-    for iteration in range(400):
-        optimizer.param_groups[0]['lr']=.003 if iteration<100 else .0005 if iteration<220 else .0001
+    for iteration in range(1000):
+        optimizer.param_groups[0]['lr']=.003 if iteration<500 else .001 if iteration<850 else .0002
         optimizer.zero_grad();model.other_default_pose=other
         params=dict(body_pose=pose,betas=prior['betas'],global_orient=prior['global_orient'],transl=translation)
         vertices=model(**params);world=vertices@R.T*scale+C
@@ -150,7 +150,7 @@ def run(source,destination):
         support+=(foot_joints_world-foot_joint_targets).square().mean()*2e4
         contact_loss=world.new_tensor(0.)
         if crate_clip:
-            contact_loss=((joints[:,[20,21]]@R.T*scale+C-wrist_targets).square().sum(-1)*contact_gate[:,None]).mean()*5e3
+            contact_loss=((joints[:,[20,21]]@R.T*scale+C-wrist_targets).square().sum(-1)*contact_gate[:,None]).mean()*2e4
         elif object_indices:
             object_distance=torch.stack([distances[i+1] for i in object_indices]).amin(0)
             for ids in digit_groups:
