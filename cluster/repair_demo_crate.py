@@ -146,11 +146,9 @@ def run(source, destination, only_frame=None):
             value=grasp['finger_qpos'][index]*(-1 if j<30 else 1)
             finger_target.append(original[f,m.jnt_qposadr[j]]*(1-blend)+value*blend)
         # Initialize the actual articulated grasp, not just its wrist center.
-        for j,target in zip(finger_joints,finger_target):
-            adr=m.jnt_qposadr[j]
-            if only_frame is None and f and not independent:
-                target=np.clip(target,q[f-1,adr]-np.deg2rad(6),q[f-1,adr]+np.deg2rad(6))
-            d.qpos[adr]=np.clip(target,*m.jnt_range[j])
+        if only_frame is not None:
+            for j,target in zip(finger_joints,finger_target):
+                d.qpos[m.jnt_qposadr[j]]=np.clip(target,*m.jnt_range[j])
 
         def residuals():
             nonlocal digit_gaps
