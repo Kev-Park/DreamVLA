@@ -154,6 +154,20 @@ def run(source, destination, only_frame=None):
                     break
             if not accepted:
                 d.qpos[:] = before
+                if only_frame is not None:
+                    numerical = []
+                    for k in range(dim):
+                        values = []
+                        for sign in [-1, 1]:
+                            d.qpos[:] = before
+                            velocity = np.zeros(m.nv);velocity[active[k]] = sign*1e-6
+                            mujoco.mj_integratePos(m, d.qpos, velocity, 1.)
+                            _, te, _, cg, _ = residuals()
+                            values.append(te@te+cg@cg*1e6)
+                        numerical.append((values[1]-values[0])/2e-6)
+                    analytic = -2*(A.T@e+C.T@gap*1e6)
+                    print('STALLED',dict(success=bool(result.success),message=str(result.message),score=float(score),gradient_error=float(np.max(np.abs(np.array(numerical)-analytic))),numeric=numerical,analytic=analytic.tolist()),flush=True)
+                    d.qpos[:] = before
                 break
         q[f] = d.qpos
         _, e, _, gap, worst = residuals()
