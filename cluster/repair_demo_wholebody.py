@@ -167,6 +167,7 @@ def run(source, destination, only_frame=None):
                 task_j.append((np.cross(current_up,lateral)@rotj[:,active])*weight)
                 task_e.append(-float(current_up@lateral)*weight)
             for g in ground_geoms:
+                if d.geom_xpos[g,2]-m.geom_rbound[g]>=floor_z+.001:continue
                 point=lowest_point(m,d,g);gap_to_ground=point[2]-floor_z
                 if gap_to_ground<.001:
                     mujoco.mj_jac(m,d,j1,None,point,int(m.geom_bodyid[g]))
