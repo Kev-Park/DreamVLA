@@ -43,6 +43,10 @@ def run(folder):
     geoms = [g for g in geoms if m.geom_type[g] in supported or g in mesh_hulls]
     skipped=[mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) for g in range(m.ngeom) if m.geom_contype[g] and not belongs(m,int(m.geom_bodyid[g]),pelvis) and m.geom_type[g] not in supported and g not in mesh_hulls]
     worst, counts = {}, {}
+    labels=human.lbs_weights.argmax(1).numpy()
+    feet=[np.isin(labels,[7,10]),np.isin(labels,[8,11])]
+    digits={name:np.isin(labels,ids) for name,ids in [('left_index',[25,26,27]),('left_middle',[28,29,30]),('left_thumb',[37,38,39]),('right_index',[40,41,42]),('right_middle',[43,44,45]),('right_thumb',[52,53,54])]}
+    support_contacts=[]
     rotation = np.array(meta['camera_to_robotworld_rotation'])
     scale = meta['human_to_robot_scale']
     for start in range(0, len(h['incam_body_pose']), 4):
@@ -54,6 +58,7 @@ def run(folder):
             f = start+k
             d.mocap_pos[0]=objects['position'][f];d.mocap_quat[0]=objects['quaternion_wxyz'][f]
             mujoco.mj_kinematics(m,d)
+            contact_record=dict(frame=f,sole_gaps_m=[float('inf')]*2,digit_object_gaps_m={name:float('inf') for name in digits})
             for g in geoms:
                 v=(world-d.geom_xpos[g])@d.geom_xmat[g].reshape(3,3)
                 size=m.geom_size[g];kind=m.geom_type[g]
@@ -73,15 +78,22 @@ def run(folder):
                     z=np.c_[np.linalg.norm(v[:,:2],axis=1)-size[0],np.abs(v[:,2])-size[1]]
                     distance=np.linalg.norm(np.maximum(z,0),axis=1)+np.minimum(np.max(z,axis=1),0)
                 depth=float(max(0,-distance.min()))
+                name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or ''
+                if name in ['collision_floor','v6_floor_slab']:
+                    for index,mask in enumerate(feet):contact_record['sole_gaps_m'][index]=min(contact_record['sole_gaps_m'][index],float(distance[mask].min()))
+                if m.body_mocapid[m.geom_bodyid[g]]>=0:
+                    for digit,mask in digits.items():contact_record['digit_object_gaps_m'][digit]=min(contact_record['digit_object_gaps_m'][digit],float(np.abs(distance[mask]).min()))
                 if depth>.0001:
                     name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g)
                     counts[name]=counts.get(name,0)+1
                     if depth>worst.get(name,{}).get('depth_m',0):
                         worst[name]=dict(frame=f,depth_m=depth,interior_vertices=int((distance<-.0001).sum()))
+            support_contacts.append(contact_record)
         if start%40==0:print('HUMAN_MESH_FRAME',start,flush=True)
     report=dict(worst=worst,frames_with_intersections_by_geom=counts,unsupported_collision_geoms=skipped,
                 scope='SMPL-X skin vertices versus analytic solids and convex mesh collision hulls; self-intersection and triangle-only crossings are not tested',audit_modified_parameters=False)
     write(folder/'human_scene_mesh_audit.json',report)
+    write(folder/'human_support_contact_audit.json',dict(frames=support_contacts,scope='Sampled skin-vertex sole separation and digit-to-object distances. Distances alone do not certify a physically stable grasp.'))
     print(json.dumps(report),flush=True)
 
 
