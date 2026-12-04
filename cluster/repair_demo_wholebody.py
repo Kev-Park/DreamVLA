@@ -142,7 +142,7 @@ def run(source, destination, only_frame=None):
             for b, point, target, weight in [
                 (feet[0], d.xpos[feet[0]], foot_positions[0], 80),
                 (feet[1], d.xpos[feet[1]], foot_positions[1], 80),
-                (wrist, d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset, target_grip, 80)]:
+                (wrist, d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset, target_grip, 240)]:
                 mujoco.mj_jac(m, d, j1, None, point, b)
                 task_j.extend(j1[:, active] * weight)
                 task_e.extend((target-point) * weight)
@@ -167,8 +167,8 @@ def run(source, destination, only_frame=None):
                 upright_error=axis/max(sine,1e-9)*np.arctan2(sine,current_up[2])
                 task_j.extend((np.diag([1.,1.,0.])@rotj[:,active])*(30*lift_blend))
                 task_e.extend(upright_error*(30*lift_blend))
-                row=np.zeros(dim);row[2]=60*lift_blend
-                task_j.append(row);task_e.append((original[0,2]-d.qpos[2])*60*lift_blend)
+                row=np.zeros(dim);row[2]=30*lift_blend
+                task_j.append(row);task_e.append((original[0,2]-.03-d.qpos[2])*30*lift_blend)
             for g in ground_geoms:
                 if d.geom_xpos[g,2]-m.geom_rbound[g]>=floor_z+.001:continue
                 point=lowest_point(m,d,g);gap_to_ground=point[2]-floor_z
@@ -218,7 +218,7 @@ def run(source, destination, only_frame=None):
             feasible_grip=np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3,3)@grip_offset-target_grip)<.0015
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.001
             upright_error=np.linalg.norm(d.xmat[torso].reshape(3,3)[:2,2]) if clip in [3,4] and lift_blend>.9 else 0.
-            height_error=abs(d.qpos[2]-original[0,2]) if clip in [3,4] and lift_blend>.9 else 0.
+            height_error=abs(d.qpos[2]-(original[0,2]-.03)) if clip in [3,4] and lift_blend>.9 else 0.
             settled=iteration>=20 and feasible_grip and feasible_feet and upright_error<.035 and height_error<.005
             if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
                 break
