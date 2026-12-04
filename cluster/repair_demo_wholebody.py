@@ -168,6 +168,16 @@ def run(source, destination, only_frame=None):
                 adr = m.jnt_qposadr[j]
                 lower[k] = max(lower[k], m.jnt_range[j, 0]-d.qpos[adr])
                 upper[k] = min(upper[k], m.jnt_range[j, 1]-d.qpos[adr])
+            if only_frame is None and f:
+                mujoco.mj_differentiatePos(m,difference,1.,d.qpos,q[f-1])
+                rate=np.full(dim,np.deg2rad(4.));rate[:3]=.012;rate[3:6]=np.deg2rad(2.)
+                for k,j in enumerate(joints,6):
+                    if j>=37:rate[k]=np.deg2rad(6.)
+                lower=np.maximum(lower,difference[active]-rate)
+                upper=np.minimum(upper,difference[active]+rate)
+                # Bounds express the intersection of joint, workspace and speed limits.
+                if np.any(lower>upper):
+                    raise RuntimeError(f'Infeasible step bounds at frame {f}')
             result = minimize(lambda x: (.5*x@H@x-rhs@x, H@x-rhs),
                               np.zeros(dim), jac=True, bounds=list(zip(lower, upper)),
                               constraints=[dict(type='ineq', fun=lambda x: C@x-gap, jac=lambda x: C)] if len(gap) else [],
