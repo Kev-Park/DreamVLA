@@ -57,6 +57,12 @@ def run(source,destination):
     tabletop=float(table_center[2]+m.geom_size[table,2])
     floor_reach=source.name in ['clip03','clip04']
     optimizer=torch.optim.Adam([pose,translation,other],lr=.003)
+    labels=model.lbs_weights.argmax(1)
+    foot_groups=[torch.where(labels==j)[0] for j in [7,10,8,11]]
+    digit_groups=[torch.where(labels==j)[0] for j in [42,45,54]]
+    reference_world=reference_joints@R.T*scale+C
+    contact_gate=torch.exp(-((reference_world[:,21]-tensor(objects['position'])).norm(dim=-1)/.14).pow(4))
+    object_indices=[i for i,g in enumerate(geoms) if m.body_mocapid[m.geom_bodyid[g]]>=0]
     history=[]
     for iteration in range(240):
         optimizer.zero_grad();model.other_default_pose=other
@@ -86,7 +92,18 @@ def run(source,destination):
         regular=(pose-prior['body_pose']).square().mean()*.3+(other-other_prior).square().mean()*.03
         temporal=((pose[1:]-pose[:-1])-(prior['body_pose'][1:]-prior['body_pose'][:-1])).square().mean()*2
         temporal+=((translation[1:]-translation[:-1])-(prior['transl'][1:]-prior['transl'][:-1])).square().mean()*100
-        loss=collision*(1e5 if iteration<120 else 1e6)+reprojection+regular+temporal
+        support=world.new_tensor(0.)
+        if source.name in ['clip01','clip02','clip03','clip04']:
+            for ids in foot_groups:
+                sole=-(-world[:,ids,2]).topk(8,dim=1).values.mean(1)
+                support+=(sole-float(floor_height)-.001).square().mean()*1e4
+        contact_loss=world.new_tensor(0.)
+        if source.name in ['clip01','clip02','clip03','clip04'] and object_indices:
+            object_distance=torch.stack([distances[i+1] for i in object_indices]).amin(0)
+            for ids in digit_groups:
+                nearest=(object_distance[:,ids]-.001).abs().topk(5,dim=1,largest=False).values.mean(1)
+                contact_loss+=(nearest.square()*contact_gate).mean()*5e3
+        loss=collision*(1e5 if iteration<120 else 1e6)+reprojection+regular+temporal+support+contact_loss
         loss.backward();torch.nn.utils.clip_grad_norm_([pose,translation,other],10);optimizer.step()
         with torch.no_grad():
             pose.copy_(torch.maximum(torch.minimum(pose,prior['body_pose']+.5),prior['body_pose']-.5))

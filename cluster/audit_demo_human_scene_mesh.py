@@ -31,7 +31,7 @@ def run(folder):
     d = mujoco.MjData(m)
     pelvis = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, 'pelvis')
     supported = {int(x) for x in [mujoco.mjtGeom.mjGEOM_PLANE, mujoco.mjtGeom.mjGEOM_BOX,
-                                 mujoco.mjtGeom.mjGEOM_SPHERE, mujoco.mjtGeom.mjGEOM_CAPSULE,
+                                 mujoco.mjtGeom.mjGEOM_SPHERE, mujoco.mjtGeom.mjGEOM_ELLIPSOID, mujoco.mjtGeom.mjGEOM_CAPSULE,
                                  mujoco.mjtGeom.mjGEOM_CYLINDER]}
     geoms = [g for g in range(m.ngeom) if m.geom_contype[g] and not belongs(m,int(m.geom_bodyid[g]),pelvis)]
     skipped = [mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) for g in geoms if m.geom_type[g] not in supported]
@@ -66,6 +66,7 @@ def run(folder):
                     z=np.abs(v)-size
                     distance=np.linalg.norm(np.maximum(z,0),axis=1)+np.minimum(np.max(z,axis=1),0)
                 elif kind==mujoco.mjtGeom.mjGEOM_SPHERE:distance=np.linalg.norm(v,axis=1)-size[0]
+                elif kind==mujoco.mjtGeom.mjGEOM_ELLIPSOID:distance=(np.linalg.norm(v/size,axis=1)-1)*min(size)
                 elif kind==mujoco.mjtGeom.mjGEOM_CAPSULE:
                     v[:,2]-=np.clip(v[:,2],-size[1],size[1]);distance=np.linalg.norm(v,axis=1)-size[0]
                 else:
