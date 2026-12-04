@@ -35,6 +35,7 @@ def run(source, destination, only_frame=None):
     motion = dict(np.load(source/'g1_motion.npz'))
     objects = dict(np.load(source/'object_motion.npz'))
     q = motion['qpos'].copy()
+    support_reference = np.load(source.parents[1]/'demo_reconstruction_v12_manual12/clip03/g1_motion.npz')['qpos']
     original = q.copy()
     if only_frame is None:
         original[:, 7:] = gaussian_filter1d(original[:, 7:], 2., axis=0)
@@ -42,6 +43,7 @@ def run(source, destination, only_frame=None):
     body = lambda name: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
     feet = [body(s+'_ankle_roll_link') for s in ['left', 'right']]
     wrist = body('right_wrist_yaw_link')
+    left_wrist = body('left_wrist_yaw_link')
     pelvis = body('pelvis')
     oid = body('demo_object')
     robot = [belongs(m, int(b), pelvis) for b in m.geom_bodyid]
@@ -59,7 +61,7 @@ def run(source, destination, only_frame=None):
     rows_out = []
     frames = [only_frame] if only_frame is not None else range(len(q))
     for f in frames:
-        d.qpos[:] = original[f]
+        d.qpos[:] = support_reference[f]
         d.mocap_pos[0] = objects['position'][f]
         d.mocap_quat[0] = objects['quaternion_wxyz'][f]
         kin(m, d)
@@ -68,6 +70,20 @@ def run(source, destination, only_frame=None):
         # so the crouched knee does not occupy the reaching arm's corridor.
         foot_positions[1, :2] += [.06, .08]
         foot_rotations = d.xmat[feet].reshape(2, 3, 3).copy()
+        for index, foot in enumerate(feet):
+            bottoms = []
+            for g in range(m.ngeom):
+                if not belongs(m,int(m.geom_bodyid[g]),foot) or not m.geom_contype[g]:continue
+                Rg=d.geom_xmat[g].reshape(3,3);center=d.geom_xpos[g]
+                if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX:
+                    bottoms.append(center[2]-np.abs(Rg[2])@m.geom_size[g])
+                elif m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
+                    mesh=m.geom_dataid[g];start=m.mesh_vertadr[mesh];count=m.mesh_vertnum[mesh]
+                    bottoms.append(np.min(m.mesh_vert[start:start+count]@Rg[2]+center[2]))
+            if bottoms:foot_positions[index,2] -= min(bottoms)-.0001
+        d.qpos[:]=original[f];kin(m,d)
+        yaw=Rotation.from_quat(support_reference[f,[4,5,6,3]]).as_euler('xyz')[2]
+        unused_offset=np.array([-.15*np.cos(yaw)-.13*np.sin(yaw),-.15*np.sin(yaw)+.13*np.cos(yaw),.08])
         initial_grip = d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset
         initial_rotation = d.xmat[wrist].reshape(3, 3).copy()
         contact = f >= 140
@@ -89,6 +105,10 @@ def run(source, destination, only_frame=None):
         def residuals():
             kin(m, d)
             task_j, task_e, cj, ce = [], [], [], []
+            mujoco.mj_jac(m,d,j1,None,d.xpos[left_wrist],left_wrist)
+            mujoco.mj_jac(m,d,j2,None,d.xpos[pelvis],pelvis)
+            task_j.extend((j1-j2)[:,active]*12)
+            task_e.extend((d.xpos[pelvis]+unused_offset-d.xpos[left_wrist])*12)
             for b, point, target, weight in [
                 (feet[0], d.xpos[feet[0]], foot_positions[0], 80),
                 (feet[1], d.xpos[feet[1]], foot_positions[1], 80),
