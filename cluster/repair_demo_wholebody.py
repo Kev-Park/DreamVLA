@@ -51,6 +51,7 @@ def run(source, destination, only_frame=None):
     wrist = body('right_wrist_yaw_link')
     left_wrist = body('left_wrist_yaw_link')
     pelvis = body('pelvis')
+    torso = body('torso_link')
     oid = body('demo_object')
     robot = [belongs(m, int(b), pelvis) for b in m.geom_bodyid]
     joints = [j for j in range(1, m.njnt)
@@ -92,6 +93,10 @@ def run(source, destination, only_frame=None):
         unused_offset=np.array([-.15*np.cos(yaw)-.13*np.sin(yaw),-.15*np.sin(yaw)+.13*np.cos(yaw),.08]) if clip in [3,4] else np.array([-.08*np.cos(yaw)-.18*np.sin(yaw),-.08*np.sin(yaw)+.18*np.cos(yaw),-.22])
         initial_grip = d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset
         initial_rotation = d.xmat[wrist].reshape(3, 3).copy()
+        torso_up=d.xmat[torso].reshape(3,3)[:,2].copy()
+        lift_blend=float(np.clip((objects['position'][f,2]-.28)/.27,0,1)) if clip in [3,4] else 0.
+        torso_up=torso_up*(1-lift_blend)+np.array([0,0,1])*lift_blend
+        torso_up/=np.linalg.norm(torso_up)
         contact = f >= contact_frame
         blend = float(np.clip((f-approach_start)/(contact_frame-approach_start), 0, 1));blend = blend*blend*(3-2*blend)
         target_up = initial_rotation[:, 2]*(1-blend)+np.array([0,0,1])*blend
@@ -143,6 +148,11 @@ def run(source, destination, only_frame=None):
                 else:
                     task_j.extend(rotj[:, active] * weight)
                     task_e.extend(Rotation.from_matrix(target @ d.xmat[b].reshape(3, 3).T).as_rotvec() * weight)
+            if clip in [3,4] and lift_blend>0:
+                mujoco.mj_jac(m,d,None,rotj,d.xpos[torso],torso)
+                current_up=d.xmat[torso].reshape(3,3)[:,2];axis=np.cross(current_up,torso_up);sine=np.linalg.norm(axis)
+                error=axis/max(sine,1e-9)*np.arctan2(sine,current_up@torso_up);weight=20*lift_blend
+                task_j.extend((np.eye(3)-np.outer(torso_up,torso_up))@rotj[:,active]*weight);task_e.extend(error*weight)
             worst = 0.
             samples=[(d,1.)]
             if only_frame is None and f:

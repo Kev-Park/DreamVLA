@@ -6,7 +6,7 @@ from scipy.spatial.transform import Rotation
 from fit_demo_dreamcontrol_hands import kin,write
 
 def run(clip):
- b=Path.home()/'kevin/eval_videos';src=b/f'demo_reconstruction_v12_crate_seeds2/clip{clip:02d}';dst=b/f'demo_reconstruction_v12_crate_seeds3/clip{clip:02d}';dst.mkdir(parents=True,exist_ok=False)
+ b=Path.home()/'kevin/eval_videos';src=b/f'demo_reconstruction_v12_crate_seeds2/clip{clip:02d}';dst=b/f'demo_reconstruction_v12_crate_seeds4/clip{clip:02d}';dst.mkdir(parents=True,exist_ok=False)
  for p in src.iterdir():
   if p.is_file():shutil.copy2(p,dst/p.name)
  (dst/'environment').symlink_to((src/'environment').resolve(),target_is_directory=True);shutil.copy2(src.parent/'shared_scene.json',dst.parent/'shared_scene.json')
@@ -27,7 +27,7 @@ def run(clip):
   for j in range(1,m.njnt):q['qpos'][f,m.jnt_qposadr[j]]=np.clip(q['qpos'][f,m.jnt_qposadr[j]],*m.jnt_range[j])
  q.update(root_translation=q['qpos'][:,:3],root_quaternion_wxyz=q['qpos'][:,3:7],joint_positions=q['qpos'][:,7:])
  np.savez(dst/'object_motion.npz',**o);np.savez(dst/'g1_motion.npz',**q)
- settings.update(manual_reach_pose=str(b/f'demo_reconstruction_v12_crate_pilot3/clip{clip:02d}'),object_clearance_normal=normal.tolist(),max_manual_object_shift_m=max(changes),route='Pull crate past nearest table end before lifting into apron height; geometry unchanged');write(dst/'manual_path_edits.json',settings)
+ settings.update(independent_frames=True,manual_reach_pose=str(b/f'demo_reconstruction_v12_crate_pilot3/clip{clip:02d}'),object_clearance_normal=normal.tolist(),max_manual_object_shift_m=max(changes),route='Pull crate past nearest table end before lifting into apron height; geometry unchanged');write(dst/'manual_path_edits.json',settings)
  print('REVISED_CRATE',clip,max(changes),flush=True)
 if __name__=='__main__':
  p=argparse.ArgumentParser();p.add_argument('--clip',type=int,required=True);a=p.parse_args();run(a.clip)

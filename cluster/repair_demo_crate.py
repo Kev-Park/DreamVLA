@@ -42,6 +42,7 @@ def run(source, destination, only_frame=None):
     support_path=Path(settings.get('support_reference',str(source.parents[1]/'demo_reconstruction_v12_manual12/clip03')))
     support_reference=np.load(support_path/'g1_motion.npz')['qpos']
     approach_start=settings.get('approach_start',90);contact_frame=settings.get('contact_frame',140)
+    independent=settings.get('independent_frames',False)
     original = q.copy()
     if only_frame is None:
         original[:, 7:] = gaussian_filter1d(original[:, 7:], 2., axis=0)
@@ -110,7 +111,7 @@ def run(source, destination, only_frame=None):
             rotation=Rotation.from_rotvec(Rotation.from_matrix(desired_rotation@current_R.T).as_rotvec()*blend).as_matrix()@current_R
             targets.append((hand,offset,target,rotation))
         target_grip=targets[0][2]
-        if only_frame is None and f:d.qpos[:]=q[f-1]
+        if only_frame is None and f and not independent:d.qpos[:]=q[f-1]
         finger_target=[]
         for j in finger_joints:
             index=(j-23) if j<30 else (j-37)
@@ -133,7 +134,7 @@ def run(source, destination, only_frame=None):
                 task_j.extend(rotj[:,active]*weight);task_e.extend(Rotation.from_matrix(rotation@d.xmat[body_id].reshape(3,3).T).as_rotvec()*weight)
             worst = 0.
             samples=[(d,1.)]
-            if only_frame is None and f:
+            if only_frame is None and f and not independent:
                 mujoco.mj_differentiatePos(m,interpolation_velocity,1.,q[f-1],d.qpos)
                 for fraction in [.25,.5,.75]:
                     midpoint_data.qpos[:]=q[f-1]
@@ -183,7 +184,7 @@ def run(source, destination, only_frame=None):
                 adr = m.jnt_qposadr[j]
                 lower[k] = max(lower[k], m.jnt_range[j, 0]-d.qpos[adr])
                 upper[k] = min(upper[k], m.jnt_range[j, 1]-d.qpos[adr])
-            if only_frame is None and f:
+            if only_frame is None and f and not independent:
                 mujoco.mj_differentiatePos(m,difference,1.,d.qpos,q[f-1])
                 rate=np.full(dim,np.deg2rad(4.));rate[:3]=.012;rate[3:6]=np.deg2rad(2.)
                 for k,j in enumerate(joints,6):
