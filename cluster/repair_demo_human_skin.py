@@ -53,7 +53,11 @@ def run(source,destination):
         d.mocap_pos[0]=objects['position'][f];d.mocap_quat[0]=objects['quaternion_wxyz'][f];mujoco.mj_kinematics(m,d);centers.append(d.geom_xpos[geoms].copy());rotations.append(d.geom_xmat[geoms].reshape(-1,3,3).copy())
     centers=tensor(centers);rotations=tensor(rotations);sizes=tensor(m.geom_size[geoms]);types=m.geom_type[geoms]
     table=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_GEOM,'table_top');table_R=d.geom_xmat[table].reshape(3,3);table_center=d.geom_xpos[table].copy()
-    normal=-table_R[:,1];bound=float(table_center@normal+m.geom_size[table,1]);normal=tensor(normal)
+    edge_axis=1;edge_sign=-1.
+    if source.name in ['clip05','clip06']:
+        local_object=(objects['position'][0]-table_center)@table_R
+        edge_axis=int(np.argmin(m.geom_size[table,:2]-np.abs(local_object[:2])));edge_sign=float(np.sign(local_object[edge_axis]))
+    normal=table_R[:,edge_axis]*edge_sign;bound=float(table_center@normal+m.geom_size[table,edge_axis]);normal=tensor(normal)
     tabletop=float(table_center[2]+m.geom_size[table,2])
     floor_reach=source.name in ['clip03','clip04','clip05','clip06']
     optimizer=torch.optim.Adam([pose,translation,other],lr=.003)
