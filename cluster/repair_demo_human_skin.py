@@ -75,6 +75,13 @@ def run(source,destination):
     torso_labels=torch.tensor([0,3,6,9,12,13,14],device=device)
     torso_faces=faces[torch.isin(labels[faces],torso_labels).all(1)][::3]
     arm_vertices=torch.where(torch.isin(labels,torch.tensor([16,17,18,19,20,21]+list(range(25,55)),device=device)))[0][::4]
+    pose_radius=torch.full_like(pose,.5)
+    crate_clip=source.name in ['clip05','clip06']
+    if crate_clip:
+        for joint in [16,17,18,19,20,21]:pose_radius[:,(joint-1)*3:joint*3]=1.2
+        dimensions=np.array(json.loads((source/'scene_parameters.json').read_text())['object']['dimensions'])
+        object_R=Rotation.from_quat(objects['quaternion_wxyz'][:,[1,2,3,0]]).as_matrix()
+        wrist_targets=tensor(np.stack([objects['position']+np.einsum('fij,j->fi',object_R,np.array([side*(dimensions[0]/2+.035),0,dimensions[2]/2+.075])) for side in [1,-1]],axis=1))
     history=[]
     for iteration in range(400):
         optimizer.param_groups[0]['lr']=.003 if iteration<100 else .0005 if iteration<220 else .0001
@@ -122,7 +129,9 @@ def run(source,destination):
                 sole=world[:,ids,2].amin(1)
                 support+=(sole-float(floor_height)-.002).square().mean()*1e4
         contact_loss=world.new_tensor(0.)
-        if object_indices:
+        if crate_clip:
+            contact_loss=((joints[:,[20,21]]@R.T*scale+C-wrist_targets).square().sum(-1)*contact_gate[:,None]).mean()*5e3
+        elif object_indices:
             object_distance=torch.stack([distances[i+1] for i in object_indices]).amin(0)
             for ids in digit_groups:
                 nearest=(object_distance[:,ids]-.001).abs().topk(5,dim=1,largest=False).values.mean(1)
@@ -130,7 +139,7 @@ def run(source,destination):
         loss=collision*(1e5 if iteration<120 else 1e6)+self_collision*1e5+reprojection+regular+temporal+support+contact_loss
         loss.backward();torch.nn.utils.clip_grad_norm_([pose,translation,other],10);optimizer.step()
         with torch.no_grad():
-            pose.copy_(torch.maximum(torch.minimum(pose,prior['body_pose']+.5),prior['body_pose']-.5))
+            pose.copy_(torch.maximum(torch.minimum(pose,prior['body_pose']+pose_radius),prior['body_pose']-pose_radius))
             translation.copy_(torch.maximum(torch.minimum(translation,prior['transl']+.15),prior['transl']-.15))
             other[:,:9]=other_prior[:,:9];other[:,9:]=torch.maximum(torch.minimum(other[:,9:],other_prior[:,9:]+.15),other_prior[:,9:]-.15)
         if iteration%20==0:
