@@ -236,7 +236,7 @@ def run(source, destination, only_frame=None):
                   joint_positions=q[:, 7:], body_positions=np.array(positions))
     np.savez(destination/'g1_motion.npz', **motion)
     write(destination/'wholebody_repair_audit.json', dict(frames=rows_out, only_frame=only_frame,
-                                                        physical_grasp_validated=False))
+                                                        physical_grasp_validated=False,grasp_height_above_object_center_m=.04,contact_frame=contact_frame))
     print('WHOLEBODY_COMPLETE', flush=True)
 
 
