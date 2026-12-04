@@ -16,10 +16,55 @@ from scipy.spatial.transform import Rotation
 
 ROOT=Path.home()/'kevin'
 BASE=ROOT/'eval_videos'
-OUT=BASE/'demo_reconstruction_v12_review'
+OUT=BASE/'demo_reconstruction_v12_review2'
 
 def text(x):return ' '.join(map(str,np.asarray(x).ravel()))
 def dump(p,x):p.write_text(json.dumps(x,indent=2))
+
+def refine_reach(model, motion):
+    """Bounded body IK against the original dense human path, never the object.
+
+    Feet and torso orientation stay anchored. A failed reach remains a reported
+    residual rather than becoming an invented hand/object attachment.
+    """
+    from retarget_demo_g1 import MAP
+    data=mujoco.MjData(model);initial=motion['qpos'].copy()
+    ids=[mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,n) for _,n,_ in MAP]
+    orient=[mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,n) for n in ['pelvis','torso_link','left_ankle_roll_link','right_ankle_roll_link']]
+    indices=[j for j,_,_ in MAP];weights=np.array([.5,.7,.7,8,8,.7,.7,2,2,8,8])
+    jac=np.zeros((3,model.nv));rotjac=np.zeros_like(jac);diff=np.zeros(model.nv)
+    bounds=np.r_[np.full(3,.10),np.full(3,np.deg2rad(15)),np.full(model.nv-6,np.deg2rad(35))]
+    corrections=[];before=[]
+    for f,q in enumerate(initial):
+        data.qpos[:]=q;mujoco.mj_forward(model,data)
+        target=motion['target_joints_zup'][f,indices].copy();target[3:5]=data.xpos[np.array(ids)[3:5]]
+        rotations=data.xmat[orient].reshape(-1,3,3).copy()
+        before.append(np.linalg.norm(target[-2:]-data.xpos[ids[-2:]],axis=1))
+        for _ in range(25):
+            mujoco.mj_forward(model,data);J=[];err=[]
+            for bi,t,w in zip(ids,target,weights):
+                mujoco.mj_jacBody(model,data,jac,None,bi);J.append(jac.copy()*w);err.append((t-data.xpos[bi])*w)
+            for bi,t,w in zip(orient,rotations,[.5,.4,2.,2.]):
+                mujoco.mj_jacBody(model,data,None,rotjac,bi);J.append(rotjac.copy()*w);err.append(Rotation.from_matrix(t@data.xmat[bi].reshape(3,3).T).as_rotvec()*w)
+            J=np.concatenate(J);err=np.concatenate(err)
+            mujoco.mj_differentiatePos(model,diff,1.,data.qpos,q)
+            delta=np.linalg.solve(J.T@J+np.eye(model.nv)*.05,J.T@err+.02*diff)
+            mujoco.mj_integratePos(model,data.qpos,np.clip(delta,-.06,.06),1.)
+            mujoco.mj_differentiatePos(model,diff,1.,q,data.qpos)
+            data.qpos[:]=q;mujoco.mj_integratePos(model,data.qpos,np.clip(diff,-bounds,bounds),1.)
+            for ji in range(model.njnt):
+                if model.jnt_limited[ji]:
+                    a=model.jnt_qposadr[ji];data.qpos[a]=np.clip(data.qpos[a],*model.jnt_range[ji])
+        mujoco.mj_differentiatePos(model,diff,1.,q,data.qpos);corrections.append(diff.copy())
+    corrections=gaussian_filter1d(np.array(corrections),2,axis=0)
+    result=[];positions=[];after=[]
+    for f,(q,delta) in enumerate(zip(initial,corrections)):
+        data.qpos[:]=q;mujoco.mj_integratePos(model,data.qpos,delta,1.);mujoco.mj_forward(model,data)
+        result.append(data.qpos.copy());positions.append(data.xpos.copy())
+        after.append(np.linalg.norm(motion['target_joints_zup'][f,[20,21]]-data.xpos[ids[-2:]],axis=1))
+    result=np.array(result)
+    motion.update(qpos=result,root_translation=result[:,:3],root_quaternion_wxyz=result[:,3:7],joint_positions=result[:,7:],body_positions=np.array(positions))
+    return dict(wrist_target_mean_cm_before=float(np.mean(before)*100),wrist_target_mean_cm_after=float(np.mean(after)*100),max_hinge_frame_delta_degrees=float(np.max(np.abs(np.diff(result[:,7:],axis=0)))*180/np.pi),method='Dense original human wrist/elbow targets; anchored feet and torso orientation; bounded smooth correction; no object attraction',collision_validated=False)
 
 def run(clip):
     src=BASE/f'demo_reconstruction_v12/clip{clip:02d}'
@@ -108,7 +153,9 @@ def run(clip):
     positions=(rays*depth[:,None])@R.T+C
     obj=dict(np.load(src/'object_motion.npz'));obj['position']=positions
     np.savez(dest/'object_motion.npz',**obj)
-    motion=np.load(dest/'g1_motion.npz');model=mujoco.MjModel.from_xml_path(str(dest/'scene.xml'));data=mujoco.MjData(model)
+    motion=dict(np.load(dest/'g1_motion.npz'));model=mujoco.MjModel.from_xml_path(str(dest/'scene.xml'));data=mujoco.MjData(model)
+    reach=refine_reach(model,motion);np.savez(dest/'g1_motion.npz',**motion)
+    dump(dest/'reach_fit.json',reach)
     model.opt.disableflags &= ~int(mujoco.mjtDisableBit.mjDSBL_CONTACT)
     objid=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,'demo_object')
     wristids=[mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,n) for n in ['left_wrist_yaw_link','right_wrist_yaw_link']]
