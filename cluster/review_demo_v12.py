@@ -78,7 +78,18 @@ def run(clip):
         band=verts[np.abs(verts[:,2]-z)<.025*s]
         assert len(band)>0
         centre=band.mean(0);yaw=params['background_robot']['yaw'];side=np.array([-np.sin(yaw),np.cos(yaw),0.])
-        start=np.fromstring(hook.get('fromto'),sep=' ')[3:]
+        # A projected hook pixel alone previously put the hook several metres
+        # in front of the robot. Place it above the supported assembly in 3D.
+        jib=stand.find("geom[@name='v12_jib']")
+        cable=stand.find("geom[@name='v12_cable']")
+        oldjib=np.fromstring(jib.get('fromto'),sep=' ')
+        overhead=centre.copy();overhead[2]=max(oldjib[2],z1+.25*s)
+        hooktop=centre.copy();hooktop[2]=z1+.10*s
+        start=hooktop.copy();start[2]-=.06*s
+        jib.set('fromto',text([oldjib[:3],overhead]))
+        cable.set('fromto',text([overhead,hooktop]))
+        hook.set('fromto',text([hooktop,start]))
+        assert np.linalg.norm(start-centre)<.5*s
         for sign in [-1,1]:
             target=centre+sign*.09*s*side
             ET.SubElement(stand,'geom',name=f'review_harness_{sign}',type='capsule',fromto=text([start,target]),size='.009',rgba='.65 .14 .07 1',group='2')
