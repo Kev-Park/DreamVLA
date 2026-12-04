@@ -66,10 +66,11 @@ def fit_table(scene, meta, ann):
         return np.r_[q[near]-ann['near_left'], q[far]-ann['far_left'],
                      line_distance(q[near_other],ann['near_left'],ann['near_edge_exit']),
                      line_distance(q[far_other],ann['far_left'],ann['far_edge_exit']),
-                     (x[3]/x[4]-2.74/1.525)*2]
-    lower=initial-np.array([.8,.8,.6,.65,.45]);upper=initial+np.array([.8,.8,.6,.65,.45]);lower[3:]=np.maximum(lower[3:],.2)
+                     (x[3]/x[4]-2.74/1.525)*250,
+                     (x[3:]/initial[3:]-1)*100]
+    lower=initial-np.array([.25,.25,.35,.05,.03]);upper=initial+np.array([.25,.25,.35,.05,.03])
     fit=least_squares(residual,initial,bounds=(lower,upper),max_nfev=200)
-    return fit.x,dict(initial=initial.tolist(),fitted=fit.x.tolist(),pixel_residual_before=residual(initial)[:6].tolist(),pixel_residual_after=residual(fit.x)[:6].tolist(),height_preserved=z,scale_status='Inherited estimated G1-scaled room; not metric calibration',annotation_provenance='demo_v12_annotations.json')
+    return fit.x,dict(initial=initial.tolist(),fitted=fit.x.tolist(),pixel_residual_before=residual(initial)[:6].tolist(),pixel_residual_after=residual(fit.x)[:6].tolist(),height_preserved=z,scale_status='Inherited estimated G1-scaled room; not metric calibration',annotation_provenance='demo_v12_annotations.json',semantic_constraint='Dimensions bounded within 6 percent of prior and strong table aspect-ratio prior; residual mismatch retained rather than shrinking furniture')
 
 
 def prepare(clip):
@@ -237,6 +238,10 @@ def build(clip):
         # Exclude foreground and uncertain temporal-background pixels, identically.
         intersection=(prediction&(target>0)&valid).sum();union=((prediction|(target>0))&valid).sum()
         metrics['table_visible_mask_iou']=float(intersection/max(union,1))
+        prior_image,prior_seg,prior_model=render(ET.parse(BASE/'demo_reconstruction_v11/clip01/scene.xml'),meta,folder)
+        prior_id=mujoco.mj_name2id(prior_model,mujoco.mjtObj.mjOBJ_GEOM,'env_table_appearance')
+        prior=prior_seg[...,0]==prior_id
+        metrics['table_visible_mask_iou_v11']=float((prior&(target>0)&valid).sum()/max(((prior|(target>0))&valid).sum(),1))
         overlay=cv2.imread(str(folder/'source_start.png'))
         for mask,color in [(target,(0,255,255)),(prediction.astype(np.uint8),(255,0,255))]:
             contours,_=cv2.findContours(mask,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE);cv2.drawContours(overlay,contours,-1,color,2)
