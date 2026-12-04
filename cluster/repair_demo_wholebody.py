@@ -60,6 +60,9 @@ def run(source, destination, only_frame=None):
         d.mocap_quat[0] = objects['quaternion_wxyz'][f]
         kin(m, d)
         foot_positions = d.xpos[feet].copy()
+        # Manual stance correction: place the right foot 10 cm outward
+        # so the crouched knee does not occupy the reaching arm's corridor.
+        foot_positions[1, :2] += [.06, .08]
         foot_rotations = d.xmat[feet].reshape(2, 3, 3).copy()
         initial_grip = d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset
         initial_rotation = d.xmat[wrist].reshape(3, 3).copy()
