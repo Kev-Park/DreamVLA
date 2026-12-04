@@ -7,7 +7,7 @@ from scipy.spatial.transform import Rotation
 from scipy.ndimage import gaussian_filter1d
 from fit_demo_dreamcontrol_hands import kin,write
 BASE=Path.home()/'kevin/eval_videos'
-p=BASE/'demo_reconstruction_v12_dreamcontrol_continuous/clip03';out=BASE/'demo_reconstruction_v12_manual8';dst=out/'clip03';dst.mkdir(parents=True,exist_ok=False)
+p=BASE/'demo_reconstruction_v12_dreamcontrol_continuous/clip03';out=BASE/'demo_reconstruction_v12_manual9';dst=out/'clip03';dst.mkdir(parents=True,exist_ok=False)
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json']:shutil.copy2(p/name,dst/name)
 (dst/'environment').symlink_to((p/'environment').resolve(),target_is_directory=True);shutil.copy2(BASE/'demo_reconstruction_v12_review2/shared_scene.json',out/'shared_scene.json')
 m=mujoco.MjModel.from_xml_path(str(dst/'scene.xml'));d=mujoco.MjData(m);motion=dict(np.load(dst/'g1_motion.npz'));old=np.load(BASE/'demo_reconstruction_v12_review2/clip03/g1_motion.npz');obj=dict(np.load(dst/'object_motion.npz'));n=len(motion['qpos']);q=np.tile(m.qpos0,(n,1));q[:,:7]=old['qpos'][:,:7]
@@ -24,34 +24,35 @@ jac=np.zeros((3,m.nv));jr=jac.copy();diff=np.zeros(m.nv);poses=[];targets=[]
 for f,prior in enumerate(q):
  d.qpos[:]=prior
  for j,value in zip(range(16,23),[.10,.35,0,.30,0,0,0]):d.qpos[m.jnt_qposadr[j]]=value
+ for j,value in zip(range(30,37),[.10,-.35,0,.30,0,0,0]):d.qpos[m.jnt_qposadr[j]]=value
  kin(m,d);fp=d.xpos[feet].copy();fr=d.xmat[feet].reshape(2,3,3).copy();tr=d.xmat[torso].reshape(3,3).copy();left=d.xpos[wrists[0]].copy()+np.array([.08,-.06,0.])
  # A continuous interpolation of observed reach timing, not a phase-labelled loss.
  reach=PchipInterpolator([0,45,100,140,180,296],[0,0,.5,1,1,1])(f)
- direction=np.array([-.8,.6,0.]);R=np.column_stack(([0,0,-1],direction,np.cross([0,0,-1],direction)))
- grip=object_path[f]+np.array([0.,0.,.06]);local_grip=np.array([.115,.045,0.]);start_grip=d.xpos[wrists[1]]+d.xmat[wrists[1]].reshape(3,3)@local_grip;right=(1-reach)*start_grip+reach*grip;# Manually route the descending wrist outside the near table edge.
+ direction=np.array([-.8115167,.58432922,0.]);R=np.column_stack((direction,np.cross([0,0,1],direction),[0,0,1]))
+ grip=object_path[f]+np.array([0.,0.,.075]);local_grip=np.array([.15,.09,0.]);start_grip=d.xpos[wrists[1]]+d.xmat[wrists[1]].reshape(3,3)@local_grip;right=(1-reach)*start_grip+reach*grip;# Manually route the descending wrist outside the near table edge.
  outward=np.array([.58432922,.8115167,0.]);bump=4*reach*(1-reach)*np.exp(-((right[2]-.60)/.17)**2)
  right+=outward*.18*bump
  elbow=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'right_elbow_link');elbow_target=d.xpos[elbow].copy()+outward*.10*bump
  targets.append([left,right])
  for it in range(80):
   kin(m,d);rows=[];errors=[]
-  for b,t,w in [(feet[0],fp[0],100),(feet[1],fp[1],100),(wrists[1],right,20),(elbow,elbow_target,3)]:
+  for b,t,w in [(feet[0],fp[0],100),(feet[1],fp[1],100),(wrists[1],right,20),(elbow,elbow_target,3*(1-reach))]:
    point=d.xpos[b]+d.xmat[b].reshape(3,3)@local_grip if b==wrists[1] else d.xpos[b]
    mujoco.mj_jac(m,d,jac,None,point,b);rows.extend(jac*w);errors.extend((t-point)*w)
-  for b,t,w in [(feet[0],fr[0],15),(feet[1],fr[1],15),(torso,tr,.3),(wrists[1],R,reach*.2)]:
+  for b,t,w in [(feet[0],fr[0],15),(feet[1],fr[1],15),(torso,tr,.3),(wrists[1],R,reach*2.)]:
    mujoco.mj_jac(m,d,None,jr,d.xpos[b],b);rows.extend(jr*w);errors.extend(Rotation.from_matrix(t@d.xmat[b].reshape(3,3).T).as_rotvec()*w)
-  J=np.array(rows);e=np.array(errors);mujoco.mj_differentiatePos(m,diff,1,d.qpos,prior);active=np.array([k for k in range(m.nv) if k not in [0,1,3,4,5] and not 21<=k<35]);A=J[:,active];delta=np.zeros(m.nv);delta[active]=np.linalg.solve(A.T@A+np.eye(len(active))*.04,A.T@e+.04*diff[active]);delta=np.clip(delta,-.035,.035);mujoco.mj_integratePos(m,d.qpos,delta,1);d.qpos[2]=np.clip(d.qpos[2],prior[2]-.28,prior[2]+.03)
+  J=np.array(rows);e=np.array(errors);mujoco.mj_differentiatePos(m,diff,1,d.qpos,prior);active=np.array([k for k in range(m.nv) if k not in [0,1,3,4,5] and not 21<=k<35]);A=J[:,active];delta=np.zeros(m.nv);delta[active]=np.linalg.solve(A.T@A+np.eye(len(active))*.04,A.T@e+.04*diff[active]);delta=np.clip(delta,-.035,.035);mujoco.mj_integratePos(m,d.qpos,delta,1);d.qpos[2]=np.clip(d.qpos[2],prior[2]-.35,prior[2]+.03)
   for j in range(1,m.njnt):
    a=m.jnt_qposadr[j];d.qpos[a]=np.clip(d.qpos[a],*m.jnt_range[j])
  for j in range(1,m.njnt):
   name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_JOINT,j)
   if name.startswith('right_hand_'):
    closed=0 if 'thumb_0' in name else -np.pi/3 if 'thumb_1' in name else -np.pi/2 if 'thumb_2' in name else np.pi/2
-   d.qpos[m.jnt_qposadr[j]]=closed*.35*reach
+   d.qpos[m.jnt_qposadr[j]]=closed*(.6 if 'thumb' in name else .7)*reach
  poses.append(d.qpos.copy())
 q=np.array(poses);q[:,7:]=gaussian_filter1d(q[:,7:],2,axis=0);q[:,:3]=gaussian_filter1d(q[:,:3],2,axis=0)
 positions=[]
 for f,pose in enumerate(q):d.qpos[:]=pose;kin(m,d);positions.append(d.xpos.copy())
 motion.update(qpos=q,root_translation=q[:,:3],root_quaternion_wxyz=q[:,3:7],joint_positions=q[:,7:],body_positions=np.array(positions));np.savez(dst/'g1_motion.npz',**motion);np.savez(dst/'object_motion.npz',**obj)
-write(dst/'manual_path_edits.json',dict(source_visual_review='Source comparison frames 0-296; floor contact through approximately frame180, then lift to waist',object_waypoint_frames=frames,object_waypoints=points,robot_start_offset_m=[0,0,0],left_hand_backward_offset_m=[.08,-.06,0],right_wrist_table_edge_detour_m=.18,grasp_height_above_object_center_m=.06,max_additional_crouch_m=.28,unused_left_arm_rest_pose=True,grasp_orientation='Palm longitudinal axis downward, palm toward bottle',review_status='Candidate requiring collision repair and visual re-review',physical_grasp_validated=False))
+write(dst/'manual_path_edits.json',dict(source_visual_review='Source comparison frames 0-296; floor contact through approximately frame180, then lift to waist',object_waypoint_frames=frames,object_waypoints=points,robot_start_offset_m=[0,0,0],left_hand_backward_offset_m=[.08,-.06,0],right_wrist_table_edge_detour_m=.18,grasp_height_above_object_center_m=.075,max_additional_crouch_m=.35,unused_left_arm_rest_pose=True,grasp_orientation='Bottle axis aligned with wrist Z; canonical geometric enclosure from demo_dreamcontrol_grasp/bottle_enclosure_axisz.json',review_status='Candidate requiring collision repair and visual re-review',physical_grasp_validated=False))
 print('MANUAL_SEED_COMPLETE',flush=True)
