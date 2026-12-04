@@ -76,6 +76,7 @@ def run(source,destination):
     torso_faces=faces[torch.isin(labels[faces],torso_labels).all(1)][::3]
     arm_vertices=torch.where(torch.isin(labels,torch.tensor([16,17,18,19,20,21]+list(range(25,55)),device=device)))[0][::4]
     pose_radius=torch.full_like(pose,.5)
+    for joint in [7,8,10,11]:pose_radius[:,(joint-1)*3:joint*3]=.9
     crate_clip=source.name in ['clip05','clip06']
     if crate_clip:
         for joint in [16,17,18,19,20,21]:pose_radius[:,(joint-1)*3:joint*3]=1.2
@@ -86,13 +87,13 @@ def run(source,destination):
         if settings.get('grasp_layout')=='front_rim':
             wrist_targets=tensor(np.stack([objects['position']+np.einsum('fij,j->fi',object_R,np.array([side*.07,dimensions[1]/2+.035,dimensions[2]/2+.075])) for side in [1,-1]],axis=1))
     with torch.no_grad():
-        reference_params={k:tensor(reference_archive['incam_'+k][:1]) for k in ['body_pose','betas','global_orient','transl']}
+        neutral_params=dict(body_pose=torch.zeros_like(pose[:1]),betas=prior['betas'][:1],global_orient=torch.zeros_like(prior['global_orient'][:1]),transl=torch.zeros_like(translation[:1]))
         saved_other=model.other_default_pose;model.other_default_pose=other_prior[:1]
-        initial_skin=model(**reference_params)[0]@R.T*scale+C;model.other_default_pose=saved_other
+        neutral_skin=model(**neutral_params)[0];neutral_joints=jmodel(**neutral_params)[0];model.other_default_pose=saved_other
     foot_joint_targets=reference_world[:,[7,10,8,11]].clone()
     for group,indices in zip(foot_groups,[(0,1),(2,3)]):
-        initial_bottom=initial_skin[group,2].min()
-        for index in indices:foot_joint_targets[:,index,2]=float(floor_height)+.002+reference_world[0,[7,10,8,11][index],2]-initial_bottom
+        neutral_bottom=neutral_skin[group,1].min()
+        for index in indices:foot_joint_targets[:,index,2]=float(floor_height)+.002+(neutral_joints[[7,10,8,11][index],1]-neutral_bottom)*scale
     original_pose=tensor(reference_archive['incam_body_pose']);original_translation=tensor(reference_archive['incam_transl'])
     body_weights=torch.full_like(pose,20.);body_weights[:,45:]=.3
     history=[]
