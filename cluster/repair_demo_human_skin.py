@@ -58,7 +58,7 @@ def run(source,destination):
     floor_reach=source.name in ['clip03','clip04']
     optimizer=torch.optim.Adam([pose,translation,other],lr=.003)
     labels=model.lbs_weights.argmax(1)
-    foot_groups=[torch.where(labels==j)[0] for j in [7,10,8,11]]
+    foot_groups=[torch.where((labels==a)|(labels==b))[0] for a,b in [(7,10),(8,11)]]
     digit_groups=[torch.where(labels==j)[0] for j in [42,45,54]]
     reference_world=reference_joints@R.T*scale+C
     contact_gate=torch.exp(-((reference_world[:,21]-tensor(objects['position'])).norm(dim=-1)/.14).pow(4))
@@ -85,7 +85,9 @@ def run(source,destination):
             # Route the body past the near edge consistently instead of letting
             # adjacent skin vertices escape through opposite faces of a thin slab.
             height_gate=torch.sigmoid((world[...,2]-(tabletop-.10))/.01)*torch.sigmoid(((tabletop+.015)-world[...,2])/.01)
-            lateral=(bound+.002-world@normal).clamp_min(0)*height_gate
+            local=(world-tensor(table_center))@tensor(table_R)
+            footprint=torch.sigmoid((m.geom_size[table,0]+.02-local[...,0].abs())/.01)*torch.sigmoid((m.geom_size[table,1]+.02-local[...,1].abs())/.01)
+            lateral=(bound+.002-world@normal).clamp_min(0)*height_gate*footprint
             collision+=lateral.topk(128,dim=1).values.square().mean()
         joints=jmodel(**params);pixels=torch.einsum('fvc,fdc->fvd',joints,K);pixels=pixels[...,:2]/pixels[...,2:]
         reprojection=((pixels-reference_pixels)/20).square().mean()
