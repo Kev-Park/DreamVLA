@@ -129,13 +129,19 @@ def run(source, destination, only_frame=None):
             index=(j-23) if j<30 else (j-37)
             value=grasp['finger_qpos'][index]*(-1 if j<30 else 1)
             finger_target.append(original[f,m.jnt_qposadr[j]]*(1-blend)+value*blend)
+        # Initialize the actual articulated grasp, not just its wrist center.
+        for j,target in zip(finger_joints,finger_target):
+            adr=m.jnt_qposadr[j]
+            if only_frame is None and f and not independent:
+                target=np.clip(target,q[f-1,adr]-np.deg2rad(6),q[f-1,adr]+np.deg2rad(6))
+            d.qpos[adr]=np.clip(target,*m.jnt_range[j])
 
         def residuals():
             kin(m, d)
             task_j, task_e, cj, ce = [], [], [], []
             for j,target in zip(finger_joints,finger_target):
-                row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=3.
-                task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*3.)
+                row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=12.
+                task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*12.)
             point_tasks=[(feet[0],d.xpos[feet[0]],foot_positions[0],200),(feet[1],d.xpos[feet[1]],foot_positions[1],200)]
             point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,160) for hand,offset,target,rotation in targets]
             for body_id,point,target,weight in point_tasks:
@@ -192,7 +198,8 @@ def run(source, destination, only_frame=None):
             A, e, C, gap, worst = residuals()
             feasible_hands=all(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)<.005 for hand,offset,target,rotation in targets)
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.002
-            settled=iteration>=20 and feasible_hands and feasible_feet
+            fingers_settled=max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target))<np.deg2rad(3)
+            settled=iteration>=20 and feasible_hands and feasible_feet and fingers_settled
             if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
                 break
             mujoco.mj_differentiatePos(m, difference, 1., d.qpos, original[f])
