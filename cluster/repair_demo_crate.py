@@ -109,11 +109,15 @@ def run(source, destination, only_frame=None):
         blend = float(np.clip((f-approach_start)/(contact_frame-approach_start), 0, 1));blend = blend*blend*(3-2*blend)
         object_rotation=Rotation.from_quat(objects['quaternion_wxyz'][f,[1,2,3,0]]).as_matrix()
         desired_rotation=object_rotation@np.column_stack(([0,0,-1],[1,0,0],[0,-1,0]))
+        front_rim=settings.get('grasp_layout')=='front_rim'
         initial_left=d.xpos[left_wrist]+d.xmat[left_wrist].reshape(3,3)@left_offset
         targets=[]
         for hand,offset,side in [(wrist,grip_offset,-1),(left_wrist,left_offset,1)]:
             current=d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset
-            point=objects['position'][f]+object_rotation@np.array([side*dimensions[0]/2,0,dimensions[2]/2-.009])
+            if front_rim:
+                point=objects['position'][f]+object_rotation@np.array([side*.07,dimensions[1]/2,dimensions[2]/2-.009])
+                desired_rotation=object_rotation@np.column_stack(([0,0,-1],[0,side,0],[side,0,0]))
+            else:point=objects['position'][f]+object_rotation@np.array([side*dimensions[0]/2,0,dimensions[2]/2-.009])
             target=current*(1-blend)+point*blend
             current_R=d.xmat[hand].reshape(3,3)
             rotation=Rotation.from_rotvec(Rotation.from_matrix(desired_rotation@current_R.T).as_rotvec()*blend).as_matrix()@current_R
@@ -263,6 +267,7 @@ def run(source, destination, only_frame=None):
         q[f] = d.qpos
         _, e, _, gap, worst = residuals()
         row = dict(frame=f, iterations=iteration+1, max_penetration_m=worst,
+                   both_hand_errors_m=[float(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)) for hand,offset,target,rotation in targets],
                    grip_error_m=float(np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3, 3)@grip_offset-target_grip)),
                    foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
         rows_out.append(row)
