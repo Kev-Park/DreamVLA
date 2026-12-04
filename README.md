@@ -90,6 +90,13 @@ Task configuration, trained weights, preprocessing statistics, reference bank,
 reset seeds and metric definition must match before comparing success rates.
 The public package itself does not include the external datasets or weights.
 
+**Public release policy:** the repository and release packages will ship
+without model weights, including the custom SONIC encoder. Private weights
+used for compatibility/reproduction tests are temporary external fixtures.
+Installation must document required checkpoints and companion files and check
+their availability; it must not silently substitute another encoder or model.
+See [release boundaries](docs/PACKAGING.md#weight-free-public-release).
+
 ## Development
 
 Install `build` and `pytest` in a lightweight tooling environment, then run:

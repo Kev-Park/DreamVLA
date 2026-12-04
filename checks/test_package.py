@@ -81,7 +81,9 @@ def test_wheel_install_has_both_contributions_and_light_cli(tmp_path):
         assert "dreamvla/setup.py" in names
         for task in ("pick", "walk_pick", "drawer", "button"):
             assert f"dreamvla/tasks/{task}/__init__.py" in names
-        assert not any(name.endswith((".pt", ".pkl", ".usd")) for name in names)
+        assert not any(name.lower().endswith((
+            ".pt", ".pth", ".ckpt", ".safetensors", ".onnx", ".engine", ".pkl", ".usd"
+        )) for name in names)
     prefix = tmp_path / "clean"
     venv.EnvBuilder(with_pip=False).create(prefix)
     python = prefix / ("Scripts/python.exe" if os.name == "nt" else "bin/python")

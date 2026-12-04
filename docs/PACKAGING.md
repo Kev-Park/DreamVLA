@@ -40,6 +40,30 @@ cached-feature/head training and the contributed native online GR00T launcher
 remain different recipes. No single automatic DAgger implementation is claimed
 to reproduce every historical experiment.
 
+## Weight-free public release
+
+User decision (2026-12-04): ship the public repository and release artifacts
+without any model weights. In particular, the custom SONIC encoder must not be
+bundled, committed, uploaded as a release asset, or implicitly redistributed by
+the installer. This also applies to residual experts, GR00T checkpoints,
+decoders and exported inference engines.
+
+The complete setup must explain how users supply their authorized external
+weights and required companions (statistics, configuration and base-model
+identity), validate their paths, and report missing requirements explicitly.
+The code must not substitute a different encoder/model to hide a missing file.
+Publishing a dependency/format manifest is distinct from publishing weights.
+
+Independent reproduction audits may use explicitly provided private weight
+fixtures. Keep them outside version control, record their provenance/checksums,
+and delete temporary copies and temporary checkouts after preserving small
+audit logs. Never remove original research checkpoints during audit cleanup.
+
+Before public publication, audit Git/LFS contents and history, submodules,
+source distributions, wheels and release attachments for weights. The existing
+wheel check is a package-content check, not evidence that repository history
+or every upstream dependency has already been audited.
+
 ## Remaining work
 
 The external task-family API is now available under `dreamvla.tasks` with
@@ -51,7 +75,8 @@ objects and IDs; it does not yet relocate their implementations.
   tree, retaining its narrowly required framework compatibility patches.
 - Consolidate repeated recorder, policy transport and orchestration plumbing
   behind versioned task contracts, using known-case regression checks.
-- Publish asset/model manifests with weights, statistics, base revisions,
+- Publish asset/model dependency manifests describing external weights,
+  statistics, base revisions,
   references and exact metric definitions.
 - Validate a genuinely fresh full profile reconstruction on a suitable Linux
   host, then repeat task-level runtime and performance checks. Wheel tests and
