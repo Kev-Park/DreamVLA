@@ -270,8 +270,8 @@ def run(source, destination, only_frame=None):
                 velocity = np.zeros(m.nv)
                 velocity[active] = step*fraction
                 mujoco.mj_integratePos(m, d.qpos, velocity, 1.)
-                _, ne, _, ng, _ = residuals()
-                if ne@ne + ng@ng*1e6 < score-1e-10:
+                _, ne, _, ng, new_worst = residuals()
+                if new_worst<=max(1e-7,worst*.999) and ne@ne + ng@ng*1e6 < score-1e-10:
                     accepted = True
                     break
             if not accepted:
@@ -283,8 +283,8 @@ def run(source, destination, only_frame=None):
                 for fraction in [1.,.5,.25,.125,.0625,.03125,.015625,.0078125,.00390625,.001953125,.0009765625,.00048828125,.000244140625,.0001220703125,.00006103515625]:
                     d.qpos[:]=before;velocity=np.zeros(m.nv);velocity[active]=steepest*fraction
                     mujoco.mj_integratePos(m,d.qpos,velocity,1.)
-                    _,ne,_,ng,_=residuals()
-                    if ne@ne+ng@ng*1e6<score-1e-10:
+                    _,ne,_,ng,new_worst=residuals()
+                    if new_worst<=max(1e-7,worst*.999) and ne@ne+ng@ng*1e6<score-1e-10:
                         accepted=True;break
             if not accepted:
                 d.qpos[:] = before
