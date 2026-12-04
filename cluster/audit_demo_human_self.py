@@ -19,13 +19,16 @@ def crossing(a,b):
             hit|=valid&(u>1e-6)&(v>1e-6)&(u+v<1-1e-6)&(t>1e-6)&(t<1-1e-6)
     return hit
 
-def run(folder,stride):
+def run(folder,stride,neutral=False):
     torch.set_num_threads(1);g=Path.home()/'kevin/GVHMR';os.chdir(g);sys.path.insert(0,str(g))
     from hmr4d.utils.body_model.smplx_lite import SmplxLite
     model=SmplxLite().eval();faces=np.array(model.faces);labels=model.lbs_weights.argmax(1).numpy();h=np.load(folder/'human_parameters.npz');rows=[]
-    for f in range(0,len(h['incam_body_pose']),stride):
-        if 'incam_other_pose' in h:model.other_default_pose=torch.tensor(h['incam_other_pose'][f:f+1])
-        with torch.no_grad():vertices=model(**{k:torch.tensor(h['incam_'+k][f:f+1]) for k in ['body_pose','betas','global_orient','transl']}).numpy()[0]
+    for f in ([0] if neutral else range(0,len(h['incam_body_pose']),stride)):
+        if not neutral and 'incam_other_pose' in h:model.other_default_pose=torch.tensor(h['incam_other_pose'][f:f+1])
+        params={k:torch.tensor(h['incam_'+k][f:f+1]) for k in ['body_pose','betas','global_orient','transl']}
+        if neutral:
+            for key in ['body_pose','global_orient','transl']:params[key]=torch.zeros_like(params[key])
+        with torch.no_grad():vertices=model(**params).numpy()[0]
         triangles=vertices[faces];centers=triangles.mean(1);radius=np.linalg.norm(triangles-centers[:,None,:],axis=2).max(1)
         pairs=cKDTree(centers).query_pairs(2*radius.max(),output_type='ndarray');i,j=pairs.T
         keep=np.linalg.norm(centers[i]-centers[j],axis=1)<=radius[i]+radius[j]
@@ -37,8 +40,8 @@ def run(folder,stride):
             key='-'.join(map(str,sorted([int(np.bincount(labels[faces[a]]).argmax()),int(np.bincount(labels[faces[b]]).argmax())])));regions[key]=regions.get(key,0)+1
         row=dict(frame=f,intersecting_nonadjacent_triangle_pairs=len(i),joint_regions=regions,example_faces=np.column_stack([i,j])[:12].tolist());rows.append(row)
         if f%(stride*10)==0 or len(i):print(json.dumps(row),flush=True)
-    write(folder/'human_self_intersection_audit.json',dict(stride=stride,frames_checked=len(rows),frames_with_intersections=sum(r['intersecting_nonadjacent_triangle_pairs']>0 for r in rows),samples=rows,scope='Non-coplanar triangle crossings between non-adjacent SMPL-X faces. Shared-vertex pairs excluded. All anatomy, including eyes and mouth, reported; no continuous-time guarantee.'))
+    write(folder/('human_neutral_self_audit.json' if neutral else 'human_self_intersection_audit.json'),dict(stride=stride,frames_checked=len(rows),frames_with_intersections=sum(r['intersecting_nonadjacent_triangle_pairs']>0 for r in rows),samples=rows,scope='Non-coplanar triangle crossings between non-adjacent SMPL-X faces. Shared-vertex pairs excluded. All anatomy, including eyes and mouth, reported; no continuous-time guarantee.'))
     print('HUMAN_SELF_AUDIT_COMPLETE',flush=True)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--stride',type=int,default=1);a=p.parse_args();run(a.folder.resolve(),a.stride)
+    p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--stride',type=int,default=1);p.add_argument('--neutral',action='store_true');a=p.parse_args();run(a.folder.resolve(),a.stride,a.neutral)
