@@ -118,9 +118,9 @@ def run(source, destination, only_frame=None):
                 point=objects['position'][f]+object_rotation@np.array([side*.07,dimensions[1]/2,dimensions[2]/2-.009])
                 desired_rotation=object_rotation@np.column_stack(([0,0,-1],[0,side,0],[side,0,0]))
             else:point=objects['position'][f]+object_rotation@np.array([side*dimensions[0]/2,0,dimensions[2]/2-.009])
-            target=current*(1-blend)+point*blend
+            target=current if settings.get('prepared_bilateral_approach') and not contact else current*(1-blend)+point*blend
             current_R=d.xmat[hand].reshape(3,3)
-            rotation=Rotation.from_rotvec(Rotation.from_matrix(desired_rotation@current_R.T).as_rotvec()*blend).as_matrix()@current_R
+            rotation=current_R if settings.get('prepared_bilateral_approach') and not contact else Rotation.from_rotvec(Rotation.from_matrix(desired_rotation@current_R.T).as_rotvec()*blend).as_matrix()@current_R
             targets.append((hand,offset,target,rotation))
         target_grip=targets[0][2]
         if only_frame is None and f and not independent:d.qpos[:]=q[f-1]

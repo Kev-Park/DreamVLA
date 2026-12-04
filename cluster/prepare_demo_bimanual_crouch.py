@@ -8,7 +8,7 @@ from scipy.spatial.transform import Rotation
 from fit_demo_dreamcontrol_hands import kin,write
 
 def run(clip,full=False):
- b=Path.home()/'kevin/eval_videos';src=b/f'demo_reconstruction_v12_crate_front_seeds/clip{clip:02d}';dst=b/f'demo_reconstruction_v12_crate_bilateral_{"path" if full else "seeds"}/clip{clip:02d}';dst.mkdir(parents=True,exist_ok=False)
+ b=Path.home()/'kevin/eval_videos';src=b/f'demo_reconstruction_v12_crate_front_seeds/clip{clip:02d}';dst=b/f'demo_reconstruction_v12_crate_bilateral_{"path2" if full else "seeds"}/clip{clip:02d}';dst.mkdir(parents=True,exist_ok=False)
  for p in src.iterdir():
   if p.is_file():shutil.copy2(p,dst/p.name)
  (dst/'environment').symlink_to((src/'environment').resolve(),target_is_directory=True);shutil.copy2(src.parent/'shared_scene.json',dst.parent/'shared_scene.json')
@@ -24,6 +24,7 @@ def run(clip,full=False):
   for hand,side in zip(hands,[-1,1]):
    off=offset*np.array([1,-1 if side==1 else 1,1]);point=objects['position'][f]+R@np.array([side*.07,dims[1]/2,dims[2]/2-.009]);current=d.xpos[hand]+d.xmat[hand].reshape(3,3)@off;current_R=d.xmat[hand].reshape(3,3).copy();desired=R@np.column_stack(([0,0,-1],[0,side,0],[side,0,0]));rotation=Rotation.from_rotvec(Rotation.from_matrix(desired@current_R.T).as_rotvec()*blend).as_matrix()@current_R
    targets.append((hand,off,current*(1-blend)+point*blend,rotation))
+  if full and f:d.qpos[:]=q[f-1]
   for it in range(150):
    kin(m,d);A=[];e=[]
    for body,off,target,rot in [(feet[i],np.zeros(3),fp[i],fr[i]) for i in range(2)]+targets:
@@ -33,6 +34,7 @@ def run(clip,full=False):
    step=lsq_linear(np.vstack([A,np.eye(dim)*.1]),np.r_[e,np.zeros(dim)],bounds=(lower,upper),method='bvls').x;velocity=np.zeros(m.nv);velocity[active]=step;mujoco.mj_integratePos(m,d.qpos,velocity,1)
    if np.linalg.norm(e)<.01:break
   q[f]=d.qpos;kin(m,d);errors=[float(np.linalg.norm(d.xpos[h]+d.xmat[h].reshape(3,3)@off-target)) for h,off,target,rot in targets];rows.append(dict(frame=f,hand_errors_m=errors,foot_error_m=float(np.linalg.norm(d.xpos[feet]-fp,axis=1).max())))
- motion.update(qpos=q,joint_positions=q[:,7:],root_translation=q[:,:3],root_quaternion_wxyz=q[:,3:7]);np.savez(dst/'g1_motion.npz',**motion);write(dst/'bilateral_seed_diagnostic.json',dict(collision_validated=False,frames=rows));print(json.dumps(rows),flush=True)
+ settings['prepared_bilateral_approach']=True;write(dst/'manual_path_edits.json',settings)
+ motion.update(qpos=q,joint_positions=q[:,7:],root_translation=q[:,:3],root_quaternion_wxyz=q[:,3:7]);np.savez(dst/'g1_motion.npz',**motion);write(dst/'bilateral_seed_diagnostic.json',dict(collision_validated=False,frames=rows,max_joint_step_deg=float(np.rad2deg(np.abs(np.diff(q[:,7:],axis=0)).max()))));print(json.dumps(rows[-2:]),flush=True)
 if __name__=='__main__':
  p=argparse.ArgumentParser();p.add_argument('--clip',type=int,required=True);p.add_argument('--full',action='store_true');a=p.parse_args();run(a.clip,a.full)
