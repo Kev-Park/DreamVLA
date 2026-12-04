@@ -140,7 +140,7 @@ def run(source, destination, only_frame=None):
                 if not (robot[c.geom1] or robot[c.geom2]):
                     continue
                 b1, b2 = int(m.geom_bodyid[c.geom1]), int(m.geom_bodyid[c.geom2])
-                margin = .0005 if oid in [b1,b2] else .00005 if any(m.geom_type[g]==mujoco.mjtGeom.mjGEOM_PLANE for g in [c.geom1,c.geom2]) else .002
+                margin = .0005+.004*(1-blend) if oid in [b1,b2] else .00005 if any(m.geom_type[g]==mujoco.mjtGeom.mjGEOM_PLANE for g in [c.geom1,c.geom2]) else .002
                 worst = max(worst, -float(c.dist))
                 if c.dist >= margin:
                     continue
