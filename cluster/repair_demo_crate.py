@@ -54,6 +54,7 @@ def run(source, destination, only_frame=None):
     wrist = body('right_wrist_yaw_link')
     left_wrist = body('left_wrist_yaw_link')
     pelvis = body('pelvis')
+    torso=body('torso_link')
     oid = body('demo_object')
     robot = [belongs(m, int(b), pelvis) for b in m.geom_bodyid]
     joints = [j for j in range(1, m.njnt)
@@ -124,6 +125,7 @@ def run(source, destination, only_frame=None):
         contact = f >= contact_frame
         blend = float(np.clip((f-approach_start)/(contact_frame-approach_start), 0, 1));blend = blend*blend*(3-2*blend)
         object_rotation=Rotation.from_quat(objects['quaternion_wxyz'][f,[1,2,3,0]]).as_matrix()
+        lift_blend=float(np.clip((objects['position'][f,2]-dimensions[2]/2-.04)/.30,0,1))
         desired_rotation=object_rotation@np.column_stack(([0,0,-1],[1,0,0],[0,-1,0]))
         front_rim=settings.get('grasp_layout')=='front_rim'
         initial_left=d.xpos[left_wrist]+d.xmat[left_wrist].reshape(3,3)@left_offset
@@ -178,6 +180,10 @@ def run(source, destination, only_frame=None):
             for body_id,rotation,weight in rotation_tasks:
                 mujoco.mj_jac(m,d,None,rotj,d.xpos[body_id],body_id)
                 task_j.extend(rotj[:,active]*weight);task_e.extend(Rotation.from_matrix(rotation@d.xmat[body_id].reshape(3,3).T).as_rotvec()*weight)
+            if lift_blend>0:
+                mujoco.mj_jac(m,d,None,rotj,d.xpos[torso],torso);up=d.xmat[torso].reshape(3,3)[:,2];axis=np.cross(up,[0,0,1]);sine=np.linalg.norm(axis);error=axis/max(sine,1e-9)*np.arctan2(sine,up[2]);weight=30*lift_blend
+                task_j.extend((np.diag([1.,1.,0.])@rotj[:,active])*weight);task_e.extend(error*weight)
+                row=np.zeros(dim);row[2]=weight;task_j.append(row);task_e.append((original[0,2]-.10-d.qpos[2])*weight)
             for g in ground_geoms:
                 if d.geom_xpos[g,2]-m.geom_rbound[g]>=floor_z+.001:continue
                 point=lowest_point(m,d,g);gap_to_ground=point[2]-floor_z
