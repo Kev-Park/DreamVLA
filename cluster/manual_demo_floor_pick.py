@@ -7,7 +7,7 @@ from scipy.spatial.transform import Rotation
 from scipy.ndimage import gaussian_filter1d
 from fit_demo_dreamcontrol_hands import kin,write
 BASE=Path.home()/'kevin/eval_videos'
-p=BASE/'demo_reconstruction_v12_dreamcontrol_continuous/clip03';out=BASE/'demo_reconstruction_v12_manual5';dst=out/'clip03';dst.mkdir(parents=True,exist_ok=False)
+p=BASE/'demo_reconstruction_v12_dreamcontrol_continuous/clip03';out=BASE/'demo_reconstruction_v12_manual6';dst=out/'clip03';dst.mkdir(parents=True,exist_ok=False)
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json']:shutil.copy2(p/name,dst/name)
 (dst/'environment').symlink_to((p/'environment').resolve(),target_is_directory=True);shutil.copy2(BASE/'demo_reconstruction_v12_review2/shared_scene.json',out/'shared_scene.json')
 m=mujoco.MjModel.from_xml_path(str(dst/'scene.xml'));d=mujoco.MjData(m);motion=dict(np.load(dst/'g1_motion.npz'));old=np.load(BASE/'demo_reconstruction_v12_review2/clip03/g1_motion.npz');obj=dict(np.load(dst/'object_motion.npz'));n=len(motion['qpos']);q=np.tile(m.qpos0,(n,1));q[:,:7]=old['qpos'][:,:7]
@@ -39,7 +39,7 @@ for f,prior in enumerate(q):
    mujoco.mj_jac(m,d,jac,None,d.xpos[b],b);rows.extend(jac*w);errors.extend((t-d.xpos[b])*w)
   for b,t,w in [(feet[0],fr[0],4),(feet[1],fr[1],4),(torso,tr,.3),(wrists[1],R,reach*.8)]:
    mujoco.mj_jac(m,d,None,jr,d.xpos[b],b);rows.extend(jr*w);errors.extend(Rotation.from_matrix(t@d.xmat[b].reshape(3,3).T).as_rotvec()*w)
-  J=np.array(rows);e=np.array(errors);mujoco.mj_differentiatePos(m,diff,1,d.qpos,prior);delta=np.linalg.solve(J.T@J+np.eye(m.nv)*.04,J.T@e+.04*diff);delta=np.clip(delta,-.035,.035);delta[:2]=0;delta[3:6]=0;delta[21:35]=0;mujoco.mj_integratePos(m,d.qpos,delta,1);d.qpos[2]=np.clip(d.qpos[2],prior[2]-.18,prior[2]+.03)
+  J=np.array(rows);e=np.array(errors);mujoco.mj_differentiatePos(m,diff,1,d.qpos,prior);active=np.array([k for k in range(m.nv) if k not in [0,1,3,4,5] and not 21<=k<35]);A=J[:,active];delta=np.zeros(m.nv);delta[active]=np.linalg.solve(A.T@A+np.eye(len(active))*.04,A.T@e+.04*diff[active]);delta=np.clip(delta,-.035,.035);mujoco.mj_integratePos(m,d.qpos,delta,1);d.qpos[2]=np.clip(d.qpos[2],prior[2]-.18,prior[2]+.03)
   for j in range(1,m.njnt):
    a=m.jnt_qposadr[j];d.qpos[a]=np.clip(d.qpos[a],*m.jnt_range[j])
  for j in range(1,m.njnt):
