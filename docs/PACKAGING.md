@@ -64,6 +64,11 @@ source distributions, wheels and release attachments for weights. The existing
 wheel check is a package-content check, not evidence that repository history
 or every upstream dependency has already been audited.
 
+Current-tree filename inventory (2026-12-04) found 13 tracked legacy `.pt`
+files under `Sim2Real/deploy/policies`. They remain intact for now and must
+be excluded from the eventual public release. This inventory does not inspect
+their contents, LFS objects, historical revisions or differently named weights.
+
 ## Remaining work
 
 The external task-family API is now available under `dreamvla.tasks` with
