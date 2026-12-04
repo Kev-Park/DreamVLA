@@ -13,7 +13,7 @@ B=Path.home()/'kevin/eval_videos'
 def prepare(clip):
     original=B/f'demo_reconstruction_v12_review2/clip{clip:02d}'
     hands=B/f'demo_reconstruction_v12_dreamcontrol_continuous/clip{clip:02d}'
-    destination=B/f'demo_reconstruction_v12_crate_seeds/clip{clip:02d}'
+    destination=B/f'demo_reconstruction_v12_crate_seeds2/clip{clip:02d}'
     destination.mkdir(parents=True,exist_ok=False)
     for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json']:
         shutil.copy2(hands/name,destination/name)
@@ -40,10 +40,17 @@ def prepare(clip):
     elif clip==6:
         frames=[0,104,120,150,192,n-1];points=[initial,initial,[-.18,.37,.27],[-.12,.37,.49],[-.03,.32,.57],[-.03,.32,.57]];approach,contact=30,85
     else:raise ValueError('Only visually reviewed crate clips5/6')
+    # Start both arms outside the tabletop, then fit the observed bimanual reach.
+    for names,values in [('left',[.03,.35,0,.30,0,0,0]),('right',[.1,-.35,0,.30,0,0,0])]:
+        for j,value in zip(range(16,23) if names=='left' else range(30,37),values):q[:,m.jnt_qposadr[j]]=value
     positions=[]
     for pose in q:d.qpos[:]=pose;kin(m,d);positions.append(d.xpos.copy())
     motion.update(qpos=q,root_translation=q[:,:3],root_quaternion_wxyz=q[:,3:7],joint_positions=q[:,7:],body_positions=np.array(positions))
-    objects['position']=PchipInterpolator(frames,points,axis=0)(np.arange(n));objects['quaternion_wxyz'][:]=[1,0,0,0]
+    objects['position']=PchipInterpolator(frames,points,axis=0)(np.arange(n));
+    from scipy.spatial.transform import Rotation
+    yaw=Rotation.from_quat(q[:,[4,5,6,3]]).as_euler('xyz')[:,2]
+    object_yaw=np.full(n,yaw[0]+np.pi/2)
+    objects['quaternion_wxyz']=Rotation.from_euler('z',object_yaw).as_quat()[:,[3,0,1,2]]
     np.savez(destination/'g1_motion.npz',**motion);np.savez(destination/'object_motion.npz',**objects)
     write(destination/'manual_path_edits.json',dict(clip=clip,approach_start=approach,contact_frame=contact,object_waypoint_frames=frames,object_waypoints=points,source='Visually reviewed source contact sheets; replace occlusion-corrupted object depths, retain each clip body trajectory',support_reference=str(destination),physical_grasp_validated=False,asset_edit="Upper rails meet vertical ribs to form a continuous rim; dimensions preserved"))
     print('SEED_COMPLETE',clip,flush=True)
