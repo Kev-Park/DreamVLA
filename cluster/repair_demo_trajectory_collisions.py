@@ -13,9 +13,10 @@ from scipy.ndimage import gaussian_filter1d
 from fit_demo_dreamcontrol_hands import kin,belongs,write
 BASE=Path.home()/'kevin/eval_videos'
 
-def run(clip,revision,iterations):
+def run(clip,revision,iterations,source_root=None):
     source=BASE/f'demo_reconstruction_v12_dreamcontrol_continuous/clip{clip:02d}'
     if revision>1:source=BASE/f'demo_reconstruction_v12_clearance_r{revision-1}/clip{clip:02d}'
+    if source_root is not None:source=source_root/f'clip{clip:02d}'
     out=BASE/f'demo_reconstruction_v12_clearance_r{revision}';dst=out/source.name
     dst.mkdir(parents=True,exist_ok=False)
     for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json']:
@@ -46,7 +47,7 @@ def run(clip,revision,iterations):
         bounds.extend([(v-.25,v+.25) for v in x0[f,-3:]])
     weights=np.r_[np.full(3,20.),np.full(m.nq-7,.01),np.full(3,20.)]
     # Smoothness is evaluated across the whole sequence, not clipped greedily.
-    speed_weight=np.r_[np.full(3,80.),np.full(m.nq-7,.15),np.full(3,80.)]
+    speed_weight=np.r_[np.full(3,300.),np.full(m.nq-7,5.),np.full(3,300.)]
     accel_weight=speed_weight*10
     calls=0;start=time.monotonic();last={}
     def objective(flat):
@@ -93,4 +94,4 @@ def run(clip,revision,iterations):
     report=dict(complete=True,source=str(source),solver_success=bool(res.success),solver_message=str(res.message),iterations=int(res.nit),evaluations=calls,frames=frames,max_penetration_m=max(f['max_penetration_m'] for f in frames),max_joint_step_deg=float(np.rad2deg(abs(np.diff(q[:,7:],axis=0))).max()),max_foot_displacement_m=max(foot_errors),worst_pairs=pairs,physical_grasp_validated=False,collision_geometry_modified=False)
     write(dst/'clearance_audit.json',report);print('COMPLETE',json.dumps({k:v for k,v in report.items() if k not in ['frames','worst_pairs']}),flush=True)
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--clip',required=True,type=int);p.add_argument('--revision',type=int,default=1);p.add_argument('--iterations',type=int,default=400);a=p.parse_args();run(a.clip,a.revision,a.iterations)
+    p=argparse.ArgumentParser();p.add_argument('--clip',required=True,type=int);p.add_argument('--revision',type=int,default=1);p.add_argument('--iterations',type=int,default=400);p.add_argument('--source-root',type=Path);a=p.parse_args();run(a.clip,a.revision,a.iterations,a.source_root)
