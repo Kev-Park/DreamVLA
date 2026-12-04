@@ -55,13 +55,17 @@ def run(source,destination):
     table=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_GEOM,'table_top');table_R=d.geom_xmat[table].reshape(3,3);table_center=d.geom_xpos[table].copy()
     normal=-table_R[:,1];bound=float(table_center@normal+m.geom_size[table,1]);normal=tensor(normal)
     tabletop=float(table_center[2]+m.geom_size[table,2])
-    floor_reach=source.name in ['clip03','clip04']
+    floor_reach=source.name in ['clip03','clip04','clip05','clip06']
     optimizer=torch.optim.Adam([pose,translation,other],lr=.003)
     labels=model.lbs_weights.argmax(1)
     foot_groups=[torch.where((labels==a)|(labels==b))[0] for a,b in [(7,10),(8,11)]]
-    digit_groups=[torch.where(labels==j)[0] for j in [42,45,54]]
+    digit_groups=[torch.where(labels==j)[0] for j in ([42,45,54] if source.name not in ['clip05','clip06'] else [27,30,39,42,45,54])]
     reference_world=reference_joints@R.T*scale+C
     contact_gate=torch.exp(-((reference_world[:,21]-tensor(objects['position'])).norm(dim=-1)/.14).pow(4))
+    if source.name in ['clip05','clip06']:
+        height=json.loads((source/'scene_parameters.json').read_text())['object']['height']
+        lift=(tensor(objects['position'][:,2])-height/2-float(floor_height)).clamp_min(0)
+        contact_gate=torch.maximum(torch.exp(-((reference_world[:,[20,21]].mean(1)-tensor(objects['position'])).norm(dim=-1)/.30).pow(4)),torch.tanh(lift/.04))
     object_indices=[i for i,g in enumerate(geoms) if m.body_mocapid[m.geom_bodyid[g]]>=0]
     history=[]
     for iteration in range(400):
@@ -96,12 +100,12 @@ def run(source,destination):
         temporal=((pose[1:]-pose[:-1])-(prior['body_pose'][1:]-prior['body_pose'][:-1])).square().mean()*2
         temporal+=((translation[1:]-translation[:-1])-(prior['transl'][1:]-prior['transl'][:-1])).square().mean()*100
         support=world.new_tensor(0.)
-        if source.name in ['clip01','clip02','clip03','clip04']:
+        if source.name in ['clip01','clip02','clip03','clip04','clip05','clip06']:
             for ids in foot_groups:
                 sole=world[:,ids,2].amin(1)
                 support+=(sole-float(floor_height)-.002).square().mean()*1e4
         contact_loss=world.new_tensor(0.)
-        if source.name in ['clip01','clip02','clip03','clip04'] and object_indices:
+        if object_indices:
             object_distance=torch.stack([distances[i+1] for i in object_indices]).amin(0)
             for ids in digit_groups:
                 nearest=(object_distance[:,ids]-.001).abs().topk(5,dim=1,largest=False).values.mean(1)
