@@ -64,7 +64,8 @@ def run(source,destination):
     contact_gate=torch.exp(-((reference_world[:,21]-tensor(objects['position'])).norm(dim=-1)/.14).pow(4))
     object_indices=[i for i,g in enumerate(geoms) if m.body_mocapid[m.geom_bodyid[g]]>=0]
     history=[]
-    for iteration in range(240):
+    for iteration in range(400):
+        optimizer.param_groups[0]['lr']=.003 if iteration<100 else .0005 if iteration<220 else .0001
         optimizer.zero_grad();model.other_default_pose=other
         params=dict(body_pose=pose,betas=prior['betas'],global_orient=prior['global_orient'],transl=translation)
         vertices=model(**params);world=vertices@R.T*scale+C
@@ -80,7 +81,7 @@ def run(source,destination):
                 z=torch.stack([v[...,:2].norm(dim=-1)-size[0],v[...,2].abs()-size[1]],-1);dist=z.clamp_min(0).norm(dim=-1)+z.amax(-1).clamp_max(0)
             distances.append(dist)
         minimum=torch.stack(distances).amin(0);penetration=(.001-minimum).clamp_min(0)
-        collision=penetration.topk(256,dim=1).values.square().mean()
+        collision=penetration.topk(256,dim=1).values.square().mean()+penetration.amax(1).square().mean()
         if floor_reach:
             # Route the body past the near edge consistently instead of letting
             # adjacent skin vertices escape through opposite faces of a thin slab.
@@ -97,8 +98,8 @@ def run(source,destination):
         support=world.new_tensor(0.)
         if source.name in ['clip01','clip02','clip03','clip04']:
             for ids in foot_groups:
-                sole=-(-world[:,ids,2]).topk(8,dim=1).values.mean(1)
-                support+=(sole-float(floor_height)-.001).square().mean()*1e4
+                sole=world[:,ids,2].amin(1)
+                support+=(sole-float(floor_height)-.002).square().mean()*1e4
         contact_loss=world.new_tensor(0.)
         if source.name in ['clip01','clip02','clip03','clip04'] and object_indices:
             object_distance=torch.stack([distances[i+1] for i in object_indices]).amin(0)
