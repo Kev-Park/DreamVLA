@@ -202,7 +202,8 @@ def run(source, destination, only_frame=None):
                     for c in midpoint_data.contact:
                         if not(robot[c.geom1] or robot[c.geom2]):continue
                         b1,b2=int(m.geom_bodyid[c.geom1]),int(m.geom_bodyid[c.geom2])
-                        margin=.0001 if oid in [b1,b2] else .001
+                        is_floor=any((mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or '') in ['collision_floor','v6_floor_slab'] for g in [c.geom1,c.geom2])
+                        margin=.0001 if oid in [b1,b2] or is_floor else .004
                         worst=max(worst,-float(c.dist))
                         if c.dist>=margin:continue
                         mujoco.mj_jac(m,midpoint_data,j1,None,c.pos,b1);mujoco.mj_jac(m,midpoint_data,j2,None,c.pos,b2)
@@ -212,7 +213,8 @@ def run(source, destination, only_frame=None):
                 if not (robot[c.geom1] or robot[c.geom2]):
                     continue
                 b1, b2 = int(m.geom_bodyid[c.geom1]), int(m.geom_bodyid[c.geom2])
-                margin = .0005+.004*(1-blend) if oid in [b1,b2] else .00005 if any(m.geom_type[g]==mujoco.mjtGeom.mjGEOM_PLANE for g in [c.geom1,c.geom2]) else .002
+                is_floor=any((mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or '') in ['collision_floor','v6_floor_slab'] for g in [c.geom1,c.geom2])
+                margin = .0005+.004*(1-blend) if oid in [b1,b2] else .0001 if is_floor else .005
                 worst = max(worst, -float(c.dist))
                 if c.dist >= margin:
                     continue

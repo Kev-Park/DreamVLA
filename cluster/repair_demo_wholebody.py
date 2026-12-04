@@ -219,7 +219,7 @@ def run(source, destination, only_frame=None):
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.001
             upright_error=np.linalg.norm(d.xmat[torso].reshape(3,3)[:2,2]) if clip in [3,4] and lift_blend>.9 else 0.
             height_error=abs(d.qpos[2]-(original[0,2]-.03)) if clip in [3,4] and lift_blend>.9 else 0.
-            settled=iteration>=20 and feasible_grip and feasible_feet and upright_error<.035 and height_error<.005
+            settled=iteration>=20 and feasible_grip and feasible_feet and upright_error<.08 and height_error<.04
             if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
                 break
             mujoco.mj_differentiatePos(m, difference, 1., d.qpos, original[f])
