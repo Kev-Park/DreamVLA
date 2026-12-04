@@ -309,6 +309,10 @@ def run(source, destination, only_frame=None):
                    grip_error_m=float(np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3, 3)@grip_offset-target_grip)),
                    foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
         rows_out.append(row)
+        if only_frame is None and worst>.0001:
+            np.savez(destination/'repair_failed_frame.npz',qpos=q,failed_frame=f)
+            write(destination/'repair_failure.json',row)
+            raise RuntimeError(f'Candidate rejected at frame {f}: penetration {worst:.6f} m; prefix and failed pose preserved')
         if only_frame is not None or f % 20 == 0:
             print(json.dumps(row), flush=True)
             np.savez(destination/'repair_progress.npz',qpos=q,completed_frame=f)
