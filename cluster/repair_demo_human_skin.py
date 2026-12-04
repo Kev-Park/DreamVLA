@@ -73,8 +73,8 @@ def run(source,destination):
     object_indices=[i for i,g in enumerate(geoms) if m.body_mocapid[m.geom_bodyid[g]]>=0]
     faces=torch.tensor(np.asarray(model.faces.detach().cpu() if torch.is_tensor(model.faces) else model.faces,dtype=np.int64),device=device)
     torso_labels=torch.tensor([0,1,2,3,4,5,6,9,12,13,14],device=device)
-    torso_faces=faces[torch.isin(labels[faces],torso_labels).all(1)][::3]
-    arm_vertices=torch.where(torch.isin(labels,torch.tensor([16,17,18,19,20,21]+list(range(25,55)),device=device)))[0][::4]
+    torso_faces=faces[torch.isin(labels[faces],torso_labels).all(1)]
+    arm_vertices=torch.where(torch.isin(labels,torch.tensor([16,17,18,19,20,21]+list(range(25,55)),device=device)))[0]
     pose_radius=torch.full_like(pose,.5)
     for joint in [7,8,10,11]:pose_radius[:,(joint-1)*3:joint*3]=.9
     crate_clip=source.name in ['clip05','clip06']
@@ -137,7 +137,7 @@ def run(source,destination):
         # Nearest-face selection is discrete; gradients flow through selected skin.
         tf=world[:,torso_faces];tc=tf.mean(2);tn=torch.nn.functional.normalize(torch.cross(tf[:,:,1]-tf[:,:,0],tf[:,:,2]-tf[:,:,0],dim=-1),dim=-1)
         av=world[:,arm_vertices]
-        with torch.no_grad():near=torch.cdist(av.detach(),tc.detach()).argmin(-1)
+        with torch.no_grad():near=torch.cat([torch.cdist(av[i:i+8].detach(),tc[i:i+8].detach()).argmin(-1) for i in range(0,n,8)])
         closest=tc.gather(1,near[...,None].expand(-1,-1,3));normals=tn.gather(1,near[...,None].expand(-1,-1,3))
         offset=av-closest;signed=(offset*normals).sum(-1)
         self_depth=(.002-signed).clamp_min(0)*(offset.norm(dim=-1)<.07)
@@ -178,7 +178,7 @@ def run(source,destination):
                 sl=slice((joint-1)*3,joint*3)
                 pose[:,sl]=torch.maximum(torch.minimum(pose[:,sl],original_pose[:,sl]+.15),original_pose[:,sl]-.15)
             translation.copy_(torch.maximum(torch.minimum(translation,prior['transl']+.15),prior['transl']-.15))
-            other[:,:9]=other_prior[:,:9];other[:,9:]=torch.maximum(torch.minimum(other[:,9:],other_prior[:,9:]+.15),other_prior[:,9:]-.15)
+            other.copy_(other_prior)
         if iteration%20==0:
             row=dict(iteration=iteration,max_penetration_m=float((-minimum).clamp_min(0).max()),self_torso_depth_m=float(self_depth.max()),mean_joint_pixel_shift=float((pixels-reference_pixels).norm(dim=-1).mean()),loss=float(loss))
             if crate_clip:
