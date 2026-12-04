@@ -82,6 +82,9 @@ def run(source,destination):
         dimensions=np.array(json.loads((source/'scene_parameters.json').read_text())['object']['dimensions'])
         object_R=Rotation.from_quat(objects['quaternion_wxyz'][:,[1,2,3,0]]).as_matrix()
         wrist_targets=tensor(np.stack([objects['position']+np.einsum('fij,j->fi',object_R,np.array([side*(dimensions[0]/2+.035),0,dimensions[2]/2+.075])) for side in [1,-1]],axis=1))
+        settings=json.loads((source/'manual_path_edits.json').read_text())
+        if settings.get('grasp_layout')=='front_rim':
+            wrist_targets=tensor(np.stack([objects['position']+np.einsum('fij,j->fi',object_R,np.array([side*.07,dimensions[1]/2+.035,dimensions[2]/2+.075])) for side in [1,-1]],axis=1))
     with torch.no_grad():
         reference_params={k:tensor(reference_archive['incam_'+k][:1]) for k in ['body_pose','betas','global_orient','transl']}
         saved_other=model.other_default_pose;model.other_default_pose=other_prior[:1]
