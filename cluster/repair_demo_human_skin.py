@@ -90,6 +90,8 @@ def run(source,destination):
     for group,indices in zip(foot_groups,[(0,1),(2,3)]):
         initial_bottom=initial_skin[group,2].min()
         for index in indices:foot_joint_targets[:,index,2]=float(floor_height)+.002+reference_world[0,[7,10,8,11][index],2]-initial_bottom
+    original_pose=tensor(reference_archive['incam_body_pose']);original_translation=tensor(reference_archive['incam_transl'])
+    body_weights=torch.full_like(pose,20.);body_weights[:,45:]=.3
     history=[]
     for iteration in range(400):
         optimizer.param_groups[0]['lr']=.003 if iteration<100 else .0005 if iteration<220 else .0001
@@ -132,7 +134,7 @@ def run(source,destination):
         self_collision=self_depth.topk(32,dim=1).values.square().mean()
         joints=jmodel(**params);pixels=torch.einsum('fvc,fdc->fvd',joints,K);pixels=pixels[...,:2]/pixels[...,2:]
         reprojection=((pixels-reference_pixels)/20).square().mean()
-        regular=(pose-prior['body_pose']).square().mean()*.3+(other-other_prior).square().mean()*10
+        regular=((pose-original_pose).square()*body_weights).mean()+(translation-original_translation).square().mean()*1000+(other-other_prior).square().mean()*10
         temporal=((pose[1:]-pose[:-1])-(prior['body_pose'][1:]-prior['body_pose'][:-1])).square().mean()*2
         temporal+=((translation[1:]-translation[:-1])-(prior['transl'][1:]-prior['transl'][:-1])).square().mean()*100
         support=world.new_tensor(0.)
@@ -150,7 +152,7 @@ def run(source,destination):
             for ids in digit_groups:
                 nearest=(object_distance[:,ids]-.001).abs().topk(5,dim=1,largest=False).values.mean(1)
                 contact_loss+=(nearest.square()*contact_gate).mean()*5e3
-        loss=collision*(1e5 if iteration<120 else 1e6)+self_collision*1e5+reprojection+regular+temporal+support+contact_loss
+        loss=collision*(1e5 if iteration<120 else 1e6)+self_collision*1e5+reprojection*10+regular+temporal+support+contact_loss
         loss.backward();torch.nn.utils.clip_grad_norm_([pose,translation,other],10);optimizer.step()
         with torch.no_grad():
             pose.copy_(torch.maximum(torch.minimum(pose,prior['body_pose']+pose_radius),prior['body_pose']-pose_radius))
