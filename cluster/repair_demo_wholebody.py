@@ -32,6 +32,8 @@ def run(source, destination, only_frame=None):
     m.geom_margin[:] = .008
     m.pair_margin[:] = .008
     d = mujoco.MjData(m)
+    midpoint_data = mujoco.MjData(m)
+    interpolation_velocity = np.zeros(m.nv)
     motion = dict(np.load(source/'g1_motion.npz'))
     objects = dict(np.load(source/'object_motion.npz'))
     q = motion['qpos'].copy()
@@ -142,6 +144,27 @@ def run(source, destination, only_frame=None):
                     task_j.extend(rotj[:, active] * weight)
                     task_e.extend(Rotation.from_matrix(target @ d.xmat[b].reshape(3, 3).T).as_rotvec() * weight)
             worst = 0.
+            samples=[(d,1.)]
+            if only_frame is None and f:
+                mujoco.mj_differentiatePos(m,interpolation_velocity,1.,q[f-1],d.qpos)
+                for fraction in [.25,.5,.75]:
+                    midpoint_data.qpos[:]=q[f-1]
+                    mujoco.mj_integratePos(m,midpoint_data.qpos,interpolation_velocity,fraction)
+                    midpoint_data.mocap_pos[0]=(1-fraction)*objects['position'][f-1]+fraction*objects['position'][f]
+                    a=objects['quaternion_wxyz'][f-1];b=objects['quaternion_wxyz'][f];b=b if a@b>=0 else -b
+                    midpoint_data.mocap_quat[0]=(1-fraction)*a+fraction*b
+                    midpoint_data.mocap_quat[0]/=np.linalg.norm(midpoint_data.mocap_quat[0])
+                    kin(m,midpoint_data)
+                    # Materialize contact rows now; the midpoint data is reused.
+                    for c in midpoint_data.contact:
+                        if not(robot[c.geom1] or robot[c.geom2]):continue
+                        b1,b2=int(m.geom_bodyid[c.geom1]),int(m.geom_bodyid[c.geom2])
+                        margin=.0001 if oid in [b1,b2] else .001
+                        worst=max(worst,-float(c.dist))
+                        if c.dist>=margin:continue
+                        mujoco.mj_jac(m,midpoint_data,j1,None,c.pos,b1);mujoco.mj_jac(m,midpoint_data,j2,None,c.pos,b2)
+                        row=np.array(c.frame[:3])@(j2-j1)[:,active]*fraction
+                        if np.linalg.norm(row)>1e-10:cj.append(row);ce.append(margin-c.dist)
             for c in d.contact:
                 if not (robot[c.geom1] or robot[c.geom2]):
                     continue
