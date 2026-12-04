@@ -166,6 +166,9 @@ def rebuild_stand(tree,params,meta,ann):
     height_fit=least_squares(lambda h:project([foot+[0,0,h[0]]],meta)[0]-ann['mast_center_at_height'],[1.15],bounds=([.4],[2.2]))
     top=foot+[0,0,height_fit.x[0]]
     rod('mast',foot,top,.025,parent='base_rear')
+    winch=top+[0,0,-.065]
+    ET.SubElement(body,'geom',name='v12_winch',type='cylinder',pos=text(winch),quat=text(Rotation.from_euler('x',np.pi/2).as_quat()[[3,0,1,2]]),size='.055 .035',rgba='.85 .40 .045 1',group='2')
+    parts.append(dict(name='winch',kind='cylinder',center=winch.tolist(),radius=.055,halfwidth=.035,parent='mast'))
     old_tip=ground(ann['boom_tip'],top[2]+.40,meta)
     rod('boom',top,old_tip,.025,parent='mast')
     # The hook hangs vertically; an inferred rigid jib extension supports it.
@@ -218,6 +221,21 @@ def build(clip):
     for g in table.findall('geom'):
         if g.get('pos'):g.set('pos',text(np.fromstring(g.get('pos'),sep=' ')*scale))
         if g.get('size'):g.set('size',text(np.fromstring(g.get('size'),sep=' ')*scale))
+    # Accessories and undercarriage belong to the table's frame, not independent
+    # image-space placements. Carry the whole assembly through the same edit.
+    graph=json.loads((BASE/'demo_reconstruction_v8/shared_scene.json').read_text())
+    equipment={'v6_'+p['name'] for p in graph['parts'] if p['assembly']=='table_and_equipment'}
+    delta=cr@newr@oldr.T@cr.T
+    affine=cr@newr@np.diag(scale)@oldr.T@cr.T
+    for g in root.findall('./worldbody/geom'):
+        if g.get('name') not in equipment:continue
+        if g.get('fromto'):g.set('fromto',text(edit_world(np.fromstring(g.get('fromto'),sep=' ').reshape(2,3)).ravel()))
+        elif g.get('pos'):
+            g.set('pos',text(edit_world(np.fromstring(g.get('pos'),sep=' '))))
+            orientation=Rotation.from_quat(np.fromstring(g.get('quat','1 0 0 0'),sep=' ')[[1,2,3,0]]).as_matrix()
+            g.set('quat',text(Rotation.from_matrix(delta@orientation).as_quat()[[3,0,1,2]]))
+            sz=np.fromstring(g.get('size'),sep=' ')
+            if len(sz)==3:g.set('size',text(sz*np.linalg.norm(affine@orientation,axis=0)))
     for surface in params['surfaces']:
         if 'table' in surface['name']:surface['corners']=edit_world(surface['corners']).tolist()
     # The stand fit is computed in each clip through transformed camera calibration.
@@ -226,6 +244,9 @@ def build(clip):
     transformed_meta['camera_to_robotworld_rotation']=(cr@np.array(canonical_meta['camera_to_robotworld_rotation'])).tolist()
     stand=rebuild_stand(tree,params,transformed_meta,ann['mobile_stand'])
     intrinsic_materials(params,tree,folder)
+    scene['table'].update(center_xy=edit_world(np.array([*scene['table']['center_xy'],0]))[:2].tolist(),yaw_radians=scene['table']['yaw_radians']+fitted[2]-old['yaw_radians'],length=scene['table']['length']*scale[0],width=scene['table']['width']*scale[1])
+    scene['v12_edit']='Table assembly silhouette fit; physical scale remains estimated; contacts require reaudit'
+    write(folder/'scene_parameters.json',scene)
     tree.write(folder/'scene.xml',encoding='unicode');write(folder/'environment/parameters.json',params)
     image,seg,model=render(tree,meta,folder);cv2.imwrite(str(folder/'source_view_after.png'),image)
     valid=cv2.imread(str(folder/'background_valid.png'),0)>0;observed=cv2.imread(str(folder/'observed_background.png'))
