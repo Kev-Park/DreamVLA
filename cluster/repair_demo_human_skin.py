@@ -163,7 +163,13 @@ def run(source,destination):
             translation.copy_(torch.maximum(torch.minimum(translation,prior['transl']+.15),prior['transl']-.15))
             other[:,:9]=other_prior[:,:9];other[:,9:]=torch.maximum(torch.minimum(other[:,9:],other_prior[:,9:]+.15),other_prior[:,9:]-.15)
         if iteration%20==0:
-            row=dict(iteration=iteration,max_penetration_m=float((-minimum).clamp_min(0).max()),self_torso_depth_m=float(self_depth.max()),mean_joint_pixel_shift=float((pixels-reference_pixels).norm(dim=-1).mean()),loss=float(loss));history.append(row);print(json.dumps(row),flush=True)
+            row=dict(iteration=iteration,max_penetration_m=float((-minimum).clamp_min(0).max()),self_torso_depth_m=float(self_depth.max()),mean_joint_pixel_shift=float((pixels-reference_pixels).norm(dim=-1).mean()),loss=float(loss))
+            if crate_clip:
+                errors=(joints[:,[20,21]]@R.T*scale+C-wrist_targets).norm(dim=-1)
+                selected=contact_gate>.9
+                row['contact_wrist_errors_mean_m']=errors[selected].mean(0).detach().cpu().tolist() if selected.any() else None
+                row['contact_wrist_errors_max_m']=errors[selected].amax(0).detach().cpu().tolist() if selected.any() else None
+            history.append(row);print(json.dumps(row),flush=True)
     old['incam_body_pose']=pose.detach().cpu().numpy();old['incam_transl']=translation.detach().cpu().numpy();old['incam_other_pose']=other.detach().cpu().numpy()
     with torch.no_grad():old['incam_joints_smpl24']=jmodel(body_pose=pose,betas=prior['betas'],global_orient=prior['global_orient'],transl=translation).cpu().numpy()
     old['global_body_pose']=old['incam_body_pose'].copy();old['global_other_pose']=old['incam_other_pose'].copy()
