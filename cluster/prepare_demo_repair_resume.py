@@ -5,7 +5,13 @@ import numpy as np
 from fit_demo_dreamcontrol_hands import write
 
 def run(source,destination):
- progress=source/'repair_progress.npz';assert progress.exists();state=np.load(progress);completed=int(state['completed_frame']);destination.mkdir(parents=True,exist_ok=False)
+ candidates=[]
+ for name,key,offset in [('repair_progress.npz','completed_frame',0),('repair_failed_frame.npz','failed_frame',-1)]:
+  p=source/name
+  if p.exists():
+   state=np.load(p);candidates.append((int(state[key])+offset,p))
+ assert candidates,'No closed progress or failed-frame archive exists'
+ completed,progress=max(candidates,key=lambda item:item[0]);state=np.load(progress);destination.mkdir(parents=True,exist_ok=False)
  for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json']:
   if (source/name).exists():shutil.copy2(source/name,destination/name)
  (destination/'environment').symlink_to((source/'environment').resolve(),target_is_directory=True);shutil.copy2(source.parent/'shared_scene.json',destination.parent/'shared_scene.json')
