@@ -17,7 +17,7 @@ def run(clip):
  for f in range(len(o['position'])):
   ro=Rotation.from_quat(o['quaternion_wxyz'][f,[1,2,3,0]]).as_matrix();extent=np.abs(normal@ro)@(dims/2+np.array([.008,.008,0]))
   top=o['position'][f,2]+dims[2]/2
-  gate=np.clip((top-(center[2]-.22))/.10,0,1);gate=gate*gate*(3-2*gate)
+  gate=np.clip((top-(o['position'][0,2]+dims[2]/2+.005))/.12,0,1);gate=gate*gate*(3-2*gate)
   shift=max(0,boundary+extent+.015-o['position'][f]@normal)*gate;o['position'][f]+=normal*shift;changes.append(shift)
  contact=settings['contact_frame'];approach=settings['approach_start'];pilot=np.load(b/f'demo_reconstruction_v12_crate_pilot3/clip{clip:02d}/g1_motion.npz')['qpos'][contact]
  velocity=np.zeros(m.nv);mujoco.mj_differentiatePos(m,velocity,1.,q['qpos'][contact],pilot)

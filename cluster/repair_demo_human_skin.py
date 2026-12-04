@@ -31,7 +31,7 @@ def run(source,destination):
     n=len(old['incam_body_pose']);tensor=lambda x:torch.tensor(np.array(x),dtype=torch.float32,device=device)
     prior={k:tensor(old['incam_'+k]) for k in ['body_pose','betas','global_orient','transl']}
     pose=prior['body_pose'].clone().requires_grad_();translation=prior['transl'].clone().requires_grad_()
-    other_prior=tensor(old['incam_other_pose']) if 'incam_other_pose' in old else model.other_default_pose.detach().expand(n,-1).clone();other=other_prior.clone().requires_grad_()
+    other_prior=model.other_default_pose.detach().expand(n,-1).clone();other=other_prior.clone().requires_grad_()
     R=tensor(meta['camera_to_robotworld_rotation']);C=tensor(meta['camera_position']);scale=meta['human_to_robot_scale'];K=tensor(old['K_fullimg'])
     reference_archive=np.load(source.parents[1]/'demo_reconstruction_v12_review2'/source.name/'human_parameters.npz')
     reference_joints=tensor(reference_archive['incam_joints_smpl24']);reference_pixels=torch.einsum('fvc,fdc->fvd',reference_joints,K);reference_pixels=reference_pixels[...,:2]/reference_pixels[...,2:]
@@ -109,7 +109,7 @@ def run(source,destination):
         self_collision=self_depth.topk(32,dim=1).values.square().mean()
         joints=jmodel(**params);pixels=torch.einsum('fvc,fdc->fvd',joints,K);pixels=pixels[...,:2]/pixels[...,2:]
         reprojection=((pixels-reference_pixels)/20).square().mean()
-        regular=(pose-prior['body_pose']).square().mean()*.3+(other-other_prior).square().mean()*.03
+        regular=(pose-prior['body_pose']).square().mean()*.3+(other-other_prior).square().mean()*10
         temporal=((pose[1:]-pose[:-1])-(prior['body_pose'][1:]-prior['body_pose'][:-1])).square().mean()*2
         temporal+=((translation[1:]-translation[:-1])-(prior['transl'][1:]-prior['transl'][:-1])).square().mean()*100
         support=world.new_tensor(0.)
@@ -128,7 +128,7 @@ def run(source,destination):
         with torch.no_grad():
             pose.copy_(torch.maximum(torch.minimum(pose,prior['body_pose']+.5),prior['body_pose']-.5))
             translation.copy_(torch.maximum(torch.minimum(translation,prior['transl']+.15),prior['transl']-.15))
-            other[:,:9]=other_prior[:,:9];other[:,9:].clamp_(-1.6,1.6)
+            other[:,:9]=other_prior[:,:9];other[:,9:]=torch.maximum(torch.minimum(other[:,9:],other_prior[:,9:]+.15),other_prior[:,9:]-.15)
         if iteration%20==0:
             row=dict(iteration=iteration,max_penetration_m=float((-minimum).clamp_min(0).max()),self_torso_depth_m=float(self_depth.max()),mean_joint_pixel_shift=float((pixels-reference_pixels).norm(dim=-1).mean()),loss=float(loss));history.append(row);print(json.dumps(row),flush=True)
     old['incam_body_pose']=pose.detach().cpu().numpy();old['incam_transl']=translation.detach().cpu().numpy();old['incam_other_pose']=other.detach().cpu().numpy()
