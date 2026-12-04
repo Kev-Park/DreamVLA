@@ -4,21 +4,15 @@ import shutil,itertools,json
 import numpy as np,mujoco
 from scipy.ndimage import gaussian_filter1d
 from fit_demo_dreamcontrol_hands import kin,belongs,write
-B=Path.home()/'kevin/eval_videos';src=B/'demo_reconstruction_v12_restarm/clip03';dst=B/'demo_reconstruction_v12_polished/clip03';dst.mkdir(parents=True,exist_ok=False)
+B=Path.home()/'kevin/eval_videos';src=B/'demo_reconstruction_v12_restarm/clip03';dst=B/'demo_reconstruction_v12_polished2/clip03';dst.mkdir(parents=True,exist_ok=False)
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json']:shutil.copy2(src/name,dst/name)
 (dst/'environment').symlink_to((src/'environment').resolve(),target_is_directory=True);shutil.copy2(src.parent/'shared_scene.json',dst.parent/'shared_scene.json')
 m=mujoco.MjModel.from_xml_path(str(dst/'scene.xml'));m.opt.disableflags=0;d=mujoco.MjData(m);motion=dict(np.load(dst/'g1_motion.npz'));obj=dict(np.load(dst/'object_motion.npz'));q0=motion['qpos'].copy();op0=obj['position'].copy();n=len(q0);p=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'pelvis');oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');robot=[belongs(m,int(b),p) for b in m.geom_bodyid]
 leftpitch=m.jnt_qposadr[mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_JOINT,'left_shoulder_pitch_joint')];right=[j for j in range(m.njnt) if (mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_JOINT,j) or '').startswith('right_') and j>=30];ri=np.array([m.jnt_qposadr[j] for j in right]);rv=np.array([m.jnt_dofadr[j] for j in right]);wrist=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'right_wrist_yaw_link');jac=np.zeros((3,m.nv));velocity=np.zeros(m.nv)
 records=[];best=None
-for sigma,offset,pitch in itertools.product([1.5,2.5,3.5],[0,.008,.016],[-.03,-.08]):
- q=q0.copy();q[:,ri]=gaussian_filter1d(q[:,ri],sigma,axis=0);q[:,leftpitch]=pitch;op=gaussian_filter1d(op0,1,axis=0)
+for sigma,offset,pitch in itertools.product([0],[.004,.008,.016],[0,.03,.06]):
+ q=q0.copy();q[:,leftpitch]=pitch;op=op0.copy()
  bump=np.exp(-((np.arange(n)-213)/14)**2);delta=bump[:,None]*offset*np.array([.58432922,.8115167,0]);op+=delta
- # Move the reaching wrist with the small object clearance edit.
- for f in range(n):
-  d.qpos[:]=q[f];kin(m,d);target=d.xpos[wrist]+delta[f]
-  for _ in range(4):
-   kin(m,d);mujoco.mj_jac(m,d,jac,None,d.xpos[wrist],wrist);J=jac[:,rv];dq=J.T@np.linalg.solve(J@J.T+np.eye(3)*1e-5,target-d.xpos[wrist]);d.qpos[ri]=np.clip(d.qpos[ri]+dq,m.jnt_range[right,0],m.jnt_range[right,1])
-  q[f]=d.qpos
  worst=0;bad=0
  for f in range(n):
   for fraction in ([0,.25,.5,.75] if f<n-1 else [0]):
