@@ -42,8 +42,8 @@ def run(clip,revision,iterations,source_root=None):
     foot_targets=np.array(foot_targets);wrist_targets=np.array(wrist_targets)
     bounds=[]
     for f in range(n):
-        bounds.extend([(v-.15,v+.15) for v in x0[f,:3]])
-        bounds.extend([tuple(m.jnt_range[j]) if m.jnt_limited[j] else (None,None) for j in range(1,m.njnt)])
+        bounds.extend([(v,v) for v in x0[f,:3]])
+        bounds.extend([(q[f,m.jnt_qposadr[j]],q[f,m.jnt_qposadr[j]]) if j<=12 else tuple(m.jnt_range[j]) if m.jnt_limited[j] else (None,None) for j in range(1,m.njnt)])
         bounds.extend([(v-.25,v+.25) for v in x0[f,-3:]])
     weights=np.r_[np.full(3,20.),np.full(m.nq-7,.01),np.full(3,20.)]
     # Smoothness is evaluated across the whole sequence, not clipped greedily.
