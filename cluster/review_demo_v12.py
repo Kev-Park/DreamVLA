@@ -161,7 +161,10 @@ def run(clip):
     wristids=[mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,n) for n in ['left_wrist_yaw_link','right_wrist_yaw_link']]
     distances=[];penetrations=[]
     for f,q in enumerate(motion['qpos']):
-        data.qpos[:]=q;data.mocap_pos[0]=positions[f];data.mocap_quat[0]=obj['quaternion_wxyz'][f];mujoco.mj_forward(model,data)
+        data.qpos[:]=q;data.mocap_pos[0]=positions[f];data.mocap_quat[0]=obj['quaternion_wxyz'][f]
+        # Kinematic collision queries include static/mocap pairs; do not invoke
+        # the dynamics constraint solver on these explicit review-only pairs.
+        mujoco.mj_kinematics(model,data);mujoco.mj_comPos(model,data);mujoco.mj_collision(model,data)
         distances.append(np.linalg.norm(data.xpos[wristids]-positions[f],axis=1).tolist())
         penetrations.append(max([-c.dist for c in data.contact if model.geom_bodyid[c.geom1]==objid or model.geom_bodyid[c.geom2]==objid],default=0.))
     # Do not conceal failed contact by snapping the object or rerouting an arm.
