@@ -67,7 +67,7 @@ def run(source,destination):
         lift=(tensor(objects['position'][:,2])-height/2-float(floor_height)).clamp_min(0)
         contact_gate=torch.maximum(torch.exp(-((reference_world[:,[20,21]].mean(1)-tensor(objects['position'])).norm(dim=-1)/.30).pow(4)),torch.tanh(lift/.04))
     object_indices=[i for i,g in enumerate(geoms) if m.body_mocapid[m.geom_bodyid[g]]>=0]
-    faces=torch.tensor(model.faces.astype(np.int64),device=device)
+    faces=torch.tensor(np.asarray(model.faces.detach().cpu() if torch.is_tensor(model.faces) else model.faces,dtype=np.int64),device=device)
     torso_labels=torch.tensor([0,3,6,9,12,13,14],device=device)
     torso_faces=faces[torch.isin(labels[faces],torso_labels).all(1)][::3]
     arm_vertices=torch.where(torch.isin(labels,torch.tensor([16,17,18,19,20,21]+list(range(25,55)),device=device)))[0][::4]
