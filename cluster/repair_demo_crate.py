@@ -1,0 +1,261 @@
+"""Bimanual crate-rim repair with articulated hands and independent collision audit.
+
+Every output is a candidate. A separate interpolation audit and visual review
+are required; this is kinematic fitting, not a dynamic grasp certificate.
+"""
+import argparse
+import json
+import shutil
+from pathlib import Path
+
+import mujoco
+import numpy as np
+from scipy.optimize import minimize, lsq_linear
+from scipy.spatial.transform import Rotation
+from scipy.ndimage import gaussian_filter1d
+
+from fit_demo_dreamcontrol_hands import belongs, kin, write
+
+
+def run(source, destination, only_frame=None):
+    destination.mkdir(parents=True, exist_ok=False)
+    for name in ['scene.xml', 'scene_parameters.json', 'retarget_receipt.json',
+                 'human_parameters.npz', 'g1_motion.npz', 'object_motion.npz',
+                 'hand_model.json', 'manual_path_edits.json']:
+        if (source/name).exists():
+            shutil.copy2(source/name, destination/name)
+    (destination/'environment').symlink_to((source/'environment').resolve(), target_is_directory=True)
+    shutil.copy2(source.parent/'shared_scene.json', destination.parent/'shared_scene.json')
+    shutil.copy2(__file__, destination/'repair_source.py')
+    m = mujoco.MjModel.from_xml_path(str(destination/'scene.xml'))
+    m.opt.disableflags = 0
+    m.geom_margin[:] = .008
+    m.pair_margin[:] = .008
+    d = mujoco.MjData(m)
+    midpoint_data = mujoco.MjData(m)
+    interpolation_velocity = np.zeros(m.nv)
+    motion = dict(np.load(source/'g1_motion.npz'))
+    objects = dict(np.load(source/'object_motion.npz'))
+    q = motion['qpos'].copy()
+    clip=int(source.name.removeprefix('clip'))
+    settings=json.loads((source/'manual_path_edits.json').read_text())
+    support_path=Path(settings.get('support_reference',str(source.parents[1]/'demo_reconstruction_v12_manual12/clip03')))
+    support_reference=np.load(support_path/'g1_motion.npz')['qpos']
+    approach_start=settings.get('approach_start',90);contact_frame=settings.get('contact_frame',140)
+    original = q.copy()
+    if only_frame is None:
+        original[:, 7:] = gaussian_filter1d(original[:, 7:], 2., axis=0)
+        original[:, :3] = gaussian_filter1d(original[:, :3], 2., axis=0)
+    body = lambda name: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
+    feet = [body(s+'_ankle_roll_link') for s in ['left', 'right']]
+    wrist = body('right_wrist_yaw_link')
+    left_wrist = body('left_wrist_yaw_link')
+    pelvis = body('pelvis')
+    oid = body('demo_object')
+    robot = [belongs(m, int(b), pelvis) for b in m.geom_bodyid]
+    joints = [j for j in range(1, m.njnt)
+              if True]
+    active = np.r_[np.arange(6), [m.jnt_dofadr[j] for j in joints]].astype(int)
+    dim = len(active)
+    j1 = np.zeros((3, m.nv))
+    j2 = j1.copy()
+    rotj = j1.copy()
+    difference = np.zeros(m.nv)
+    direction = np.array([-.8115167, .58432922, 0.])
+    grip_rotation = np.column_stack((direction, np.cross([0, 0, 1], direction), [0, 0, 1]))
+    grasp=json.loads((source.parents[1]/'demo_dreamcontrol_grasp_geometry2/rail_enclosure_axisz.json').read_text())['best']
+    grip_offset=np.array(grasp['object_center_in_wrist'])
+    left_offset=grip_offset*np.array([1,-1,1])
+    dimensions=np.array(json.loads((source/'scene_parameters.json').read_text())['object']['dimensions'])
+    finger_joints=list(range(23,30))+list(range(37,44))
+    rows_out = []
+    frames = [only_frame] if only_frame is not None else range(len(q))
+    for f in frames:
+        d.qpos[:] = support_reference[f]
+        d.mocap_pos[0] = objects['position'][f]
+        d.mocap_quat[0] = objects['quaternion_wxyz'][f]
+        kin(m, d)
+        foot_positions = d.xpos[feet].copy()
+        # Manual stance correction: place the right foot 10 cm outward
+        # so the crouched knee does not occupy the reaching arm's corridor.
+        if clip in [5,6]:foot_positions[1, :2] += [.06, .08]
+        foot_rotations = d.xmat[feet].reshape(2, 3, 3).copy()
+        for index, foot in enumerate(feet):
+            bottoms = []
+            for g in range(m.ngeom):
+                if not belongs(m,int(m.geom_bodyid[g]),foot) or not m.geom_contype[g]:continue
+                Rg=d.geom_xmat[g].reshape(3,3);center=d.geom_xpos[g]
+                if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX:
+                    bottoms.append(center[2]-np.abs(Rg[2])@m.geom_size[g])
+                elif m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
+                    mesh=m.geom_dataid[g];start=m.mesh_vertadr[mesh];count=m.mesh_vertnum[mesh]
+                    bottoms.append(np.min(m.mesh_vert[start:start+count]@Rg[2]+center[2]))
+            if bottoms:foot_positions[index,2] -= min(bottoms)-.0001
+        d.qpos[:]=original[f];kin(m,d)
+        yaw=Rotation.from_quat(support_reference[f,[4,5,6,3]]).as_euler('xyz')[2]
+        unused_offset=np.array([-.15*np.cos(yaw)-.13*np.sin(yaw),-.15*np.sin(yaw)+.13*np.cos(yaw),.08]) if clip in [3,4] else np.array([-.08*np.cos(yaw)-.18*np.sin(yaw),-.08*np.sin(yaw)+.18*np.cos(yaw),-.22])
+        initial_grip = d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset
+        initial_rotation = d.xmat[wrist].reshape(3, 3).copy()
+        contact = f >= contact_frame
+        blend = float(np.clip((f-approach_start)/(contact_frame-approach_start), 0, 1));blend = blend*blend*(3-2*blend)
+        object_rotation=Rotation.from_quat(objects['quaternion_wxyz'][f,[1,2,3,0]]).as_matrix()
+        desired_rotation=object_rotation@np.column_stack(([0,0,-1],[1,0,0],[0,-1,0]))
+        initial_left=d.xpos[left_wrist]+d.xmat[left_wrist].reshape(3,3)@left_offset
+        targets=[]
+        for hand,offset,side in [(wrist,grip_offset,-1),(left_wrist,left_offset,1)]:
+            current=d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset
+            point=objects['position'][f]+object_rotation@np.array([side*dimensions[0]/2,0,dimensions[2]/2-.009])
+            target=current*(1-blend)+point*blend
+            current_R=d.xmat[hand].reshape(3,3)
+            rotation=Rotation.from_rotvec(Rotation.from_matrix(desired_rotation@current_R.T).as_rotvec()*blend).as_matrix()@current_R
+            targets.append((hand,offset,target,rotation))
+        target_grip=targets[0][2]
+        if only_frame is None and f:d.qpos[:]=q[f-1]
+        finger_target=[]
+        for j in finger_joints:
+            index=(j-23) if j<30 else (j-37)
+            value=grasp['finger_qpos'][index]*(-1 if j<30 else 1)
+            finger_target.append(original[f,m.jnt_qposadr[j]]*(1-blend)+value*blend)
+
+        def residuals():
+            kin(m, d)
+            task_j, task_e, cj, ce = [], [], [], []
+            for j,target in zip(finger_joints,finger_target):
+                row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=3.
+                task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*3.)
+            point_tasks=[(feet[0],d.xpos[feet[0]],foot_positions[0],80),(feet[1],d.xpos[feet[1]],foot_positions[1],80)]
+            point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,80) for hand,offset,target,rotation in targets]
+            for body_id,point,target,weight in point_tasks:
+                mujoco.mj_jac(m,d,j1,None,point,body_id);task_j.extend(j1[:,active]*weight);task_e.extend((target-point)*weight)
+            rotation_tasks=[(feet[0],foot_rotations[0],12),(feet[1],foot_rotations[1],12)]+[(hand,rotation,12) for hand,offset,target,rotation in targets]
+            for body_id,rotation,weight in rotation_tasks:
+                mujoco.mj_jac(m,d,None,rotj,d.xpos[body_id],body_id)
+                task_j.extend(rotj[:,active]*weight);task_e.extend(Rotation.from_matrix(rotation@d.xmat[body_id].reshape(3,3).T).as_rotvec()*weight)
+            worst = 0.
+            samples=[(d,1.)]
+            if only_frame is None and f:
+                mujoco.mj_differentiatePos(m,interpolation_velocity,1.,q[f-1],d.qpos)
+                for fraction in [.25,.5,.75]:
+                    midpoint_data.qpos[:]=q[f-1]
+                    mujoco.mj_integratePos(m,midpoint_data.qpos,interpolation_velocity,fraction)
+                    midpoint_data.mocap_pos[0]=(1-fraction)*objects['position'][f-1]+fraction*objects['position'][f]
+                    a=objects['quaternion_wxyz'][f-1];b=objects['quaternion_wxyz'][f];b=b if a@b>=0 else -b
+                    midpoint_data.mocap_quat[0]=(1-fraction)*a+fraction*b
+                    midpoint_data.mocap_quat[0]/=np.linalg.norm(midpoint_data.mocap_quat[0])
+                    kin(m,midpoint_data)
+                    # Materialize contact rows now; the midpoint data is reused.
+                    for c in midpoint_data.contact:
+                        if not(robot[c.geom1] or robot[c.geom2]):continue
+                        b1,b2=int(m.geom_bodyid[c.geom1]),int(m.geom_bodyid[c.geom2])
+                        margin=.0001 if oid in [b1,b2] else .001
+                        worst=max(worst,-float(c.dist))
+                        if c.dist>=margin:continue
+                        mujoco.mj_jac(m,midpoint_data,j1,None,c.pos,b1);mujoco.mj_jac(m,midpoint_data,j2,None,c.pos,b2)
+                        row=np.array(c.frame[:3])@(j2-j1)[:,active]*fraction
+                        if np.linalg.norm(row)>1e-10:cj.append(row);ce.append(margin-c.dist)
+            for c in d.contact:
+                if not (robot[c.geom1] or robot[c.geom2]):
+                    continue
+                b1, b2 = int(m.geom_bodyid[c.geom1]), int(m.geom_bodyid[c.geom2])
+                margin = .0005+.004*(1-blend) if oid in [b1,b2] else .00005 if any(m.geom_type[g]==mujoco.mjtGeom.mjGEOM_PLANE for g in [c.geom1,c.geom2]) else .002
+                worst = max(worst, -float(c.dist))
+                if c.dist >= margin:
+                    continue
+                mujoco.mj_jac(m, d, j1, None, c.pos, b1)
+                mujoco.mj_jac(m, d, j2, None, c.pos, b2)
+                row = np.array(c.frame[:3]) @ (j2-j1)[:, active]
+                if np.linalg.norm(row) > 1e-10:
+                    cj.append(row)
+                    ce.append(margin-c.dist)
+            return np.array(task_j), np.array(task_e), np.array(cj).reshape(-1, dim), np.array(ce), worst
+
+        for iteration in range(180):
+            A, e, C, gap, worst = residuals()
+            if worst <= .00002 and np.linalg.norm(e) < .03:
+                break
+            mujoco.mj_differentiatePos(m, difference, 1., d.qpos, original[f])
+            reg = .12
+            H = A.T @ A + np.eye(dim)*reg
+            rhs = A.T @ e + reg*difference[active]
+            lower, upper = np.full(dim, -.04), np.full(dim, .04)
+            lower[:3], upper[:3] = -.012, .012
+            for k, j in enumerate(joints, 6):
+                adr = m.jnt_qposadr[j]
+                lower[k] = max(lower[k], m.jnt_range[j, 0]-d.qpos[adr])
+                upper[k] = min(upper[k], m.jnt_range[j, 1]-d.qpos[adr])
+            if only_frame is None and f:
+                mujoco.mj_differentiatePos(m,difference,1.,d.qpos,q[f-1])
+                rate=np.full(dim,np.deg2rad(4.));rate[:3]=.012;rate[3:6]=np.deg2rad(2.)
+                for k,j in enumerate(joints,6):
+                    if j in finger_joints:rate[k]=np.deg2rad(6.)
+                lower=np.maximum(lower,difference[active]-rate)
+                upper=np.minimum(upper,difference[active]+rate)
+                # Bounds express the intersection of joint, workspace and speed limits.
+                if np.any(lower>upper):
+                    raise RuntimeError(f'Infeasible step bounds at frame {f}: '+str([(int(active[k]),float(lower[k]),float(upper[k])) for k in np.flatnonzero(lower>upper)]))
+            result = minimize(lambda x: (.5*x@H@x-rhs@x, H@x-rhs),
+                              np.zeros(dim), jac=True, bounds=list(zip(lower, upper)),
+                              constraints=[dict(type='ineq', fun=lambda x: C@x-gap, jac=lambda x: C)] if len(gap) else [],
+                              method='SLSQP', options=dict(maxiter=50, ftol=1e-8))
+            step = result.x
+            gradient = -2*(A.T@e+C.T@gap*1e6)
+            if not result.success or gradient@step >= 0:
+                step = lsq_linear(np.vstack([A,C*1000,np.eye(dim)*np.sqrt(reg)]),np.r_[e,gap*1000,np.sqrt(reg)*difference[active]],bounds=(lower,upper),method='bvls',max_iter=100).x
+            before = d.qpos.copy()
+            score = e@e + gap@gap*1e6
+            accepted = False
+            for fraction in [1., .5, .25, .125, .0625, .03125, .015625, .0078125, .00390625, .001953125]:
+                d.qpos[:] = before
+                velocity = np.zeros(m.nv)
+                velocity[active] = step*fraction
+                mujoco.mj_integratePos(m, d.qpos, velocity, 1.)
+                _, ne, _, ng, _ = residuals()
+                if ne@ne + ng@ng*1e6 < score-1e-10:
+                    accepted = True
+                    break
+            if not accepted:
+                d.qpos[:] = before
+                if only_frame is not None:
+                    numerical = []
+                    for k in range(dim):
+                        values = []
+                        for sign in [-1, 1]:
+                            d.qpos[:] = before
+                            velocity = np.zeros(m.nv);velocity[active[k]] = sign*1e-6
+                            mujoco.mj_integratePos(m, d.qpos, velocity, 1.)
+                            _, te, _, cg, _ = residuals()
+                            values.append(te@te+cg@cg*1e6)
+                        numerical.append((values[1]-values[0])/2e-6)
+                    analytic = -2*(A.T@e+C.T@gap*1e6)
+                    print('STALLED',dict(success=bool(result.success),message=str(result.message),score=float(score),gradient_error=float(np.max(np.abs(np.array(numerical)-analytic))),numeric=numerical,analytic=analytic.tolist()),flush=True)
+                    d.qpos[:] = before
+                break
+        q[f] = d.qpos
+        _, e, _, gap, worst = residuals()
+        row = dict(frame=f, iterations=iteration+1, max_penetration_m=worst,
+                   grip_error_m=float(np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3, 3)@grip_offset-target_grip)),
+                   foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
+        rows_out.append(row)
+        if only_frame is not None or f % 20 == 0:
+            print(json.dumps(row), flush=True)
+            np.savez(destination/'repair_progress.npz',qpos=q,completed_frame=f)
+    positions = []
+    for pose in q:
+        d.qpos[:] = pose
+        kin(m, d)
+        positions.append(d.xpos.copy())
+    motion.update(qpos=q, root_translation=q[:, :3], root_quaternion_wxyz=q[:, 3:7],
+                  joint_positions=q[:, 7:], body_positions=np.array(positions))
+    np.savez(destination/'g1_motion.npz', **motion)
+    write(destination/'wholebody_repair_audit.json', dict(frames=rows_out, only_frame=only_frame,
+                                                        physical_grasp_validated=False,grasp_height_above_object_center_m=float(dimensions[2]/2-.009),bimanual=True,contact_frame=contact_frame))
+    print('WHOLEBODY_COMPLETE', flush=True)
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser()
+    p.add_argument('source', type=Path)
+    p.add_argument('destination', type=Path)
+    p.add_argument('--only-frame', type=int)
+    a = p.parse_args()
+    run(a.source, a.destination, a.only_frame)
