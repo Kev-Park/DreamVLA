@@ -163,9 +163,12 @@ def run(source, destination, only_frame=None):
             if clip in [3,4] and lift_blend>0:
                 mujoco.mj_jac(m,d,None,rotj,d.xpos[torso],torso)
                 current_up=d.xmat[torso].reshape(3,3)[:,2]
-                lateral=np.array([-np.sin(yaw),np.cos(yaw),0.]);weight=20*lift_blend
-                task_j.append((np.cross(current_up,lateral)@rotj[:,active])*weight)
-                task_e.append(-float(current_up@lateral)*weight)
+                axis=np.cross(current_up,[0,0,1]);sine=np.linalg.norm(axis)
+                upright_error=axis/max(sine,1e-9)*np.arctan2(sine,current_up[2])
+                task_j.extend((np.diag([1.,1.,0.])@rotj[:,active])*(30*lift_blend))
+                task_e.extend(upright_error*(30*lift_blend))
+                row=np.zeros(dim);row[2]=60*lift_blend
+                task_j.append(row);task_e.append((original[0,2]-d.qpos[2])*60*lift_blend)
             for g in ground_geoms:
                 if d.geom_xpos[g,2]-m.geom_rbound[g]>=floor_z+.001:continue
                 point=lowest_point(m,d,g);gap_to_ground=point[2]-floor_z
@@ -214,8 +217,9 @@ def run(source, destination, only_frame=None):
             A, e, C, gap, worst = residuals()
             feasible_grip=np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3,3)@grip_offset-target_grip)<.0015
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.001
-            lateral_error=abs(d.xmat[torso].reshape(3,3)[:,2]@np.array([-np.sin(yaw),np.cos(yaw),0.])) if clip in [3,4] and lift_blend>.9 else 0.
-            settled=iteration>=20 and feasible_grip and feasible_feet and lateral_error<.035
+            upright_error=np.linalg.norm(d.xmat[torso].reshape(3,3)[:2,2]) if clip in [3,4] and lift_blend>.9 else 0.
+            height_error=abs(d.qpos[2]-original[0,2]) if clip in [3,4] and lift_blend>.9 else 0.
+            settled=iteration>=20 and feasible_grip and feasible_feet and upright_error<.035 and height_error<.005
             if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
                 break
             mujoco.mj_differentiatePos(m, difference, 1., d.qpos, original[f])
