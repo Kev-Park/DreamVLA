@@ -19,7 +19,7 @@ dreamvla = "dreamvla.__main__:main"
 dreamvla-tasks = "dreamvla_drawer_button.__main__:main"
 
 [tool.setuptools]
-packages = ["dreamvla", "dreamvla.environments", "dreamvla_drawer_button", "dreamvla_drawer_button.isaac", "vla_sonic"]
+packages = ["dreamvla", "dreamvla.environments", "dreamvla.tasks", "dreamvla.tasks.pick", "dreamvla.tasks.walk_pick", "dreamvla.tasks.drawer", "dreamvla.tasks.button", "dreamvla_drawer_button", "dreamvla_drawer_button.isaac", "vla_sonic"]
 include-package-data = false
 license-files = ["LICENSE", "contrib/drawer_button/NOTICE.md", "contrib/drawer_button/LICENSES/*.txt"]
 

@@ -42,6 +42,11 @@ to reproduce every historical experiment.
 
 ## Remaining work
 
+The external task-family API is now available under `dreamvla.tasks` with
+simulator-free catalog commands and explicit post-AppLauncher config loading.
+See [project structure](PROJECT_STRUCTURE.md). It retains the existing class
+objects and IDs; it does not yet relocate their implementations.
+
 - Extract project tasks/assets and shared MDP functions from the vendored Isaac
   tree, retaining its narrowly required framework compatibility patches.
 - Consolidate repeated recorder, policy transport and orchestration plumbing

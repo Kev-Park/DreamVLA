@@ -13,6 +13,8 @@ distribution now installs both contributions and their existing import names:
 python -m pip install --no-deps -e .
 python -m dreamvla --help
 python -m dreamvla env list
+python -m dreamvla task list
+python -m dreamvla task describe walk_pick
 ```
 
 That command installs project source only. It does not install Isaac, Torch,
@@ -43,7 +45,7 @@ reconstruction or a performance reproduction has passed.
 
 | Location | Responsibility |
 | --- | --- |
-| `src/dreamvla` | Common CLI, source discovery and captured environment profiles |
+| `src/dreamvla` | Common CLI, task-family interfaces, source discovery and environment profiles |
 | `Training/source/isaaclab_tasks` | Current custom Isaac tasks, shared motion library and reset functions |
 | `Training/scripts/reinforcement_learning/rsl_rl/vla_sonic` | Pick/walk SONIC and GR00T adapters; installed as `vla_sonic` |
 | `contrib/drawer_button/dreamvla_drawer_button` | Drawer/button workflow; installed as `dreamvla_drawer_button` |
@@ -55,6 +57,8 @@ The common distribution packages existing modules in place. It does not merge
 different observation/action schemas, training recipes, success predicates or
 DAgger intervention semantics. Full backend extraction from the vendored Isaac
 Lab tree is a later step. See [the packaging boundaries](docs/PACKAGING.md).
+See [the project structure](docs/PROJECT_STRUCTURE.md) for task ownership,
+shared infrastructure, and the boundary between scripts and Kit extensions.
 
 ## Workflows and validation
 

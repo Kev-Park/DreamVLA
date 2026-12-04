@@ -78,6 +78,8 @@ def test_wheel_install_has_both_contributions_and_light_cli(tmp_path):
         assert "dreamvla_drawer_button/rollout.py" in names
         assert "vla_sonic/token_adapter_wrapper.py" in names
         assert "dreamvla/environments/simulation.lock" in names
+        for task in ("pick", "walk_pick", "drawer", "button"):
+            assert f"dreamvla/tasks/{task}/__init__.py" in names
         assert not any(name.endswith((".pt", ".pkl", ".usd")) for name in names)
     prefix = tmp_path / "clean"
     venv.EnvBuilder(with_pip=False).create(prefix)
@@ -89,6 +91,9 @@ def test_wheel_install_has_both_contributions_and_light_cli(tmp_path):
     r = subprocess.run([str(python), "-m", "dreamvla", "env", "list"], cwd=tmp_path,
                        env=env, check=True, capture_output=True, text=True)
     assert set(json.loads(r.stdout)) == {"simulation", "groot", "conversion"}
+    r = subprocess.run([str(python), "-m", "dreamvla", "task", "list"],
+                       cwd=tmp_path, env=env, check=True, capture_output=True, text=True)
+    assert json.loads(r.stdout) == ["pick", "walk_pick", "drawer", "button"]
     r = subprocess.run([str(python), "-m", "dreamvla", "drawer-button", "--help"],
                        cwd=tmp_path, env=env, check=True, capture_output=True, text=True)
     assert "train-ppo" in r.stdout and "serve" in r.stdout
