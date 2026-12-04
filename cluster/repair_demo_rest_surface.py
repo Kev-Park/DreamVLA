@@ -1,0 +1,103 @@
+"""Candidate rest-surface untangling; preserves topology, skinning and skeleton.
+
+Produces a template displacement, never a replacement animated mesh. This is a
+local geometry pilot, not a claim that arbitrary poses are intersection-free.
+"""
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+from scipy.spatial import cKDTree
+from audit_demo_human_self import crossing
+
+
+def intersections(vertices, faces):
+    tri = vertices[faces]
+    center = tri.mean(1)
+    radius = np.linalg.norm(tri-center[:, None], axis=2).max(1)
+    pairs = cKDTree(center).query_pairs(2*radius.max(), output_type='ndarray')
+    i, j = pairs.T
+    keep = np.linalg.norm(center[i]-center[j], axis=1) <= radius[i]+radius[j]
+    keep &= ~(faces[i, :, None] == faces[j, None, :]).any((1, 2))
+    i, j = i[keep], j[keep]
+    lo, hi = tri.min(1), tri.max(1)
+    keep = ((hi[i] >= lo[j]) & (hi[j] >= lo[i])).all(1)
+    i, j = i[keep], j[keep]
+    hit = crossing(tri[i], tri[j])
+    return np.column_stack((i[hit], j[hit]))
+
+
+def separation(a, b):
+    """Minimum triangle SAT translation, with an explicit positive gap."""
+    ea, eb = np.roll(a, -1, axis=0)-a, np.roll(b, -1, axis=0)-b
+    axes = np.vstack((np.cross(ea[0], ea[1]), np.cross(eb[0], eb[1]),
+                      np.cross(ea[:, None], eb[None, :]).reshape(-1, 3)))
+    lengths = np.linalg.norm(axes, axis=1)
+    axes = axes[lengths > 1e-12]/lengths[lengths > 1e-12, None]
+    pa, pb = a@axes.T, b@axes.T
+    forward = pb.max(0)-pa.min(0)+2e-5
+    backward = pa.max(0)-pb.min(0)+2e-5
+    candidates = np.r_[forward, backward]
+    index = int(candidates.argmin())
+    return axes[index % len(axes)]*candidates[index]*(1 if index < len(axes) else -1)
+
+
+def run(folder, destination):
+    import torch
+    torch.set_num_threads(1)
+    root = Path.home()/'kevin/GVHMR'
+    os.chdir(root)
+    sys.path.insert(0, str(root))
+    from hmr4d.utils.body_model.smplx_lite import SmplxLite
+    model = SmplxLite().eval()
+    h = np.load(folder/'human_parameters.npz')
+    betas = torch.tensor(h['incam_betas'][:1])
+    # Zero all rotations: the correction is in canonical template coordinates.
+    model.other_default_pose.zero_()
+    with torch.no_grad():
+        vertices = model(body_pose=torch.zeros((1, 63)), betas=betas,
+                         global_orient=torch.zeros((1, 3))).numpy()[0].astype(float)
+    original = vertices.copy()
+    faces = np.asarray(model.faces)
+    destination.mkdir(parents=True, exist_ok=False)
+    history = []
+    for iteration in range(300):
+        pairs = intersections(vertices, faces)
+        row = dict(iteration=iteration, crossings=len(pairs),
+                   max_displacement_m=float(np.linalg.norm(vertices-original, axis=1).max()))
+        history.append(row)
+        if iteration % 10 == 0 or not len(pairs):
+            print(json.dumps(row), flush=True)
+        if not len(pairs):
+            break
+        # Recompute each local pair after prior updates, avoiding incompatible
+        # averaged translations. No faces are removed or boolean-unioned.
+        for i, j in pairs:
+            a, b = vertices[faces[i]], vertices[faces[j]]
+            if not crossing(a[None], b[None])[0]:
+                continue
+            shift = separation(a, b)*.51
+            vertices[faces[i]] += shift
+            vertices[faces[j]] -= shift
+        if np.linalg.norm(vertices-original, axis=1).max() > .02:
+            break  # reject large deformations rather than mutilating anatomy
+    remaining = intersections(vertices, faces)
+    np.savez(destination/'template_correction.npz',
+             template_offset=vertices-original, betas=betas.numpy(), faces=faces)
+    receipt = dict(candidate_only=True, remaining_crossings=len(remaining),
+                   max_displacement_m=float(np.linalg.norm(vertices-original, axis=1).max()),
+                   topology_preserved=True, skeleton_preserved=True,
+                   posed_motion_checked=False, history=history)
+    (destination/'audit.json').write_text(json.dumps(receipt, indent=2))
+    print(json.dumps({k: v for k, v in receipt.items() if k != 'history'}), flush=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('folder', type=Path)
+    parser.add_argument('destination', type=Path)
+    args = parser.parse_args()
+    run(args.folder.resolve(), args.destination.resolve())
