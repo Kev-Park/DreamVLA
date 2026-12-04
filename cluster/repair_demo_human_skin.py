@@ -145,7 +145,7 @@ def run(source,destination):
         if source.name in ['clip01','clip02','clip03','clip04','clip05','clip06']:
             for ids in foot_groups:
                 sole=world[:,ids,2].amin(1)
-                support+=(sole-float(floor_height)-.002).square().mean()*1e4
+                support+=(sole-float(floor_height)-.002).square().mean()*1e6
         foot_joints_world=joints[:,[7,10,8,11]]@R.T*scale+C
         support+=(foot_joints_world-foot_joint_targets).square().mean()*2e4
         contact_loss=world.new_tensor(0.)
