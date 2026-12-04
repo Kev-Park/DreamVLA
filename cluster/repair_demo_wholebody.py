@@ -48,7 +48,7 @@ def run(source, destination, only_frame=None):
     oid = body('demo_object')
     robot = [belongs(m, int(b), pelvis) for b in m.geom_bodyid]
     joints = [j for j in range(1, m.njnt)
-              if '_hand_' not in mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j)]
+              if 'left_hand_' not in mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j)]
     active = np.r_[np.arange(6), [m.jnt_dofadr[j] for j in joints]].astype(int)
     dim = len(active)
     j1 = np.zeros((3, m.nv))
@@ -102,9 +102,14 @@ def run(source, destination, only_frame=None):
                 value = 0 if 'thumb_0' in name else -.6283185307 if 'thumb_1' in name else -.9424777961 if 'thumb_2' in name else 1.0995574288
                 d.qpos[m.jnt_qposadr[j]] = value
 
+        finger_target=d.qpos[[m.jnt_qposadr[j] for j in range(37,44)]].copy()
+
         def residuals():
             kin(m, d)
             task_j, task_e, cj, ce = [], [], [], []
+            for j,target in zip(range(37,44),finger_target):
+                row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=3.
+                task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*3.)
             mujoco.mj_jac(m,d,j1,None,d.xpos[left_wrist],left_wrist)
             mujoco.mj_jac(m,d,j2,None,d.xpos[pelvis],pelvis)
             task_j.extend((j1-j2)[:,active]*12)
@@ -135,7 +140,7 @@ def run(source, destination, only_frame=None):
                 if not (robot[c.geom1] or robot[c.geom2]):
                     continue
                 b1, b2 = int(m.geom_bodyid[c.geom1]), int(m.geom_bodyid[c.geom2])
-                margin = .0001 if oid in [b1, b2] else .002
+                margin = .0005 if oid in [b1,b2] else .00005 if any(m.geom_type[g]==mujoco.mjtGeom.mjGEOM_PLANE for g in [c.geom1,c.geom2]) else .002
                 worst = max(worst, -float(c.dist))
                 if c.dist >= margin:
                     continue
