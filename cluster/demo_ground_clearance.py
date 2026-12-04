@@ -1,6 +1,6 @@
 """One-sided ground clearance for existing collision solids; no geometry edits."""
 import mujoco,numpy as np
-from scipy.spatial import ConvexHull
+from scipy.spatial import ConvexHull,QhullError
 _HULL_VERTICES={}
 
 def lowest_point(model,data,g):
@@ -10,7 +10,8 @@ def lowest_point(model,data,g):
         if key not in _HULL_VERTICES:
             start=model.mesh_vertadr[mesh];vertices=model.mesh_vert[start:start+model.mesh_vertnum[mesh]]
             # Support extrema are identical on a point set and its convex hull.
-            _HULL_VERTICES[key]=vertices[ConvexHull(vertices).vertices]
+            try:_HULL_VERTICES[key]=vertices[ConvexHull(vertices).vertices]
+            except QhullError:_HULL_VERTICES[key]=vertices
         v=_HULL_VERTICES[key];local=v[np.argmin(v@R[2])]
     elif kind==mujoco.mjtGeom.mjGEOM_BOX:local=-np.sign(R[2])*size
     elif kind==mujoco.mjtGeom.mjGEOM_SPHERE:return center-np.array([0,0,size[0]])
