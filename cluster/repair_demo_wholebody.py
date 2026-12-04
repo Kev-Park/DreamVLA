@@ -35,7 +35,11 @@ def run(source, destination, only_frame=None):
     motion = dict(np.load(source/'g1_motion.npz'))
     objects = dict(np.load(source/'object_motion.npz'))
     q = motion['qpos'].copy()
-    support_reference = np.load(source.parents[1]/'demo_reconstruction_v12_manual12/clip03/g1_motion.npz')['qpos']
+    clip=int(source.name.removeprefix('clip'))
+    settings=json.loads((source/'manual_path_edits.json').read_text())
+    support_path=Path(settings.get('support_reference',str(source.parents[1]/'demo_reconstruction_v12_manual12/clip03')))
+    support_reference=np.load(support_path/'g1_motion.npz')['qpos']
+    approach_start=settings.get('approach_start',90);contact_frame=settings.get('contact_frame',140)
     original = q.copy()
     if only_frame is None:
         original[:, 7:] = gaussian_filter1d(original[:, 7:], 2., axis=0)
@@ -68,7 +72,7 @@ def run(source, destination, only_frame=None):
         foot_positions = d.xpos[feet].copy()
         # Manual stance correction: place the right foot 10 cm outward
         # so the crouched knee does not occupy the reaching arm's corridor.
-        foot_positions[1, :2] += [.06, .08]
+        if clip in [3,4]:foot_positions[1, :2] += [.06, .08]
         foot_rotations = d.xmat[feet].reshape(2, 3, 3).copy()
         for index, foot in enumerate(feet):
             bottoms = []
@@ -83,11 +87,11 @@ def run(source, destination, only_frame=None):
             if bottoms:foot_positions[index,2] -= min(bottoms)-.0001
         d.qpos[:]=original[f];kin(m,d)
         yaw=Rotation.from_quat(support_reference[f,[4,5,6,3]]).as_euler('xyz')[2]
-        unused_offset=np.array([-.15*np.cos(yaw)-.13*np.sin(yaw),-.15*np.sin(yaw)+.13*np.cos(yaw),.08])
+        unused_offset=np.array([-.15*np.cos(yaw)-.13*np.sin(yaw),-.15*np.sin(yaw)+.13*np.cos(yaw),.08]) if clip in [3,4] else d.xpos[left_wrist]-d.xpos[pelvis]
         initial_grip = d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset
         initial_rotation = d.xmat[wrist].reshape(3, 3).copy()
-        contact = f >= 140
-        blend = float(np.clip((f-90)/50, 0, 1));blend = blend*blend*(3-2*blend)
+        contact = f >= contact_frame
+        blend = float(np.clip((f-approach_start)/(contact_frame-approach_start), 0, 1));blend = blend*blend*(3-2*blend)
         target_up = initial_rotation[:, 2]*(1-blend)+np.array([0,0,1])*blend
         target_up /= np.linalg.norm(target_up)
         target_grip = objects['position'][f] + [0, 0, .04] if contact else initial_grip
