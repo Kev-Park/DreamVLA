@@ -69,7 +69,7 @@ def run(source,destination):
     if source.name in ['clip05','clip06']:
         height=json.loads((source/'scene_parameters.json').read_text())['object']['height']
         lift=(tensor(objects['position'][:,2])-height/2-float(floor_height)).clamp_min(0)
-        contact_gate=torch.maximum(torch.exp(-((reference_world[:,[20,21]].mean(1)-tensor(objects['position'])).norm(dim=-1)/.30).pow(4)),torch.tanh(lift/.04))
+        contact_gate=torch.maximum(torch.exp(-((reference_world[:,[20,21]].mean(1)-tensor(objects['position'])).norm(dim=-1)/.30).pow(4)),torch.tanh(lift/.002))
     object_indices=[i for i,g in enumerate(geoms) if m.body_mocapid[m.geom_bodyid[g]]>=0]
     faces=torch.tensor(np.asarray(model.faces.detach().cpu() if torch.is_tensor(model.faces) else model.faces,dtype=np.int64),device=device)
     torso_labels=torch.tensor([0,1,2,3,4,5,6,9,12,13,14],device=device)
@@ -116,7 +116,11 @@ def run(source,destination):
         if crate_clip:
             local_crate=torch.einsum('fvc,fcd->fvd',world-tensor(objects['position'])[:,None,:],tensor(object_R))
             box=local_crate.abs()-tensor(dimensions/2+np.array([.008,.008,0.]))
-            distances.append(box.clamp_min(0).norm(dim=-1)+box.amax(-1).clamp_max(0))
+            envelope=box.clamp_min(0).norm(dim=-1)+box.amax(-1).clamp_max(0)
+            # Fingers may enter the empty crate to curl around its real rim.
+            # Actual rail/rib solids remain in the collision objective and audit.
+            envelope=torch.where((labels>=25)[None,:],torch.ones_like(envelope),envelope)
+            distances.append(envelope)
         minimum=torch.stack(distances).amin(0);penetration=(.001-minimum).clamp_min(0)
         collision=penetration.topk(256,dim=1).values.square().mean()+penetration.amax(1).square().mean()
         if floor_reach:
@@ -150,7 +154,11 @@ def run(source,destination):
         support+=(foot_joints_world-foot_joint_targets).square().mean()*2e4
         contact_loss=world.new_tensor(0.)
         if crate_clip:
-            contact_loss=((joints[:,[20,21]]@R.T*scale+C-wrist_targets).square().sum(-1)*contact_gate[:,None]).mean()*2e4
+            contact_loss=((joints[:,[20,21]]@R.T*scale+C-wrist_targets).square().sum(-1)*contact_gate[:,None]).mean()*500
+            object_distance=torch.stack([distances[i+1] for i in object_indices]).amin(0)
+            for ids in digit_groups:
+                nearest=(object_distance[:,ids]-.001).abs().topk(5,dim=1,largest=False).values.mean(1)
+                contact_loss+=(nearest.square()*contact_gate).mean()*1e5
         elif object_indices:
             object_distance=torch.stack([distances[i+1] for i in object_indices]).amin(0)
             for ids in digit_groups:
