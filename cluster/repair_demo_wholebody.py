@@ -15,6 +15,7 @@ from scipy.spatial.transform import Rotation
 from scipy.ndimage import gaussian_filter1d
 
 from fit_demo_dreamcontrol_hands import belongs, kin, write
+from demo_ground_clearance import lowest_point,ground_height
 
 
 def run(source, destination, only_frame=None):
@@ -65,6 +66,13 @@ def run(source, destination, only_frame=None):
     direction = np.array([-.8115167, .58432922, 0.])
     grip_rotation = np.column_stack((direction, np.cross([0, 0, 1], direction), [0, 0, 1]))
     grip_offset = np.array([.15, .09, 0.])
+    kin(m,d);floor_z=ground_height(m,d)
+    ground_geoms=[g for g in range(m.ngeom) if robot[g] and m.geom_contype[g]]
+    # A deeply embedded slab pose has two possible escape directions. Seed above it.
+    for f in range(len(original)):
+        d.qpos[:]=original[f];kin(m,d)
+        bottom=min(lowest_point(m,d,g)[2] for g in ground_geoms)
+        if bottom<floor_z:original[f,2]+=floor_z+.001-bottom
     rows_out = []
     frames = [only_frame] if only_frame is not None else range(len(q))
     for f in frames:
@@ -158,6 +166,11 @@ def run(source, destination, only_frame=None):
                 lateral=np.array([-np.sin(yaw),np.cos(yaw),0.]);weight=20*lift_blend
                 task_j.append((np.cross(current_up,lateral)@rotj[:,active])*weight)
                 task_e.append(-float(current_up@lateral)*weight)
+            for g in ground_geoms:
+                point=lowest_point(m,d,g);gap_to_ground=point[2]-floor_z
+                if gap_to_ground<.001:
+                    mujoco.mj_jac(m,d,j1,None,point,int(m.geom_bodyid[g]))
+                    cj.append(j1[2,active].copy());ce.append(.001-gap_to_ground)
             worst = 0.
             samples=[(d,1.)]
             if only_frame is None and f:
