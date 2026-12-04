@@ -186,7 +186,10 @@ def run(source, destination, only_frame=None):
 
         for iteration in range(180):
             A, e, C, gap, worst = residuals()
-            if worst <= .00002 and np.linalg.norm(e) < .03:
+            feasible_hands=all(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)<.005 for hand,offset,target,rotation in targets)
+            feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.002
+            settled=iteration>=20 and feasible_hands and feasible_feet
+            if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
                 break
             mujoco.mj_differentiatePos(m, difference, 1., d.qpos, original[f])
             reg = .12

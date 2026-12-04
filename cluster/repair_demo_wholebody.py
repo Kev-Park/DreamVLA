@@ -212,7 +212,11 @@ def run(source, destination, only_frame=None):
 
         for iteration in range(180):
             A, e, C, gap, worst = residuals()
-            if worst <= .00002 and np.linalg.norm(e) < .03:
+            feasible_grip=np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3,3)@grip_offset-target_grip)<.0015
+            feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.001
+            lateral_error=abs(d.xmat[torso].reshape(3,3)[:,2]@np.array([-np.sin(yaw),np.cos(yaw),0.])) if clip in [3,4] and lift_blend>.9 else 0.
+            settled=iteration>=20 and feasible_grip and feasible_feet and lateral_error<.035
+            if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
                 break
             mujoco.mj_differentiatePos(m, difference, 1., d.qpos, original[f])
             reg = .12
