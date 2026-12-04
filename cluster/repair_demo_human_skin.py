@@ -139,7 +139,7 @@ def run(source,destination):
         closest=tc.gather(1,near[...,None].expand(-1,-1,3));normals=tn.gather(1,near[...,None].expand(-1,-1,3))
         offset=av-closest;signed=(offset*normals).sum(-1)
         self_depth=(.002-signed).clamp_min(0)*(offset.norm(dim=-1)<.07)
-        self_collision=self_depth.topk(32,dim=1).values.square().mean()
+        self_collision=self_depth.topk(32,dim=1).values.square().mean()+self_depth.amax(1).square().mean()
         joints=jmodel(**params);pixels=torch.einsum('fvc,fdc->fvd',joints,K);pixels=pixels[...,:2]/pixels[...,2:]
         reprojection=((pixels-reference_pixels)/20).square().mean()
         regular=((pose-original_pose).square()*body_weights).mean()+(translation-original_translation).square().mean()*1000+(other-other_prior).square().mean()*10
@@ -164,7 +164,7 @@ def run(source,destination):
             for ids in digit_groups:
                 nearest=(object_distance[:,ids]-.001).abs().topk(5,dim=1,largest=False).values.mean(1)
                 contact_loss+=(nearest.square()*contact_gate).mean()*5e3
-        loss=collision*(1e5 if iteration<120 else 1e6)+self_collision*1e5+reprojection*10+regular+temporal+support+contact_loss
+        loss=collision*(1e5 if iteration<120 else 1e6)+self_collision*1e6+reprojection*10+regular+temporal+support+contact_loss
         loss.backward();torch.nn.utils.clip_grad_norm_([pose,translation,other],10);optimizer.step()
         with torch.no_grad():
             pose.copy_(torch.maximum(torch.minimum(pose,prior['body_pose']+pose_radius),prior['body_pose']-pose_radius))
