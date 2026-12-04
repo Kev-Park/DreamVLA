@@ -67,6 +67,10 @@ def run(source,destination):
         lift=(tensor(objects['position'][:,2])-height/2-float(floor_height)).clamp_min(0)
         contact_gate=torch.maximum(torch.exp(-((reference_world[:,[20,21]].mean(1)-tensor(objects['position'])).norm(dim=-1)/.30).pow(4)),torch.tanh(lift/.04))
     object_indices=[i for i,g in enumerate(geoms) if m.body_mocapid[m.geom_bodyid[g]]>=0]
+    faces=torch.tensor(model.faces.astype(np.int64),device=device)
+    torso_labels=torch.tensor([0,3,6,9,12,13,14],device=device)
+    torso_faces=faces[torch.isin(labels[faces],torso_labels).all(1)][::3]
+    arm_vertices=torch.where(torch.isin(labels,torch.tensor([16,17,18,19,20,21]+list(range(25,55)),device=device)))[0][::4]
     history=[]
     for iteration in range(400):
         optimizer.param_groups[0]['lr']=.003 if iteration<100 else .0005 if iteration<220 else .0001
@@ -94,6 +98,15 @@ def run(source,destination):
             footprint=torch.sigmoid((m.geom_size[table,0]+.02-local[...,0].abs())/.01)*torch.sigmoid((m.geom_size[table,1]+.02-local[...,1].abs())/.01)
             lateral=(bound+.002-world@normal).clamp_min(0)*height_gate*footprint
             collision+=lateral.topk(128,dim=1).values.square().mean()
+        # Signed nearest torso-surface separation for articulated arms/hands.
+        # Nearest-face selection is discrete; gradients flow through selected skin.
+        tf=world[:,torso_faces];tc=tf.mean(2);tn=torch.nn.functional.normalize(torch.cross(tf[:,:,1]-tf[:,:,0],tf[:,:,2]-tf[:,:,0],dim=-1),dim=-1)
+        av=world[:,arm_vertices]
+        with torch.no_grad():near=torch.cdist(av.detach(),tc.detach()).argmin(-1)
+        closest=tc.gather(1,near[...,None].expand(-1,-1,3));normals=tn.gather(1,near[...,None].expand(-1,-1,3))
+        offset=av-closest;signed=(offset*normals).sum(-1)
+        self_depth=(-.002-signed).clamp_min(0)*(offset.norm(dim=-1)<.07)
+        self_collision=self_depth.topk(32,dim=1).values.square().mean()
         joints=jmodel(**params);pixels=torch.einsum('fvc,fdc->fvd',joints,K);pixels=pixels[...,:2]/pixels[...,2:]
         reprojection=((pixels-reference_pixels)/20).square().mean()
         regular=(pose-prior['body_pose']).square().mean()*.3+(other-other_prior).square().mean()*.03
@@ -110,14 +123,14 @@ def run(source,destination):
             for ids in digit_groups:
                 nearest=(object_distance[:,ids]-.001).abs().topk(5,dim=1,largest=False).values.mean(1)
                 contact_loss+=(nearest.square()*contact_gate).mean()*5e3
-        loss=collision*(1e5 if iteration<120 else 1e6)+reprojection+regular+temporal+support+contact_loss
+        loss=collision*(1e5 if iteration<120 else 1e6)+self_collision*1e5+reprojection+regular+temporal+support+contact_loss
         loss.backward();torch.nn.utils.clip_grad_norm_([pose,translation,other],10);optimizer.step()
         with torch.no_grad():
             pose.copy_(torch.maximum(torch.minimum(pose,prior['body_pose']+.5),prior['body_pose']-.5))
             translation.copy_(torch.maximum(torch.minimum(translation,prior['transl']+.15),prior['transl']-.15))
             other[:,:9]=other_prior[:,:9];other[:,9:].clamp_(-1.6,1.6)
         if iteration%20==0:
-            row=dict(iteration=iteration,max_penetration_m=float((-minimum).clamp_min(0).max()),mean_joint_pixel_shift=float((pixels-reference_pixels).norm(dim=-1).mean()),loss=float(loss));history.append(row);print(json.dumps(row),flush=True)
+            row=dict(iteration=iteration,max_penetration_m=float((-minimum).clamp_min(0).max()),self_torso_depth_m=float(self_depth.max()),mean_joint_pixel_shift=float((pixels-reference_pixels).norm(dim=-1).mean()),loss=float(loss));history.append(row);print(json.dumps(row),flush=True)
     old['incam_body_pose']=pose.detach().cpu().numpy();old['incam_transl']=translation.detach().cpu().numpy();old['incam_other_pose']=other.detach().cpu().numpy()
     with torch.no_grad():old['incam_joints_smpl24']=jmodel(body_pose=pose,betas=prior['betas'],global_orient=prior['global_orient'],transl=translation).cpu().numpy()
     old['global_body_pose']=old['incam_body_pose'].copy();old['global_other_pose']=old['incam_other_pose'].copy()
