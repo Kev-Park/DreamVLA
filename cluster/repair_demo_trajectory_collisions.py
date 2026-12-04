@@ -46,6 +46,8 @@ def run(clip,revision,iterations,source_root=None):
         bounds.extend([(q[f,m.jnt_qposadr[j]],q[f,m.jnt_qposadr[j]]) if j<=12 else tuple(m.jnt_range[j]) if m.jnt_limited[j] else (None,None) for j in range(1,m.njnt)])
         bounds.extend([(v-.25,v+.25) for v in x0[f,-3:]])
     weights=np.r_[np.full(3,20.),np.full(m.nq-7,.01),np.full(3,20.)]
+    shutil.copy2(__file__,dst/'repair_source.py')
+    if (source/'manual_path_edits.json').exists():shutil.copy2(source/'manual_path_edits.json',dst/'manual_path_edits.json')
     # Smoothness is evaluated across the whole sequence, not clipped greedily.
     speed_weight=np.r_[np.full(3,300.),np.full(m.nq-7,5.),np.full(3,300.)]
     accel_weight=speed_weight*10
@@ -54,25 +56,37 @@ def run(clip,revision,iterations,source_root=None):
         nonlocal calls,last
         a=flat.reshape(n,dim);grad=2*(a-x0)*weights;cost=float(np.sum((a-x0)**2*weights))
         diff=np.diff(a,axis=0);cost+=float(np.sum(diff**2*speed_weight));v=2*diff*speed_weight;grad[:-1]-=v;grad[1:]+=v
+        limit=np.r_[np.full(3,.015),np.full(m.nq-7,np.deg2rad(3)),np.full(3,.015)]
+        excess=np.maximum(abs(diff)-limit,0);cost+=float(1e5*np.sum(excess**2));v=2e5*excess*np.sign(diff);grad[:-1]-=v;grad[1:]+=v
         acc=np.diff(a,n=2,axis=0);cost+=float(np.sum(acc**2*accel_weight));v=2*acc*accel_weight;grad[:-2]+=v;grad[1:-1]-=2*v;grad[2:]+=v
         worst=0.;violations=0
         for f in range(n):
-            d.qpos[:]=q[f];d.qpos[qi]=a[f,:-3];d.mocap_pos[0]=a[f,-3:];d.mocap_quat[0]=obj['quaternion_wxyz'][f];kin(m,d)
-            for b,target in zip(feet,foot_targets[f]):
-                error=d.xpos[b]-target;mujoco.mj_jac(m,d,j1,None,d.xpos[b],b)
-                cost+=1000*float(error@error);grad[f,:-3]+=2000*error@j1[:,vi]
-            for b,target in zip(wrists,wrist_targets[f]):
-                error=d.xpos[b]-target;mujoco.mj_jac(m,d,j1,None,d.xpos[b],b)
-                cost+=2*float(error@error);grad[f,:-3]+=4*error@j1[:,vi]
-            for c in d.contact:
-                b1=int(m.geom_bodyid[c.geom1]);b2=int(m.geom_bodyid[c.geom2])
-                if not(robot[c.geom1] or robot[c.geom2] or b1==oid or b2==oid):continue
-                depth=.001-float(c.dist)
-                if depth<=0:continue
-                worst=max(worst,-float(c.dist));violations+=int(c.dist<-.0001)
-                mujoco.mj_jac(m,d,j1,None,c.pos,b1);mujoco.mj_jac(m,d,j2,None,c.pos,b2)
-                normal=np.array(c.frame[:3]);g=np.r_[normal@(j2-j1)[:,vi],normal*((b2==oid)-(b1==oid))]
-                cost+=1e6*depth*depth;grad[f]-=2e6*depth*g
+            for fraction in ([0,.5] if f<n-1 else [0]):
+                state=a[f] if not fraction else (a[f]+a[f+1])*.5
+                d.qpos[:]=q[f]
+                if fraction:
+                    velocity=np.zeros(m.nv);mujoco.mj_differentiatePos(m,velocity,1.,q[f],q[f+1]);mujoco.mj_integratePos(m,d.qpos,velocity,fraction)
+                d.qpos[qi]=state[:-3];d.mocap_pos[0]=state[-3:]
+                qa=obj['quaternion_wxyz'][f];qb=obj['quaternion_wxyz'][min(f+1,n-1)];qb=qb if qa@qb>=0 else -qb
+                d.mocap_quat[0]=(1-fraction)*qa+fraction*qb;d.mocap_quat[0]/=np.linalg.norm(d.mocap_quat[0]);kin(m,d)
+                localgrad=np.zeros(dim)
+                for b,target in zip(feet,(1-fraction)*foot_targets[f]+fraction*foot_targets[min(f+1,n-1)]):
+                    error=d.xpos[b]-target;mujoco.mj_jac(m,d,j1,None,d.xpos[b],b)
+                    cost+=1000*float(error@error);localgrad[:-3]+=2000*error@j1[:,vi]
+                for b,target in zip(wrists,(1-fraction)*wrist_targets[f]+fraction*wrist_targets[min(f+1,n-1)]):
+                    error=d.xpos[b]-target;mujoco.mj_jac(m,d,j1,None,d.xpos[b],b)
+                    cost+=2*float(error@error);localgrad[:-3]+=4*error@j1[:,vi]
+                for c in d.contact:
+                    b1=int(m.geom_bodyid[c.geom1]);b2=int(m.geom_bodyid[c.geom2])
+                    if not(robot[c.geom1] or robot[c.geom2] or b1==oid or b2==oid):continue
+                    depth=.001-float(c.dist)
+                    if depth<=0:continue
+                    worst=max(worst,-float(c.dist));violations+=int(c.dist<-.0001)
+                    mujoco.mj_jac(m,d,j1,None,c.pos,b1);mujoco.mj_jac(m,d,j2,None,c.pos,b2)
+                    normal=np.array(c.frame[:3]);g=np.r_[normal@(j2-j1)[:,vi],normal*((b2==oid)-(b1==oid))]
+                    cost+=1e6*depth*depth;localgrad-=2e6*depth*g
+                grad[f]+=(1-fraction)*localgrad
+                if fraction:grad[f+1]+=fraction*localgrad
         calls+=1;last=dict(calls=calls,cost=cost,max_penetration_m=worst,contacts_over_01mm=violations,elapsed_s=time.monotonic()-start)
         if calls%10==0:print(json.dumps(last),flush=True)
         return cost,grad.ravel()
