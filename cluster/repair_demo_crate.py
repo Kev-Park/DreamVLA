@@ -123,11 +123,11 @@ def run(source, destination, only_frame=None):
             for j,target in zip(finger_joints,finger_target):
                 row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=3.
                 task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*3.)
-            point_tasks=[(feet[0],d.xpos[feet[0]],foot_positions[0],80),(feet[1],d.xpos[feet[1]],foot_positions[1],80)]
-            point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,80) for hand,offset,target,rotation in targets]
+            point_tasks=[(feet[0],d.xpos[feet[0]],foot_positions[0],200),(feet[1],d.xpos[feet[1]],foot_positions[1],200)]
+            point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,160) for hand,offset,target,rotation in targets]
             for body_id,point,target,weight in point_tasks:
                 mujoco.mj_jac(m,d,j1,None,point,body_id);task_j.extend(j1[:,active]*weight);task_e.extend((target-point)*weight)
-            rotation_tasks=[(feet[0],foot_rotations[0],12),(feet[1],foot_rotations[1],12)]+[(hand,rotation,12) for hand,offset,target,rotation in targets]
+            rotation_tasks=[(feet[0],foot_rotations[0],12),(feet[1],foot_rotations[1],12)]+[(hand,rotation,8) for hand,offset,target,rotation in targets]
             for body_id,rotation,weight in rotation_tasks:
                 mujoco.mj_jac(m,d,None,rotj,d.xpos[body_id],body_id)
                 task_j.extend(rotj[:,active]*weight);task_e.extend(Rotation.from_matrix(rotation@d.xmat[body_id].reshape(3,3).T).as_rotvec()*weight)
