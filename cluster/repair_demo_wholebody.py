@@ -219,7 +219,7 @@ def run(source, destination, only_frame=None):
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.001
             upright_error=np.linalg.norm(d.xmat[torso].reshape(3,3)[:2,2]) if clip in [3,4] and lift_blend>.9 else 0.
             height_error=abs(d.qpos[2]-(original[0,2]-.03)) if clip in [3,4] and lift_blend>.9 else 0.
-            settled=iteration>=20 and feasible_grip and feasible_feet and upright_error<.08 and height_error<.04
+            settled=iteration>=20 and feasible_grip and feasible_feet and upright_error<.08 and height_error<.10
             if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
                 break
             mujoco.mj_differentiatePos(m, difference, 1., d.qpos, original[f])
@@ -294,6 +294,7 @@ def run(source, destination, only_frame=None):
         q[f] = d.qpos
         _, e, _, gap, worst = residuals()
         row = dict(frame=f, iterations=iteration+1, max_penetration_m=worst,
+                   pelvis_height_m=float(d.qpos[2]),torso_upright_cosine=float(d.xmat[torso].reshape(3,3)[2,2]),
                    grip_error_m=float(np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3, 3)@grip_offset-target_grip)),
                    foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
         rows_out.append(row)
