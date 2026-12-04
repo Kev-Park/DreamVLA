@@ -172,6 +172,11 @@ def run(source,destination):
         loss.backward();torch.nn.utils.clip_grad_norm_([pose,translation,other],10);optimizer.step()
         with torch.no_grad():
             pose.copy_(torch.maximum(torch.minimum(pose,prior['body_pose']+pose_radius),prior['body_pose']-pose_radius))
+            # Grasp repair must not invent a new gaze or large trunk bend.
+            for joint in [12,15]:pose[:,(joint-1)*3:joint*3]=original_pose[:,(joint-1)*3:joint*3]
+            for joint in [3,6,9]:
+                sl=slice((joint-1)*3,joint*3)
+                pose[:,sl]=torch.maximum(torch.minimum(pose[:,sl],original_pose[:,sl]+.15),original_pose[:,sl]-.15)
             translation.copy_(torch.maximum(torch.minimum(translation,prior['transl']+.15),prior['transl']-.15))
             other[:,:9]=other_prior[:,:9];other[:,9:]=torch.maximum(torch.minimum(other[:,9:],other_prior[:,9:]+.15),other_prior[:,9:]-.15)
         if iteration%20==0:
