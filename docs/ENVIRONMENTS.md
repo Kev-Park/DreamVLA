@@ -2,8 +2,49 @@
 
 The root `dreamvla` distribution installs the common CLI, `vla_sonic`, and
 `dreamvla_drawer_button`. Simulation, model inference/training, and data export
-use different environments because their pinned Torch/NumPy/LeRobot requirements
-conflict. Installing all of them together is unsupported.
+use different underlying environments because their pinned Torch/NumPy/LeRobot
+requirements conflict. They are managed as one installation, rather than
+requiring users to assemble the profiles separately. Putting the captured
+versions into one Python interpreter is unsupported.
+
+## One setup for the workflow
+
+The public installation requirement is a single setup that equips a user for
+all supported workflows. The code-only editable install is a developer command,
+not the complete release installation.
+
+```bash
+python tools/setup.py plan --prefix /new/dreamvla-workspace
+python tools/setup.py create --prefix /new/dreamvla-workspace
+```
+
+The setup clones dedicated SONIC/GR00T source checkouts at the recorded commits,
+then creates simulation, GR00T and conversion runtimes sequentially. It sets up
+all captured profiles without asking the user to choose one. Existing
+environments/checkouts are untouched. Failed setup retains an explicit partial
+receipt at `PREFIX/dreamvla_workspace.json` and does not report completion.
+Installation is Linux-only and subject to the host requirements below.
+Commit source changes before installation.
+
+Use the installed project CLI from any managed runtime to dispatch commands:
+
+```bash
+/new/dreamvla-workspace/envs/simulation/bin/python -m dreamvla setup run \
+    --prefix /new/dreamvla-workspace groot -- -m dreamvla --help
+```
+
+Dispatch selects the appropriate interpreter and exports dependency source
+paths. Existing scientific scripts keep their arguments and recipes.
+Pass `--asset-root /path/to/assets` during setup to record an existing asset
+root for dispatched commands.
+
+**Qualification still required:** this command orchestrates the captured
+software, not a verified end-to-end fresh installation. Package locks require
+clean-host testing. Assets, model/statistics/reference manifests and legacy
+OmniControl/retargeting profile capture must be integrated before the full
+release can claim that setup provides everything. Model/data licenses and
+required credentials must be handled explicitly. No missing component should
+be silently replaced with a different model, controller or dependency stack.
 
 ## Captured profiles
 

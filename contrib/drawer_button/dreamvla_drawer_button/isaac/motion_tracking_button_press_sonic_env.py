@@ -9,7 +9,7 @@ import gymnasium as gym
 from isaaclab.utils import configclass
 from .robot import G1_SONIC_CFG
 from .motion_tracking_button_press_env import G1ButtonPressEnvCfg
-from .motion_tracking_open_drawer_sonic_env import (
+from .sonic_common import (
     _SONIC_DECODER,
     _SONIC_ENCODER,
     reset_sonic_joints_for_motion,

@@ -25,20 +25,7 @@ class TeacherRepairAction(SonicLatentAction):
             snap=self.cfg.token_postprocess == "fsq32_lattice_round",
         )
         self._full_latent[:] = compose(reference, actions, spec)
-        self._append_history()
-        self._assemble_decoder_input()
-        if self._use_cuda_ort:
-            self._ort_execution.run(self._decoder_session, self._io_binding)
-        else:
-            decoded = self._decoder_session.run(
-                [self._decoder_output_name],
-                {self._decoder_input_name: self._decoder_input.cpu().numpy()},
-            )[0]
-            self._decoded_actions[:] = torch.from_numpy(decoded).to(self.device)
-        default_pos = self._asset.data.default_joint_pos[:, self._joint_ids]
-        self._joint_targets[:] = (
-            default_pos + self._decoded_actions * self._action_scale
-        )
+        self._decode_and_scale_actions()
 
 
 @configclass

@@ -6,6 +6,7 @@ on:
       - pyproject.toml
       - src/**
       - tools/environment.py
+      - tools/setup.py
       - checks/**
       - contrib/drawer_button/dreamvla_drawer_button/**
       - Training/scripts/reinforcement_learning/rsl_rl/vla_sonic/**
@@ -15,6 +16,7 @@ on:
       - pyproject.toml
       - src/**
       - tools/environment.py
+      - tools/setup.py
       - checks/**
       - contrib/drawer_button/dreamvla_drawer_button/**
       - Training/scripts/reinforcement_learning/rsl_rl/vla_sonic/**
@@ -36,5 +38,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install 'setuptools>=68' build pytest
+      - run: python -m pip install 'setuptools>=68' build pytest 'numpy>=1.24,<3'
       - run: python -m pytest checks -q

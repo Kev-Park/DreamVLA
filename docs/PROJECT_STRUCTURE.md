@@ -2,14 +2,21 @@
 
 ## One installable project
 
-The root `pyproject.toml` defines one distribution, `dreamvla`. Installing it
-with `python -m pip install --no-deps -e .` exposes several Python packages.
+The root `pyproject.toml` defines one distribution, `dreamvla`. Its editable
+install exposes several Python packages for source development. The release
+installation requirement is one setup operation for the whole workflow,
+including managed compatible runtimes, not a code-only package install.
 A subpackage is a code ownership/import boundary, not another environment,
 repository, process, or separately installed dependency.
 
 Isaac and GR00T still require their own compatible runtime profiles.
 One project does not mean forcing their incompatible Python/Torch versions
-into one environment. The pinned simulator backend is a dependency of the
+into one interpreter or making the user install each environment manually.
+`python tools/setup.py create --prefix PATH` now orchestrates the three
+captured profiles and clones their pinned dependencies together. Fresh-host,
+asset/model provisioning and legacy generation-profile qualification remain
+release work; see [environment setup](ENVIRONMENTS.md).
+The pinned simulator backend is a dependency of the
 external project; project-specific tasks should progressively leave its tree.
 
 ## Implemented task interface
@@ -101,6 +108,11 @@ command, reward, event, termination and other manager terms. DreamVLA keeps
 that structure; task-specific subclasses and configuration terms remain
 appropriate. It is independent of whether the launcher has a GUI.
 
+Kit is NVIDIA's application framework underneath Isaac Sim. It loads
+extensions and provides the application lifecycle, scene and event/update
+infrastructure. Isaac Sim is a Kit application. A standalone script still
+starts and uses Kit; the choice is how our code controls that application.
+
 A headless script is an executable workflow that starts AppLauncher with
 no interactive window, creates environments, runs a loop and writes files.
 It can still render cameras and produce videos. A Kit extension is a plugin
@@ -112,6 +124,23 @@ DreamVLA's public research workflows should remain standalone/headless
 scripts with thin CLI entry points. They already use Kit extensions
 internally. A custom interactive viewer could later justify a separate
 extension; task code does not need to become one.
+
+## Consolidation performed
+
+The contributed action implementations now share
+`SonicLatentAction._decode_and_scale_actions` for history updates, decoder
+input assembly, CPU/CUDA ORT invocation and joint-target scaling.
+`SonicLatentAction`, `DreamVlaSonicLatentAction` and `TeacherRepairAction`
+retain their own token-composition logic, unchanged. Shared SONIC asset paths
+and robot-joint initialization live in `isaac/sonic_common.py`; drawer's old
+reset import remains available for compatibility.
+
+Frozen pre-refactor method fixtures check token-stage source equivalence,
+execution order and exact numerical output with NumPy-backed CPU/CUDA-path
+test doubles. The reset function is checked as an exact syntax-tree move.
+These are mechanical parity checks, not new simulator/performance results.
+Any later extraction that changes task configuration or runtime behavior
+requires task-level validation; task success takes precedence over code reuse.
 
 ## Physics and rendering
 

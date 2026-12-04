@@ -420,6 +420,10 @@ class SonicLatentAction(ActionTerm):
         self._raw_actions[:] = actions
         reference_latent = self._encode_reference_motion()
         self._full_latent[:] = compose_latent(reference_latent, actions, self.cfg)
+        self._decode_and_scale_actions()
+
+    def _decode_and_scale_actions(self) -> None:
+        """Execute the shared decoder path after a task composes its token."""
         self._append_history()
         self._assemble_decoder_input()
 

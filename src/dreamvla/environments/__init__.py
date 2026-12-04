@@ -115,7 +115,7 @@ def inspect(profile):
     }
 
 
-def create(proposal):
+def check_creation_host():
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise RuntimeError("Creation supports Linux x86_64 only. Use plan for inspection on other hosts.")
     if shutil.which("uv") is None:
@@ -123,6 +123,10 @@ def create(proposal):
     libc, version = platform.libc_ver()
     if libc != "glibc" or tuple(map(int, version.split('.')[:2])) < (2, 35):
         raise RuntimeError("Profiles require glibc >= 2.35; use a compatible container on older hosts")
+
+
+def create(proposal):
+    check_creation_host()
     prefix = Path(proposal["prefix"])
     if prefix.exists() or prefix.is_symlink():
         raise ValueError("Destination appeared after planning; refusing to modify it")

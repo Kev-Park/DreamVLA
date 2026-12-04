@@ -6,8 +6,22 @@ checkout contains pick, walk-and-pick, drawer, and standing-button work.
 
 ## Install and recreate environments
 
-Start with [the environment guide](docs/ENVIRONMENTS.md). One lightweight Python
-distribution now installs both contributions and their existing import names:
+Start with [the environment guide](docs/ENVIRONMENTS.md). The installation goal
+is one setup operation for the complete workflow, with compatible runtimes
+managed together. From a clean checkout on a supported Linux GPU host with
+`uv` installed:
+
+```bash
+python tools/setup.py create --prefix /new/dreamvla-workspace
+```
+
+This prepares all three captured software profiles and pinned dependency
+checkouts. It has not yet been qualified as a complete fresh-machine release:
+licensed assets/model provisioning and legacy motion-generation profiles remain
+separate requirements. Use `plan` instead of `create` to inspect it first.
+
+For source development only, the lightweight distribution installs both
+contributions and their existing import names:
 
 ```bash
 python -m pip install --no-deps -e .
