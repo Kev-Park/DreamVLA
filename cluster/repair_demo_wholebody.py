@@ -150,9 +150,10 @@ def run(source, destination, only_frame=None):
                     task_e.extend(Rotation.from_matrix(target @ d.xmat[b].reshape(3, 3).T).as_rotvec() * weight)
             if clip in [3,4] and lift_blend>0:
                 mujoco.mj_jac(m,d,None,rotj,d.xpos[torso],torso)
-                current_up=d.xmat[torso].reshape(3,3)[:,2];axis=np.cross(current_up,torso_up);sine=np.linalg.norm(axis)
-                error=axis/max(sine,1e-9)*np.arctan2(sine,current_up@torso_up);weight=20*lift_blend
-                task_j.extend((np.eye(3)-np.outer(torso_up,torso_up))@rotj[:,active]*weight);task_e.extend(error*weight)
+                current_up=d.xmat[torso].reshape(3,3)[:,2]
+                lateral=np.array([-np.sin(yaw),np.cos(yaw),0.]);weight=20*lift_blend
+                task_j.append((np.cross(current_up,lateral)@rotj[:,active])*weight)
+                task_e.append(-float(current_up@lateral)*weight)
             worst = 0.
             samples=[(d,1.)]
             if only_frame is None and f:
