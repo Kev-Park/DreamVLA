@@ -3,11 +3,12 @@ from pathlib import Path
 import shutil,json
 import numpy as np,mujoco
 from scipy.interpolate import PchipInterpolator
+from scipy.optimize import lsq_linear
 from scipy.spatial.transform import Rotation
 from scipy.ndimage import gaussian_filter1d
 from fit_demo_dreamcontrol_hands import kin,write
 BASE=Path.home()/'kevin/eval_videos'
-p=BASE/'demo_reconstruction_v12_dreamcontrol_continuous/clip03';out=BASE/'demo_reconstruction_v12_manual9';dst=out/'clip03';dst.mkdir(parents=True,exist_ok=False)
+p=BASE/'demo_reconstruction_v12_dreamcontrol_continuous/clip03';out=BASE/'demo_reconstruction_v12_manual10';dst=out/'clip03';dst.mkdir(parents=True,exist_ok=False)
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json']:shutil.copy2(p/name,dst/name)
 (dst/'environment').symlink_to((p/'environment').resolve(),target_is_directory=True);shutil.copy2(BASE/'demo_reconstruction_v12_review2/shared_scene.json',out/'shared_scene.json')
 m=mujoco.MjModel.from_xml_path(str(dst/'scene.xml'));d=mujoco.MjData(m);motion=dict(np.load(dst/'g1_motion.npz'));old=np.load(BASE/'demo_reconstruction_v12_review2/clip03/g1_motion.npz');obj=dict(np.load(dst/'object_motion.npz'));n=len(motion['qpos']);q=np.tile(m.qpos0,(n,1));q[:,:7]=old['qpos'][:,:7]
@@ -34,6 +35,8 @@ for f,prior in enumerate(q):
  right+=outward*.18*bump
  elbow=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'right_elbow_link');elbow_target=d.xpos[elbow].copy()+outward*.10*bump
  targets.append([left,right])
+ if f:
+  d.qpos[7:]=poses[-1][7:];d.qpos[2]=np.clip(poses[-1][2]+prior[2]-q[f-1,2],prior[2]-.35,prior[2]+.03)
  for it in range(80):
   kin(m,d);rows=[];errors=[]
   for b,t,w in [(feet[0],fp[0],100),(feet[1],fp[1],100),(wrists[1],right,20),(elbow,elbow_target,3*(1-reach))]:
@@ -41,7 +44,14 @@ for f,prior in enumerate(q):
    mujoco.mj_jac(m,d,jac,None,point,b);rows.extend(jac*w);errors.extend((t-point)*w)
   for b,t,w in [(feet[0],fr[0],15),(feet[1],fr[1],15),(torso,tr,.3),(wrists[1],R,reach*2.)]:
    mujoco.mj_jac(m,d,None,jr,d.xpos[b],b);rows.extend(jr*w);errors.extend(Rotation.from_matrix(t@d.xmat[b].reshape(3,3).T).as_rotvec()*w)
-  J=np.array(rows);e=np.array(errors);mujoco.mj_differentiatePos(m,diff,1,d.qpos,prior);active=np.array([k for k in range(m.nv) if k not in [0,1,3,4,5] and not 21<=k<35]);A=J[:,active];delta=np.zeros(m.nv);delta[active]=np.linalg.solve(A.T@A+np.eye(len(active))*.04,A.T@e+.04*diff[active]);delta=np.clip(delta,-.035,.035);mujoco.mj_integratePos(m,d.qpos,delta,1);d.qpos[2]=np.clip(d.qpos[2],prior[2]-.35,prior[2]+.03)
+  J=np.array(rows);e=np.array(errors);mujoco.mj_differentiatePos(m,diff,1,d.qpos,prior);active=np.array([k for k in range(m.nv) if k not in [0,1,3,4,5] and not 21<=k<35]);A=J[:,active];delta=np.zeros(m.nv)
+  lower=np.full(len(active),-.035);upper=np.full(len(active),.035)
+  for k,v in enumerate(active):
+   if v==2:lower[k]=max(lower[k],prior[2]-.35-d.qpos[2]);upper[k]=min(upper[k],prior[2]+.03-d.qpos[2])
+   elif v>=6:
+    j=v-5;adr=m.jnt_qposadr[j];lower[k]=max(lower[k],m.jnt_range[j,0]-d.qpos[adr]);upper[k]=min(upper[k],m.jnt_range[j,1]-d.qpos[adr])
+  delta[active]=lsq_linear(np.vstack([A,np.eye(len(active))*.2]),np.r_[e,.2*diff[active]],bounds=(lower,upper),method='bvls',tol=1e-8,max_iter=80).x
+  mujoco.mj_integratePos(m,d.qpos,delta,1)
   for j in range(1,m.njnt):
    a=m.jnt_qposadr[j];d.qpos[a]=np.clip(d.qpos[a],*m.jnt_range[j])
  for j in range(1,m.njnt):
