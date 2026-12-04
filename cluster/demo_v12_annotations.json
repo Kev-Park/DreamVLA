@@ -1,0 +1,31 @@
+{
+  "source": "clip01.mov frame 0, 1220x960",
+  "provenance": "Source-image annotations made by the reconstruction agent; approximate evidence requiring user review, not ground-truth segmentation",
+  "table": {
+    "near_left": [500, 604],
+    "far_left": [1007, 514],
+    "near_edge_exit": [1219, 744],
+    "far_edge_exit": [1219, 535],
+    "visible_polygon": [[500,604],[1007,514],[1219,535],[1219,744]]
+  },
+  "mobile_stand": {
+    "base_corners": [[-18,711],[112,770],[399,713],[215,663]],
+    "mast_foot": [66,706],
+    "mast_center_at_height": [51,182],
+    "boom_tip": [232,0],
+    "mask_strokes": [
+      {"points": [[66,706],[51,182]], "width": 27},
+      {"points": [[60,179],[232,0]], "width": 28},
+      {"points": [[-18,711],[112,770],[399,713]], "width": 17},
+      {"points": [[-18,711],[215,663]], "width": 15},
+      {"points": [[66,706],[112,770]], "width": 16},
+      {"points": [[-18,711],[66,706],[215,663]], "width": 15}
+    ],
+    "semantic_constraints": ["One mobile hoist assembly", "Mast bolted to base", "Boom hinged to mast", "Wheels connected by forks", "Rigging suspended from boom", "Unobserved rear geometry inferred, not independently floating"]
+  },
+  "sam3d_objects": [
+    {"name":"bottle", "polygons":[[[769,429],[805,429],[806,449],[812,467],[808,577],[764,577],[763,466],[768,450]]], "role":"Object geometry proposal; no motion replacement until registered"},
+    {"name":"rear_storage_crate", "polygons":[[[114,177],[174,173],[208,179],[210,211],[112,207]]], "role":"Partially visible crate; hidden geometry is inferred"},
+    {"name":"mobile_stand", "strokes_from":"mobile_stand", "role":"Compare learned geometry proposal with connected parametric hoist; retain editable assembly"}
+  ]
+}
