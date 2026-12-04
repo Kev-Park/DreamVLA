@@ -107,6 +107,10 @@ def run(source,destination):
             else:
                 z=torch.stack([v[...,:2].norm(dim=-1)-size[0],v[...,2].abs()-size[1]],-1);dist=z.clamp_min(0).norm(dim=-1)+z.amax(-1).clamp_max(0)
             distances.append(dist)
+        if crate_clip:
+            local_crate=torch.einsum('fvc,fcd->fvd',world-tensor(objects['position'])[:,None,:],tensor(object_R))
+            box=local_crate.abs()-tensor(dimensions/2+np.array([.008,.008,0.]))
+            distances.append(box.clamp_min(0).norm(dim=-1)+box.amax(-1).clamp_max(0))
         minimum=torch.stack(distances).amin(0);penetration=(.001-minimum).clamp_min(0)
         collision=penetration.topk(256,dim=1).values.square().mean()+penetration.amax(1).square().mean()
         if floor_reach:
@@ -162,7 +166,7 @@ def run(source,destination):
     with torch.no_grad():old['global_joints_smpl24']=jmodel(**{k:tensor(old['global_'+k]) for k in ['body_pose','betas','global_orient','transl']}).cpu().numpy()
     np.savez(destination/'human_parameters.npz',**old)
     motion=dict(np.load(destination/'g1_motion.npz'));motion['target_joints_zup']=old['incam_joints_smpl24']@np.array(meta['camera_to_robotworld_rotation']).T*scale+np.array(meta['camera_position']);np.savez(destination/'g1_motion.npz',**motion)
-    write(destination/'human_skin_fit.json',dict(history=history,scope='Skin vertices versus analytic scene solids; self-intersection and unsupported meshes still require audit',source=str(source),scene_modified=False,robot_qpos_modified=False,review_required=True))
+    write(destination/'human_skin_fit.json',dict(history=history,scope='Skin vertices versus analytic scene solids; self-intersection and unsupported meshes still require audit',source=str(source),scene_modified=False,conservative_crate_envelope=crate_clip,robot_qpos_modified=False,review_required=True))
     print('HUMAN_SKIN_FIT_COMPLETE',flush=True)
 
 
