@@ -31,9 +31,10 @@ def run(source,destination):
     n=len(old['incam_body_pose']);tensor=lambda x:torch.tensor(np.array(x),dtype=torch.float32,device=device)
     prior={k:tensor(old['incam_'+k]) for k in ['body_pose','betas','global_orient','transl']}
     pose=prior['body_pose'].clone().requires_grad_();translation=prior['transl'].clone().requires_grad_()
-    other_prior=model.other_default_pose.detach().expand(n,-1).clone();other=other_prior.clone().requires_grad_()
+    other_prior=tensor(old['incam_other_pose']) if 'incam_other_pose' in old else model.other_default_pose.detach().expand(n,-1).clone();other=other_prior.clone().requires_grad_()
     R=tensor(meta['camera_to_robotworld_rotation']);C=tensor(meta['camera_position']);scale=meta['human_to_robot_scale'];K=tensor(old['K_fullimg'])
-    reference_joints=tensor(old['incam_joints_smpl24']);reference_pixels=torch.einsum('fvc,fdc->fvd',reference_joints,K);reference_pixels=reference_pixels[...,:2]/reference_pixels[...,2:]
+    reference_archive=np.load(source.parents[1]/'demo_reconstruction_v12_review2'/source.name/'human_parameters.npz')
+    reference_joints=tensor(reference_archive['incam_joints_smpl24']);reference_pixels=torch.einsum('fvc,fdc->fvd',reference_joints,K);reference_pixels=reference_pixels[...,:2]/reference_pixels[...,2:]
     m=mujoco.MjModel.from_xml_path(str(source/'scene.xml'));d=mujoco.MjData(m);pelvis=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'pelvis')
     supported={int(x) for x in [mujoco.mjtGeom.mjGEOM_BOX,mujoco.mjtGeom.mjGEOM_CYLINDER,mujoco.mjtGeom.mjGEOM_CAPSULE,mujoco.mjtGeom.mjGEOM_SPHERE]}
     with torch.no_grad():world=model(**prior)@R.T*scale+C;lo=world.amin((0,1)).cpu().numpy()-.15;hi=world.amax((0,1)).cpu().numpy()+.15
@@ -51,6 +52,10 @@ def run(source,destination):
     for f in range(n):
         d.mocap_pos[0]=objects['position'][f];d.mocap_quat[0]=objects['quaternion_wxyz'][f];mujoco.mj_kinematics(m,d);centers.append(d.geom_xpos[geoms].copy());rotations.append(d.geom_xmat[geoms].reshape(-1,3,3).copy())
     centers=tensor(centers);rotations=tensor(rotations);sizes=tensor(m.geom_size[geoms]);types=m.geom_type[geoms]
+    table=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_GEOM,'table_top');table_R=d.geom_xmat[table].reshape(3,3);table_center=d.geom_xpos[table].copy()
+    normal=-table_R[:,1];bound=float(table_center@normal+m.geom_size[table,1]);normal=tensor(normal)
+    tabletop=float(table_center[2]+m.geom_size[table,2])
+    floor_reach=source.name in ['clip03','clip04']
     optimizer=torch.optim.Adam([pose,translation,other],lr=.003)
     history=[]
     for iteration in range(240):
@@ -70,6 +75,12 @@ def run(source,destination):
             distances.append(dist)
         minimum=torch.stack(distances).amin(0);penetration=(.001-minimum).clamp_min(0)
         collision=penetration.topk(256,dim=1).values.square().mean()
+        if floor_reach:
+            # Route the body past the near edge consistently instead of letting
+            # adjacent skin vertices escape through opposite faces of a thin slab.
+            height_gate=torch.sigmoid((world[...,2]-(tabletop-.10))/.01)*torch.sigmoid(((tabletop+.015)-world[...,2])/.01)
+            lateral=(bound+.002-world@normal).clamp_min(0)*height_gate
+            collision+=lateral.topk(128,dim=1).values.square().mean()
         joints=jmodel(**params);pixels=torch.einsum('fvc,fdc->fvd',joints,K);pixels=pixels[...,:2]/pixels[...,2:]
         reprojection=((pixels-reference_pixels)/20).square().mean()
         regular=(pose-prior['body_pose']).square().mean()*.3+(other-other_prior).square().mean()*.03
