@@ -56,6 +56,8 @@ def render(tree,meta,folder):
                   quat=' '.join(map(str,quat)),fovy=str(np.degrees(2*np.arctan(960/(2*K[1,1])))))
     model=mujoco.MjModel.from_xml_string(ET.tostring(root,encoding='unicode'))
     model.vis.global_.offwidth=1220;model.vis.global_.offheight=960
+    # ID-color segmentation must not blend neighboring IDs through MSAA.
+    model.vis.quality.offsamples=0
     data=mujoco.MjData(model);data.qpos[:]=np.load(folder/'g1_motion.npz')['qpos'][0]
     objects=np.load(folder/'object_motion.npz');data.mocap_pos[0]=objects['position'][0];data.mocap_quat[0]=objects['quaternion_wxyz'][0]
     # Dynamic subjects are excluded; static background robot/equipment stays.
@@ -65,9 +67,14 @@ def render(tree,meta,folder):
             model.geom_rgba[g,3]=0
     mujoco.mj_forward(model,data)
     renderer=mujoco.Renderer(model,height=960,width=1220)
-    renderer.update_scene(data,camera='source_evidence_camera');rgb=renderer.render().copy()
-    renderer.enable_segmentation_rendering();renderer.update_scene(data,camera='source_evidence_camera');seg=renderer.render().copy()
-    renderer.disable_segmentation_rendering();renderer.close()
+    try:
+        renderer.update_scene(data,camera='source_evidence_camera');rgb=renderer.render().copy()
+        renderer.enable_segmentation_rendering();renderer.update_scene(data,camera='source_evidence_camera')
+        for index in range(renderer.scene.ngeom):
+            if renderer.scene.geoms[index].segid>=0:renderer.scene.geoms[index].segid=index
+        seg=renderer.render().copy()
+        renderer.disable_segmentation_rendering()
+    finally:renderer.close()
     return cv2.cvtColor(rgb,cv2.COLOR_RGB2BGR),seg,model
 
 
