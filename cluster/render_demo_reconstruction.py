@@ -36,6 +36,16 @@ def main():
              '-s','1220x480','-r','30','-i','-','-an','-c:v','libx264','-crf','0','-preset','fast','-threads','1',str(folder/'comparison.mp4')]
     writer=subprocess.Popen(command,stdin=subprocess.PIPE)
     samples=set([0,len(motion['qpos'])//2,len(motion['qpos'])-1]); counts=0
+    # Timestamped, chronological review pages supplement (not replace) the full replay.
+    review=folder/'temporal_review'; review.mkdir(exist_ok=True)
+    tiles=[]; page=0; sampled=[]
+    def save_page():
+        nonlocal page
+        if not tiles:return
+        while len(tiles)%2:tiles.append(np.zeros_like(tiles[0]))
+        sheet=np.concatenate([np.concatenate(tiles[i:i+2],axis=1) for i in range(0,len(tiles),2)],axis=0)
+        cv2.imwrite(str(review/f'page_{page:03d}.jpg'),cv2.cvtColor(sheet,cv2.COLOR_RGB2BGR),[cv2.IMWRITE_JPEG_QUALITY,94])
+        tiles.clear();page+=1
     parents=[-1,0,0,0,1,2,3,4,5,6,7,8,9,9,9,12,13,14,16,17,18,19,20,21]
     try:
         for frame,q in enumerate(motion['qpos']):
@@ -54,7 +64,13 @@ def main():
             cv2.putText(rendered,'G1 joint replay + estimated scene',(8,23),cv2.FONT_HERSHEY_SIMPLEX,.5,(255,255,255),1)
             merged=np.concatenate([img,rendered],axis=1)
             writer.stdin.write(merged.tobytes()); counts+=1
+            if frame%6==0 or frame==len(motion['qpos'])-1:
+                tile=cv2.resize(merged,(854,336))
+                cv2.putText(tile,f'clip {args.clip} frame {frame}  {frame/30:.2f}s',(8,330),cv2.FONT_HERSHEY_SIMPLEX,.5,(255,255,0),1)
+                tiles.append(tile);sampled.append(frame)
+                if len(tiles)==8:save_page()
             if frame in samples: cv2.imwrite(str(folder/f'preview_{frame:04d}.png'),cv2.cvtColor(merged,cv2.COLOR_RGB2BGR))
+        save_page()
         writer.stdin.close(); assert writer.wait()==0
     finally:
         cap.release(); renderer.close()
@@ -63,6 +79,7 @@ def main():
     (folder/'render_receipt.json').write_text(json.dumps(dict(complete=True,frames=counts,
         dimensions=[1220,480],fps=30,encoding='H264 lossless CRF0',
         review_required=True,scope='kinematic replay; no task success claim'),indent=2))
+    (review/'manifest.json').write_text(json.dumps(dict(frames=sampled,sampling_hz=5,pages=page,full_video='../comparison.mp4'),indent=2))
     print('RENDER_COMPLETE',args.clip,counts,flush=True)
 
 
