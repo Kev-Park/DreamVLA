@@ -87,7 +87,7 @@ def run(source, destination, only_frame=None):
             if bottoms:foot_positions[index,2] -= min(bottoms)-.0001
         d.qpos[:]=original[f];kin(m,d)
         yaw=Rotation.from_quat(support_reference[f,[4,5,6,3]]).as_euler('xyz')[2]
-        unused_offset=np.array([-.15*np.cos(yaw)-.13*np.sin(yaw),-.15*np.sin(yaw)+.13*np.cos(yaw),.08]) if clip in [3,4] else d.xpos[left_wrist]-d.xpos[pelvis]
+        unused_offset=np.array([-.15*np.cos(yaw)-.13*np.sin(yaw),-.15*np.sin(yaw)+.13*np.cos(yaw),.08]) if clip in [3,4] else np.array([-.08*np.cos(yaw)-.18*np.sin(yaw),-.08*np.sin(yaw)+.18*np.cos(yaw),-.22])
         initial_grip = d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset
         initial_rotation = d.xmat[wrist].reshape(3, 3).copy()
         contact = f >= contact_frame
