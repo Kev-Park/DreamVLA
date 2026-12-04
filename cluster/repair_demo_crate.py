@@ -171,7 +171,9 @@ def run(source, destination, only_frame=None):
                         normal=RR@(delta/gap);mujoco.mj_jac(m,d,j1,None,point,int(m.geom_bodyid[g]));weight=160*((blend-.8)/.2)
                         task_j.append((normal@j1[:,active])*weight);task_e.append((.0003-gap)*weight)
             point_tasks=[(feet[0],d.xpos[feet[0]],foot_positions[0],200),(feet[1],d.xpos[feet[1]],foot_positions[1],200)]
-            point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,160) for hand,offset,target,rotation in targets]
+            point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,30+130*blend**4) for hand,offset,target,rotation in targets]
+            if not contact:
+                point_tasks.append((pelvis,d.xpos[pelvis],original[f,:3],60))
             for body_id,point,target,weight in point_tasks:
                 mujoco.mj_jac(m,d,j1,None,point,body_id);task_j.extend(j1[:,active]*weight);task_e.extend((target-point)*weight)
             rotation_tasks=[(feet[0],foot_rotations[0],12),(feet[1],foot_rotations[1],12)]+[(hand,rotation,8) for hand,offset,target,rotation in targets]
@@ -231,7 +233,7 @@ def run(source, destination, only_frame=None):
             if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
                 break
             mujoco.mj_differentiatePos(m, difference, 1., d.qpos, original[f])
-            reg = .12
+            reg = 2. if not contact else .12
             H = A.T @ A + np.eye(dim)*reg
             rhs = A.T @ e + reg*difference[active]
             lower, upper = np.full(dim, -.04), np.full(dim, .04)
