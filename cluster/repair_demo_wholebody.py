@@ -74,7 +74,7 @@ def run(source, destination, only_frame=None):
         bottom=min(lowest_point(m,d,g)[2] for g in ground_geoms)
         if bottom<floor_z:original[f,2]+=floor_z+.001-bottom
     rows_out = []
-    frames = [only_frame] if only_frame is not None else range(len(q))
+    frames = [only_frame] if only_frame is not None else range(settings.get("repair_start_frame",0),len(q))
     for f in frames:
         d.qpos[:] = support_reference[f]
         d.mocap_pos[0] = objects['position'][f]
