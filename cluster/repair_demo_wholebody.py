@@ -12,6 +12,7 @@ import mujoco
 import numpy as np
 from scipy.optimize import minimize, lsq_linear
 from scipy.spatial.transform import Rotation
+from scipy.ndimage import gaussian_filter1d
 
 from fit_demo_dreamcontrol_hands import belongs, kin, write
 
@@ -35,6 +36,9 @@ def run(source, destination, only_frame=None):
     objects = dict(np.load(source/'object_motion.npz'))
     q = motion['qpos'].copy()
     original = q.copy()
+    if only_frame is None:
+        original[:, 7:] = gaussian_filter1d(original[:, 7:], 2., axis=0)
+        original[:, :3] = gaussian_filter1d(original[:, :3], 2., axis=0)
     body = lambda name: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
     feet = [body(s+'_ankle_roll_link') for s in ['left', 'right']]
     wrist = body('right_wrist_yaw_link')
@@ -67,11 +71,16 @@ def run(source, destination, only_frame=None):
         initial_grip = d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset
         initial_rotation = d.xmat[wrist].reshape(3, 3).copy()
         contact = f >= 140
+        blend = float(np.clip((f-90)/50, 0, 1));blend = blend*blend*(3-2*blend)
+        target_up = initial_rotation[:, 2]*(1-blend)+np.array([0,0,1])*blend
+        target_up /= np.linalg.norm(target_up)
         target_grip = objects['position'][f] + [0, 0, .04] if contact else initial_grip
+        target_grip = (1-blend)*target_grip+blend*(objects['position'][f]+[0,0,.04])
         target_rotation = grip_rotation if contact else initial_rotation
         if only_frame is None and f:
             d.qpos[:] = q[f-1]
         for j in range(37, 44):
+            d.qpos[m.jnt_qposadr[j]] = original[f, m.jnt_qposadr[j]]
             if contact:
                 name = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j)
                 value = 0 if 'thumb_0' in name else -.6283185307 if 'thumb_1' in name else -.9424777961 if 'thumb_2' in name else 1.0995574288
@@ -91,12 +100,13 @@ def run(source, destination, only_frame=None):
                                       (feet[1], foot_rotations[1], 12),
                                       (wrist, target_rotation, 12)]:
                 mujoco.mj_jac(m, d, None, rotj, d.xpos[b], b)
-                if b == wrist and contact:
-                    axis = np.cross(d.xmat[b].reshape(3, 3)[:, 2], [0, 0, 1])
+                if b == wrist:
+                    axis = np.cross(d.xmat[b].reshape(3, 3)[:, 2], target_up)
                     sine = np.linalg.norm(axis)
-                    error = axis/max(sine, 1e-9)*np.arctan2(sine, d.xmat[b].reshape(3, 3)[2, 2])
-                    task_j.extend(rotj[:2, active] * weight)
-                    task_e.extend(error[:2] * weight)
+                    error = axis/max(sine, 1e-9)*np.arctan2(sine, d.xmat[b].reshape(3, 3)[:, 2]@target_up)
+                    projector = np.eye(3)-np.outer(target_up,target_up)
+                    task_j.extend(projector@rotj[:, active] * weight)
+                    task_e.extend(error * weight)
                 else:
                     task_j.extend(rotj[:, active] * weight)
                     task_e.extend(Rotation.from_matrix(target @ d.xmat[b].reshape(3, 3).T).as_rotvec() * weight)
