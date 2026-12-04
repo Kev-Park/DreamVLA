@@ -134,7 +134,7 @@ def run(source,destination):
         with torch.no_grad():near=torch.cdist(av.detach(),tc.detach()).argmin(-1)
         closest=tc.gather(1,near[...,None].expand(-1,-1,3));normals=tn.gather(1,near[...,None].expand(-1,-1,3))
         offset=av-closest;signed=(offset*normals).sum(-1)
-        self_depth=(-.002-signed).clamp_min(0)*(offset.norm(dim=-1)<.07)
+        self_depth=(.002-signed).clamp_min(0)*(offset.norm(dim=-1)<.07)
         self_collision=self_depth.topk(32,dim=1).values.square().mean()
         joints=jmodel(**params);pixels=torch.einsum('fvc,fdc->fvd',joints,K);pixels=pixels[...,:2]/pixels[...,2:]
         reprojection=((pixels-reference_pixels)/20).square().mean()
