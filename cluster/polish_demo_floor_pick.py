@@ -17,7 +17,7 @@ for sigma,offset,pitch in itertools.product([1.5,2.5,3.5],[0,.008,.016],[-.03,-.
  for f in range(n):
   d.qpos[:]=q[f];kin(m,d);target=d.xpos[wrist]+delta[f]
   for _ in range(4):
-   kin(m,d);mujoco.mj_jac(m,d,jac,None,d.xpos[wrist],wrist);J=jac[:,rv];dq=J.T@np.linalg.solve(J@J.T+np.eye(3)*1e-5,target-d.xpos[wrist]);d.qpos[ri]+=dq
+   kin(m,d);mujoco.mj_jac(m,d,jac,None,d.xpos[wrist],wrist);J=jac[:,rv];dq=J.T@np.linalg.solve(J@J.T+np.eye(3)*1e-5,target-d.xpos[wrist]);d.qpos[ri]=np.clip(d.qpos[ri]+dq,m.jnt_range[right,0],m.jnt_range[right,1])
   q[f]=d.qpos
  worst=0;bad=0
  for f in range(n):
