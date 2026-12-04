@@ -156,7 +156,7 @@ def run(clip):
     motion=dict(np.load(dest/'g1_motion.npz'));model=mujoco.MjModel.from_xml_path(str(dest/'scene.xml'));data=mujoco.MjData(model)
     reach=refine_reach(model,motion);np.savez(dest/'g1_motion.npz',**motion)
     dump(dest/'reach_fit.json',reach)
-    model.opt.disableflags &= ~int(mujoco.mjtDisableBit.mjDSBL_CONTACT)
+    model.opt.disableflags &= ~(int(mujoco.mjtDisableBit.mjDSBL_CONTACT)|int(mujoco.mjtDisableBit.mjDSBL_CONSTRAINT))
     objid=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,'demo_object')
     wristids=[mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,n) for n in ['left_wrist_yaw_link','right_wrist_yaw_link']]
     distances=[];penetrations=[]
