@@ -88,8 +88,15 @@ def run(source, destination, only_frame=None):
                                       (feet[1], foot_rotations[1], 12),
                                       (wrist, target_rotation, 12)]:
                 mujoco.mj_jac(m, d, None, rotj, d.xpos[b], b)
-                task_j.extend(rotj[:, active] * weight)
-                task_e.extend(Rotation.from_matrix(target @ d.xmat[b].reshape(3, 3).T).as_rotvec() * weight)
+                if b == wrist and contact:
+                    axis = np.cross(d.xmat[b].reshape(3, 3)[:, 2], [0, 0, 1])
+                    sine = np.linalg.norm(axis)
+                    error = axis/max(sine, 1e-9)*np.arctan2(sine, d.xmat[b].reshape(3, 3)[2, 2])
+                    task_j.extend(rotj[:2, active] * weight)
+                    task_e.extend(error[:2] * weight)
+                else:
+                    task_j.extend(rotj[:, active] * weight)
+                    task_e.extend(Rotation.from_matrix(target @ d.xmat[b].reshape(3, 3).T).as_rotvec() * weight)
             worst = 0.
             for c in d.contact:
                 if not (robot[c.geom1] or robot[c.geom2]):
