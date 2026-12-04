@@ -14,8 +14,10 @@ def run(source,dst):
  m=mujoco.MjModel.from_xml_path(str(dst/'scene.xml'));m.opt.disableflags=0;m.geom_margin[:]=.006;m.pair_margin[:]=.006;d=mujoco.MjData(m)
  motion=dict(np.load(dst/'g1_motion.npz'));obj=dict(np.load(dst/'object_motion.npz'));q=motion['qpos'].copy();op=obj['position'].copy();original=op.copy();n=len(q)
  pelvis=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'pelvis');oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');robot=[belongs(m,int(b),pelvis) for b in m.geom_bodyid]
- qi=np.array([m.jnt_qposadr[j] for j in range(13,m.njnt)]);vi=np.array([m.jnt_dofadr[j] for j in range(13,m.njnt)]);dim=len(qi)+3;j1=np.zeros((3,m.nv));j2=j1.copy()
- low=m.jnt_range[13:,0];high=m.jnt_range[13:,1]
+ fixed_left=(source/'manual_path_edits.json').exists() and json.loads((source/'manual_path_edits.json').read_text()).get('unused_left_arm_rest_pose',False)
+ joints=[j for j in range(13,m.njnt) if not(fixed_left and 16<=j<=29)]
+ qi=np.array([m.jnt_qposadr[j] for j in joints]);vi=np.array([m.jnt_dofadr[j] for j in joints]);dim=len(qi)+3;j1=np.zeros((3,m.nv));j2=j1.copy()
+ low=m.jnt_range[joints,0];high=m.jnt_range[joints,1]
  def constraints():
   J=[];gap=[];worst=0
   for c in d.contact:
