@@ -22,7 +22,11 @@ def run(clip,revision,iterations):
         shutil.copy2(source/name,dst/name)
     (dst/'environment').symlink_to((source/'environment').resolve(),target_is_directory=True)
     shutil.copy2(BASE/'demo_reconstruction_v12_review2/shared_scene.json',out/'shared_scene.json')
-    m=mujoco.MjModel.from_xml_path(str(dst/'scene.xml'));m.opt.disableflags=0;d=mujoco.MjData(m)
+    m=mujoco.MjModel.from_xml_path(str(dst/'scene.xml'));m.opt.disableflags=0
+    # Generate near contacts before penetration so the clearance loss is
+    # continuous as pairs enter/leave the narrow phase. Shapes stay unchanged.
+    m.geom_margin[:]=.005;m.pair_margin[:]=.005
+    d=mujoco.MjData(m)
     motion=dict(np.load(dst/'g1_motion.npz'));obj=dict(np.load(dst/'object_motion.npz'));q=motion['qpos'].copy();n=len(q)
     pelvis=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'pelvis');oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object')
     robot=np.array([belongs(m,int(b),pelvis) for b in m.geom_bodyid]);feet=[mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,s+'_ankle_roll_link') for s in ['left','right']]
