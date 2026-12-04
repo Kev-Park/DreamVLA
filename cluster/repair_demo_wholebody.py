@@ -10,7 +10,7 @@ from pathlib import Path
 
 import mujoco
 import numpy as np
-from scipy.optimize import minimize
+from scipy.optimize import minimize, lsq_linear
 from scipy.spatial.transform import Rotation
 
 from fit_demo_dreamcontrol_hands import belongs, kin, write
@@ -138,12 +138,13 @@ def run(source, destination, only_frame=None):
                               constraints=[dict(type='ineq', fun=lambda x: C@x-gap, jac=lambda x: C)] if len(gap) else [],
                               method='SLSQP', options=dict(maxiter=50, ftol=1e-8))
             step = result.x
-            if not result.success:
-                step = np.clip(np.linalg.solve(H+C.T@C*1e6, rhs+C.T@gap*1e6), lower, upper)
+            gradient = -2*(A.T@e+C.T@gap*1e6)
+            if not result.success or gradient@step >= 0:
+                step = lsq_linear(np.vstack([A,C*1000,np.eye(dim)*np.sqrt(reg)]),np.r_[e,gap*1000,np.sqrt(reg)*difference[active]],bounds=(lower,upper),method='bvls',max_iter=100).x
             before = d.qpos.copy()
             score = e@e + gap@gap*1e6
             accepted = False
-            for fraction in [1., .5, .25, .125, .0625]:
+            for fraction in [1., .5, .25, .125, .0625, .03125, .015625, .0078125, .00390625, .001953125]:
                 d.qpos[:] = before
                 velocity = np.zeros(m.nv)
                 velocity[active] = step*fraction
