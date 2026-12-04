@@ -166,8 +166,6 @@ def run(source, destination, only_frame=None):
             rhs = A.T @ e + reg*difference[active]
             lower, upper = np.full(dim, -.04), np.full(dim, .04)
             lower[:3], upper[:3] = -.012, .012
-            lower[:3] = np.maximum(lower[:3], original[f, :3] + [-.15, -.15, -.20] - d.qpos[:3])
-            upper[:3] = np.minimum(upper[:3], original[f, :3] + [.15, .15, .15] - d.qpos[:3])
             for k, j in enumerate(joints, 6):
                 adr = m.jnt_qposadr[j]
                 lower[k] = max(lower[k], m.jnt_range[j, 0]-d.qpos[adr])
@@ -181,7 +179,7 @@ def run(source, destination, only_frame=None):
                 upper=np.minimum(upper,difference[active]+rate)
                 # Bounds express the intersection of joint, workspace and speed limits.
                 if np.any(lower>upper):
-                    raise RuntimeError(f'Infeasible step bounds at frame {f}')
+                    raise RuntimeError(f'Infeasible step bounds at frame {f}: '+str([(int(active[k]),float(lower[k]),float(upper[k])) for k in np.flatnonzero(lower>upper)]))
             result = minimize(lambda x: (.5*x@H@x-rhs@x, H@x-rhs),
                               np.zeros(dim), jac=True, bounds=list(zip(lower, upper)),
                               constraints=[dict(type='ineq', fun=lambda x: C@x-gap, jac=lambda x: C)] if len(gap) else [],
@@ -227,6 +225,7 @@ def run(source, destination, only_frame=None):
         rows_out.append(row)
         if only_frame is not None or f % 20 == 0:
             print(json.dumps(row), flush=True)
+            np.savez(destination/'repair_progress.npz',qpos=q,completed_frame=f)
     positions = []
     for pose in q:
         d.qpos[:] = pose
