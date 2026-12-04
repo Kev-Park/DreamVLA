@@ -15,7 +15,7 @@ from scipy.spatial.transform import Rotation
 ROOT=Path.home()/'kevin'
 BASE=ROOT/'eval_videos'
 MODEL=Path(__file__).resolve().parents[1]/'Sim2Real/resources/robots/g1_description/g1_29dof_with_hand.xml'
-OUT=BASE/'demo_reconstruction_v12_dreamcontrol'
+OUT=BASE/'demo_reconstruction_v12_dreamcontrol_continuous'
 
 def write(p,x):p.write_text(json.dumps(x,indent=2))
 def kin(m,d):
@@ -107,6 +107,25 @@ def fit(c,dst,m,motion):
     # image ray. Later depth is free to clear the floor/table without image shifts.
     half=scene['object']['height']/2;seed=track['seed_frame'];support=scene['table']['height'] if c<3 else 0.
     factor=(support+half-C[2])/(observed[seed,2]-C[2]);observed=C+(observed-C)*factor
+    def bound_pose(pose, previous):
+        # Bounds apply to the whole frame update, not each solver iteration.
+        if previous is not None:
+            velocity=np.zeros(nv)
+            mujoco.mj_differentiatePos(m,velocity,1.,previous,pose)
+            limits=np.full(nv,np.deg2rad(5.))
+            limits[:3]=.025
+            for j,_,_ in finger:limits[m.jnt_dofadr[j]]=np.deg2rad(8.)
+            velocity=np.clip(velocity,-limits,limits)
+            pose[:]=previous
+            mujoco.mj_integratePos(m,pose,velocity,1.)
+        for j in range(m.njnt):
+            if m.jnt_limited[j]:
+                a=m.jnt_qposadr[j];pose[a]=np.clip(pose[a],*m.jnt_range[j])
+    def penetration_cost():
+        depths=[max(0.,.001-float(x.dist)) for x in d.contact
+                if isrobot[x.geom1] or isrobot[x.geom2] or
+                m.geom_bodyid[x.geom1]==oid or m.geom_bodyid[x.geom2]==oid]
+        return sum(x*x for x in depths),max(depths,default=0.)
     for f,q in enumerate(initial):
         d.qpos[:]=q;d.mocap_pos[0]=observed[f];d.mocap_quat[0]=obj['quaternion_wxyz'][f];kin(m,d)
         footpos=d.xpos[feet].copy();footrot=d.xmat[feet].reshape(2,3,3).copy();bodyrot=d.xmat[torso].reshape(3,3).copy()
@@ -114,6 +133,7 @@ def fit(c,dst,m,motion):
         if f:
             mujoco.mj_differentiatePos(m,prior,1.,initial[f-1],prev);mujoco.mj_integratePos(m,d.qpos,prior,.65)
             d.mocap_pos[0]+=.65*(opos[-1]-observed[f-1])
+        bound_pose(d.qpos,prev if f else None)
         for it in range(65):
             kin(m,d);rows=[];rhs=[]
             def point(b,p,target,w,object_target=False):
@@ -153,10 +173,24 @@ def fit(c,dst,m,motion):
             targetprior=np.r_[prior,observed[f]-d.mocap_pos[0]]
             delta=np.linalg.solve(J.T@J+reg,J.T@e+reg@targetprior)
             delta[:3]=np.clip(delta[:3],-.01,.01);delta[3:nv]=np.clip(delta[3:nv],-.045,.045);delta[nv:]=np.clip(delta[nv:],-.01,.01)
-            mujoco.mj_integratePos(m,d.qpos,delta[:nv],.7);d.mocap_pos[0]+=delta[nv:]*.7
-            for j in range(m.njnt):
-                if m.jnt_limited[j]:
-                    a=m.jnt_qposadr[j];d.qpos[a]=np.clip(d.qpos[a],*m.jnt_range[j])
+            # Reject steps that create a larger geometric penetration. Re-query
+            # nonlinear contact geometry at every candidate; a linearized normal
+            # alone is not a certificate of collision improvement.
+            before_q=d.qpos.copy();before_o=d.mocap_pos[0].copy()
+            before_cost,before_max=penetration_cost()
+            accepted=False
+            for scale in [.7,.35,.175,.0875,.04375]:
+                d.qpos[:]=before_q;d.mocap_pos[0]=before_o
+                mujoco.mj_integratePos(m,d.qpos,delta[:nv],scale)
+                bound_pose(d.qpos,prev if f else None)
+                d.mocap_pos[0]+=delta[nv:]*scale
+                if f:d.mocap_pos[0]=np.clip(d.mocap_pos[0],opos[-1]-.025,opos[-1]+.025)
+                kin(m,d);cost,maximum=penetration_cost()
+                if cost<=before_cost+1e-8 and maximum<=before_max+1e-5:
+                    accepted=True;break
+            if not accepted:
+                d.qpos[:]=before_q;d.mocap_pos[0]=before_o
+                break
         kin(m,d);result.append(d.qpos.copy());opos.append(d.mocap_pos[0].copy());prev=d.qpos.copy()
         cs=[x for x in d.contact if x.dist<-.001 and (isrobot[x.geom1] or isrobot[x.geom2] or m.geom_bodyid[x.geom1]==oid or m.geom_bodyid[x.geom2]==oid)]
         frames.append(dict(frame=f,max_penetration_m=max([-float(x.dist) for x in cs],default=0),contacts_over_1mm=len(cs)))
