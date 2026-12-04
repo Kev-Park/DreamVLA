@@ -169,7 +169,7 @@ def run(source, destination, only_frame=None):
                     gap,g,point,delta=min(candidates,key=lambda x:x[0]);digit_gaps.append(gap)
                     if gap>1e-8:
                         normal=RR@(delta/gap);mujoco.mj_jac(m,d,j1,None,point,int(m.geom_bodyid[g]));weight=160*((blend-.8)/.2)
-                        task_j.append((normal@j1[:,active])*weight);task_e.append((.0003-gap)*weight)
+                        task_j.append((normal@j1[:,active])*weight);task_e.append((.0006-gap)*weight)
             point_tasks=[(feet[0],d.xpos[feet[0]],foot_positions[0],200),(feet[1],d.xpos[feet[1]],foot_positions[1],200)]
             point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,30+130*blend**4) for hand,offset,target,rotation in targets]
             if not contact:
@@ -203,7 +203,7 @@ def run(source, destination, only_frame=None):
                         if not(robot[c.geom1] or robot[c.geom2]):continue
                         b1,b2=int(m.geom_bodyid[c.geom1]),int(m.geom_bodyid[c.geom2])
                         is_floor=any((mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or '') in ['collision_floor','v6_floor_slab'] for g in [c.geom1,c.geom2])
-                        margin=.0001 if oid in [b1,b2] or is_floor else .004
+                        margin=.0005 if oid in [b1,b2] else .0001 if is_floor else .004
                         worst=max(worst,-float(c.dist))
                         if c.dist>=margin:continue
                         mujoco.mj_jac(m,midpoint_data,j1,None,c.pos,b1);mujoco.mj_jac(m,midpoint_data,j2,None,c.pos,b2)
