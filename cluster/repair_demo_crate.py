@@ -178,6 +178,22 @@ def run(source, destination, only_frame=None, frame_range=None):
                 point=objects['position'][f]+transport@(old_point-objects['position'][previous_frame])
                 carried.append((hand,offset,point,transport@old_hand_R))
             targets=carried
+        if f>=release_start and previous_frame is not None and previous_frame>=release_start-1:
+            # Withdraw from the last fitted grasp rather than jumping directly
+            # to an independently reconstructed resting wrist through the rim.
+            # Fingers first open, then the hands lift clear, then retract.
+            midpoint_data.qpos[:]=q[release_start-1];kin(m,midpoint_data)
+            smooth=lambda t:float(np.clip(t,0,1))**2*(3-2*float(np.clip(t,0,1)))
+            lift=smooth((release-.2)/.45);retreat=smooth((release-.55)/.45)
+            released=[]
+            for hand,offset,rest_point,rest_rotation in targets:
+                held_rotation=midpoint_data.xmat[hand].reshape(3,3).copy()
+                held_point=midpoint_data.xpos[hand]+held_rotation@offset
+                clear_point=held_point+np.array([0.,0.,.12])*lift
+                point=(1-retreat)*clear_point+retreat*rest_point
+                rotation=Rotation.from_rotvec(Rotation.from_matrix(rest_rotation@held_rotation.T).as_rotvec()*retreat).as_matrix()@held_rotation
+                released.append((hand,offset,point,rotation))
+            targets=released
         target_grip=targets[0][2]
         if previous_frame is not None and not independent:d.qpos[:]=q[previous_frame]
         if previous_frame is not None and settings.get('keypose_seed'):
