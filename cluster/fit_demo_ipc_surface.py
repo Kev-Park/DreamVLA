@@ -1,7 +1,9 @@
 """Pose-driven surface correction with IPC barrier and continuous collision checks.
 
-An isolated one-frame pilot. Original skeletal parameters remain the source of
-motion; the saved displacement is a cache of this reproducible surface solve.
+Original skeletal parameters remain the source of motion; the saved displacement
+is a cache of this reproducible surface solve. Sequence mode warm-starts each
+frame from the previous collision-free surface. Scene collisions remain a
+separate required check; these outputs are never promoted automatically.
 No posed boolean union or removal of intersecting limbs is performed.
 """
 import argparse,json,os,sys
@@ -14,7 +16,7 @@ from scipy.sparse.linalg import spsolve
 from demo_human_surface import load_surface
 from repair_demo_rest_surface import intersections
 
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--sequence',action='store_true');a=p.parse_args()
 src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
 torch.set_num_threads(1);root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
 from hmr4d.utils.body_model.smplx_lite import SmplxLite
@@ -40,7 +42,13 @@ def contacts(v):
     c=ipctk.NormalCollisions();c.build(mesh,v,.001);return c
 def energy(v,goal,c):
     delta=(v-goal).ravel();return .5*delta@(quadratic@delta)+barrier(c,mesh,v)
-for stage,alpha in enumerate(np.linspace(0,1,21)[1:],1):
+stages=[(a.frame,float(alpha)) for alpha in np.linspace(0,1,21)[1:]]
+if a.sequence:stages += [(frame,1.) for frame in range(a.frame+1,len(h['incam_body_pose']))]
+saved_frames=[];offsets=[];frame_checks=[]
+for stage,(frame,alpha) in enumerate(stages,1):
+    params={k:torch.tensor(h['incam_'+k][frame:frame+1]) for k in ['body_pose','betas','global_orient','transl']}
+    body=params['body_pose'].clone()
+    if 'incam_other_pose' in h:other=torch.tensor(h['incam_other_pose'][frame:frame+1])
     goal=target(float(alpha))
     for iteration in range(40):
         c=contacts(x);delta=(x-goal).ravel()
@@ -59,11 +67,20 @@ for stage,alpha in enumerate(np.linspace(0,1,21)[1:],1):
         x=trial
         if np.linalg.norm(step*fraction,axis=1).max()<1e-5:break
     bad=bool(ipctk.has_intersections(mesh,x))
-    row=dict(stage=stage,alpha=float(alpha),iterations=iteration+1,intersections=bad,max_target_error_m=float(np.linalg.norm(x-goal,axis=1).max()),mean_target_error_m=float(np.linalg.norm(x-goal,axis=1).mean()))
+    row=dict(stage=stage,frame=frame,alpha=float(alpha),iterations=iteration+1,intersections=bad,max_target_error_m=float(np.linalg.norm(x-goal,axis=1).max()),mean_target_error_m=float(np.linalg.norm(x-goal,axis=1).mean()))
     history.append(row);print(json.dumps(row),flush=True)
     np.savez(dst/'surface_progress.npz',positions=x,stage=stage)
     if bad:raise RuntimeError('Independent IPC intersection check failed')
+    if alpha==1.:
+        if row['max_target_error_m']>.02:
+            (dst/'repair_failure.json').write_text(json.dumps(dict(reason='Surface correction exceeds 2 cm candidate deformation budget',**row),indent=2))
+            raise RuntimeError('Refit skeleton instead of accepting excessive skin deformation')
+        pairs=intersections(x,faces)
+        if len(pairs):raise RuntimeError('Independent triangle crossing audit failed')
+        saved_frames.append(frame);offsets.append((x-goal).astype(np.float32));frame_checks.append(row)
+        np.savez(dst/'surface_sequence_progress.npz',frames=np.array(saved_frames),offsets=np.array(offsets),faces=faces)
+        (dst/'sequence_progress.json').write_text(json.dumps(dict(completed_frames=saved_frames,latest=row,scene_collision_checked=False),indent=2))
 final=target(1);pairs=intersections(x,faces)
-np.savez(dst/'surface_corrective.npz',offset=x-final,reference_vertices=final,faces=faces)
-receipt=dict(candidate_only=True,source=str(src),source_frame=a.frame,frames_checked=1,ipc_intersections=bool(ipctk.has_intersections(mesh,x)),independent_triangle_crossings=len(pairs),scene_collision_checked=False,original_pose_parameters_preserved=True,history=history)
+np.savez(dst/'surface_corrective.npz',offset=x-final,reference_vertices=final,faces=faces,source_frame=frame)
+receipt=dict(candidate_only=True,source=str(src),source_frame=a.frame,frames_checked=len(saved_frames),frames=saved_frames,ipc_intersections=bool(ipctk.has_intersections(mesh,x)),independent_triangle_crossings=len(pairs),scene_collision_checked=False,original_pose_parameters_preserved=True,history=history)
 (dst/'ipc_surface_audit.json').write_text(json.dumps(receipt,indent=2));print('IPC_SURFACE_COMPLETE',flush=True)
