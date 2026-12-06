@@ -132,12 +132,15 @@ def run(source, destination, only_frame=None):
         if canonical_grasp:
             object_rotation=Rotation.from_quat(objects['quaternion_wxyz'][f,[1,2,3,0]]).as_matrix()
             relative_rotation=Rotation.from_quat(np.array(canonical_grasp['object_quaternion_in_wrist'])[[1,2,3,0]]).as_matrix()
-            target_rotation=object_rotation@relative_rotation.T if contact else initial_rotation
+            desired_rotation=object_rotation@relative_rotation.T
+            target_rotation=Rotation.from_rotvec(blend*Rotation.from_matrix(desired_rotation@initial_rotation.T).as_rotvec()).as_matrix()@initial_rotation
             target_grip=(1-blend)*initial_grip+blend*objects['position'][f]
         if only_frame is None and f:
             d.qpos[:] = q[f-1]
         for j in range(37, 44):
             d.qpos[m.jnt_qposadr[j]] = original[f, m.jnt_qposadr[j]]
+            if canonical_grasp:
+                d.qpos[m.jnt_qposadr[j]]=(1-blend)*original[f,m.jnt_qposadr[j]]+blend*canonical_grasp['finger_qpos'][j-37]
             if contact:
                 name = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j)
                 value = 0 if 'thumb_0' in name else -.6283185307 if 'thumb_1' in name else -.9424777961 if 'thumb_2' in name else 1.0995574288
@@ -249,7 +252,7 @@ def run(source, destination, only_frame=None):
             settled=iteration>=20 and feasible_grip and feasible_feet and upright_error<.08 and height_error<.10
             if canonical_grasp:
                 settled=settled and np.linalg.norm(Rotation.from_matrix(target_rotation@d.xmat[wrist].reshape(3,3).T).as_rotvec())<.001 and np.max(np.abs(d.qpos[[m.jnt_qposadr[j] for j in range(37,44)]]-finger_target))<.001
-            if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
+            if worst <= (1e-8 if canonical_grasp else .00002) and (np.linalg.norm(e) < .03 or settled):
                 break
             mujoco.mj_differentiatePos(m, difference, 1., d.qpos, original[f])
             reg = .12
