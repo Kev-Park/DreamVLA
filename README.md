@@ -55,6 +55,66 @@ replaced. Review the source revisions, storage and account resource usage first.
 The profiles are captures of working installations, not evidence that a fresh
 reconstruction or a performance reproduction has passed.
 
+## Get assets and create training data
+
+Use NVIDIA's default released SONIC weights. DreamVLA does not distribute the
+private encoder or trained residual/GR00T policies used in historical experiments.
+Users generate their references, train residual experts, collect demonstrations
+and DAgger corrections, and fine-tune GR00T on their own data. Dataset conversion
+and training produce the associated statistics and checkpoint companions.
+GR00T fine-tuning still requires the official pretrained base model and its
+backbone access; a trained DreamVLA GR00T policy is not a prerequisite.
+
+After the setup above, set these paths to your workspace and checkout. Run the
+following in a Linux shell from the DreamVLA repository root:
+
+```bash
+export DREAMVLA_ROOT="$PWD"
+export DREAMVLA_WORKSPACE=/path/to/dreamvla-workspace
+export DREAMVLA_SONIC_REPO="$DREAMVLA_WORKSPACE/sources/sonic"
+export DREAMVLA_GROOT_REPO="$DREAMVLA_WORKSPACE/sources/groot"
+export DREAMVLA_ASSET_ROOT=/path/to/dreamvla-assets
+
+# Resolve tracked robot/scene assets (requires Git LFS installed).
+git lfs install --local
+git lfs pull --include="Training/assets/**,Sim2Real/resources/**,Training/HumanoidVerse/humanoidverse/data/robots/**"
+
+# Download the default matched SONIC ONNX pair and planner.
+"$DREAMVLA_WORKSPACE/envs/simulation/bin/python" \
+  "$DREAMVLA_SONIC_REPO/download_from_hf.py" \
+  --output-dir "$DREAMVLA_SONIC_REPO/gear_sonic_deploy"
+```
+
+This uses [NVIDIA's standard download process](https://nvlabs.github.io/GR00T-WholeBodyControl/getting_started/download_models.html),
+with the downloader from our pinned source checkout. It retrieves public model
+files from Hugging Face; retain their license and record their hashes with your
+experiment. Do not select a different model variant midway through a recipe.
+
+Drawer/button expects the same downloaded pair under its external asset root:
+
+```bash
+mkdir -p "$DREAMVLA_ASSET_ROOT"
+ln -s "$DREAMVLA_SONIC_REPO/gear_sonic_deploy/policy/release" \
+  "$DREAMVLA_ASSET_ROOT/sonic_release"
+
+"$DREAMVLA_WORKSPACE/envs/simulation/bin/python" -m dreamvla_drawer_button \
+  prepare-robot-asset --device cuda:0
+"$DREAMVLA_WORKSPACE/envs/simulation/bin/python" -m dreamvla_drawer_button \
+  prepare-button-asset --source "$DREAMVLA_ROOT/Training/assets/Collected_ElevatorLobby" \
+  --source-commit "$(git rev-parse HEAD)" --build
+```
+
+Use a new asset directory; preparation refuses existing outputs. Run the USD
+preparation commands on an allocated GPU host. Isaac resolves the stock drawer
+cabinet through its configured asset service/cache, which needs network access
+on first use. Reference generation may require separately licensed motion/body
+models; their access requirements remain specific to the selected generator.
+See [external assets](docs/EXTERNAL_ASSETS.md) and the
+[task setup guide](contrib/drawer_button/docs/setup.md) for details.
+
+These commands acquire/prepare assets; they do not certify an end-to-end training
+run or reproduce private-checkpoint results with the public SONIC model.
+
 ## Code organization
 
 | Location | Responsibility |

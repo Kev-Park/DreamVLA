@@ -1,5 +1,12 @@
 # Setup and external dependencies
 
+For the consolidated Isaac 6.2 installation and asset acquisition commands,
+start with the root [README](../../../README.md#get-assets-and-create-training-data)
+and [environment guide](../../../docs/ENVIRONMENTS.md). The version inventory
+below describes the original contribution, not the current consolidated pins.
+Use public default SONIC weights and generate your own references, data,
+statistics and trained policies for new experiments.
+
 Use the revision inventory in `configs/dependencies.json`; a new upstream branch
 head is not an interchangeable dependency lock. The native online GR00T launcher
 targets the N1.7 API at that revision, not N1.5/N1.6. No installers run on import.
