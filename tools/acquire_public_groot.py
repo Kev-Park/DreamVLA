@@ -12,11 +12,13 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--groot-revision", default="main")
     parser.add_argument("--backbone-revision", default="main")
+    parser.add_argument("--anonymous", action="store_true", help="Test acquisition without cached HF authentication")
     args = parser.parse_args()
     output = args.output.expanduser().resolve()
     output.mkdir(parents=True, exist_ok=False)
     report = {"started": time.time(), "completed": False, "models": [],
-              "token_supplied": False, "scope": "Official pretrained models, not task-finetuned policies"}
+              "authentication_mode": "anonymous" if args.anonymous else "standard Hugging Face login/cache",
+              "scope": "Official pretrained models, not task-finetuned policies"}
     try:
         from huggingface_hub import HfApi, snapshot_download
 
@@ -24,12 +26,13 @@ def main():
             ("nvidia/GR00T-N1.7-3B", args.groot_revision, output / "base"),
             ("nvidia/Cosmos-Reason2-2B", args.backbone_revision, None),
         ]:
-            info = HfApi().model_info(name, revision=revision, token=False)
+            token = False if args.anonymous else None
+            info = HfApi().model_info(name, revision=revision, token=token)
             row = {"repository": name, "requested_revision": revision, "revision": info.sha,
                    "gated": info.gated, "started": time.time()}
             report["models"].append(row)
             path = snapshot_download(
-                name, revision=info.sha, token=False, local_dir=local,
+                name, revision=info.sha, token=token, local_dir=local,
                 allow_patterns=["*.json", "*.safetensors", "*.txt", "*.model",
                                 "processor/**", "experiment_cfg/*.yaml", "LICENSE", "NOTICE"],
                 max_workers=2,
