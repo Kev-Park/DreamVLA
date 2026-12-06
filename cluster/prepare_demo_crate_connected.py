@@ -17,7 +17,7 @@ def pose(name,frame):
   raise RuntimeError(f'Invalid keypose: {folder}, frame{frame}')
  return np.load(folder/'g1_motion.npz')['qpos'][frame].copy()
 pickup=pose('demo_reconstruction_v12_crate_surface_pilot',contact)
-pulled=pose('demo_reconstruction_v12_crate_pull_axis1_pilot2',pull)
+pulled=pose('demo_reconstruction_v12_crate_pull_axis1_pilot2' if clip==5 else 'demo_reconstruction_v12_crate_pull_axis1_pilot3',pull)
 raised=pose('demo_reconstruction_v12_crate_lift_axis1_pilot2',lift)
 placed=pose('demo_reconstruction_v12_crate_placement_pilot5',place)
 released=placed.copy()

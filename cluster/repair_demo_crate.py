@@ -198,8 +198,11 @@ def run(source, destination, only_frame=None):
             kin(m, d)
             task_j, task_e, cj, ce = [], [], [], []
             for j,target in zip(finger_joints,finger_target):
-                row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=3.
-                task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*3.)
+                # The isolated-bar curl is an initialization prior. Once the
+                # real rim is engaged, it must not overpower surface contact.
+                finger_weight=.3 if contact else 3.
+                row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=finger_weight
+                task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*finger_weight)
             digit_gaps=[]
             if front_rim and blend>.8:
                 RR=d.geom_xmat[rail].reshape(3,3);center=d.geom_xpos[rail];size=m.geom_size[rail]
