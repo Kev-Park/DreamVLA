@@ -45,8 +45,8 @@ def main():
         report["checks"].append(row)
         local_env = dict(env, CUDA_VISIBLE_DEVICES=str(args.gpu) if gpu else "")
         if kit:
-            command = [*command, "--kit_args", f"--portable-root {phase / ('kit_' + name)} "
-                       "--/plugins/carb.tasking.plugin/threadCount=2"]
+            command = [*command, "--kit_args", f"--portable-root {phase / 'kit'} "
+                       "--/plugins/carb.tasking.plugin/threadCount=8"]
             row["command"] = [str(x) for x in command]
         save()
         try:
