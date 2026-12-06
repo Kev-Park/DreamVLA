@@ -323,7 +323,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                     ce.append(margin-c.dist)
             return np.array(task_j), np.array(task_e), np.array(cj).reshape(-1, dim), np.array(ce), worst
 
-        for iteration in range(180):
+        for iteration in range(360):
             A, e, C, gap, worst = residuals()
             feasible_hands=all(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)<.005 for hand,offset,target,rotation in targets)
             if front_rim and contact:
@@ -364,17 +364,17 @@ def run(source, destination, only_frame=None, frame_range=None):
             before = d.qpos.copy()
             score = e@e + gap@gap*1e6
             accepted = False
-            # A static candidate may traverse infeasible optimizer iterates to
+            # Candidate optimization may traverse infeasible iterates to
             # escape a poor initialization. This is not an executed trajectory;
-            # final geometric/contact checks remain mandatory. Sequential
-            # fitting retains its monotone penetration bound.
+            # final geometric/contact checks remain mandatory. Executed
+            # frame interpolation is still included in every residual evaluation.
             for fraction in [1., .5, .25, .125, .0625, .03125, .015625, .0078125, .00390625, .001953125]:
                 d.qpos[:] = before
                 velocity = np.zeros(m.nv)
                 velocity[active] = step*fraction
                 mujoco.mj_integratePos(m, d.qpos, velocity, 1.)
                 _, ne, _, ng, new_worst = residuals()
-                if (only_frame is not None or new_worst<=max(2e-5,worst*.999)) and ne@ne + ng@ng*1e6 < score-1e-10:
+                if ne@ne + ng@ng*1e6 < score-1e-10:
                     accepted = True
                     break
             if not accepted:
@@ -387,11 +387,11 @@ def run(source, destination, only_frame=None, frame_range=None):
                     d.qpos[:]=before;velocity=np.zeros(m.nv);velocity[active]=steepest*fraction
                     mujoco.mj_integratePos(m,d.qpos,velocity,1.)
                     _,ne,_,ng,new_worst=residuals()
-                    if (only_frame is not None or new_worst<=max(2e-5,worst*.999)) and ne@ne+ng@ng*1e6<score-1e-10:
+                    if ne@ne+ng@ng*1e6<score-1e-10:
                         accepted=True;break
             if not accepted:
                 d.qpos[:] = before
-                if iteration < 170:
+                if iteration < 350:
                     numerical = []
                     for k in range(dim):
                         values = []
@@ -413,7 +413,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                         d.qpos[:]=before;velocity=np.zeros(m.nv);velocity[active]=step*fraction
                         mujoco.mj_integratePos(m,d.qpos,velocity,1.)
                         _,ne,_,ng,new_worst=residuals()
-                        if (only_frame is not None or new_worst<=max(2e-5,worst*.999)) and ne@ne+ng@ng*1e6<score-1e-10:
+                        if ne@ne+ng@ng*1e6<score-1e-10:
                             accepted=True;break
                     print('CONTACT_DERIVATIVE_FALLBACK',dict(frame=f,iteration=iteration,accepted=accepted,gradient_error=float(np.max(np.abs(numerical-analytic)))),flush=True)
                     if accepted:continue

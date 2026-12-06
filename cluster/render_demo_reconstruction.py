@@ -17,9 +17,13 @@ from retarget_demo_g1 import ROOT
 def main():
     parser=argparse.ArgumentParser(); parser.add_argument('--clip',type=int,required=True)
     parser.add_argument('--output-root',type=Path,default=ROOT/'eval_videos/demo_reconstruction')
+    parser.add_argument('--frame-range',type=int,nargs=2)
     args=parser.parse_args(); folder=args.output_root/f'clip{args.clip:02d}'
     meta=json.loads((folder/'retarget_receipt.json').read_text())
     motion=np.load(folder/'g1_motion.npz'); objects=np.load(folder/'object_motion.npz')
+    first,last=(0,len(motion['qpos'])-1) if args.frame_range is None else args.frame_range
+    if not 0<=first<=last<len(motion['qpos']):raise ValueError('Invalid render range')
+    suffix='' if args.frame_range is None else f'_{first:04d}_{last:04d}'
     human=np.load(folder/'human_parameters.npz')
     import xml.etree.ElementTree as ET
     tree=ET.parse(folder/'scene.xml'); root=tree.getroot(); world=root.find('worldbody')
@@ -33,11 +37,11 @@ def main():
     data=mujoco.MjData(model); renderer=mujoco.Renderer(model,height=480,width=610)
     cap=cv2.VideoCapture(str(ROOT/f'incoming/demo_vid/clip{args.clip:02d}.mov'))
     command=['ffmpeg','-hide_banner','-loglevel','error','-y','-f','rawvideo','-pix_fmt','rgb24',
-             '-s','1220x480','-r','30','-i','-','-an','-c:v','libx264','-crf','0','-preset','fast','-threads','1',str(folder/'comparison.mp4')]
+             '-s','1220x480','-r','30','-i','-','-an','-c:v','libx264','-crf','0','-preset','fast','-threads','1',str(folder/f'comparison{suffix}.mp4')]
     writer=subprocess.Popen(command,stdin=subprocess.PIPE)
     samples=set([0,len(motion['qpos'])//2,len(motion['qpos'])-1]); counts=0
     # Timestamped, chronological review pages supplement (not replace) the full replay.
-    review=folder/'temporal_review'; review.mkdir(exist_ok=True)
+    review=folder/f'temporal_review{suffix}'; review.mkdir(exist_ok=True)
     tiles=[]; page=0; sampled=[]
     def save_page():
         nonlocal page
@@ -51,6 +55,8 @@ def main():
         for frame,q in enumerate(motion['qpos']):
             ok,img=cap.read()
             if not ok: raise RuntimeError(f'Original video ended at {frame}')
+            if frame<first:continue
+            if frame>last:break
             data.qpos[:]=q; data.mocap_pos[0]=objects['position'][frame]; data.mocap_quat[0]=objects['quaternion_wxyz'][frame]
             mujoco.mj_forward(model,data)
             renderer.update_scene(data,camera='source_camera'); rendered=renderer.render().copy()
@@ -64,7 +70,7 @@ def main():
             cv2.putText(rendered,'G1 joint replay + estimated scene',(8,23),cv2.FONT_HERSHEY_SIMPLEX,.5,(255,255,255),1)
             merged=np.concatenate([img,rendered],axis=1)
             writer.stdin.write(merged.tobytes()); counts+=1
-            if frame%6==0 or frame==len(motion['qpos'])-1:
+            if frame%6==0 or frame==last:
                 tile=cv2.resize(merged,(854,336))
                 cv2.putText(tile,f'clip {args.clip} frame {frame}  {frame/30:.2f}s',(8,330),cv2.FONT_HERSHEY_SIMPLEX,.5,(255,255,0),1)
                 tiles.append(tile);sampled.append(frame)
@@ -76,10 +82,10 @@ def main():
         cap.release(); renderer.close()
         if writer.poll() is None:
             writer.stdin.close(); writer.wait()
-    (folder/'render_receipt.json').write_text(json.dumps(dict(complete=True,frames=counts,
+    (folder/f'render_receipt{suffix}.json').write_text(json.dumps(dict(complete=True,frames=counts,frame_range=[first,last],full_sequence=args.frame_range is None,
         dimensions=[1220,480],fps=30,encoding='H264 lossless CRF0',
         review_required=True,scope='kinematic replay; no task success claim'),indent=2))
-    (review/'manifest.json').write_text(json.dumps(dict(frames=sampled,sampling_hz=5,pages=page,full_video='../comparison.mp4'),indent=2))
+    (review/'manifest.json').write_text(json.dumps(dict(frames=sampled,sampling_hz=5,pages=page,full_video=f'../comparison{suffix}.mp4'),indent=2))
     print('RENDER_COMPLETE',args.clip,counts,flush=True)
 
 
