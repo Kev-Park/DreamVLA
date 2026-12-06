@@ -75,6 +75,13 @@ def prepare(src, evidence, dst, axis):
     if grasp_seed.exists():
         motion=dict(np.load(src/'g1_motion.npz'));motion['qpos']=motion['qpos'].copy()
         motion['qpos'][settings['contact_frame']+1:settings['release_start']+1]=np.load(grasp_seed)['qpos'][-1]
+        source_model=mujoco.MjModel.from_xml_path(str(evidence/'scene.xml'))
+        observed=np.load(evidence/'g1_motion.npz')['qpos']
+        for j in range(1,source_model.njnt):
+            name=mujoco.mj_id2name(source_model,mujoco.mjtObj.mjOBJ_JOINT,j)
+            if not any(part in name for part in ['shoulder','elbow','wrist','waist']):continue
+            target=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_JOINT,name)
+            motion['qpos'][settings['contact_frame']+1:,m.jnt_qposadr[target]]=observed[settings['contact_frame']+1:,source_model.jnt_qposadr[j]]
         np.savez(dst/'g1_motion.npz',**motion)
     worst=0.;failure=None
     for f in range(4*(len(q)-1)+1):
