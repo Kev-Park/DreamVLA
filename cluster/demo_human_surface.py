@@ -28,7 +28,9 @@ def dual_quaternion_forward(self,body_pose,betas,global_orient,transl=None,rotat
     length=qr.norm(dim=-1,keepdim=True).clamp_min(1e-8);qr=qr/length;qd=qd/length
     qd=qd-qr*(qr*qd).sum(-1,keepdim=True)
     feature=(rot[:,1:]-torch.eye(3,device=rot.device,dtype=rot.dtype)).reshape(-1,486)
-    posed=self.v_template+torch.einsum('bk,vck->bvc',betas,self.shapedirs)+torch.einsum('bk,kvc->bvc',feature,self.posedirs)
+    posed=self.v_template+torch.einsum('bk,vck->bvc',betas,self.shapedirs)
+    if self.surface_pose_correctives:
+        posed=posed+torch.einsum('bk,kvc->bvc',feature,self.posedirs)
     conjugate=torch.cat((qr[...,:1],-qr[...,1:]),-1)
     point=torch.cat((torch.zeros_like(posed[...,:1]),posed),-1)
     result=multiply(multiply(qr,point),conjugate)[...,1:]+2*multiply(qd,conjugate)[...,1:]
@@ -48,5 +50,6 @@ def load_surface(model,folder):
         raise ValueError('Invalid transferred skinning weights')
     settings=Path(folder)/'human_surface_settings.json'
     if settings.exists() and json.loads(settings.read_text()).get('skinning')=='dual_quaternion':
+        model.surface_pose_correctives=json.loads(settings.read_text()).get('pose_correctives',True)
         model.forward=types.MethodType(dual_quaternion_forward,model)
     return model
