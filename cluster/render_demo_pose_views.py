@@ -25,4 +25,10 @@ for azimuth in [None,45,135,245]:
   camera=mujoco.MjvCamera();camera.lookat[:]=d.qpos[:3];camera.lookat[2]=.55;camera.distance=2.1;camera.azimuth=azimuth;camera.elevation=-15;label=f'Orbit {azimuth}'
  renderer.update_scene(d,camera=camera);img=renderer.render().copy();cv2.putText(img,f'{label}, frame {a.frame}',(10,25),cv2.FONT_HERSHEY_SIMPLEX,.6,(255,255,255),1);panels.append(img)
 image=np.concatenate([np.concatenate(panels[:2],axis=1),np.concatenate(panels[2:],axis=1)],axis=0)
-cv2.imwrite(str(a.folder/f'pose_{a.frame:04d}_views.jpg'),cv2.cvtColor(image,cv2.COLOR_RGB2BGR));renderer.close();print('POSE_VIEWS_COMPLETE',flush=True)
+cv2.imwrite(str(a.folder/f'pose_{a.frame:04d}_views.jpg'),cv2.cvtColor(image,cv2.COLOR_RGB2BGR))
+panels=[]
+for azimuth in [45,135,225,315]:
+ camera=mujoco.MjvCamera();camera.lookat[:]=d.mocap_pos[0];camera.distance=.75;camera.azimuth=azimuth;camera.elevation=-20
+ renderer.update_scene(d,camera=camera);img=renderer.render().copy();cv2.putText(img,f'Grasp orbit {azimuth}, frame {a.frame}',(10,25),cv2.FONT_HERSHEY_SIMPLEX,.6,(255,255,255),1);panels.append(img)
+image=np.concatenate([np.concatenate(panels[:2],axis=1),np.concatenate(panels[2:],axis=1)],axis=0)
+cv2.imwrite(str(a.folder/f'grasp_{a.frame:04d}_views.jpg'),cv2.cvtColor(image,cv2.COLOR_RGB2BGR));renderer.close();print('POSE_VIEWS_COMPLETE',flush=True)
