@@ -1,0 +1,39 @@
+"""Bounded static wrench feasibility from near-contact finger/object geometry.
+
+Diagnostic only: geometric proximity is not physical contact, and static force
+feasibility does not certify dynamics, force control, or a complete trajectory.
+"""
+import argparse,json
+from pathlib import Path
+import mujoco,numpy as np
+from scipy.optimize import linprog
+from fit_demo_dreamcontrol_hands import kin
+p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--frame',type=int,required=True);p.add_argument('--motion-file',type=Path);a=p.parse_args()
+m=mujoco.MjModel.from_xml_path(str(a.folder/'scene.xml'));d=mujoco.MjData(m)
+motion=np.load(a.motion_file or a.folder/'g1_motion.npz');o=np.load(a.folder/'object_motion.npz');d.qpos[:]=motion['qpos'][a.frame];d.mocap_pos[0]=o['position'][a.frame];d.mocap_quat[0]=o['quaternion_wxyz'][a.frame];kin(m,d)
+oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');obj=np.flatnonzero(m.geom_bodyid==oid);columns=[];sides=[];contacts=[]
+for g in range(m.ngeom):
+    name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or ''
+    if not ('_hand_' in name and m.geom_contype[g]):continue
+    for h in obj:
+        points=np.zeros(6);gap=float(mujoco.mj_geomDistance(m,d,g,int(h),.001,points))
+        if not 0 < gap < .001:continue
+        normal=points[3:]-points[:3];length=np.linalg.norm(normal)
+        if length<1e-10:continue
+        normal/=length;t=np.cross(normal,[0,0,1] if abs(normal[2])<.9 else [1,0,0]);t/=np.linalg.norm(t);u=np.cross(normal,t)
+        mu=min(.5,float(m.geom_friction[g,0]),float(m.geom_friction[h,0]))
+        side=0 if name.startswith('left_') else 1
+        for tangent in [t,-t,u,-u]:
+            force=normal+mu*tangent;columns.append(np.r_[force,np.cross(points[3:]-d.xipos[oid],force)]);sides.append(side)
+        contacts.append(dict(robot_geom=name,object_geom=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,int(h)),gap_m=gap,object_point=points[3:].tolist(),force_normal=normal.tolist()))
+mass=float(m.body_mass[oid]);desired=np.r_[-mass*m.opt.gravity,[0.,0.,0.]];trials=[]
+if columns:
+    W=np.array(columns).T;hand_bounds=np.array([[float(s==side) for s in sides] for side in [0,1]])
+    for axis in range(-1,6):
+        for sign in ([0] if axis==-1 else [-1,1]):
+            target=desired.copy()
+            if axis>=0:target[axis]+=sign*(1. if axis<3 else .05)
+            fit=linprog(np.ones(len(columns)),A_ub=hand_bounds,b_ub=[50.,50.],A_eq=W,b_eq=target,bounds=(0,None),method='highs')
+            trials.append(dict(axis=axis,sign=sign,feasible=bool(fit.success),normal_force_sum_N=float(fit.fun) if fit.success else None))
+row=dict(frame=a.frame,object_mass_kg=mass,near_contact_threshold_m=.001,friction_coefficient_cap=.5,normal_force_cap_per_hand_N=50.,contacts=contacts,trials=trials,all_static_trials_feasible=bool(trials) and all(t['feasible'] for t in trials),diagnostic_only=True,physical_contact_and_dynamics_not_certified=True)
+(a.folder/f'grasp_wrench_{a.frame:04d}.json').write_text(json.dumps(row,indent=2));print(json.dumps({k:v for k,v in row.items() if k!='contacts'}),flush=True)
