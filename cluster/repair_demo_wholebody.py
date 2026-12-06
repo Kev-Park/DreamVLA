@@ -198,7 +198,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                     task_j.extend(np.eye(dim)*(30*join))
                     task_e.extend(difference[active]*(30*join))
             for j,target in zip(range(37,44),finger_target):
-                finger_weight=240. if canonical_grasp and contact else 3.
+                finger_weight=2400. if canonical_grasp and contact else 3.
                 row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=finger_weight
                 task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*finger_weight)
             mujoco.mj_jac(m,d,j1,None,d.xpos[left_wrist],left_wrist)
@@ -208,13 +208,13 @@ def run(source, destination, only_frame=None, frame_range=None):
             for b, point, target, weight in [
                 (feet[0], d.xpos[feet[0]], foot_positions[0], 1200 if canonical_grasp else 80),
                 (feet[1], d.xpos[feet[1]], foot_positions[1], 1200 if canonical_grasp else 80),
-                (wrist, d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset, target_grip, 1200 if canonical_grasp else 240)]:
+                (wrist, d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset, target_grip, 12000 if canonical_grasp else 240)]:
                 mujoco.mj_jac(m, d, j1, None, point, b)
                 task_j.extend(j1[:, active] * weight)
                 task_e.extend((target-point) * weight)
             for b, target, weight in [(feet[0], foot_rotations[0], 120 if canonical_grasp else 12),
                                       (feet[1], foot_rotations[1], 120 if canonical_grasp else 12),
-                                      (wrist, target_rotation, 600 if canonical_grasp else 12)]:
+                                      (wrist, target_rotation, 6000 if canonical_grasp else 12)]:
                 mujoco.mj_jac(m, d, None, rotj, d.xpos[b], b)
                 if b == wrist and not canonical_grasp:
                     axis = np.cross(d.xmat[b].reshape(3, 3)[:, 2], target_up)
