@@ -41,6 +41,12 @@ def run(source, destination, only_frame=None):
     q_reference = q.copy()
     clip=int(source.name.removeprefix('clip'))
     settings=json.loads((source/'manual_path_edits.json').read_text())
+    canonical_grasp=None
+    if settings.get('grasp_candidate'):
+        grasp_path=Path(settings['grasp_candidate'])
+        canonical_grasp=json.loads(grasp_path.read_text())
+        canonical_grasp=canonical_grasp.get('best',canonical_grasp)
+        shutil.copy2(grasp_path,destination/'grasp_candidate.json')
     approach_guide = np.load(source/'approach_guide.npz') if (source/'approach_guide.npz').exists() else None
     if approach_guide is not None:
         shutil.copy2(source/'approach_guide.npz', destination/'approach_guide.npz')
@@ -70,6 +76,7 @@ def run(source, destination, only_frame=None):
     direction = np.array([-.8115167, .58432922, 0.])
     grip_rotation = np.column_stack((direction, np.cross([0, 0, 1], direction), [0, 0, 1]))
     grip_offset = np.array([.15, .09, 0.])
+    if canonical_grasp:grip_offset=np.array(canonical_grasp['object_center_in_wrist'])
     kin(m,d);floor_z=ground_height(m,d)
     ground_geoms=[g for g in range(m.ngeom) if robot[g] and m.geom_contype[g]]
     # A deeply embedded slab pose has two possible escape directions. Seed above it.
@@ -99,7 +106,7 @@ def run(source, destination, only_frame=None):
                 elif m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
                     mesh=m.geom_dataid[g];start=m.mesh_vertadr[mesh];count=m.mesh_vertnum[mesh]
                     bottoms.append(np.min(m.mesh_vert[start:start+count]@Rg[2]+center[2]))
-            if bottoms:foot_positions[index,2] -= min(bottoms)-.0001
+            if bottoms:foot_positions[index,2] -= min(bottoms)-(floor_z+.001)
         d.qpos[:]=original[f];kin(m,d)
         yaw=Rotation.from_quat(support_reference[f,[4,5,6,3]]).as_euler('xyz')[2]
         unused_offset=np.array([-.15*np.cos(yaw)-.13*np.sin(yaw),-.15*np.sin(yaw)+.13*np.cos(yaw),.08]) if clip in [3,4] else np.array([-.08*np.cos(yaw)-.18*np.sin(yaw),-.08*np.sin(yaw)+.18*np.cos(yaw),-.22])
@@ -122,6 +129,11 @@ def run(source, destination, only_frame=None):
         if approach_guide is not None and f < contact_frame:
             target_grip = approach_guide['grip_position'][f]
         target_rotation = grip_rotation if contact else initial_rotation
+        if canonical_grasp:
+            object_rotation=Rotation.from_quat(objects['quaternion_wxyz'][f,[1,2,3,0]]).as_matrix()
+            relative_rotation=Rotation.from_quat(np.array(canonical_grasp['object_quaternion_in_wrist'])[[1,2,3,0]]).as_matrix()
+            target_rotation=object_rotation@relative_rotation.T if contact else initial_rotation
+            target_grip=(1-blend)*initial_grip+blend*objects['position'][f]
         if only_frame is None and f:
             d.qpos[:] = q[f-1]
         for j in range(37, 44):
@@ -129,6 +141,7 @@ def run(source, destination, only_frame=None):
             if contact:
                 name = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j)
                 value = 0 if 'thumb_0' in name else -.6283185307 if 'thumb_1' in name else -.9424777961 if 'thumb_2' in name else 1.0995574288
+                if canonical_grasp:value=canonical_grasp['finger_qpos'][j-37]
                 d.qpos[m.jnt_qposadr[j]] = value
 
         finger_target=d.qpos[[m.jnt_qposadr[j] for j in range(37,44)]].copy()
@@ -163,7 +176,7 @@ def run(source, destination, only_frame=None):
                                       (feet[1], foot_rotations[1], 12),
                                       (wrist, target_rotation, 12)]:
                 mujoco.mj_jac(m, d, None, rotj, d.xpos[b], b)
-                if b == wrist:
+                if b == wrist and not canonical_grasp:
                     axis = np.cross(d.xmat[b].reshape(3, 3)[:, 2], target_up)
                     sine = np.linalg.norm(axis)
                     error = axis/max(sine, 1e-9)*np.arctan2(sine, d.xmat[b].reshape(3, 3)[:, 2]@target_up)
