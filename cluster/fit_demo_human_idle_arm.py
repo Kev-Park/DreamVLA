@@ -14,7 +14,7 @@ for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_
     if (src/name).exists():shutil.copy2(src/name,dst/name)
 for name in ['environment','human_surface_model.npz']:
     (dst/name).symlink_to((src/name).resolve(),target_is_directory=(src/name).is_dir())
-shutil.copy2(src.parent/'shared_scene.json',dst.parent/'shared_scene.json')
+if (src.parent/'shared_scene.json').exists():shutil.copy2(src.parent/'shared_scene.json',dst.parent/'shared_scene.json')
 torch.set_num_threads(1);root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
 from hmr4d.utils.body_model.smplx_lite import SmplxLite,SmplxLiteSmplN24
 model=load_surface(SmplxLite().eval(),src);old=dict(np.load(src/'human_parameters.npz'));params={k:torch.tensor(old['incam_'+k][:1]) for k in ['body_pose','betas','global_orient','transl']}
