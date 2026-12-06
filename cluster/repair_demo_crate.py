@@ -41,6 +41,9 @@ def run(source, destination, only_frame=None, frame_range=None):
     q = motion['qpos'].copy()
     clip=int(source.name.removeprefix('clip'))
     settings=json.loads((source/'manual_path_edits.json').read_text())
+    held_grasp=None
+    if settings.get('bimanual_grasp_candidate'):
+        held_path=Path(settings['bimanual_grasp_candidate']);held_grasp=json.loads(held_path.read_text());shutil.copy2(held_path,destination/'bimanual_grasp_candidate.json')
     approach=np.load(source/'approach_wrist_targets.npz') if (source/'approach_wrist_targets.npz').exists() else None
     if settings.get('source_task') == 'floor pickup, tabletop placement, release':
         audit=json.loads((source/'object_scene_audit.json').read_text())
@@ -75,6 +78,7 @@ def run(source, destination, only_frame=None, frame_range=None):
     grasp=json.loads((source.parents[1]/'demo_dreamcontrol_grasp_geometry2/rail_enclosure_axisz.json').read_text())['best']
     grip_offset=np.array(grasp['object_center_in_wrist'])
     left_offset=grip_offset*np.array([1,-1,1])
+    if held_grasp:grip_offset=np.zeros(3);left_offset=np.zeros(3)
     dimensions=np.array(json.loads((source/'scene_parameters.json').read_text())['object']['dimensions'])
     finger_joints=list(range(23,30))+list(range(37,44))
     kin(m,d);floor_z=ground_height(m,d)
@@ -165,13 +169,17 @@ def run(source, destination, only_frame=None, frame_range=None):
             else:
                 point=objects['position'][f]+object_rotation@np.array([side*dimensions[0]/2,0,dimensions[2]/2-.009])
                 if settings.get('grasp_layout')=='side_rims':desired_rotation=object_rotation@np.column_stack(([0,0,-1],[side,0,0],[0,-side,0]))
+            if held_grasp:
+                held=held_grasp['right' if hand==wrist else 'left']
+                point=objects['position'][f]+object_rotation@np.array(held['wrist_position_in_object'])
+                desired_rotation=object_rotation@np.array(held['wrist_rotation_in_object'])
             target=current if settings.get('prepared_bilateral_approach') else current*(1-blend)+point*blend
             current_R=d.xmat[hand].reshape(3,3)
             rotation=current_R if settings.get('prepared_bilateral_approach') else Rotation.from_rotvec(Rotation.from_matrix(desired_rotation@current_R.T).as_rotvec()*blend).as_matrix()@current_R
             targets.append((hand,offset,target,rotation))
         if approach is not None and f<contact_frame:
             targets=[(hand,offset,approach['positions'][f,k],approach['rotations'][f,k]) for k,(hand,offset,_,_) in enumerate(targets)]
-        if contact and previous_frame is not None and contact_frame<=previous_frame<release_start:
+        if not held_grasp and contact and previous_frame is not None and contact_frame<=previous_frame<release_start:
             # Once an actual rim grasp exists, guide its wrists with the
             # object, rather than an independently interpolated arm pose.
             # Surface-contact and collision tests still decide feasibility.
@@ -240,6 +248,7 @@ def run(source, destination, only_frame=None, frame_range=None):
         for j in finger_joints:
             index=(j-23) if j<30 else (j-37)
             value=grasp['finger_qpos'][index]*(-1 if j<30 else 1)
+            if held_grasp:value=held_grasp['left' if j<30 else 'right']['finger_qpos'][index]
             finger_target.append(original[f,m.jnt_qposadr[j]]*(1-blend)+value*blend)
         # Initialize the actual articulated grasp, not just its wrist center.
         if only_frame is not None and not (source/'repair_source.py').exists():
@@ -276,7 +285,7 @@ def run(source, destination, only_frame=None, frame_range=None):
             for j,target in zip(finger_joints,finger_target):
                 # The isolated-bar curl is an initialization prior. Once the
                 # real rim is engaged, it must not overpower surface contact.
-                finger_weight=.3 if contact else 3.
+                finger_weight=240. if held_grasp and contact else .3 if contact else 3.
                 row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=finger_weight
                 task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*finger_weight)
             digit_gaps=[]
@@ -289,7 +298,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                     for g,v in parts:
                         points=v@d.geom_xmat[g].reshape(3,3).T+d.geom_xpos[g];local=(points-center)@RR;nearest=np.clip(local,-size,size);delta=local-nearest;dist=np.linalg.norm(delta,axis=1);idx=int(np.argmin(dist));candidates.append((float(dist[idx]),g,points[idx],delta[idx]))
                     gap,g,point,delta=min(candidates,key=lambda x:x[0]);digit_gaps.append(gap)
-                    if settings.get('grasp_layout')=='side_rims':
+                    if settings.get('grasp_layout')=='side_rims' and not held_grasp:
                         # Thumb and fingers must oppose across the narrow rail,
                         # rather than all touching the same face. Use the real
                         # articulated mesh vertices, preserving collision tests.
@@ -315,7 +324,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                             mujoco.mj_jac(m,d,j1,None,point,int(m.geom_bodyid[g]))
                             task_j.append((RR[:,1]@j1[:,active])*120)
                             task_e.append((np.sign(along)*.025-along)*120)
-                    if gap>1e-8:
+                    if gap>1e-8 and not held_grasp:
                         normal=RR@(delta/gap);mujoco.mj_jac(m,d,j1,None,point,int(m.geom_bodyid[g]));weight=240*((blend-.8)/.2)
                         task_j.append((normal@j1[:,active])*weight);task_e.append((.0006-gap)*weight)
             point_tasks=[(feet[0],d.xpos[feet[0]],foot_positions[0],400),(feet[1],d.xpos[feet[1]],foot_positions[1],400)]
@@ -324,12 +333,12 @@ def run(source, destination, only_frame=None, frame_range=None):
             # Once the actual fingers engage, the inherited wrist guide must
             # yield to their surface constraints. Its accumulated offset is
             # not an independently observed contact target.
-            point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,2 if contact else 30) for hand,offset,target,rotation in targets]
+            point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,1200 if held_grasp and contact else 2 if contact else 30) for hand,offset,target,rotation in targets]
             if not contact:
                 point_tasks.append((pelvis,d.xpos[pelvis],original[f,:3],60))
             for body_id,point,target,weight in point_tasks:
                 mujoco.mj_jac(m,d,j1,None,point,body_id);task_j.extend(j1[:,active]*weight);task_e.extend((target-point)*weight)
-            rotation_tasks=[(feet[0],foot_rotations[0],12),(feet[1],foot_rotations[1],12)]+[(hand,rotation,2 if contact else 8) for hand,offset,target,rotation in targets]
+            rotation_tasks=[(feet[0],foot_rotations[0],12),(feet[1],foot_rotations[1],12)]+[(hand,rotation,600 if held_grasp and contact else 2 if contact else 8) for hand,offset,target,rotation in targets]
             for body_id,rotation,weight in rotation_tasks:
                 mujoco.mj_jac(m,d,None,rotj,d.xpos[body_id],body_id)
                 task_j.extend(rotj[:,active]*weight);task_e.extend(Rotation.from_matrix(rotation@d.xmat[body_id].reshape(3,3).T).as_rotvec()*weight)
