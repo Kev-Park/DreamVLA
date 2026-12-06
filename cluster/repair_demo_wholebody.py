@@ -96,6 +96,7 @@ def run(source, destination, only_frame=None):
         # so the crouched knee does not occupy the reaching arm's corridor.
         if clip in [3,4]:foot_positions[1, :2] += [.06, .08]
         foot_rotations = d.xmat[feet].reshape(2, 3, 3).copy()
+        source_torso_up=d.xmat[torso].reshape(3,3)[:,2].copy()
         for index, foot in enumerate(feet):
             bottoms = []
             for g in range(m.ngeom):
@@ -190,7 +191,17 @@ def run(source, destination, only_frame=None):
                 else:
                     task_j.extend(rotj[:, active] * weight)
                     task_e.extend(Rotation.from_matrix(target @ d.xmat[b].reshape(3, 3).T).as_rotvec() * weight)
-            if clip in [3,4] and lift_blend>0:
+            if canonical_grasp:
+                # Preserve observed posture as a soft prior instead of tying
+                # torso straightening to the height of the lifted object.
+                mujoco.mj_jac(m,d,None,rotj,d.xpos[torso],torso)
+                current_up=d.xmat[torso].reshape(3,3)[:,2]
+                axis=np.cross(current_up,source_torso_up);sine=np.linalg.norm(axis)
+                posture_error=axis/max(sine,1e-9)*np.arctan2(sine,current_up@source_torso_up)
+                task_j.extend((np.eye(3)-np.outer(source_torso_up,source_torso_up))@rotj[:,active]*30)
+                task_e.extend(posture_error*30)
+                row=np.zeros(dim);row[2]=30;task_j.append(row);task_e.append((support_reference[f,2]-d.qpos[2])*30)
+            elif clip in [3,4] and lift_blend>0:
                 mujoco.mj_jac(m,d,None,rotj,d.xpos[torso],torso)
                 current_up=d.xmat[torso].reshape(3,3)[:,2]
                 axis=np.cross(current_up,[0,0,1]);sine=np.linalg.norm(axis)
@@ -249,6 +260,9 @@ def run(source, destination, only_frame=None):
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.001
             upright_error=np.linalg.norm(d.xmat[torso].reshape(3,3)[:2,2]) if clip in [3,4] and lift_blend>.9 else 0.
             height_error=abs(d.qpos[2]-(original[0,2]-.03)) if clip in [3,4] and lift_blend>.9 else 0.
+            if canonical_grasp:
+                upright_error=np.linalg.norm(np.cross(d.xmat[torso].reshape(3,3)[:,2],source_torso_up))
+                height_error=abs(d.qpos[2]-support_reference[f,2])
             settled=iteration>=20 and feasible_grip and feasible_feet and upright_error<.08 and height_error<.10
             if canonical_grasp:
                 settled=settled and np.linalg.norm(Rotation.from_matrix(target_rotation@d.xmat[wrist].reshape(3,3).T).as_rotvec())<.001 and np.max(np.abs(d.qpos[[m.jnt_qposadr[j] for j in range(37,44)]]-finger_target))<.001
