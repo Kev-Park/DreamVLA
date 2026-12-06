@@ -24,6 +24,7 @@ def main():
     launcher = AppLauncher(args, multi_gpu=False)
     app = launcher.app
     print("VALIDATION_STAGE app_constructed", flush=True)
+    sim = None
     try:
         import carb.tokens
         import isaaclab
@@ -50,6 +51,11 @@ def main():
         }
         print("FRESH_KIT_EMPTY_STAGE_PASS " + json.dumps(report), flush=True)
     finally:
+        if sim is not None:
+            # Release the context's timeline subscription before app shutdown.
+            # A stopped timeline is otherwise handled as an interactive pause.
+            sim.clear_all_callbacks()
+            sim.clear_instance()
         app.close(wait_for_replicator=False)
     return 0
 
