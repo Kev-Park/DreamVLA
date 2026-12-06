@@ -16,7 +16,7 @@ from scipy.sparse.linalg import spsolve
 from demo_human_surface import load_surface
 from repair_demo_rest_surface import intersections
 
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--sequence',action='store_true');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--sequence',action='store_true');p.add_argument('--initial-correction',type=Path);a=p.parse_args()
 src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
 torch.set_num_threads(1);root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
 from hmr4d.utils.body_model.smplx_lite import SmplxLite
@@ -30,6 +30,10 @@ def target(alpha):
     values=dict(params);values['body_pose']=body*alpha
     with torch.no_grad():return model(**values).numpy()[0].astype(np.float64)
 x=target(0);faces=np.asarray(model.faces,dtype=np.int32)
+if a.initial_correction:
+    initial=np.load(a.initial_correction);goal=target(1.)
+    if not np.array_equal(initial['faces'],faces) or not np.allclose(goal,initial['reference_vertices'],atol=1e-6,rtol=0):raise ValueError('Initial correction does not match the exact source pose and surface')
+    x=goal+initial['offset']
 edges=np.unique(np.sort(np.concatenate([faces[:,[0,1]],faces[:,[1,2]],faces[:,[2,0]]]),axis=1),axis=0)
 mesh=ipctk.CollisionMesh(x,edges,faces)
 if ipctk.has_intersections(mesh,x):raise RuntimeError('Initial canonical shape intersects; refusing unsafe IPC initialization')
@@ -43,6 +47,7 @@ def contacts(v):
 def energy(v,goal,c):
     delta=(v-goal).ravel();return .5*delta@(quadratic@delta)+barrier(c,mesh,v)
 stages=[(a.frame,float(alpha)) for alpha in np.linspace(0,1,21)[1:]]
+if a.initial_correction:stages=[(a.frame,1.)]
 if a.sequence:stages += [(frame,1.) for frame in range(a.frame+1,len(h['incam_body_pose']))]
 saved_frames=[];offsets=[];frame_checks=[]
 for stage,(frame,alpha) in enumerate(stages,1):
