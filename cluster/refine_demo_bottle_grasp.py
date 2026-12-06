@@ -2,7 +2,7 @@
 import argparse,json
 from pathlib import Path
 import mujoco,numpy as np
-from scipy.optimize import minimize
+from scipy.optimize import minimize,differential_evolution
 from fit_demo_dreamcontrol_hands import kin
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);a=p.parse_args();a.destination.mkdir(parents=True,exist_ok=False)
 m=mujoco.MjModel.from_xml_path(str(a.source/'canonical_hand_scene.xml'));d=mujoco.MjData(m);m.opt.disableflags=0;m.geom_margin[:]=.003;m.pair_margin[:]=.003
@@ -31,8 +31,9 @@ def clearance(x):
     gaps,_,_=measure(x)
     minimum=min([float(c.dist) for c in d.contact]+[.003])
     return np.r_[gaps-.00015,.0008-gaps,minimum-.00005]
-for trial,delta in enumerate([0.,.03,-.03]):
-    initial=seed.copy();initial[2]=np.clip(initial[2]+delta,*bounds[2])
+near_bounds=[(max(lo,float(value)-radius),min(hi,float(value)+radius)) for (lo,hi),value,radius in zip(bounds,seed,[.025,.025]+[.4]*len(joints))]
+global_fit=differential_evolution(cost,near_bounds,maxiter=200,popsize=10,seed=0,workers=1,polish=False,x0=seed)
+for trial,initial in enumerate([global_fit.x,seed]):
     result=minimize(cost,initial,method='SLSQP',bounds=bounds,constraints=[dict(type='ineq',fun=clearance)],options=dict(maxiter=500,ftol=1e-12))
     gaps,angle,depth=measure(result.x);row=dict(trial=trial,optimizer_success=bool(result.success),score=float(result.fun),object_center_in_wrist=[*result.x[:2],0.],finger_qpos=result.x[2:].tolist(),digit_gaps_m=gaps.tolist(),max_angular_gap_deg=float(np.degrees(angle)),max_penetration_m=depth)
     rows.append(row)
