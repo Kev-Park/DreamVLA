@@ -44,6 +44,7 @@ def run(source, destination, only_frame=None, frame_range=None):
     held_grasp=None
     if settings.get('bimanual_grasp_candidate'):
         held_path=Path(settings['bimanual_grasp_candidate']);held_grasp=json.loads(held_path.read_text());shutil.copy2(held_path,destination/'bimanual_grasp_candidate.json')
+    collision_weight=1e8 if held_grasp else 1e6
     approach=np.load(source/'approach_wrist_targets.npz') if (source/'approach_wrist_targets.npz').exists() else None
     if settings.get('source_task') == 'floor pickup, tabletop placement, release':
         audit=json.loads((source/'object_scene_audit.json').read_text())
@@ -450,11 +451,11 @@ def run(source, destination, only_frame=None, frame_range=None):
                               constraints=[dict(type='ineq', fun=lambda x: C@x-gap, jac=lambda x: C)] if len(gap) else [],
                               method='SLSQP', options=dict(maxiter=50, ftol=1e-8))
             step = result.x
-            gradient = -2*(A.T@e+C.T@gap*1e6)
+            gradient = -2*(A.T@e+C.T@gap*collision_weight)
             if not result.success or gradient@step >= 0:
-                step = lsq_linear(np.vstack([A,C*1000,np.eye(dim)*np.sqrt(reg)]),np.r_[e,gap*1000,np.sqrt(reg)*difference[active]],bounds=(lower,upper),method='bvls',max_iter=100).x
+                step = lsq_linear(np.vstack([A,C*np.sqrt(collision_weight),np.eye(dim)*np.sqrt(reg)]),np.r_[e,gap*np.sqrt(collision_weight),np.sqrt(reg)*difference[active]],bounds=(lower,upper),method='bvls',max_iter=100).x
             before = d.qpos.copy()
-            score = e@e + gap@gap*1e6
+            score = e@e + gap@gap*collision_weight
             accepted = False
             # Candidate optimization may traverse infeasible iterates to
             # escape a poor initialization. This is not an executed trajectory;
@@ -466,20 +467,20 @@ def run(source, destination, only_frame=None, frame_range=None):
                 velocity[active] = step*fraction
                 mujoco.mj_integratePos(m, d.qpos, velocity, 1.)
                 _, ne, _, ng, new_worst = residuals()
-                if ne@ne + ng@ng*1e6 < score-1e-10:
+                if ne@ne + ng@ng*collision_weight < score-1e-10:
                     accepted = True
                     break
             if not accepted:
                 # A rank-deficient contact QP can give a poor nonlinear step.
                 # Fall back to a projected, diagonally scaled merit gradient.
-                gradient=-2*(A.T@e+C.T@gap*1e6)
-                diagonal=(A*A).sum(0)+(C*C).sum(0)*1e6+reg
+                gradient=-2*(A.T@e+C.T@gap*collision_weight)
+                diagonal=(A*A).sum(0)+(C*C).sum(0)*collision_weight+reg
                 steepest=np.clip(-gradient/(2*diagonal),lower,upper)
                 for fraction in [1.,.5,.25,.125,.0625,.03125,.015625,.0078125,.00390625,.001953125,.0009765625,.00048828125,.000244140625,.0001220703125,.00006103515625]:
                     d.qpos[:]=before;velocity=np.zeros(m.nv);velocity[active]=steepest*fraction
                     mujoco.mj_integratePos(m,d.qpos,velocity,1.)
                     _,ne,_,ng,new_worst=residuals()
-                    if ne@ne+ng@ng*1e6<score-1e-10:
+                    if ne@ne+ng@ng*collision_weight<score-1e-10:
                         accepted=True;break
             if not accepted:
                 d.qpos[:] = before
@@ -492,20 +493,20 @@ def run(source, destination, only_frame=None, frame_range=None):
                             velocity = np.zeros(m.nv);velocity[active[k]] = sign*1e-6
                             mujoco.mj_integratePos(m, d.qpos, velocity, 1.)
                             _, te, _, cg, _ = residuals()
-                            values.append(te@te+cg@cg*1e6)
+                            values.append(te@te+cg@cg*collision_weight)
                         numerical.append((values[1]-values[0])/2e-6)
-                    analytic = -2*(A.T@e+C.T@gap*1e6)
+                    analytic = -2*(A.T@e+C.T@gap*collision_weight)
                     # Mesh closest features can switch during a contact step.
                     # Use the actual local merit derivative when the analytic
                     # contact linearization fails, without weakening acceptance.
                     numerical=np.asarray(numerical)
-                    diagonal=(A*A).sum(0)+(C*C).sum(0)*1e6+reg
+                    diagonal=(A*A).sum(0)+(C*C).sum(0)*collision_weight+reg
                     step=np.clip(-numerical/(2*diagonal),lower,upper)
                     for fraction in [1.,.5,.25,.125,.0625,.03125,.015625,.0078125,.00390625,.001953125]:
                         d.qpos[:]=before;velocity=np.zeros(m.nv);velocity[active]=step*fraction
                         mujoco.mj_integratePos(m,d.qpos,velocity,1.)
                         _,ne,_,ng,new_worst=residuals()
-                        if ne@ne+ng@ng*1e6<score-1e-10:
+                        if ne@ne+ng@ng*collision_weight<score-1e-10:
                             accepted=True;break
                     print('CONTACT_DERIVATIVE_FALLBACK',dict(frame=f,iteration=iteration,accepted=accepted,gradient_error=float(np.max(np.abs(numerical-analytic)))),flush=True)
                     if accepted:continue
