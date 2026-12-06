@@ -54,6 +54,11 @@ adj=coo_matrix((np.ones(2*len(edges)),(np.r_[edges[:,0],edges[:,1]],np.r_[edges[
 lap=diags(np.asarray(adj.sum(1)).ravel())-adj
 quadratic=kron(eye(len(x))+2*lap,eye(3),format='csc')
 barrier=ipctk.BarrierPotential(.001,1e8)
+# Tight-Inclusion supports conservative early termination. The default ten
+# million refinements stalls on nearly degenerate contacts in these meshes.
+# Keep geometric tolerance and conservative rescaling unchanged.
+# https://github.com/Continuous-Collision-Detection/Tight-Inclusion
+ccd=ipctk.TightInclusionCCD(tolerance=1e-6,max_iterations=100000,conservative_rescaling=.8)
 history=[]
 def contacts(v):
     c=ipctk.NormalCollisions();c.build(mesh,v,.001);return c
@@ -79,7 +84,7 @@ for stage,(frame,alpha) in enumerate(stages,1):
             # the CCD segment then remain in the floor's admissible halfspace.
             missing=np.maximum(floor+floor_clearance-((x+step)@floor_normal+floor_origin),0.)
             step+=missing[:,None]*floor_normal[None]/np.dot(floor_normal,floor_normal)
-        fraction=float(ipctk.compute_collision_free_stepsize(mesh,x,x+step))
+        fraction=float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd))
         fraction=min(1.,fraction*.99)
         before=energy(x,goal,c)
         for backtrack in range(24):
@@ -95,7 +100,7 @@ for stage,(frame,alpha) in enumerate(stages,1):
             if floor is not None:
                 missing=np.maximum(floor+floor_clearance-((x+step)@floor_normal+floor_origin),0.)
                 step+=missing[:,None]*floor_normal[None]/np.dot(floor_normal,floor_normal)
-            fraction=min(1.,float(ipctk.compute_collision_free_stepsize(mesh,x,x+step))*.99)
+            fraction=min(1.,float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd))*.99)
             for backtrack in range(30):
                 trial=x+step*fraction;tc=contacts(trial)
                 if energy(trial,goal,tc)<=before+1e-12:break
