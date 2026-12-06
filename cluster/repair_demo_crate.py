@@ -148,7 +148,7 @@ def run(source, destination, only_frame=None):
             value=grasp['finger_qpos'][index]*(-1 if j<30 else 1)
             finger_target.append(original[f,m.jnt_qposadr[j]]*(1-blend)+value*blend)
         # Initialize the actual articulated grasp, not just its wrist center.
-        if only_frame is not None:
+        if only_frame is not None and not (source/'repair_source.py').exists():
             for j,target in zip(finger_joints,finger_target):
                 d.qpos[m.jnt_qposadr[j]]=np.clip(target,*m.jnt_range[j])
 
@@ -168,10 +168,12 @@ def run(source, destination, only_frame=None):
                         points=v@d.geom_xmat[g].reshape(3,3).T+d.geom_xpos[g];local=(points-center)@RR;nearest=np.clip(local,-size,size);delta=local-nearest;dist=np.linalg.norm(delta,axis=1);idx=int(np.argmin(dist));candidates.append((float(dist[idx]),g,points[idx],delta[idx]))
                     gap,g,point,delta=min(candidates,key=lambda x:x[0]);digit_gaps.append(gap)
                     if gap>1e-8:
-                        normal=RR@(delta/gap);mujoco.mj_jac(m,d,j1,None,point,int(m.geom_bodyid[g]));weight=160*((blend-.8)/.2)
+                        normal=RR@(delta/gap);mujoco.mj_jac(m,d,j1,None,point,int(m.geom_bodyid[g]));weight=240*((blend-.8)/.2)
                         task_j.append((normal@j1[:,active])*weight);task_e.append((.0006-gap)*weight)
-            point_tasks=[(feet[0],d.xpos[feet[0]],foot_positions[0],200),(feet[1],d.xpos[feet[1]],foot_positions[1],200)]
-            point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,30+130*blend**4) for hand,offset,target,rotation in targets]
+            point_tasks=[(feet[0],d.xpos[feet[0]],foot_positions[0],400),(feet[1],d.xpos[feet[1]],foot_positions[1],400)]
+            # The isolated-bar wrist offset is a guide, not the contact itself.
+            # Fit the actual articulated digits to the real rim geometry.
+            point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,30) for hand,offset,target,rotation in targets]
             if not contact:
                 point_tasks.append((pelvis,d.xpos[pelvis],original[f,:3],60))
             for body_id,point,target,weight in point_tasks:
@@ -328,7 +330,8 @@ def run(source, destination, only_frame=None):
                    grip_error_m=float(np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3, 3)@grip_offset-target_grip)),
                    foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
         rows_out.append(row)
-        if only_frame is None and contact and (max(row['both_hand_errors_m'])>.015 or row['foot_error_m']>.005):
+        contact_error=max(row['digit_surface_gaps_m'],default=float('inf')) if front_rim else max(row['both_hand_errors_m'])
+        if only_frame is None and contact and (contact_error>.005 or row['foot_error_m']>.005):
             np.savez(destination/'repair_failed_frame.npz',qpos=q,failed_frame=f)
             write(destination/'repair_failure.json',dict(**row,reason='Lost grasp/support; collision clearance alone is insufficient'))
             raise RuntimeError(f'Candidate lost grasp/support at frame {f}; refusing to propagate invalid contact')
