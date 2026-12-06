@@ -287,6 +287,15 @@ def run(source, destination, only_frame=None, frame_range=None):
                     for g,v in parts:
                         points=v@d.geom_xmat[g].reshape(3,3).T+d.geom_xpos[g];local=(points-center)@RR;nearest=np.clip(local,-size,size);delta=local-nearest;dist=np.linalg.norm(delta,axis=1);idx=int(np.argmin(dist));candidates.append((float(dist[idx]),g,points[idx],delta[idx]))
                     gap,g,point,delta=min(candidates,key=lambda x:x[0]);digit_gaps.append(gap)
+                    if settings.get('grasp_layout')=='side_rims':
+                        # Contact near the side-rail midpoint supports the COM;
+                        # merely touching its front corner recreates the large
+                        # unsupported pitching moment of the front-rim grasp.
+                        along=float((point-center)@RR[:,1])
+                        if abs(along)>.035:
+                            mujoco.mj_jac(m,d,j1,None,point,int(m.geom_bodyid[g]))
+                            task_j.append((RR[:,1]@j1[:,active])*120)
+                            task_e.append((np.sign(along)*.025-along)*120)
                     if gap>1e-8:
                         normal=RR@(delta/gap);mujoco.mj_jac(m,d,j1,None,point,int(m.geom_bodyid[g]));weight=240*((blend-.8)/.2)
                         task_j.append((normal@j1[:,active])*weight);task_e.append((.0006-gap)*weight)
