@@ -80,6 +80,9 @@ def run(source, destination, only_frame=None, frame_range=None):
     kin(m,d);floor_z=ground_height(m,d)
     ground_geoms=[g for g in range(m.ngeom) if robot[g] and m.geom_contype[g]]
     rail=max([g for g in range(m.ngeom) if m.geom_bodyid[g]==oid and m.geom_type[g]==mujoco.mjtGeom.mjGEOM_BOX and m.geom_size[g,0]>.1 and m.geom_pos[g,1]>0],key=lambda g:m.geom_pos[g,2])
+    contact_rails=[rail,rail]
+    if settings.get('grasp_layout')=='side_rims':
+        contact_rails=[max([g for g in range(m.ngeom) if m.geom_bodyid[g]==oid and m.geom_type[g]==mujoco.mjtGeom.mjGEOM_BOX and m.geom_size[g,1]>.1 and sign*m.geom_pos[g,0]>0],key=lambda g:m.geom_pos[g,2]) for sign in [-1,1]]
     digit_parts=[]
     for side in ['right','left']:
         for digit in ['thumb','index','middle']:
@@ -150,6 +153,7 @@ def run(source, destination, only_frame=None, frame_range=None):
         lift_blend=float(np.clip((objects['position'][f,2]-dimensions[2]/2-.04)/.30,0,1))
         desired_rotation=object_rotation@np.column_stack(([0,0,-1],[1,0,0],[0,-1,0]))
         front_rim=settings.get('grasp_layout')=='front_rim'
+        rim_contact=settings.get('grasp_layout') in ['front_rim','side_rims']
         initial_left=d.xpos[left_wrist]+d.xmat[left_wrist].reshape(3,3)@left_offset
         targets=[]
         for hand,offset,side in [(wrist,grip_offset,-1),(left_wrist,left_offset,1)]:
@@ -273,9 +277,10 @@ def run(source, destination, only_frame=None, frame_range=None):
                 row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=finger_weight
                 task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*finger_weight)
             digit_gaps=[]
-            if front_rim and blend>.8:
-                RR=d.geom_xmat[rail].reshape(3,3);center=d.geom_xpos[rail];size=m.geom_size[rail]
-                for parts in digit_parts:
+            if rim_contact and blend>.8:
+                for digit_index,parts in enumerate(digit_parts):
+                    contact_rail=contact_rails[digit_index//3]
+                    RR=d.geom_xmat[contact_rail].reshape(3,3);center=d.geom_xpos[contact_rail];size=m.geom_size[contact_rail]
                     candidates=[]
                     for g,v in parts:
                         points=v@d.geom_xmat[g].reshape(3,3).T+d.geom_xpos[g];local=(points-center)@RR;nearest=np.clip(local,-size,size);delta=local-nearest;dist=np.linalg.norm(delta,axis=1);idx=int(np.argmin(dist));candidates.append((float(dist[idx]),g,points[idx],delta[idx]))
@@ -351,10 +356,10 @@ def run(source, destination, only_frame=None, frame_range=None):
         for iteration in range(360):
             A, e, C, gap, worst = residuals()
             feasible_hands=all(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)<.005 for hand,offset,target,rotation in targets)
-            if front_rim and contact:
+            if rim_contact and contact:
                 feasible_hands=len(digit_gaps)==6 and max(digit_gaps)<.001
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.002
-            fingers_settled=max(digit_gaps,default=0)<.001 if front_rim and contact else max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target))<np.deg2rad(3)
+            fingers_settled=max(digit_gaps,default=0)<.001 if rim_contact and contact else max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target))<np.deg2rad(3)
             settled=iteration>=20 and feasible_hands and feasible_feet and fingers_settled
             if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
                 break
@@ -453,7 +458,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                    foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
         rows_out.append(row)
         write(destination/'repair_rows.json',rows_out)
-        contact_error=max(row['digit_surface_gaps_m'],default=float('inf')) if front_rim else max(row['both_hand_errors_m'])
+        contact_error=max(row['digit_surface_gaps_m'],default=float('inf')) if rim_contact else max(row['both_hand_errors_m'])
         if only_frame is None and contact and (contact_error>.005 or row['foot_error_m']>.005):
             np.savez(destination/'repair_failed_frame.npz',qpos=q,failed_frame=f)
             write(destination/'repair_failure.json',dict(**row,reason='Lost grasp/support; collision clearance alone is insufficient'))
