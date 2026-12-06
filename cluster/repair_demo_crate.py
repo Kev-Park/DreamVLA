@@ -400,8 +400,11 @@ def run(source, destination, only_frame=None, frame_range=None):
                 if settings.get('grasp_layout')=='side_rims':feasible_hands=feasible_hands and side_contact_error<=.035
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.002
             fingers_settled=max(digit_gaps,default=0)<.001 if rim_contact and contact else max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target))<np.deg2rad(3)
+            if held_grasp and contact:
+                feasible_hands=all(np.linalg.norm(d.xpos[hand]-target)<.0002 and np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())<.001 for hand,offset,target,rotation in targets)
+                fingers_settled=max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target))<.001
             settled=iteration>=20 and feasible_hands and feasible_feet and fingers_settled
-            if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
+            if worst <= (1e-8 if held_grasp else .00002) and (np.linalg.norm(e) < .03 or settled):
                 break
             mujoco.mj_differentiatePos(m, difference, 1., d.qpos, original[f])
             reg = 2. if not contact else .12
