@@ -90,7 +90,6 @@ def create(proposal):
         (prefix / "sources").mkdir()
         for command in proposal["source_commands"]:
             subprocess.run(command, check=True)
-        toolchain.create(proposal["cuda_toolchain"])
         for name, spec in proposal["profiles"].items():
             _verify(proposal)
             single = environments.plan(
@@ -100,6 +99,11 @@ def create(proposal):
             environments.create(single)
             receipt["completed_profiles"].append(name)
             save()
+        subprocess.run([
+            str(Path(proposal["profiles"]["simulation"]["prefix"]) / "bin/python"),
+            str(Path(proposal["source_checkout"]) / "src/dreamvla/toolchain.py"),
+            "--prefix", proposal["cuda_toolchain"],
+        ], check=True)
         receipt["completed"] = True
     finally:
         receipt["finished"] = time.time()
