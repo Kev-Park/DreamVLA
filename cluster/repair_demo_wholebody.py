@@ -41,6 +41,9 @@ def run(source, destination, only_frame=None):
     q_reference = q.copy()
     clip=int(source.name.removeprefix('clip'))
     settings=json.loads((source/'manual_path_edits.json').read_text())
+    human=np.load(source/'human_parameters.npz')
+    retarget_meta=json.loads((source/'retarget_receipt.json').read_text())
+    observed_joints=human['incam_joints_smpl24']@np.array(retarget_meta['camera_to_robotworld_rotation']).T*retarget_meta['human_to_robot_scale']+retarget_meta['camera_position']
     canonical_grasp=None
     if settings.get('grasp_candidate'):
         grasp_path=Path(settings['grasp_candidate'])
@@ -96,7 +99,9 @@ def run(source, destination, only_frame=None):
         # so the crouched knee does not occupy the reaching arm's corridor.
         if clip in [3,4]:foot_positions[1, :2] += [.06, .08]
         foot_rotations = d.xmat[feet].reshape(2, 3, 3).copy()
-        source_torso_up=d.xmat[torso].reshape(3,3)[:,2].copy()
+        source_torso_up=observed_joints[f,12]-observed_joints[f,0];source_torso_up/=np.linalg.norm(source_torso_up)
+        source_left=observed_joints[f,1]-observed_joints[f,2];source_left-=source_torso_up*(source_left@source_torso_up);source_left/=np.linalg.norm(source_left)
+        source_torso_rotation=np.column_stack([np.cross(source_left,source_torso_up),source_left,source_torso_up])
         for index, foot in enumerate(feet):
             bottoms = []
             for g in range(m.ngeom):
@@ -195,12 +200,10 @@ def run(source, destination, only_frame=None):
                 # Preserve observed posture as a soft prior instead of tying
                 # torso straightening to the height of the lifted object.
                 mujoco.mj_jac(m,d,None,rotj,d.xpos[torso],torso)
-                current_up=d.xmat[torso].reshape(3,3)[:,2]
-                axis=np.cross(current_up,source_torso_up);sine=np.linalg.norm(axis)
-                posture_error=axis/max(sine,1e-9)*np.arctan2(sine,current_up@source_torso_up)
-                task_j.extend((np.eye(3)-np.outer(source_torso_up,source_torso_up))@rotj[:,active]*30)
+                posture_error=Rotation.from_matrix(source_torso_rotation@d.xmat[torso].reshape(3,3).T).as_rotvec()
+                task_j.extend(rotj[:,active]*30)
                 task_e.extend(posture_error*30)
-                row=np.zeros(dim);row[2]=30;task_j.append(row);task_e.append((support_reference[f,2]-d.qpos[2])*30)
+                row=np.zeros(dim);row[2]=30;task_j.append(row);task_e.append((observed_joints[f,0,2]-d.qpos[2])*30)
             elif clip in [3,4] and lift_blend>0:
                 mujoco.mj_jac(m,d,None,rotj,d.xpos[torso],torso)
                 current_up=d.xmat[torso].reshape(3,3)[:,2]
@@ -262,7 +265,7 @@ def run(source, destination, only_frame=None):
             height_error=abs(d.qpos[2]-(original[0,2]-.03)) if clip in [3,4] and lift_blend>.9 else 0.
             if canonical_grasp:
                 upright_error=np.linalg.norm(np.cross(d.xmat[torso].reshape(3,3)[:,2],source_torso_up))
-                height_error=abs(d.qpos[2]-support_reference[f,2])
+                height_error=abs(d.qpos[2]-observed_joints[f,0,2])
             settled=iteration>=20 and feasible_grip and feasible_feet and upright_error<.08 and height_error<.10
             if canonical_grasp:
                 settled=settled and np.linalg.norm(Rotation.from_matrix(target_rotation@d.xmat[wrist].reshape(3,3).T).as_rotvec())<.001 and np.max(np.abs(d.qpos[[m.jnt_qposadr[j] for j in range(37,44)]]-finger_target))<.001
