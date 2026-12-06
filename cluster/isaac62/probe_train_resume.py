@@ -23,7 +23,9 @@ def main():
     parser.add_argument('--gpu', type=int, required=True)
     parser.add_argument('--task', default='Isaac-Motion-Tracking-Pick-BinaryFingers-v0')
     parser.add_argument('--ref-motions-path', type=Path, required=True)
-    parser.add_argument('--sonic-pt', type=Path, required=True)
+    models = parser.add_mutually_exclusive_group(required=True)
+    models.add_argument('--sonic-pt', type=Path)
+    models.add_argument('--sonic-release', type=Path, help='Public matched ONNX release directory')
     parser.add_argument('--asset-cwd', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
@@ -31,8 +33,17 @@ def main():
         parser.error('GPU must be a nonnegative physical-device index')
     output = args.output.expanduser().resolve()
     output.mkdir(parents=True, exist_ok=False)
-    for name in ('ref_motions_path', 'sonic_pt', 'asset_cwd'):
+    for name in ('ref_motions_path', 'asset_cwd'):
         setattr(args, name, getattr(args, name).expanduser().resolve(strict=True))
+    model_args = []
+    if args.sonic_pt:
+        args.sonic_pt = args.sonic_pt.expanduser().resolve(strict=True)
+        model_args = ['--sonic-pt', str(args.sonic_pt)]
+    else:
+        for flag, filename in [('--sonic-encoder-onnx', 'model_encoder.onnx'),
+                               ('--sonic-decoder-onnx', 'model_decoder.onnx')]:
+            model_args += [flag, str((args.sonic_release / filename).expanduser().resolve(strict=True))]
+    device = 'cuda:0' if os.environ.get('CUDA_VISIBLE_DEVICES') == str(args.gpu) else f'cuda:{args.gpu}'
     root = Path(__file__).resolve().parents[2]
     trainer = root/'Training/scripts/reinforcement_learning/rsl_rl/train_sonic_adapter.py'
     slots = [sys.executable, str(root/'cluster/gpu_slots.py')]
@@ -52,12 +63,12 @@ def main():
 
         experiment = str(output/'smoke')
         run_root = Path(experiment+'_sonic_adapter')
-        common = [sys.executable, str(trainer), '--headless', '--device', f'cuda:{args.gpu}',
+        common = [sys.executable, str(trainer), '--headless', '--device', device,
                   '--num_envs', '4', '--seed', '17', '--logger', 'tensorboard',
-                  '--task', args.task, '--sonic-pt', str(args.sonic_pt),
+                  '--task', args.task, *model_args,
                   '--ref-motions-path', str(args.ref_motions_path),
                   '--waist-dof', '29', '--skip-start-frames', '0']
-        overrides = [f'agent.device=cuda:{args.gpu}', f'agent.experiment_name={experiment}',
+        overrides = [f'agent.device={device}', f'agent.experiment_name={experiment}',
                      'agent.num_steps_per_env=16', 'agent.algorithm.num_mini_batches=1',
                      'agent.algorithm.num_learning_epochs=1', 'agent.save_interval=1']
 
