@@ -1,4 +1,4 @@
-"""Connect validated crate poses; output is an unvalidated trajectory seed."""
+"""Connect collision-checked crate poses; output is an unvalidated trajectory seed."""
 import argparse,json,shutil
 from pathlib import Path
 import mujoco,numpy as np
@@ -10,11 +10,15 @@ p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('d
 src=a.source;dst=a.destination;base=src.parents[1];clip=int(src.name.removeprefix('clip'))
 s=json.loads((src/'manual_path_edits.json').read_text());motion=dict(np.load(src/'g1_motion.npz'));q=motion['qpos'].copy()
 contact=s['contact_frame'];pull=148 if clip==5 else 120;lift=180 if clip==5 else 166;place=234 if clip==5 else 218
+seed_checks=[]
 def pose(name,frame):
  folder=base/name/src.name;receipt=json.loads((folder/'wholebody_repair_audit.json').read_text())
  row=next(r for r in receipt['frames'] if r['frame']==frame)
- if row['max_penetration_m']>1e-8 or max(row['digit_surface_gaps_m'])>.001 or row['foot_error_m']>.002:
+ # These are optimization initializers, not accepted contact trajectories.
+ # Keep the zero-overlap requirement; allow up to 2 mm rim proximity here.
+ if row['max_penetration_m']>1e-8 or max(row['digit_surface_gaps_m'])>.002 or row['foot_error_m']>.002:
   raise RuntimeError(f'Invalid keypose: {folder}, frame{frame}')
+ seed_checks.append(dict(source=str(folder),**row))
  return np.load(folder/'g1_motion.npz')['qpos'][frame].copy()
 pickup=pose('demo_reconstruction_v12_crate_surface_pilot',contact)
 pulled=pose('demo_reconstruction_v12_crate_pull_axis1_pilot2' if clip==5 else 'demo_reconstruction_v12_crate_pull_axis1_pilot3',pull)
@@ -37,5 +41,5 @@ for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_
 (dst/'environment').symlink_to((src/'environment').resolve(),target_is_directory=True);shutil.copy2(src.parent/'shared_scene.json',dst.parent/'shared_scene.json')
 motion['qpos']=q;np.savez(dst/'g1_motion.npz',**motion)
 s.update(repair_start_frame=0,prepared_bilateral_approach=True,keypose_seed='Validated pickup, pull, lift, tabletop pose; release guide from original standing pose. Interpolation still requires full fitting/audit.')
-write(dst/'manual_path_edits.json',s);write(dst/'keypose_receipt.json',dict(frames=times,trajectory_validated=False,source=str(src)))
+write(dst/'manual_path_edits.json',s);write(dst/'keypose_receipt.json',dict(frames=times,trajectory_validated=False,source=str(src),seed_checks=seed_checks,seed_max_gap_m=.002))
 print('CONNECTED_SEED_ONLY',times,flush=True)
