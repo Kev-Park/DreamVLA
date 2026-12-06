@@ -184,7 +184,11 @@ def run(source, destination, only_frame=None, frame_range=None):
             # Advance toward the continuous feasible keypose seed before local
             # correction, instead of repeatedly starting from a stalled pose.
             mujoco.mj_differentiatePos(m,difference,1.,q[previous_frame],original[f])
-            rate=np.full(dim,np.deg2rad(4.));rate[:3]=.012;rate[3:6]=np.deg2rad(2.)
+            # The previous 4-degree/12-mm editorial cap saturated many body
+            # joints during the source-timed lift. Keep a bounded 180 deg/s
+            # body speed (well below the asset's 20+ rad/s hinge limits) and
+            # 0.75 m/s root speed; retain the finger cap and collision checks.
+            rate=np.full(dim,np.deg2rad(6.));rate[:3]=.025;rate[3:6]=np.deg2rad(3.)
             for k,j in enumerate(joints,6):
                 if j in finger_joints:rate[k]=np.deg2rad(6.)
             velocity=np.zeros(m.nv);velocity[active]=np.clip(difference[active],-rate,rate)
@@ -196,7 +200,7 @@ def run(source, destination, only_frame=None, frame_range=None):
             # foot support, temporal limits and final checks still apply.
             delta=objects['position'][f]-objects['position'][previous_frame]
             same_rotation=abs(float(objects['quaternion_wxyz'][f]@objects['quaternion_wxyz'][previous_frame]))>1-1e-10
-            if contact and contact_frame<=previous_frame<release_start and same_rotation and np.max(np.abs(delta))<=.012:
+            if contact and contact_frame<=previous_frame<release_start and same_rotation and np.max(np.abs(delta))<=.025:
                 d.qpos[:]=q[previous_frame];d.qpos[:3]+=delta;kin(m,d)
                 depth=max([-float(c.dist) for c in d.contact if robot[c.geom1] or robot[c.geom2]]+[0.])
                 best=(depth,d.qpos.copy())
@@ -347,7 +351,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                 upper[k] = min(upper[k], m.jnt_range[j, 1]-d.qpos[adr])
             if previous_frame is not None and not independent:
                 mujoco.mj_differentiatePos(m,difference,1.,d.qpos,q[previous_frame])
-                rate=np.full(dim,np.deg2rad(4.));rate[:3]=.012;rate[3:6]=np.deg2rad(2.)
+                rate=np.full(dim,np.deg2rad(6.));rate[:3]=.025;rate[3:6]=np.deg2rad(3.)
                 for k,j in enumerate(joints,6):
                     if j in finger_joints:rate[k]=np.deg2rad(6.)
                 lower=np.maximum(lower,difference[active]-rate)
@@ -453,6 +457,7 @@ def run(source, destination, only_frame=None, frame_range=None):
     np.savez(destination/'g1_motion.npz', **motion)
     candidate_valid=all(row['max_penetration_m']<=1e-8 and row['foot_error_m']<=.005 and (not (contact_frame<=row['frame']<settings.get('release_start',len(q))) or max(row['digit_surface_gaps_m'],default=float('inf'))<=.005) for row in rows_out)
     write(destination/'wholebody_repair_audit.json', dict(frames=rows_out, only_frame=only_frame,frame_range=frame_range,full_sequence=len(rows_out)==len(q),candidate_valid=candidate_valid,
+                                                        temporal_limits=dict(body_joint_deg_per_frame=6,hand_joint_deg_per_frame=6,root_axis_m_per_frame=.025,root_rotation_deg_per_frame=3,fps=30),
                                                         physical_grasp_validated=False,grasp_height_above_object_center_m=float(dimensions[2]/2-.009),bimanual=True,contact_frame=contact_frame))
     print('CANDIDATE_FIT_VALID' if candidate_valid else 'CANDIDATE_FIT_REJECTED', flush=True)
 
