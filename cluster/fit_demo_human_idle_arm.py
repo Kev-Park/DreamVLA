@@ -1,0 +1,46 @@
+"""Fit a small idle-arm pose correction to an intersection-free surface target.
+
+The source motion remains the prior. Only left collar/shoulder/elbow rotations
+change; the same bounded offset is applied throughout the clip without phases.
+Independent surface, temporal and image reviews remain required.
+"""
+import argparse,json,os,sys,shutil
+from pathlib import Path
+import numpy as np,torch
+from demo_human_surface import load_surface
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('surface_progress',type=Path);p.add_argument('destination',type=Path);a=p.parse_args()
+src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
+for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json']:
+    if (src/name).exists():shutil.copy2(src/name,dst/name)
+for name in ['environment','human_surface_model.npz']:
+    (dst/name).symlink_to((src/name).resolve(),target_is_directory=(src/name).is_dir())
+shutil.copy2(src.parent/'shared_scene.json',dst.parent/'shared_scene.json')
+torch.set_num_threads(1);root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
+from hmr4d.utils.body_model.smplx_lite import SmplxLite,SmplxLiteSmplN24
+model=load_surface(SmplxLite().eval(),src);old=dict(np.load(src/'human_parameters.npz'));params={k:torch.tensor(old['incam_'+k][:1]) for k in ['body_pose','betas','global_orient','transl']}
+if 'incam_other_pose' in old:model.other_default_pose=torch.tensor(old['incam_other_pose'][:1])
+with torch.no_grad():original=model(**params)[0]
+target=torch.tensor(np.load(a.surface_progress)['positions'],dtype=torch.float32);labels=model.lbs_weights.argmax(1);mask=torch.isin(labels,torch.tensor([13,16,18,20,*range(25,40)]));ids=torch.where(mask)[0]
+distance=(target-original).norm(dim=1);weights=1+20*(distance[ids]>.005).float()
+indices=torch.tensor([3*(j-1)+axis for j in [13,16,18] for axis in range(3)]);delta=torch.zeros(9,requires_grad=True);opt=torch.optim.Adam([delta],lr=.008)
+best=None
+for iteration in range(250):
+    opt.zero_grad();pose=params['body_pose'].clone();pose[:,indices]=pose[:,indices]+delta
+    prediction=model(**dict(params,body_pose=pose))[0]
+    loss=(((prediction[ids]-target[ids])**2).sum(1)*weights).mean()+.0001*(delta**2).sum()
+    if best is None or loss.item()<best[0]:best=(loss.item(),delta.detach().clone())
+    loss.backward();opt.step()
+    with torch.no_grad():delta.clamp_(-.15,.15)
+delta=best[1].numpy();before=old['incam_joints_smpl24'].copy();old['incam_body_pose']=old['incam_body_pose'].copy();old['incam_body_pose'][:,indices.numpy()]+=delta
+old['global_body_pose']=old['incam_body_pose'].copy();jmodel=SmplxLiteSmplN24().eval()
+for coordinate in ['incam','global']:
+    joints=[]
+    for start in range(0,len(before),8):
+        end=min(start+8,len(before))
+        if coordinate+'_other_pose' in old:jmodel.other_default_pose=torch.tensor(old[coordinate+'_other_pose'][start:end])
+        with torch.no_grad():joints.append(jmodel(**{k:torch.tensor(old[coordinate+'_'+k][start:end]) for k in ['body_pose','betas','global_orient','transl']}).numpy())
+    old[coordinate+'_joints_smpl24']=np.concatenate(joints)
+np.savez(dst/'human_parameters.npz',**old);meta=json.loads((src/'retarget_receipt.json').read_text());motion=dict(np.load(src/'g1_motion.npz'));motion['target_joints_zup']=old['incam_joints_smpl24']@np.array(meta['camera_to_robotworld_rotation']).T*meta['human_to_robot_scale']+meta['camera_position'];np.savez(dst/'g1_motion.npz',**motion)
+K=old['K_fullimg'];project=lambda j:(lambda x:x[...,:2]/x[...,2:])(np.einsum('fij,fkj->fki',K,j));pixel=np.linalg.norm(project(old['incam_joints_smpl24'])-project(before),axis=-1)
+receipt=dict(candidate_only=True,source=str(src),joints=['left_collar','left_shoulder','left_elbow'],rotation_vector_offset_rad=delta.reshape(3,3).tolist(),maximum_axis_change_deg=float(np.degrees(abs(delta).max())),mean_joint_pixel_change=float(pixel.mean()),maximum_joint_pixel_change=float(pixel.max()),same_offset_all_frames=True,robot_qpos_unchanged=True,full_collision_review_required=True)
+(dst/'idle_arm_correction.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt),flush=True)
