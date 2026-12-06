@@ -275,7 +275,7 @@ def run(source, destination, only_frame=None):
                 velocity[active] = step*fraction
                 mujoco.mj_integratePos(m, d.qpos, velocity, 1.)
                 _, ne, _, ng, new_worst = residuals()
-                if new_worst<=max(1e-7,worst*.999) and ne@ne + ng@ng*1e6 < score-1e-10:
+                if new_worst<=max(2e-5,worst*.999) and ne@ne + ng@ng*1e6 < score-1e-10:
                     accepted = True
                     break
             if not accepted:
@@ -288,7 +288,7 @@ def run(source, destination, only_frame=None):
                     d.qpos[:]=before;velocity=np.zeros(m.nv);velocity[active]=steepest*fraction
                     mujoco.mj_integratePos(m,d.qpos,velocity,1.)
                     _,ne,_,ng,new_worst=residuals()
-                    if new_worst<=max(1e-7,worst*.999) and ne@ne+ng@ng*1e6<score-1e-10:
+                    if new_worst<=max(2e-5,worst*.999) and ne@ne+ng@ng*1e6<score-1e-10:
                         accepted=True;break
             if not accepted:
                 d.qpos[:] = before
@@ -315,6 +315,10 @@ def run(source, destination, only_frame=None):
                    grip_error_m=float(np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3, 3)@grip_offset-target_grip)),
                    foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
         rows_out.append(row)
+        if only_frame is None and contact and (max(row['both_hand_errors_m'])>.015 or row['foot_error_m']>.005):
+            np.savez(destination/'repair_failed_frame.npz',qpos=q,failed_frame=f)
+            write(destination/'repair_failure.json',dict(**row,reason='Lost grasp/support; collision clearance alone is insufficient'))
+            raise RuntimeError(f'Candidate lost grasp/support at frame {f}; refusing to propagate invalid contact')
         if only_frame is None and worst>.0001:
             np.savez(destination/'repair_failed_frame.npz',qpos=q,failed_frame=f)
             write(destination/'repair_failure.json',row)
