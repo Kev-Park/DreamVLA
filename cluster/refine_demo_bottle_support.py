@@ -6,7 +6,7 @@ trajectory. Results remain isolated candidates, not dynamics certificates.
 import argparse,json
 from pathlib import Path
 import mujoco,numpy as np
-from scipy.optimize import differential_evolution,linprog
+from scipy.optimize import differential_evolution,linprog,minimize
 from scipy.spatial.transform import Rotation
 from fit_demo_dreamcontrol_hands import kin
 
@@ -14,7 +14,7 @@ p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('d
 m=mujoco.MjModel.from_xml_path(str(a.source/'canonical_hand_scene.xml'));m.opt.disableflags=0;m.geom_margin[:]=.003;d=mujoco.MjData(m)
 old=json.loads((a.source/'bottle_enclosure_axisz.json').read_text())['best'];oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');obj=np.flatnonzero((m.geom_bodyid==oid)&(m.geom_contype!=0))
 groups=[[g for g in range(m.ngeom) if m.geom_contype[g] and '_hand_'+digit in (mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_BODY,int(m.geom_bodyid[g])) or '')] for digit in ['thumb','index','middle']]
-qa=m.jnt_qposadr[1:];seed=np.r_[old['object_center_in_wrist'],[0.,0.,0.],old['finger_qpos']]
+qa=m.jnt_qposadr[1:];seed=np.r_[old['object_center_in_wrist'],Rotation.from_quat(np.array(old['object_quaternion_in_wrist'])[[1,2,3,0]]).as_rotvec(),old['finger_qpos']]
 bounds=[(.07,.16),(.03,.12),(-.04,.04)]+[(-.65,.65)]*3+[tuple(v) for v in m.jnt_range[1:]]
 best=float('inf');calls=0
 def measure(x):
@@ -33,7 +33,9 @@ def measure(x):
         _,point,normal=min(surfaces,key=lambda v:v[0]);t=np.cross(normal,[0,0,1] if abs(normal[2])<.9 else [1,0,0]);t/=np.linalg.norm(t);u=np.cross(normal,t)
         for tangent in [t,-t,u,-u]:
             force=normal+.5*tangent;columns.append(np.r_[force,np.cross(point-d.xipos[oid],force)])
-    W=np.array(columns).T;desired=np.r_[-m.body_mass[oid]*m.opt.gravity,[0.,0.,0.]];n=W.shape[1]
+    # Bottle stays upright in the reconstructed world: express gravity in the
+    # candidate wrist frame rather than accidentally testing a tilted bottle.
+    W=np.array(columns).T;desired=np.r_[d.xmat[oid].reshape(3,3)[:,2]*m.body_mass[oid]*np.linalg.norm(m.opt.gravity),[0.,0.,0.]];n=W.shape[1]
     fit=linprog(np.r_[np.zeros(n),[1,1,1,30,30,30],[1,1,1,30,30,30]],A_ub=np.array([np.r_[np.ones(n),np.zeros(12)]]),b_ub=[50.],A_eq=np.column_stack([W,np.eye(6),-np.eye(6)]),b_eq=desired,bounds=(0,None),method='highs')
     residual=float(fit.fun) if fit.success else 1e3
     depth=max([max(0.,-float(c.dist)) for c in d.contact]+[max(0.,-min(gaps))])
@@ -47,4 +49,8 @@ def cost(x):
     if calls%500==0:print(json.dumps(dict(calls=calls,best=best)),flush=True)
     return value
 result=differential_evolution(cost,bounds,x0=seed,maxiter=150,popsize=8,seed=1,workers=1,polish=False)
+def constraints(x):
+    gaps,depth,_=measure(x)
+    return np.r_[gaps-.00015,.0008-gaps,1e-8-depth]
+polished=minimize(cost,result.x,method='SLSQP',bounds=bounds,constraints=[dict(type='ineq',fun=constraints)],options=dict(maxiter=300,ftol=1e-10))
 (a.destination/'completion.json').write_text(json.dumps(dict(optimizer_success=bool(result.success),evaluations=calls,score=float(result.fun),full_motion_not_checked=True),indent=2));print('SUPPORT_SEARCH_COMPLETE',flush=True)
