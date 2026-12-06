@@ -83,6 +83,8 @@ objects and IDs; it does not yet relocate their implementations.
 - Publish asset/model dependency manifests describing external weights,
   statistics, base revisions,
   references and exact metric definitions.
-- Validate a genuinely fresh full profile reconstruction on a suitable Linux
-  host, then repeat task-level runtime and performance checks. Wheel tests and
-  matching installed versions are narrower evidence.
+- Extend the [fresh-environment qualification](ENVIRONMENTS.md#fresh-environment-qualification-2026-12-06)
+  to release targets/containers and task-level runtime/performance checks.
+  The three software profiles and empty-stage PhysX startup have passed on
+  one Linux host; assets/models, legacy generation tools and full task workflows
+  remain separate qualification gates.

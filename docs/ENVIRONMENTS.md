@@ -173,5 +173,48 @@ CUDA, import model weights or claim policy success. The original cluster-specifi
 scripts in `cluster/isaac62` remain historical/recovery entry points; they are
 not called by the portable profile installer and can have different package sets.
 
+## Fresh-environment qualification (2026-12-06)
+
+The corrected installer at `96b8bff` completed on Linux x86_64 / glibc 2.35,
+using new simulation, GR00T and conversion environments. A failed first attempt
+was preserved: it exposed the TorchCodec build-selection and omitted DeepSpeed
+requirements corrected above. The successful retry reused downloaded artifacts
+and managed Python interpreters from that audit, not installed site-packages.
+
+Independent checks passed for all three profiles:
+
+| Profile | Compatible installed packages | CPU qualification checks |
+| --- | ---: | ---: |
+| Simulation | 269 | 6 passed |
+| GR00T | 138 | 8 passed |
+| Conversion | 146 | 8 passed |
+
+Checks covered dependency metadata, strict profile versions, isolated Python
+imports with user-site disabled, source origins, CPU tensors and core workflow
+imports. GR00T policy, FlashAttention and TorchCodec imported; conversion
+exporter/features, LeRobot and media libraries imported.
+
+The new simulation runtime also passed a normal file-based, weight-free Kit
+startup, three PhysX steps and clean exit (code 0) on RTX 6000 Ada / driver
+595.91.07. Kit used a new portable cache/data directory. Its GPU contexts and
+reservation were released. The validator at `b1f2536` clears its simulation
+callbacks before closing Kit; the earlier debugger probe reached physics but
+timed out during the test's incomplete cleanup.
+
+Run the bounded validator from the checkout using the installed simulation
+interpreter, after reviewing host CPU/GPU capacity and license prerequisites:
+
+```bash
+/path/to/workspace/envs/simulation/bin/python -I tools/validate_simulation.py \
+    --headless --device cuda:0 --info --steps 3
+```
+
+Apply an external timeout when automating it. This script creates no robot,
+model or task scene. Package installation and empty-stage physics qualification
+do not establish full task success, rendering performance, training convergence,
+or asset/model provisioning. Earlier inline startup probes crashed; the
+qualified invocation is the normal file-based launcher above. The host OS,
+GPU driver and system media libraries were existing prerequisites, not rebuilt.
+
 Legacy OmniControl/retargeting environments are separate tools. They have not
 been collapsed into these profiles or certified as recreated by this step.
