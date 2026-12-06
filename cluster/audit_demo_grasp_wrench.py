@@ -26,14 +26,21 @@ for g in range(m.ngeom):
         for tangent in [t,-t,u,-u]:
             force=normal+mu*tangent;columns.append(np.r_[force,np.cross(points[3:]-d.xipos[oid],force)]);sides.append(side)
         contacts.append(dict(robot_geom=name,object_geom=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,int(h)),gap_m=gap,object_point=points[3:].tolist(),force_normal=normal.tolist()))
-mass=float(m.body_mass[oid]);desired=np.r_[-mass*m.opt.gravity,[0.,0.,0.]];trials=[]
+mass=float(m.body_mass[oid]);desired=np.r_[-mass*m.opt.gravity,[0.,0.,0.]];trials=[];supported_mass=None
 if columns:
     W=np.array(columns).T;hand_bounds=np.array([[float(s==side) for s in sides] for side in [0,1]])
+    # Isolate grasp geometry from the assumed object mass. Maximize support
+    # against gravity while requiring zero lateral force and zero moment.
+    gravity_norm=float(np.linalg.norm(m.opt.gravity));up=-m.opt.gravity/gravity_norm
+    lateral=np.eye(3)-np.outer(up,up)
+    balance=np.vstack([lateral@W[:3],W[3:]])
+    capacity=linprog(-(up@W[:3]),A_ub=hand_bounds,b_ub=[50.,50.],A_eq=balance,b_eq=np.zeros(6),bounds=(0,None),method='highs')
+    if capacity.success:supported_mass=max(0.,float(-capacity.fun/gravity_norm))
     for axis in range(-1,6):
         for sign in ([0] if axis==-1 else [-1,1]):
             target=desired.copy()
             if axis>=0:target[axis]+=sign*(1. if axis<3 else .05)
             fit=linprog(np.ones(len(columns)),A_ub=hand_bounds,b_ub=[50.,50.],A_eq=W,b_eq=target,bounds=(0,None),method='highs')
             trials.append(dict(axis=axis,sign=sign,feasible=bool(fit.success),normal_force_sum_N=float(fit.fun) if fit.success else None))
-row=dict(frame=a.frame,object_mass_kg=mass,near_contact_threshold_m=.001,friction_coefficient_cap=.5,normal_force_cap_per_hand_N=50.,contacts=contacts,trials=trials,all_static_trials_feasible=bool(trials) and all(t['feasible'] for t in trials),diagnostic_only=True,physical_contact_and_dynamics_not_certified=True)
+row=dict(frame=a.frame,object_mass_kg=mass,maximum_supported_mass_kg=supported_mass,near_contact_threshold_m=.001,friction_coefficient_cap=.5,normal_force_cap_per_hand_N=50.,contacts=contacts,trials=trials,all_static_trials_feasible=bool(trials) and all(t['feasible'] for t in trials),diagnostic_only=True,physical_contact_and_dynamics_not_certified=True)
 (a.folder/f'grasp_wrench_{a.frame:04d}.json').write_text(json.dumps(row,indent=2));print(json.dumps({k:v for k,v in row.items() if k!='contacts'}),flush=True)
