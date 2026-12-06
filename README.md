@@ -114,6 +114,10 @@ See [external assets](docs/EXTERNAL_ASSETS.md) and the
 
 These commands acquire/prepare assets; they do not certify an end-to-end training
 run or reproduce private-checkpoint results with the public SONIC model.
+The SONIC and Git LFS downloads were rerun into empty destinations on 2026-12-06:
+367 files / 1.41 GB, with all acquired LFS objects hash-verified. See the
+[tested acquisition procedure](docs/EXTERNAL_ASSETS.md#tested-download-rehearsal)
+for timings, versions, exact model hashes and remaining untested steps.
 
 ## Code organization
 

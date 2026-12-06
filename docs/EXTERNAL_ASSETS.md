@@ -38,6 +38,84 @@ commands. The stock drawer cabinet is resolved by Isaac's asset service/cache.
 Licenses or gated access for third-party motion/body models cannot be replaced
 by a download command; document those prerequisites for the selected generator.
 
+## Tested download rehearsal
+
+On 2026-12-06, acquisition was rerun on a Linux GPU host using the existing
+simulation environment, an empty Hugging Face cache and new asset checkouts.
+No GPU or Isaac process was started. No Hugging Face token was supplied and no
+license/authentication prompt blocked SONIC; the Hub printed an optional-token
+rate-limit warning. GitHub access used the host's existing Git configuration.
+
+| Acquired files | Payload bytes | Observed download time |
+| --- | ---: | ---: |
+| Default SONIC pair, observation config and planner | 864,956,526 | 9.69 s |
+| `Training/assets` | 252,409,019 | Combined Git LFS: 25.09 s |
+| `Sim2Real/resources` | 58,600,945 | Included above |
+| Legacy G1 robot assets under `Training/HumanoidVerse` | 234,355,673 | Included above |
+
+The whole rehearsal took 63.4 seconds including source acquisition and hashes:
+367 files / 1,410,322,163 bytes. All 60 acquired LFS files matched their pointer
+SHA-256 IDs, no unresolved pointers remained, and all six robot/button source
+files required by preparation were present. Transfer times depend on network
+and cache state. Payload sizes exclude Git metadata and duplicate download/LFS
+caches, so allow additional disk space.
+
+Use the commands in the [README](../README.md#get-assets-and-create-training-data).
+They use the pinned SONIC downloader, which creates the `policy/release` and
+`planner/target_vel/V2` layout consumed by the scripts. The planner alone was
+773,952,989 bytes in this test. It is included in the default download; use the
+upstream `--no-planner` option only for a workflow that does not require it.
+
+The tested model snapshot was `6733128a3d8a523b1418b06bca3cdf61c8b0987f`.
+Exact file hashes, source revisions and dependency versions are recorded in
+[the validation manifest](asset-download-validation.json). The pinned downloader
+uses the model repository's default revision, so a later invocation may acquire
+updated weights. To reacquire the exact tested ONNX files, use the same official
+Python download API as the upstream downloader:
+
+```bash
+"$DREAMVLA_WORKSPACE/envs/simulation/bin/python" - <<'PYTHON'
+import os
+from pathlib import Path
+from huggingface_hub import hf_hub_download
+
+root = Path(os.environ["DREAMVLA_SONIC_REPO"]) / "gear_sonic_deploy"
+revision = "6733128a3d8a523b1418b06bca3cdf61c8b0987f"
+files = {
+    "model_encoder.onnx": "policy/release",
+    "model_decoder.onnx": "policy/release",
+    "observation_config.yaml": "policy/release",
+    "planner_sonic.onnx": "planner/target_vel/V2",
+}
+for filename, directory in files.items():
+    hf_hub_download("nvidia/GEAR-SONIC", filename, revision=revision,
+                    local_dir=root / directory)
+PYTHON
+```
+
+The exact-revision API follow-up passed and all four hashes matched; it reused
+only the isolated test's Hub cache. An optional `hf download` CLI trial retrieved
+files but exited nonzero with `click.exceptions.Exit: 0` during CLI shutdown in
+the existing runtime. The upstream downloader and Python API both exited cleanly;
+use those tested commands rather than treating the CLI trial as qualified.
+
+Use a normal clone, or a complete shallow fetch, for the Git LFS step. An initial
+blobless partial-clone attempt triggered repeated per-object Git fetches with
+Git LFS 3.0.2 and was stopped before the corrected successful rehearsal.
+
+For a separate repeatable acquisition audit, with the simulation interpreter:
+
+```bash
+python tools/validate_asset_downloads.py --prefix /new/asset-download-audit \
+  --revision FULL_DREAMVLA_COMMIT_SHA
+```
+
+The destination must not exist. This downloads fresh copies, records commands,
+timings and file hashes, and exits nonzero on a failed stage or unresolved LFS
+pointer. It does not run the USD preparation commands, resolve the cabinet
+through Isaac, download separately licensed motion-generation assets, acquire
+GR00T's base model, or establish task performance. Those remain distinct checks.
+
 ## Release manifest
 
 Publish a versioned manifest alongside each reproducible recipe. Use stable

@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-06",
+  "scope": "Public SONIC default and tracked robot/scene asset acquisition; no runtime evaluation",
+  "dreamvla_asset_commit": "f462d1ba022e8a2efaec03a410235ed027fb6250",
+  "sonic_source_commit": "81c7a50c803bc095f5cef5404472786c5b363aed",
+  "sonic_hf_repository": "nvidia/GEAR-SONIC",
+  "sonic_hf_revision": "6733128a3d8a523b1418b06bca3cdf61c8b0987f",
+  "total_file_bytes": 1410322163,
+  "file_count": 367,
+  "group_bytes": {
+    "sonic": 864956526,
+    "Training/assets": 252409019,
+    "Sim2Real/resources": 58600945,
+    "Training/HumanoidVerse/humanoidverse/data/robots": 234355673
+  },
+  "sonic_files": [
+    {
+      "path": "planner/target_vel/V2/planner_sonic.onnx",
+      "bytes": 773952989,
+      "sha256": "39b553e197f62f077975ba38512bc04781a3fc37c2af7c6756e04629f760edea"
+    },
+    {
+      "path": "policy/release/model_decoder.onnx",
+      "bytes": 40900688,
+      "sha256": "c7241a123eaa36b5d64bad19540efde93cac1ad443bd4572fd12ca99898118ed"
+    },
+    {
+      "path": "policy/release/model_encoder.onnx",
+      "bytes": 50100513,
+      "sha256": "013ab0287236aa2721e13f1e936d699db982302d0de0bfcdae76d5c3245362d3"
+    },
+    {
+      "path": "policy/release/observation_config.yaml",
+      "bytes": 2336,
+      "sha256": "466d05947c78af6c76388adfb86e3a2a77b2a1d921a64883ed3d085ebf58de1b"
+    }
+  ],
+  "lfs_oid_matches": 60,
+  "required_files_missing": [],
+  "seconds": {
+    "clone_sonic": 0.82,
+    "checkout_sonic": 19.366,
+    "download_sonic": 9.691,
+    "init_assets": 0.065,
+    "remote_assets": 0.009,
+    "fetch_assets": 4.325,
+    "select_assets": 0.009,
+    "checkout_assets": 1.518,
+    "lfs_assets": 25.093
+  },
+  "software": {
+    "git_lfs": "3.0.2",
+    "huggingface_hub": "1.16.1",
+    "hf_xet": "1.8.0"
+  },
+  "anonymous_hf_download": true,
+  "fresh_hf_cache": true,
+  "limitations": [
+    "Existing Linux host and approved simulation environment",
+    "GitHub repository access used existing host configuration",
+    "No USD conversion, simulator asset-service resolution, motion-generator assets, GR00T base acquisition or task rollout tested",
+    "Network timings are observations, not expected minimum or maximum times"
+  ],
+  "exact_revision_api_verification": {
+    "passed": true,
+    "file_hash_matches": 4,
+    "cache": "reused isolated test cache"
+  },
+  "optional_hf_cli_verification": {
+    "passed": false,
+    "failure": "CLI shutdown raised click.exceptions.Exit:0 and process exited1 after files downloaded; use tested upstream downloader/Python API"
+  }
+}
