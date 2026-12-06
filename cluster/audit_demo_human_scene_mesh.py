@@ -17,7 +17,7 @@ from scipy.spatial import ConvexHull
 from fit_demo_dreamcontrol_hands import belongs, write
 
 
-def run(folder):
+def run(folder, surface_correction=None):
     torch.set_num_threads(1)
     root = Path.home()/'kevin/GVHMR'
     os.chdir(root)
@@ -27,6 +27,9 @@ def run(folder):
     from demo_human_surface import load_surface
     human = load_surface(human,folder)
     h = np.load(folder/'human_parameters.npz')
+    correction=np.load(surface_correction) if surface_correction else None
+    selected_frame=int(correction['source_frame']) if correction is not None and 'source_frame' in correction else 0
+    output=surface_correction.parent if surface_correction else folder
     meta = json.loads((folder/'retarget_receipt.json').read_text())
     objects = np.load(folder/'object_motion.npz')
     m = mujoco.MjModel.from_xml_path(str(folder/'scene.xml'))
@@ -51,11 +54,16 @@ def run(folder):
     support_contacts=[]
     rotation = np.array(meta['camera_to_robotworld_rotation'])
     scale = meta['human_to_robot_scale']
-    for start in range(0, len(h['incam_body_pose']), 4):
-        params = {k:torch.tensor(h['incam_'+k][start:start+4]) for k in ['body_pose','betas','global_orient','transl']}
-        if 'incam_other_pose' in h.files:human.other_default_pose=torch.tensor(h['incam_other_pose'][start:start+4])
+    for start in ([selected_frame] if correction is not None else range(0, len(h['incam_body_pose']), 4)):
+        end=start+(1 if correction is not None else 4)
+        params = {k:torch.tensor(h['incam_'+k][start:end]) for k in ['body_pose','betas','global_orient','transl']}
+        if 'incam_other_pose' in h.files:human.other_default_pose=torch.tensor(h['incam_other_pose'][start:end])
         with torch.no_grad():
-            vertices = human(**params).numpy() @ rotation.T * scale + meta['camera_position']
+            vertices = human(**params).numpy()
+        if correction is not None:
+            if not np.array_equal(correction['faces'],human.faces) or not np.allclose(vertices[0],correction['reference_vertices'],atol=1e-6,rtol=0):raise ValueError('Correction does not match the exact source pose')
+            vertices=vertices+correction['offset'][None]
+        vertices=vertices@rotation.T*scale+meta['camera_position']
         for k, world in enumerate(vertices):
             f = start+k
             d.mocap_pos[0]=objects['position'][f];d.mocap_quat[0]=objects['quaternion_wxyz'][f]
@@ -85,19 +93,20 @@ def run(folder):
                     for index,mask in enumerate(feet):contact_record['sole_gaps_m'][index]=min(contact_record['sole_gaps_m'][index],float(distance[mask].min()))
                 if m.body_mocapid[m.geom_bodyid[g]]>=0:
                     for digit,mask in digits.items():contact_record['digit_object_gaps_m'][digit]=min(contact_record['digit_object_gaps_m'][digit],float(np.abs(distance[mask]).min()))
-                if depth>.0001:
+                if depth>1e-8:
                     name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g)
                     counts[name]=counts.get(name,0)+1
                     if depth>worst.get(name,{}).get('depth_m',0):
-                        worst[name]=dict(frame=f,depth_m=depth,interior_vertices=int((distance<-.0001).sum()))
+                        worst[name]=dict(frame=f,depth_m=depth,interior_vertices=int((distance<-1e-8).sum()))
             support_contacts.append(contact_record)
         if start%40==0:print('HUMAN_MESH_FRAME',start,flush=True)
     report=dict(worst=worst,frames_with_intersections_by_geom=counts,unsupported_collision_geoms=skipped,
                 scope='SMPL-X skin vertices versus analytic solids and convex mesh collision hulls; self-intersection and triangle-only crossings are not tested',audit_modified_parameters=False)
-    write(folder/'human_scene_mesh_audit.json',report)
-    write(folder/'human_support_contact_audit.json',dict(frames=support_contacts,scope='Sampled skin-vertex sole separation and digit-to-object distances. Distances alone do not certify a physically stable grasp.'))
+    report.update(frames_checked=len(support_contacts),surface_correction=str(surface_correction) if surface_correction else None,penetration_tolerance_m=1e-8)
+    write(output/'human_scene_mesh_audit.json',report)
+    write(output/'human_support_contact_audit.json',dict(frames=support_contacts,scope='Sampled skin-vertex sole separation and digit-to-object distances. Distances alone do not certify a physically stable grasp.'))
     print(json.dumps(report),flush=True)
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('folder',type=Path);a=p.parse_args();run(a.folder.resolve())
+    p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--surface-correction',type=Path);a=p.parse_args();run(a.folder.resolve(),a.surface_correction.resolve() if a.surface_correction else None)
