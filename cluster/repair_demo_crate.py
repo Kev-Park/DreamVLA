@@ -173,9 +173,21 @@ def run(source, destination, only_frame=None, frame_range=None):
                 if j in finger_joints:rate[k]=np.deg2rad(6.)
             velocity=np.zeros(m.nv);velocity[active]=np.clip(difference[active],-rate,rate)
             best=None
+            # While the crate translates, first transport the preceding grasp
+            # with it. Starting with stationary fingers and a moved crate can
+            # insert a thin rim through a finger before the local solve starts.
+            # This is only a candidate warm start; all body/scene contacts,
+            # foot support, temporal limits and final checks still apply.
+            delta=objects['position'][f]-objects['position'][previous_frame]
+            same_rotation=abs(float(objects['quaternion_wxyz'][f]@objects['quaternion_wxyz'][previous_frame]))>1-1e-10
+            if contact and contact_frame<=previous_frame<release_start and same_rotation and np.max(np.abs(delta))<=.012:
+                d.qpos[:]=q[previous_frame];d.qpos[:3]+=delta;kin(m,d)
+                depth=max([-float(c.dist) for c in d.contact if robot[c.geom1] or robot[c.geom2]]+[0.])
+                best=(depth,d.qpos.copy())
             # Predictor is only a warm start: never leap through the table
             # before the local constrained solve has a chance to act.
             for fraction in [1.,.5,.25,.125,.0625,0.]:
+                if best is not None and best[0]<=1e-8:break
                 d.qpos[:]=q[previous_frame];mujoco.mj_integratePos(m,d.qpos,velocity,fraction);kin(m,d)
                 depth=max([-float(c.dist) for c in d.contact if robot[c.geom1] or robot[c.geom2]]+[0.])
                 if best is None or depth<best[0]:best=(depth,d.qpos.copy())
