@@ -11,11 +11,13 @@ import time
 from pathlib import Path
 
 
-def run(base):
+def run(base, manifest=None):
     jobs = [(kind, clip, start, end, core)
             for kind in ('reverse1', 'forward5')
             for clip, contact, last, core in [('05', 110, 284, 92), ('06', 85, 257, 94)]
             for start, end in [(contact, 0 if kind == 'reverse1' else last)]]
+    if manifest is not None:
+        jobs=json.loads(manifest.read_text())
     terminal = {}
     while len(terminal) < len(jobs):
         states = []
@@ -36,7 +38,7 @@ def run(base):
             elif receipt.exists() and key not in terminal:
                 fit = json.loads(receipt.read_text())
                 # Audit precisely the fitted range, never the untouched seed.
-                if kind == 'reverse1':
+                if kind != 'forward5':
                     with (folder/'segment_audit.log').open('w') as log:
                         result = subprocess.run(['taskset', '-c', str(core), sys.executable,
                             str(Path(__file__).with_name('audit_demo_trajectory_collisions.py')),
@@ -57,7 +59,7 @@ def run(base):
                 else:
                     row['state']='running' if row.get('seconds_since_progress',0)<600 else 'running_without_recent_progress'
             row.update(terminal.get(key,{}));states.append(row)
-        status=base/'crate_segment_watch_status.json'
+        status=base/('crate_segment_watch_status.json' if manifest is None else manifest.stem+'_status.json')
         temporary=status.with_suffix('.tmp')
         temporary.write_text(json.dumps(dict(updated=time.time(), viewer_promoted=False, segments=states),indent=2))
         temporary.replace(status)
@@ -66,5 +68,5 @@ def run(base):
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--base',type=Path,default=Path.home()/'kevin/eval_videos')
-    run(parser.parse_args().base)
+    parser=argparse.ArgumentParser();parser.add_argument('--base',type=Path,default=Path.home()/'kevin/eval_videos');parser.add_argument('--manifest',type=Path)
+    args=parser.parse_args();run(args.base,args.manifest)
