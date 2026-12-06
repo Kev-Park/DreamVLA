@@ -11,6 +11,8 @@ from pathlib import Path
 
 import numpy as np
 from scipy.spatial import cKDTree
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from audit_demo_human_self import crossing
 
 
@@ -64,7 +66,27 @@ def run(folder, destination):
     faces = np.asarray(model.faces)
     destination.mkdir(parents=True, exist_ok=False)
     history = []
-    for iteration in range(300):
+    # Eyeballs are separate connected shells. Resolve their overlap as coherent
+    # components first: per-triangle pushing crumples them and creates crossings.
+    edges=np.concatenate([faces[:,[0,1]],faces[:,[1,2]],faces[:,[2,0]]])
+    count,labels=connected_components(coo_matrix((np.ones(len(edges)),(edges[:,0],edges[:,1])),shape=(len(vertices),len(vertices))))
+    component_repairs=[]
+    for component in range(count):
+        ids=np.flatnonzero(labels==component)
+        if len(ids)>1000:continue
+        center=original[ids].mean(0)
+        for scale in np.linspace(1.,.70,31):
+            vertices[ids]=center+(original[ids]-center)*scale
+            pairs=intersections(vertices,faces)
+            relevant=any(np.any(labels[faces[pair]]==component) for pair in pairs)
+            if not relevant:break
+        component_repairs.append(dict(component=component,scale=float(scale),remaining_crossings=bool(relevant)))
+    np.savez(destination/'component_only_correction.npz',template_offset=vertices-original,betas=betas.numpy(),faces=faces)
+    component_pairs=intersections(vertices,faces)
+    print('COMPONENT_REPAIR',json.dumps(dict(repairs=component_repairs,crossings=len(component_pairs))),flush=True)
+    # Keep the best complete surface; reject updates that increase intersections.
+    best=vertices.copy();best_count=len(component_pairs)
+    for iteration in range(60):
         pairs = intersections(vertices, faces)
         row = dict(iteration=iteration, crossings=len(pairs),
                    max_displacement_m=float(np.linalg.norm(vertices-original, axis=1).max()))
@@ -82,8 +104,12 @@ def run(folder, destination):
             shift = separation(a, b)*.51
             vertices[faces[i]] += shift
             vertices[faces[j]] -= shift
+        remaining=intersections(vertices,faces)
+        if len(remaining)<best_count:
+            best=vertices.copy();best_count=len(remaining)
         if np.linalg.norm(vertices-original, axis=1).max() > .02:
             break  # reject large deformations rather than mutilating anatomy
+    vertices=best
     remaining = intersections(vertices, faces)
     np.savez(destination/'template_correction.npz',
              template_offset=vertices-original, betas=betas.numpy(), faces=faces)
@@ -91,6 +117,7 @@ def run(folder, destination):
                    max_displacement_m=float(np.linalg.norm(vertices-original, axis=1).max()),
                    topology_preserved=True, skeleton_preserved=True,
                    posed_motion_checked=False, history=history)
+    receipt['component_repairs']=component_repairs
     (destination/'audit.json').write_text(json.dumps(receipt, indent=2))
     print(json.dumps({k: v for k, v in receipt.items() if k != 'history'}), flush=True)
 
