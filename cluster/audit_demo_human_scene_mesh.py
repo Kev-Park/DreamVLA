@@ -17,7 +17,7 @@ from scipy.spatial import ConvexHull
 from fit_demo_dreamcontrol_hands import belongs, write
 
 
-def run(folder, surface_correction=None):
+def run(folder, surface_correction=None, surface_sequence=None):
     torch.set_num_threads(1)
     root = Path.home()/'kevin/GVHMR'
     os.chdir(root)
@@ -28,8 +28,12 @@ def run(folder, surface_correction=None):
     human = load_surface(human,folder)
     h = np.load(folder/'human_parameters.npz')
     correction=np.load(surface_correction) if surface_correction else None
+    sequence=np.load(surface_sequence) if surface_sequence else None
+    if sequence is not None:
+        if not np.array_equal(sequence['faces'],human.faces) or not np.array_equal(sequence['frames'],np.arange(len(sequence['frames']))):raise ValueError('Sequence must match surface topology and start at source frame zero')
+        if len(sequence['frames'])>len(h['incam_body_pose']) or not np.isfinite(sequence['offsets']).all():raise ValueError('Invalid surface correction sequence')
     selected_frame=int(correction['source_frame']) if correction is not None and 'source_frame' in correction else 0
-    output=surface_correction.parent if surface_correction else folder
+    output=surface_correction.parent if surface_correction else surface_sequence.parent if surface_sequence else folder
     meta = json.loads((folder/'retarget_receipt.json').read_text())
     objects = np.load(folder/'object_motion.npz')
     m = mujoco.MjModel.from_xml_path(str(folder/'scene.xml'))
@@ -54,8 +58,9 @@ def run(folder, surface_correction=None):
     support_contacts=[]
     rotation = np.array(meta['camera_to_robotworld_rotation'])
     scale = meta['human_to_robot_scale']
-    for start in ([selected_frame] if correction is not None else range(0, len(h['incam_body_pose']), 4)):
-        end=start+(1 if correction is not None else 4)
+    count=len(sequence['frames']) if sequence is not None else len(h['incam_body_pose'])
+    for start in ([selected_frame] if correction is not None else range(0,count,4)):
+        end=start+1 if correction is not None else min(start+4,count)
         params = {k:torch.tensor(h['incam_'+k][start:end]) for k in ['body_pose','betas','global_orient','transl']}
         if 'incam_other_pose' in h.files:human.other_default_pose=torch.tensor(h['incam_other_pose'][start:end])
         with torch.no_grad():
@@ -63,6 +68,7 @@ def run(folder, surface_correction=None):
         if correction is not None:
             if not np.array_equal(correction['faces'],human.faces) or not np.allclose(vertices[0],correction['reference_vertices'],atol=1e-6,rtol=0):raise ValueError('Correction does not match the exact source pose')
             vertices=vertices+correction['offset'][None]
+        if sequence is not None:vertices=vertices+sequence['offsets'][start:end]
         vertices=vertices@rotation.T*scale+meta['camera_position']
         for k, world in enumerate(vertices):
             f = start+k
@@ -102,11 +108,11 @@ def run(folder, surface_correction=None):
         if start%40==0:print('HUMAN_MESH_FRAME',start,flush=True)
     report=dict(worst=worst,frames_with_intersections_by_geom=counts,unsupported_collision_geoms=skipped,
                 scope='SMPL-X skin vertices versus analytic solids and convex mesh collision hulls; self-intersection and triangle-only crossings are not tested',audit_modified_parameters=False)
-    report.update(frames_checked=len(support_contacts),surface_correction=str(surface_correction) if surface_correction else None,penetration_tolerance_m=1e-8)
+    report.update(frames_checked=len(support_contacts),full_source_sequence_checked=len(support_contacts)==len(h['incam_body_pose']),surface_correction=str(surface_correction or surface_sequence) if surface_correction or surface_sequence else None,penetration_tolerance_m=1e-8)
     write(output/'human_scene_mesh_audit.json',report)
     write(output/'human_support_contact_audit.json',dict(frames=support_contacts,scope='Sampled skin-vertex sole separation and digit-to-object distances. Distances alone do not certify a physically stable grasp.'))
     print(json.dumps(report),flush=True)
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--surface-correction',type=Path);a=p.parse_args();run(a.folder.resolve(),a.surface_correction.resolve() if a.surface_correction else None)
+    p=argparse.ArgumentParser();p.add_argument('folder',type=Path);g=p.add_mutually_exclusive_group();g.add_argument('--surface-correction',type=Path);g.add_argument('--surface-sequence',type=Path);a=p.parse_args();run(a.folder.resolve(),a.surface_correction.resolve() if a.surface_correction else None,a.surface_sequence.resolve() if a.surface_sequence else None)
