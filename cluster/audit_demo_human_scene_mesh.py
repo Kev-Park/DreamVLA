@@ -24,6 +24,8 @@ def run(folder):
     sys.path.insert(0, str(root))
     from hmr4d.utils.body_model.smplx_lite import SmplxLite
     human = SmplxLite().eval()
+    from demo_human_surface import load_surface
+    human = load_surface(human,folder)
     h = np.load(folder/'human_parameters.npz')
     meta = json.loads((folder/'retarget_receipt.json').read_text())
     objects = np.load(folder/'object_motion.npz')

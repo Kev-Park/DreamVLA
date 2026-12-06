@@ -22,19 +22,16 @@ def crossing(a,b):
 def run(folder,stride,neutral=False):
     torch.set_num_threads(1);g=Path.home()/'kevin/GVHMR';os.chdir(g);sys.path.insert(0,str(g))
     from hmr4d.utils.body_model.smplx_lite import SmplxLite
-    model=SmplxLite().eval();faces=np.array(model.faces);labels=model.lbs_weights.argmax(1).numpy();h=np.load(folder/'human_parameters.npz');rows=[]
+    from demo_human_surface import load_surface
+    model=load_surface(SmplxLite().eval(),folder);faces=np.array(model.faces);labels=model.lbs_weights.argmax(1).numpy();h=np.load(folder/'human_parameters.npz');rows=[]
     for f in ([0] if neutral else range(0,len(h['incam_body_pose']),stride)):
         if not neutral and 'incam_other_pose' in h:model.other_default_pose=torch.tensor(h['incam_other_pose'][f:f+1])
         params={k:torch.tensor(h['incam_'+k][f:f+1]) for k in ['body_pose','betas','global_orient','transl']}
         if neutral:
             for key in ['body_pose','global_orient','transl']:params[key]=torch.zeros_like(params[key])
         with torch.no_grad():vertices=model(**params).numpy()[0]
-        triangles=vertices[faces];centers=triangles.mean(1);radius=np.linalg.norm(triangles-centers[:,None,:],axis=2).max(1)
-        pairs=cKDTree(centers).query_pairs(2*radius.max(),output_type='ndarray');i,j=pairs.T
-        keep=np.linalg.norm(centers[i]-centers[j],axis=1)<=radius[i]+radius[j]
-        keep&=~(faces[i,:,None]==faces[j,None,:]).any((1,2));i,j=i[keep],j[keep]
-        lo=triangles.min(1);hi=triangles.max(1);keep=((hi[i]>=lo[j])&(hi[j]>=lo[i])).all(1);i,j=i[keep],j[keep]
-        hit=crossing(triangles[i],triangles[j]);i,j=i[hit],j[hit]
+        from repair_demo_rest_surface import intersections
+        pairs=intersections(vertices,faces);i,j=pairs.T
         regions={}
         for a,b in zip(i,j):
             key='-'.join(map(str,sorted([int(np.bincount(labels[faces[a]]).argmax()),int(np.bincount(labels[faces[b]]).argmax())])));regions[key]=regions.get(key,0)+1

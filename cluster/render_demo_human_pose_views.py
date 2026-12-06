@@ -22,6 +22,8 @@ torch.set_num_threads(1)
 gvhmr=Path.home()/'kevin/GVHMR';os.chdir(gvhmr);sys.path.insert(0,str(gvhmr))
 from hmr4d.utils.body_model.smplx_lite import SmplxLite
 h=np.load(a.folder/'human_parameters.npz');human=SmplxLite().eval()
+from demo_human_surface import load_surface
+human=load_surface(human,a.folder)
 params={k:torch.tensor(h['incam_'+k][a.frame:a.frame+1]) for k in ['body_pose','betas','global_orient','transl']}
 if 'incam_other_pose' in h.files:human.other_default_pose=torch.tensor(h['incam_other_pose'][a.frame:a.frame+1])
 with torch.no_grad():vertices=human(**params).numpy()[0]@np.array(meta['camera_to_robotworld_rotation']).T*meta['human_to_robot_scale']+meta['camera_position']
