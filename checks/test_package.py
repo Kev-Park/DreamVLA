@@ -50,6 +50,21 @@ def test_plan_checks_source_before_any_install(tmp_path, monkeypatch):
     assert not (tmp_path / "new").exists()  # planning is read-only
 
 
+def test_groot_lock_selects_captured_torchcodec_build():
+    # A bare == pin admitted the CUDA-index local version and broke fresh setup.
+    text = environments.lock_path("groot").read_text()
+    requirement = next(line for line in text.splitlines() if line.startswith("torchcodec "))
+    assert "torchcodec-0.4.0-cp310-cp310-manylinux_2_28_x86_64.whl#sha256=" in requirement
+    assert environments.catalog()["profiles"]["groot"]["versions"]["torchcodec"] == "0.4.0"
+
+
+def test_groot_profile_includes_its_declared_training_dependency():
+    profile = environments.catalog()["profiles"]["groot"]
+    assert profile["versions"]["deepspeed"] == "0.17.6"
+    assert "deepspeed==0.17.6" in environments.lock_path("groot").read_text().splitlines()
+    assert any(item["package"] == "deepspeed" for item in profile["amendments"])
+
+
 def test_wrong_root_is_not_silently_replaced(tmp_path, monkeypatch):
     monkeypatch.setenv("DREAMVLA_ROOT", str(tmp_path))
     with pytest.raises(FileNotFoundError, match="full DreamVLA checkout"):

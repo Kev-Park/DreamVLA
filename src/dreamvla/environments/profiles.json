@@ -319,6 +319,14 @@
         "groot"
       ],
       "local_packages": [],
+      "amendments": [
+        {
+          "date": "2026-12-06",
+          "package": "deepspeed",
+          "version": "0.17.6",
+          "reason": "The pinned GR00T package requires this dependency; the installed-state capture omitted it. No training backend or experiment settings are selected by adding it."
+        }
+      ],
       "versions": {
         "absl-py": "2.4.0",
         "accelerate": "1.13.0",
@@ -341,6 +349,7 @@
         "cryptography": "42.0.8",
         "cycler": "0.12.1",
         "datasets": "3.6.0",
+        "deepspeed": "0.17.6",
         "diffusers": "0.35.1",
         "dill": "0.3.8",
         "dm-tree": "0.1.9",

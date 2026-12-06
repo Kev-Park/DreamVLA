@@ -69,6 +69,14 @@ Vulkan/graphics support are additional simulator requirements. Package version
 checks cannot establish those capabilities. Adroit's RHEL host needs an
 appropriate container; the old Isaac 5.1 container is not implicitly upgraded.
 
+Isaac Sim requires NVIDIA's license acceptance before its first import/startup.
+After reviewing and accepting the applicable terms, headless users can supply
+`OMNI_KIT_ACCEPT_EULA=YES` in the child process environment. The installer does
+not accept terms automatically or persist this setting account-wide. Without
+acceptance, even `from isaaclab.app import AppLauncher` can stop before any GPU
+or environment is created. See
+[NVIDIA's installation instructions](https://docs.isaacsim.omniverse.nvidia.com/latest/installation/install_python.html).
+
 The captures are not resolver-generated proofs of dependency closure. Existing
 installations can contain upstream metadata inconsistencies or custom optional
 dependency choices. Installation uses `--no-deps` deliberately to preserve the
@@ -76,6 +84,12 @@ captured versions rather than allowing an upstream installer to select a new
 stack. Run `uv pip check --python PREFIX/bin/python` separately and inspect its
 output. A successful `env check` means the captured versions match; it does not
 replace that metadata check or runtime tests.
+
+The GR00T profile includes a recorded correction to the capture:
+`deepspeed==0.17.6`, required by the pinned GR00T package but absent from the
+old environment. This installs the declared dependency without selecting a
+different training backend. TorchCodec is pinned to the exact CPU wheel to
+prevent the additional CUDA index from selecting a different local build.
 
 ## Prepare dependency source checkouts
 
