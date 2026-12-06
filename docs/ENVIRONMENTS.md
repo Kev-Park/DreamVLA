@@ -216,5 +216,14 @@ or asset/model provisioning. Earlier inline startup probes crashed; the
 qualified invocation is the normal file-based launcher above. The host OS,
 GPU driver and system media libraries were existing prerequisites, not rebuilt.
 
+The fresh GR00T runtime also loaded an existing private checkpoint read-only
+and completed one synthetic observation request through `Gr00tPolicy.get_action`.
+Motion-token output had shape `[1, 40, 64]`; each hand output had shape
+`[1, 40, 7]`. All outputs were finite, and the process exited with code 0.
+This test used existing external weights and a cached base processor, not
+automatic model provisioning or a robot rollout. Normal network access was
+required: an offline attempt failed because the pinned Transformers tokenizer
+requests Hugging Face model metadata even with cached processor files.
+
 Legacy OmniControl/retargeting environments are separate tools. They have not
 been collapsed into these profiles or certified as recreated by this step.
