@@ -159,22 +159,23 @@ def run(source, destination, only_frame=None):
                     task_j.extend(np.eye(dim)*(30*join))
                     task_e.extend(difference[active]*(30*join))
             for j,target in zip(range(37,44),finger_target):
-                row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=3.
-                task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*3.)
+                finger_weight=240. if canonical_grasp and contact else 3.
+                row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=finger_weight
+                task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*finger_weight)
             mujoco.mj_jac(m,d,j1,None,d.xpos[left_wrist],left_wrist)
             mujoco.mj_jac(m,d,j2,None,d.xpos[pelvis],pelvis)
             task_j.extend((j1-j2)[:,active]*12)
             task_e.extend((d.xpos[pelvis]+unused_offset-d.xpos[left_wrist])*12)
             for b, point, target, weight in [
-                (feet[0], d.xpos[feet[0]], foot_positions[0], 80),
-                (feet[1], d.xpos[feet[1]], foot_positions[1], 80),
+                (feet[0], d.xpos[feet[0]], foot_positions[0], 400 if canonical_grasp else 80),
+                (feet[1], d.xpos[feet[1]], foot_positions[1], 400 if canonical_grasp else 80),
                 (wrist, d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset, target_grip, 240)]:
                 mujoco.mj_jac(m, d, j1, None, point, b)
                 task_j.extend(j1[:, active] * weight)
                 task_e.extend((target-point) * weight)
             for b, target, weight in [(feet[0], foot_rotations[0], 12),
                                       (feet[1], foot_rotations[1], 12),
-                                      (wrist, target_rotation, 12)]:
+                                      (wrist, target_rotation, 120 if canonical_grasp else 12)]:
                 mujoco.mj_jac(m, d, None, rotj, d.xpos[b], b)
                 if b == wrist and not canonical_grasp:
                     axis = np.cross(d.xmat[b].reshape(3, 3)[:, 2], target_up)
@@ -239,13 +240,15 @@ def run(source, destination, only_frame=None):
                     ce.append(margin-c.dist)
             return np.array(task_j), np.array(task_e), np.array(cj).reshape(-1, dim), np.array(ce), worst
 
-        for iteration in range(180):
+        for iteration in range(360 if canonical_grasp else 180):
             A, e, C, gap, worst = residuals()
             feasible_grip=np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3,3)@grip_offset-target_grip)<.0015
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.001
             upright_error=np.linalg.norm(d.xmat[torso].reshape(3,3)[:2,2]) if clip in [3,4] and lift_blend>.9 else 0.
             height_error=abs(d.qpos[2]-(original[0,2]-.03)) if clip in [3,4] and lift_blend>.9 else 0.
             settled=iteration>=20 and feasible_grip and feasible_feet and upright_error<.08 and height_error<.10
+            if canonical_grasp:
+                settled=settled and np.linalg.norm(Rotation.from_matrix(target_rotation@d.xmat[wrist].reshape(3,3).T).as_rotvec())<.001 and np.max(np.abs(d.qpos[[m.jnt_qposadr[j] for j in range(37,44)]]-finger_target))<.001
             if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
                 break
             mujoco.mj_differentiatePos(m, difference, 1., d.qpos, original[f])
@@ -320,6 +323,7 @@ def run(source, destination, only_frame=None):
         q[f] = d.qpos
         _, e, _, gap, worst = residuals()
         row = dict(frame=f, iterations=iteration+1, max_penetration_m=worst,
+                   wrist_rotation_error_rad=float(np.linalg.norm(Rotation.from_matrix(target_rotation@d.xmat[wrist].reshape(3,3).T).as_rotvec())),
                    pelvis_height_m=float(d.qpos[2]),torso_upright_cosine=float(d.xmat[torso].reshape(3,3)[2,2]),
                    grip_error_m=float(np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3, 3)@grip_offset-target_grip)),
                    foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
@@ -336,7 +340,7 @@ def run(source, destination, only_frame=None):
                   joint_positions=q[:, 7:], body_positions=np.array(positions))
     np.savez(destination/'g1_motion.npz', **motion)
     write(destination/'wholebody_repair_audit.json', dict(frames=rows_out, only_frame=only_frame,
-                                                        physical_grasp_validated=False,grasp_height_above_object_center_m=.04,contact_frame=contact_frame))
+                                                        physical_grasp_validated=False,grasp_height_above_object_center_m=0. if canonical_grasp else .04,contact_frame=contact_frame))
     print('WHOLEBODY_COMPLETE', flush=True)
 
 
