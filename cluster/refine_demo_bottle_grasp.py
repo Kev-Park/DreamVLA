@@ -27,9 +27,13 @@ def cost(x):
     if calls%300==0:print(json.dumps(dict(calls=calls,cost=float(value),digit_gaps_m=gaps.tolist(),max_angular_gap_deg=float(np.degrees(angular_gap)),penetration_m=depth)),flush=True)
     return value
 rows=[];best=None
-for trial,delta in enumerate([0.,.25,-.25]):
+def clearance(x):
+    gaps,_,_=measure(x)
+    minimum=min([float(c.dist) for c in d.contact]+[.003])
+    return np.r_[gaps-.00015,.0008-gaps,minimum-.00005]
+for trial,delta in enumerate([0.,.03,-.03]):
     initial=seed.copy();initial[2]=np.clip(initial[2]+delta,*bounds[2])
-    result=minimize(cost,initial,method='SLSQP',bounds=bounds,options=dict(maxiter=350,ftol=1e-12))
+    result=minimize(cost,initial,method='SLSQP',bounds=bounds,constraints=[dict(type='ineq',fun=clearance)],options=dict(maxiter=500,ftol=1e-12))
     gaps,angle,depth=measure(result.x);row=dict(trial=trial,optimizer_success=bool(result.success),score=float(result.fun),object_center_in_wrist=[*result.x[:2],0.],finger_qpos=result.x[2:].tolist(),digit_gaps_m=gaps.tolist(),max_angular_gap_deg=float(np.degrees(angle)),max_penetration_m=depth)
     rows.append(row)
     if best is None or row['score']<best['score']:best=row
