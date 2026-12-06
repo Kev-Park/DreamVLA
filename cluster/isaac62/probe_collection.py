@@ -103,10 +103,14 @@ def main():
                 if summary is None:
                     raise RuntimeError('Missing exact collector episode accounting')
                 counts = list(map(int, summary.groups()))
-                if (counts[2] != args.max_expert_attempts or not 1 <= counts[1] <= counts[2]
+                # The denominator is the whole motion library, even when --motion-range
+                # restricts this check to a smaller prefix.
+                if (not 1 <= counts[1] <= min(args.max_expert_attempts, counts[2])
                         or counts[-1] or counts[0]+sum(counts[3:6]) != counts[1]):
                     raise RuntimeError('Invalid collector success/rejection/error accounting: '+str(counts))
                 phase['episode_accounting'] = counts
+                phase['requested_attempt_limit'] = args.max_expert_attempts
+                phase['motion_library_size'] = counts[2]
             phase['completed'] = True
         import h5py
         import numpy as np
