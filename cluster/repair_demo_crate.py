@@ -142,6 +142,15 @@ def run(source, destination, only_frame=None):
             targets.append((hand,offset,target,rotation))
         target_grip=targets[0][2]
         if only_frame is None and f and not independent:d.qpos[:]=q[f-1]
+        if only_frame is None and f and settings.get('keypose_seed'):
+            # Advance toward the continuous feasible keypose seed before local
+            # correction, instead of repeatedly starting from a stalled pose.
+            mujoco.mj_differentiatePos(m,difference,1.,q[f-1],original[f])
+            rate=np.full(dim,np.deg2rad(4.));rate[:3]=.012;rate[3:6]=np.deg2rad(2.)
+            for k,j in enumerate(joints,6):
+                if j in finger_joints:rate[k]=np.deg2rad(6.)
+            velocity=np.zeros(m.nv);velocity[active]=np.clip(difference[active],-rate,rate)
+            mujoco.mj_integratePos(m,d.qpos,velocity,1.)
         finger_target=[]
         for j in finger_joints:
             index=(j-23) if j<30 else (j-37)
