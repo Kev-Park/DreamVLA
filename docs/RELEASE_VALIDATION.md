@@ -24,6 +24,7 @@ the final publication commit.
 | Recording/conversion | Production recording and conversion/export code passed explicit synthetic fixtures, with decoded video frames and exact recorded action/state array checks. A synthetic fixture is not a successful physical demonstration. |
 | GR00T training | A real fine-tune optimizer update and inference export passed. A separate fresh process restored a full model/optimizer/scheduler/trainer checkpoint and advanced from step 1 to step 2. |
 | GR00T service | The unchanged production service returned finite token/hand action chunks for two requests with reset between requests, using the temporary cached-backbone fixture described below. |
+| Evaluation entrypoints | Nominal SONIC, the new pick smoke checkpoint and the new walk smoke checkpoint each completed real evaluator rollouts with finite MPJPE and episode outputs. Pick/nominal recorded 1,024 frames across two episodes; walk recorded 1,210 across two. These are execution checks, not performance estimates. |
 
 ## Cosmos test boundary
 
