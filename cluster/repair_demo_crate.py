@@ -10,7 +10,7 @@ from pathlib import Path
 
 import mujoco
 import numpy as np
-from scipy.optimize import minimize, lsq_linear
+from scipy.optimize import minimize, lsq_linear, least_squares
 from scipy.spatial.transform import Rotation
 from scipy.spatial import ConvexHull
 from scipy.ndimage import gaussian_filter1d
@@ -169,6 +169,25 @@ def run(source, destination, only_frame=None):
         if only_frame is not None and not (source/'repair_source.py').exists():
             for j,target in zip(finger_joints,finger_target):
                 d.qpos[m.jnt_qposadr[j]]=np.clip(target,*m.jnt_range[j])
+
+        if only_frame is not None and settings.get('source_task') == 'floor pickup, tabletop placement, release':
+            # Put wrists above the rail before attempting fingertip contact.
+            # The low-weight wrist guide alone can pull palms/forearms through
+            # a crate side while fitting a distant rim. This initial IK is
+            # allowed to be infeasible; the following full fit must clear it.
+            arm_joints=[j for j in joints if any(part in mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_JOINT,j) for part in ['shoulder','elbow','wrist'])]
+            addresses=m.jnt_qposadr[arm_joints]
+            lower=m.jnt_range[arm_joints,0];upper=m.jnt_range[arm_joints,1]
+            seed=np.clip(d.qpos[addresses],lower+1e-8,upper-1e-8)
+            def wrist_seed_error(values):
+                d.qpos[addresses]=values;kin(m,d);errors=[]
+                for hand,offset,target,rotation in targets:
+                    errors.extend((d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)*10)
+                    errors.extend(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())
+                return np.r_[errors,(values-seed)*.01]
+            fitted=least_squares(wrist_seed_error,seed,bounds=(lower,upper),max_nfev=120)
+            d.qpos[addresses]=fitted.x
+            print('WRIST_ABOVE_RIM_SEED',dict(frame=f,cost=float(fitted.cost),evaluations=fitted.nfev),flush=True)
 
         def residuals():
             nonlocal digit_gaps
