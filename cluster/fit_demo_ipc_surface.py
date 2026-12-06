@@ -11,10 +11,12 @@ from pathlib import Path
 import numpy as np
 import torch
 import ipctk
+import mujoco
 from scipy.sparse import coo_matrix,diags,eye,kron
 from scipy.sparse.linalg import spsolve
 from demo_human_surface import load_surface
 from repair_demo_rest_surface import intersections
+from demo_ground_clearance import ground_height
 
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--sequence',action='store_true');p.add_argument('--initial-correction',type=Path);a=p.parse_args()
 src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
@@ -34,6 +36,15 @@ if a.initial_correction:
     initial=np.load(a.initial_correction);goal=target(1.)
     if not np.array_equal(initial['faces'],faces) or not np.allclose(goal,initial['reference_vertices'],atol=1e-6,rtol=0):raise ValueError('Initial correction does not match the exact source pose and surface')
     x=goal+initial['offset']
+floor=None
+if (src/'scene.xml').exists() and (src/'retarget_receipt.json').exists():
+    scene=mujoco.MjModel.from_xml_path(str(src/'scene.xml'));scene_data=mujoco.MjData(scene);mujoco.mj_kinematics(scene,scene_data)
+    floor=ground_height(scene,scene_data)
+    meta=json.loads((src/'retarget_receipt.json').read_text());floor_normal=np.array(meta['camera_to_robotworld_rotation'])[2]*meta['human_to_robot_scale'];floor_origin=float(meta['camera_position'][2]);floor_clearance=.0002
+    # Translation preserves the collision-free canonical surface while placing
+    # its initial lowest vertex above the actual scene floor.
+    lift=max(0.,floor+floor_clearance-float(np.min(x@floor_normal+floor_origin)))
+    x+=lift*floor_normal/np.dot(floor_normal,floor_normal)
 edges=np.unique(np.sort(np.concatenate([faces[:,[0,1]],faces[:,[1,2]],faces[:,[2,0]]]),axis=1),axis=0)
 mesh=ipctk.CollisionMesh(x,edges,faces)
 if ipctk.has_intersections(mesh,x):raise RuntimeError('Initial canonical shape intersects; refusing unsafe IPC initialization')
@@ -61,6 +72,11 @@ for stage,(frame,alpha) in enumerate(stages,1):
         hessian=quadratic+barrier.hessian(c,mesh,x,ipctk.PSDProjectionMethod.CLAMP)
         step=spsolve(hessian,-gradient).reshape(-1,3)
         if not np.isfinite(step).all():raise RuntimeError('Nonfinite IPC step')
+        if floor is not None:
+            # Project only the proposed normal displacement. Both endpoints of
+            # the CCD segment then remain in the floor's admissible halfspace.
+            missing=np.maximum(floor+floor_clearance-((x+step)@floor_normal+floor_origin),0.)
+            step+=missing[:,None]*floor_normal[None]/np.dot(floor_normal,floor_normal)
         fraction=float(ipctk.compute_collision_free_stepsize(mesh,x,x+step))
         fraction=min(1.,fraction*.99)
         before=energy(x,goal,c)
@@ -73,6 +89,7 @@ for stage,(frame,alpha) in enumerate(stages,1):
         if np.linalg.norm(step*fraction,axis=1).max()<1e-5:break
     bad=bool(ipctk.has_intersections(mesh,x))
     row=dict(stage=stage,frame=frame,alpha=float(alpha),iterations=iteration+1,intersections=bad,max_target_error_m=float(np.linalg.norm(x-goal,axis=1).max()),mean_target_error_m=float(np.linalg.norm(x-goal,axis=1).mean()))
+    row['floor_penetration_m']=max(0.,float(floor-np.min(x@floor_normal+floor_origin))) if floor is not None else None
     history.append(row);print(json.dumps(row),flush=True)
     np.savez(dst/'surface_progress.npz',positions=x,stage=stage)
     if bad:raise RuntimeError('Independent IPC intersection check failed')
