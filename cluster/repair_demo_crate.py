@@ -52,6 +52,9 @@ def run(source, destination, only_frame=None, frame_range=None):
             raise RuntimeError('Object path intersects environment; repair it before fitting the robot')
     support_path=Path(settings.get('support_reference',str(source.parents[1]/'demo_reconstruction_v12_manual12/clip03')))
     support_reference=np.load(support_path/'g1_motion.npz')['qpos']
+    human=np.load(source/'human_parameters.npz')
+    meta=json.loads((source/'retarget_receipt.json').read_text())
+    observed_joints=human['incam_joints_smpl24']@np.array(meta['camera_to_robotworld_rotation']).T*meta['human_to_robot_scale']+meta['camera_position']
     approach_start=settings.get('approach_start',90);contact_frame=settings.get('contact_frame',140)
     independent=settings.get('independent_frames',False)
     original = q.copy()
@@ -60,6 +63,8 @@ def run(source, destination, only_frame=None, frame_range=None):
         original[:, :3] = gaussian_filter1d(original[:, :3], 2., axis=0)
     body = lambda name: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
     feet = [body(s+'_ankle_roll_link') for s in ['left', 'right']]
+    d.qpos[:]=support_reference[0];kin(m,d)
+    ankle_xy_offset=d.xpos[feet,:2].copy()-observed_joints[0,[7,8],:2]
     wrist = body('right_wrist_yaw_link')
     left_wrist = body('left_wrist_yaw_link')
     pelvis = body('pelvis')
@@ -126,6 +131,10 @@ def run(source, destination, only_frame=None, frame_range=None):
         d.mocap_quat[0] = objects['quaternion_wxyz'][f]
         kin(m, d)
         foot_positions = d.xpos[feet].copy()
+        if held_grasp:
+            # Follow observed ankle displacement, not discontinuities introduced
+            # by the older robot retarget. Retain its initial embodiment offset.
+            foot_positions[:,:2]=observed_joints[f,[7,8],:2]+ankle_xy_offset
         # Manual stance correction: place the right foot 10 cm outward
         # so the crouched knee does not occupy the reaching arm's corridor.
         if clip in [5,6]:foot_positions[1, :2] += [.06, .08]
