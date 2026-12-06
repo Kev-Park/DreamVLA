@@ -170,7 +170,11 @@ def run(source, destination, only_frame=None):
             for j,target in zip(finger_joints,finger_target):
                 d.qpos[m.jnt_qposadr[j]]=np.clip(target,*m.jnt_range[j])
 
-        if only_frame is not None and settings.get('source_task') == 'floor pickup, tabletop placement, release':
+        resume_contact=False
+        if only_frame is not None and (source/'wholebody_repair_audit.json').exists():
+            old=json.loads((source/'wholebody_repair_audit.json').read_text())
+            resume_contact=any(row['frame']==f and row['max_penetration_m']<=1e-8 and row['foot_error_m']<.005 and max(row['digit_surface_gaps_m'],default=float('inf'))<.005 for row in old['frames'])
+        if only_frame is not None and not resume_contact and settings.get('source_task') == 'floor pickup, tabletop placement, release':
             # Put wrists above the rail before attempting fingertip contact.
             # The low-weight wrist guide alone can pull palms/forearms through
             # a crate side while fitting a distant rim. This initial IK is
