@@ -25,7 +25,9 @@ def main():
     parser.add_argument('--task', default='Isaac-Motion-Tracking-Pick-BinaryFingers-v0')
     parser.add_argument('--checkpoint', type=Path)
     parser.add_argument('--ref-motions-path', type=Path, required=True)
-    parser.add_argument('--sonic-pt', type=Path, required=True)
+    models = parser.add_mutually_exclusive_group(required=True)
+    models.add_argument('--sonic-pt', type=Path)
+    models.add_argument('--sonic-release', type=Path)
     parser.add_argument('--asset-cwd', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--runtime-python', type=Path,
@@ -34,6 +36,13 @@ def main():
                         choices=['additive', 'additive_free', 'multiplicative',
                                  'multiplicative_free', 'unclamped', 'direct'])
     args = parser.parse_args()
+    if args.sonic_pt:
+        model_args = ['--sonic-pt', str(args.sonic_pt.expanduser().resolve(strict=True))]
+    else:
+        model_args = []
+        for flag, name in [('--sonic-encoder-onnx', 'model_encoder.onnx'),
+                           ('--sonic-decoder-onnx', 'model_decoder.onnx')]:
+            model_args += [flag, str((args.sonic_release / name).expanduser().resolve(strict=True))]
     for name in ('checkpoint', 'ref_motions_path', 'sonic_pt', 'asset_cwd'):
         value = getattr(args, name)
         if value is not None:
@@ -65,9 +74,11 @@ def main():
                    '--num_episodes', '1', '--max_steps', '800', '--seed', '17',
                    '--motion-id', '0', '--task', args.task,
                    '--waist-dof', '29', '--skip-start-frames', '0',
-                   '--sonic-pt', str(args.sonic_pt),
+                   *model_args,
                    '--ref-motions-path', str(args.ref_motions_path),
-                   '--residual-transform', args.residual_transform]
+                   '--residual-transform', args.residual_transform,
+                   '--kit_args', '--portable-root '+str(output.parent/'kit')+
+                   ' --/plugins/carb.tasking.plugin/threadCount=8']
         command += ['--path', str(args.checkpoint)] if args.checkpoint else ['--zero-residual']
         if args.runtime_python is not None:
             runtime = args.runtime_python.expanduser().absolute()

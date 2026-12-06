@@ -23,7 +23,9 @@ def main():
         raise SystemExit('Requires one manually reviewed physical GPU 0')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--checkpoint', type=Path, required=True)
-    parser.add_argument('--sonic-pt', type=Path, required=True)
+    models = parser.add_mutually_exclusive_group(required=True)
+    models.add_argument('--sonic-pt', type=Path)
+    models.add_argument('--sonic-release', type=Path)
     parser.add_argument('--ref-motions-path', type=Path, required=True)
     parser.add_argument('--asset-cwd', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
@@ -34,6 +36,13 @@ def main():
     parser.add_argument('--max-expert-attempts', type=int, default=1,
                         help='At most three preset references for passing-filter coverage')
     args = parser.parse_args()
+    if args.sonic_pt:
+        model_args = ['--sonic-pt', str(args.sonic_pt.expanduser().resolve(strict=True))]
+    else:
+        model_args = []
+        for flag, name in [('--sonic-encoder-onnx', 'model_encoder.onnx'),
+                           ('--sonic-decoder-onnx', 'model_decoder.onnx')]:
+            model_args += [flag, str((args.sonic_release / name).expanduser().resolve(strict=True))]
     if not 1 <= args.max_expert_attempts <= 3:
         parser.error('--max-expert-attempts must be between one and three')
     output = args.output.expanduser().resolve()
@@ -58,12 +67,14 @@ def main():
         command = [str(runtime), str(root/'Training/scripts/reinforcement_learning/rsl_rl/collect_sonic_adapter.py'),
                    '--headless', '--device', 'cuda:0', '--num_envs', '1',
                    '--checkpoint-path', str(args.checkpoint.expanduser().resolve(strict=True)),
-                   '--sonic-pt', str(args.sonic_pt.expanduser().resolve(strict=True)),
+                   *model_args,
                    '--ref-motions-path', str(args.ref_motions_path.expanduser().resolve(strict=True)),
                    '--task', 'Isaac-Motion-Tracking-Pick-Cam-HOI-v0',
                    '--waist-dof', '29', '--skip-start-frames', '0',
                    '--seed', '17', '--motion-range', '0', str(args.max_expert_attempts), '--num-samples', '1',
-                   '--rollout-length', '1200', '--residual-transform', 'additive_free']
+                   '--rollout-length', '1200', '--residual-transform', 'additive_free',
+                   '--kit_args', '--portable-root '+str(output.parent/'kit')+
+                   ' --/plugins/carb.tasking.plugin/threadCount=8']
         for name, extra, marker in (
                 ('determinism', ['--dagger-selftest-determinism', '16'], '[selftest-determinism] PASS'),
                 ('restore', ['--dagger-selftest-restore', '8', '16'], '[selftest-restore] PASS'),
