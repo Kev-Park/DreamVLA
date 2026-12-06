@@ -366,6 +366,7 @@ def run(source, destination, only_frame=None):
                    grip_error_m=float(np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3, 3)@grip_offset-target_grip)),
                    foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
         rows_out.append(row)
+        write(destination/'repair_rows.json',rows_out)
         if only_frame is not None or f % 20 == 0:
             print(json.dumps(row), flush=True)
             np.savez(destination/'repair_progress.npz',qpos=q,completed_frame=f)
@@ -377,9 +378,14 @@ def run(source, destination, only_frame=None):
     motion.update(qpos=q, root_translation=q[:, :3], root_quaternion_wxyz=q[:, 3:7],
                   joint_positions=q[:, 7:], body_positions=np.array(positions))
     np.savez(destination/'g1_motion.npz', **motion)
+    geometry_valid=all(row['max_penetration_m']<=1e-8 for row in rows_out)
+    support_valid=all(row['foot_error_m']<=.005 for row in rows_out)
+    grasp_valid=all(row['grip_error_m']<=.005 and row['wrist_rotation_error_rad']<=.01 for row in rows_out if row['frame']>=contact_frame)
     write(destination/'wholebody_repair_audit.json', dict(frames=rows_out, only_frame=only_frame,
+                                                        candidate_valid=geometry_valid and support_valid and grasp_valid,
+                                                        full_sequence=len(rows_out)==len(q),interpolation_validated=False,
                                                         physical_grasp_validated=False,grasp_height_above_object_center_m=0. if canonical_grasp else .04,contact_frame=contact_frame))
-    print('WHOLEBODY_COMPLETE', flush=True)
+    print('CANDIDATE_FIT_VALID' if geometry_valid and support_valid and grasp_valid else 'CANDIDATE_FIT_REJECTED', flush=True)
 
 
 if __name__ == '__main__':
