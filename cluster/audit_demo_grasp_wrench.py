@@ -13,7 +13,7 @@ m=mujoco.MjModel.from_xml_path(str(a.folder/'scene.xml'));d=mujoco.MjData(m)
 motion=np.load(a.motion_file or a.folder/'g1_motion.npz');o=np.load(a.folder/'object_motion.npz');d.qpos[:]=motion['qpos'][a.frame];d.mocap_pos[0]=o['position'][a.frame];d.mocap_quat[0]=o['quaternion_wxyz'][a.frame];kin(m,d)
 oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');obj=np.flatnonzero(m.geom_bodyid==oid);columns=[];sides=[];contacts=[]
 for g in range(m.ngeom):
-    name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or ''
+    name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_BODY,int(m.geom_bodyid[g])) or ''
     if not ('_hand_' in name and m.geom_contype[g]):continue
     for h in obj:
         points=np.zeros(6);gap=float(mujoco.mj_geomDistance(m,d,g,int(h),.001,points))
