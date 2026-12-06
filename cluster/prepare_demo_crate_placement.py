@@ -69,6 +69,13 @@ def prepare(src, evidence, dst, axis):
     settings.update(source_task='floor pickup, tabletop placement, release',release_start=264 if clip==5 else 222,release_end=282 if clip==5 else 240,placement_frame=234 if clip==5 else 222,object_waypoint_frames=times,object_waypoints=points.tolist(),placement_route_axis=axis)
     settings.pop('front_carry_correction',None)
     write(dst/'manual_path_edits.json',settings)
+    # Warm-start the tabletop fit from the earlier bilateral grasp, not the
+    # unoptimized frames left in the one-frame floor-pickup pilot export.
+    grasp_seed=src.parents[1]/'demo_reconstruction_v12_crate_front_carry_pilot2'/src.name/'g1_motion.npz'
+    if grasp_seed.exists():
+        motion=dict(np.load(src/'g1_motion.npz'));motion['qpos']=motion['qpos'].copy()
+        motion['qpos'][settings['contact_frame']+1:settings['release_start']+1]=np.load(grasp_seed)['qpos'][-1]
+        np.savez(dst/'g1_motion.npz',**motion)
     worst=0.;failure=None
     for f in range(4*(len(q)-1)+1):
         t=f/4;lo=int(t);hi=min(lo+1,len(q)-1);u=t-lo
