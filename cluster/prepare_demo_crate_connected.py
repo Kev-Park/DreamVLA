@@ -4,7 +4,7 @@ from pathlib import Path
 import mujoco,numpy as np
 from scipy.interpolate import PchipInterpolator
 from scipy.spatial.transform import Rotation,Slerp
-from fit_demo_dreamcontrol_hands import write
+from fit_demo_dreamcontrol_hands import write,kin
 
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);a=p.parse_args()
 src=a.source;dst=a.destination;base=src.parents[1];clip=int(src.name.removeprefix('clip'))
@@ -40,6 +40,19 @@ for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_
  if (src/name).exists():shutil.copy2(src/name,dst/name)
 (dst/'environment').symlink_to((src/'environment').resolve(),target_is_directory=True);shutil.copy2(src.parent/'shared_scene.json',dst.parent/'shared_scene.json')
 motion['qpos']=q;np.savez(dst/'g1_motion.npz',**motion)
+data=mujoco.MjData(model);grasp=json.loads((base/'demo_dreamcontrol_grasp_geometry2/rail_enclosure_axisz.json').read_text())['best']
+offset=np.array(grasp['object_center_in_wrist']);guides=[];rotations=[]
+for side in ['right','left']:
+ hand=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,side+'_wrist_yaw_link');off=offset*(np.array([1,-1,1]) if side=='left' else 1)
+ endpoints=[];rots=[]
+ for key in [values[0],pickup]:
+  data.qpos[:]=key;kin(model,data);rot=data.xmat[hand].reshape(3,3);endpoints.append(data.xpos[hand]+rot@off);rots.append(rot.copy())
+ start,goal=endpoints;middle=start.copy();middle[2]=min(.38,goal[2]+.08)
+ lower_frame=s['approach_start']+int(.6*(contact-s['approach_start']))
+ guides.append(PchipInterpolator([0,s['approach_start'],lower_frame,contact,len(q)-1],[start,start,middle,goal,goal],axis=0)(t))
+ blend=np.clip((t-s['approach_start'])/(contact-s['approach_start']),0,1)
+ rotations.append(Slerp([0,1],Rotation.from_matrix(np.stack(rots)))(blend).as_matrix())
+np.savez(dst/'approach_wrist_targets.npz',positions=np.stack(guides,axis=1),rotations=np.stack(rotations,axis=1),scope='Lower outside near edge, then reach below tabletop; pre-contact guides only')
 s.update(repair_start_frame=0,prepared_bilateral_approach=True,keypose_seed='Validated pickup, pull, lift, tabletop pose; release guide from original standing pose. Interpolation still requires full fitting/audit.')
 write(dst/'manual_path_edits.json',s);write(dst/'keypose_receipt.json',dict(frames=times,trajectory_validated=False,source=str(src),seed_checks=seed_checks,seed_max_gap_m=.002))
 print('CONNECTED_SEED_ONLY',times,flush=True)

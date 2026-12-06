@@ -23,7 +23,7 @@ def run(source, destination, only_frame=None):
     destination.mkdir(parents=True, exist_ok=False)
     for name in ['scene.xml', 'scene_parameters.json', 'retarget_receipt.json',
                  'human_parameters.npz', 'g1_motion.npz', 'object_motion.npz',
-                 'hand_model.json', 'manual_path_edits.json', 'object_scene_audit.json']:
+                 'hand_model.json', 'manual_path_edits.json', 'object_scene_audit.json', 'approach_wrist_targets.npz']:
         if (source/name).exists():
             shutil.copy2(source/name, destination/name)
     (destination/'environment').symlink_to((source/'environment').resolve(), target_is_directory=True)
@@ -41,6 +41,7 @@ def run(source, destination, only_frame=None):
     q = motion['qpos'].copy()
     clip=int(source.name.removeprefix('clip'))
     settings=json.loads((source/'manual_path_edits.json').read_text())
+    approach=np.load(source/'approach_wrist_targets.npz') if (source/'approach_wrist_targets.npz').exists() else None
     if settings.get('source_task') == 'floor pickup, tabletop placement, release':
         audit=json.loads((source/'object_scene_audit.json').read_text())
         if audit['max_penetration_m']>1e-8:
@@ -149,6 +150,8 @@ def run(source, destination, only_frame=None):
             current_R=d.xmat[hand].reshape(3,3)
             rotation=current_R if settings.get('prepared_bilateral_approach') and f<contact_frame else Rotation.from_rotvec(Rotation.from_matrix(desired_rotation@current_R.T).as_rotvec()*blend).as_matrix()@current_R
             targets.append((hand,offset,target,rotation))
+        if approach is not None and f<contact_frame:
+            targets=[(hand,offset,approach['positions'][f,k],approach['rotations'][f,k]) for k,(hand,offset,_,_) in enumerate(targets)]
         target_grip=targets[0][2]
         if only_frame is None and f and not independent:d.qpos[:]=q[f-1]
         if only_frame is None and f and settings.get('keypose_seed'):
@@ -159,7 +162,15 @@ def run(source, destination, only_frame=None):
             for k,j in enumerate(joints,6):
                 if j in finger_joints:rate[k]=np.deg2rad(6.)
             velocity=np.zeros(m.nv);velocity[active]=np.clip(difference[active],-rate,rate)
-            mujoco.mj_integratePos(m,d.qpos,velocity,1.)
+            best=None
+            # Predictor is only a warm start: never leap through the table
+            # before the local constrained solve has a chance to act.
+            for fraction in [1.,.5,.25,.125,.0625,0.]:
+                d.qpos[:]=q[f-1];mujoco.mj_integratePos(m,d.qpos,velocity,fraction);kin(m,d)
+                depth=max([-float(c.dist) for c in d.contact if robot[c.geom1] or robot[c.geom2]]+[0.])
+                if best is None or depth<best[0]:best=(depth,d.qpos.copy())
+                if depth<=1e-8:break
+            d.qpos[:]=best[1]
         finger_target=[]
         for j in finger_joints:
             index=(j-23) if j<30 else (j-37)
