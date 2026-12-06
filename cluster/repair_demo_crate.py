@@ -292,7 +292,7 @@ def run(source, destination, only_frame=None):
                         accepted=True;break
             if not accepted:
                 d.qpos[:] = before
-                if only_frame is not None:
+                if iteration < 170:
                     numerical = []
                     for k in range(dim):
                         values = []
@@ -304,7 +304,20 @@ def run(source, destination, only_frame=None):
                             values.append(te@te+cg@cg*1e6)
                         numerical.append((values[1]-values[0])/2e-6)
                     analytic = -2*(A.T@e+C.T@gap*1e6)
-                    print('STALLED',dict(success=bool(result.success),message=str(result.message),score=float(score),gradient_error=float(np.max(np.abs(np.array(numerical)-analytic))),numeric=numerical,analytic=analytic.tolist()),flush=True)
+                    # Mesh closest features can switch during a contact step.
+                    # Use the actual local merit derivative when the analytic
+                    # contact linearization fails, without weakening acceptance.
+                    numerical=np.asarray(numerical)
+                    diagonal=(A*A).sum(0)+(C*C).sum(0)*1e6+reg
+                    step=np.clip(-numerical/(2*diagonal),lower,upper)
+                    for fraction in [1.,.5,.25,.125,.0625,.03125,.015625,.0078125,.00390625,.001953125]:
+                        d.qpos[:]=before;velocity=np.zeros(m.nv);velocity[active]=step*fraction
+                        mujoco.mj_integratePos(m,d.qpos,velocity,1.)
+                        _,ne,_,ng,new_worst=residuals()
+                        if new_worst<=max(2e-5,worst*.999) and ne@ne+ng@ng*1e6<score-1e-10:
+                            accepted=True;break
+                    print('CONTACT_DERIVATIVE_FALLBACK',dict(frame=f,iteration=iteration,accepted=accepted,gradient_error=float(np.max(np.abs(numerical-analytic)))),flush=True)
+                    if accepted:continue
                     d.qpos[:] = before
                 break
         q[f] = d.qpos
