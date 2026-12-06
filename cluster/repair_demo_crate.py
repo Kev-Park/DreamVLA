@@ -291,13 +291,17 @@ def run(source, destination, only_frame=None):
             before = d.qpos.copy()
             score = e@e + gap@gap*1e6
             accepted = False
+            # A static candidate may traverse infeasible optimizer iterates to
+            # escape a poor initialization. This is not an executed trajectory;
+            # final geometric/contact checks remain mandatory. Sequential
+            # fitting retains its monotone penetration bound.
             for fraction in [1., .5, .25, .125, .0625, .03125, .015625, .0078125, .00390625, .001953125]:
                 d.qpos[:] = before
                 velocity = np.zeros(m.nv)
                 velocity[active] = step*fraction
                 mujoco.mj_integratePos(m, d.qpos, velocity, 1.)
                 _, ne, _, ng, new_worst = residuals()
-                if new_worst<=max(2e-5,worst*.999) and ne@ne + ng@ng*1e6 < score-1e-10:
+                if (only_frame is not None or new_worst<=max(2e-5,worst*.999)) and ne@ne + ng@ng*1e6 < score-1e-10:
                     accepted = True
                     break
             if not accepted:
@@ -310,7 +314,7 @@ def run(source, destination, only_frame=None):
                     d.qpos[:]=before;velocity=np.zeros(m.nv);velocity[active]=steepest*fraction
                     mujoco.mj_integratePos(m,d.qpos,velocity,1.)
                     _,ne,_,ng,new_worst=residuals()
-                    if new_worst<=max(2e-5,worst*.999) and ne@ne+ng@ng*1e6<score-1e-10:
+                    if (only_frame is not None or new_worst<=max(2e-5,worst*.999)) and ne@ne+ng@ng*1e6<score-1e-10:
                         accepted=True;break
             if not accepted:
                 d.qpos[:] = before
@@ -336,7 +340,7 @@ def run(source, destination, only_frame=None):
                         d.qpos[:]=before;velocity=np.zeros(m.nv);velocity[active]=step*fraction
                         mujoco.mj_integratePos(m,d.qpos,velocity,1.)
                         _,ne,_,ng,new_worst=residuals()
-                        if new_worst<=max(2e-5,worst*.999) and ne@ne+ng@ng*1e6<score-1e-10:
+                        if (only_frame is not None or new_worst<=max(2e-5,worst*.999)) and ne@ne+ng@ng*1e6<score-1e-10:
                             accepted=True;break
                     print('CONTACT_DERIVATIVE_FALLBACK',dict(frame=f,iteration=iteration,accepted=accepted,gradient_error=float(np.max(np.abs(numerical-analytic)))),flush=True)
                     if accepted:continue
@@ -370,9 +374,10 @@ def run(source, destination, only_frame=None):
     motion.update(qpos=q, root_translation=q[:, :3], root_quaternion_wxyz=q[:, 3:7],
                   joint_positions=q[:, 7:], body_positions=np.array(positions))
     np.savez(destination/'g1_motion.npz', **motion)
-    write(destination/'wholebody_repair_audit.json', dict(frames=rows_out, only_frame=only_frame,
+    candidate_valid=all(row['max_penetration_m']<=1e-8 and row['foot_error_m']<=.005 and (not (contact_frame<=row['frame']<settings.get('release_start',len(q))) or max(row['digit_surface_gaps_m'],default=float('inf'))<=.005) for row in rows_out)
+    write(destination/'wholebody_repair_audit.json', dict(frames=rows_out, only_frame=only_frame,candidate_valid=candidate_valid,
                                                         physical_grasp_validated=False,grasp_height_above_object_center_m=float(dimensions[2]/2-.009),bimanual=True,contact_frame=contact_frame))
-    print('WHOLEBODY_COMPLETE', flush=True)
+    print('CANDIDATE_FIT_VALID' if candidate_valid else 'CANDIDATE_FIT_REJECTED', flush=True)
 
 
 if __name__ == '__main__':
