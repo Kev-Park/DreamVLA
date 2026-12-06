@@ -18,7 +18,9 @@ quat=Rotation.from_matrix(r).as_quat()[[3,0,1,2]]
 E.SubElement(root.find('worldbody'),'camera',name='review_source',pos=' '.join(map(str,meta['camera_position'])),quat=' '.join(map(str,quat)),fovy=str(np.degrees(2*np.arctan(960/(2*np.array(meta['camera_intrinsics'])[1,1])))))
 m=mujoco.MjModel.from_xml_string(E.tostring(root,encoding='unicode'));m.vis.global_.offwidth=640;m.vis.global_.offheight=640
 motion=np.load(a.motion_file or a.folder/'g1_motion.npz')
-if 'completed_frame' in motion and a.frame>int(motion['completed_frame']):raise ValueError('Requested frame has not been fitted yet')
+if 'fitted_frames' in motion:
+ if a.frame not in motion['fitted_frames']:raise ValueError('Requested frame has not been fitted yet')
+elif 'completed_frame' in motion and a.frame>int(motion['completed_frame']):raise ValueError('Requested frame has not been fitted yet')
 d=mujoco.MjData(m);d.qpos[:]=motion['qpos'][a.frame];o=np.load(a.folder/'object_motion.npz');d.mocap_pos[0]=o['position'][a.frame];d.mocap_quat[0]=o['quaternion_wxyz'][a.frame];mujoco.mj_forward(m,d)
 renderer=mujoco.Renderer(m,height=640,width=640);panels=[]
 for azimuth in [None,45,135,245]:

@@ -19,7 +19,7 @@ from fit_demo_dreamcontrol_hands import belongs, kin, write
 from demo_ground_clearance import lowest_point,ground_height
 
 
-def run(source, destination, only_frame=None):
+def run(source, destination, only_frame=None, frame_range=None):
     destination.mkdir(parents=True, exist_ok=False)
     for name in ['scene.xml', 'scene_parameters.json', 'retarget_receipt.json',
                  'human_parameters.npz', 'g1_motion.npz', 'object_motion.npz',
@@ -100,7 +100,17 @@ def run(source, destination, only_frame=None):
         bottom=min(lowest_point(m,d,g)[2] for g in ground_geoms)
         if bottom<floor_z:original[f,2]+=floor_z+.001-bottom
     rows_out = []
+    if only_frame is not None and frame_range is not None:
+        raise ValueError('Choose a pose or a trajectory segment, not both')
     frames = [only_frame] if only_frame is not None else range(settings.get("repair_start_frame",0),len(q))
+    if frame_range is not None:
+        start, end = frame_range
+        if not (0 <= start < len(q) and 0 <= end < len(q)):
+            raise ValueError('Segment endpoints outside motion')
+        frames = range(start, end + (1 if end >= start else -1), 1 if end >= start else -1)
+        # Preserve the validated boundary pose exactly as the initializer.
+        original[start] = q[start]
+    previous_frame = None
     for f in frames:
         d.qpos[:] = support_reference[f]
         d.mocap_pos[0] = objects['position'][f]
@@ -146,18 +156,18 @@ def run(source, destination, only_frame=None):
                 point=objects['position'][f]+object_rotation@np.array([side*.07,dimensions[1]/2,dimensions[2]/2-.009])
                 desired_rotation=object_rotation@np.column_stack(([0,0,-1],[0,side,0],[side,0,0]))
             else:point=objects['position'][f]+object_rotation@np.array([side*dimensions[0]/2,0,dimensions[2]/2-.009])
-            target=current if settings.get('prepared_bilateral_approach') and f<contact_frame else current*(1-blend)+point*blend
+            target=current if settings.get('prepared_bilateral_approach') else current*(1-blend)+point*blend
             current_R=d.xmat[hand].reshape(3,3)
-            rotation=current_R if settings.get('prepared_bilateral_approach') and f<contact_frame else Rotation.from_rotvec(Rotation.from_matrix(desired_rotation@current_R.T).as_rotvec()*blend).as_matrix()@current_R
+            rotation=current_R if settings.get('prepared_bilateral_approach') else Rotation.from_rotvec(Rotation.from_matrix(desired_rotation@current_R.T).as_rotvec()*blend).as_matrix()@current_R
             targets.append((hand,offset,target,rotation))
         if approach is not None and f<contact_frame:
             targets=[(hand,offset,approach['positions'][f,k],approach['rotations'][f,k]) for k,(hand,offset,_,_) in enumerate(targets)]
         target_grip=targets[0][2]
-        if only_frame is None and f and not independent:d.qpos[:]=q[f-1]
-        if only_frame is None and f and settings.get('keypose_seed'):
+        if previous_frame is not None and not independent:d.qpos[:]=q[previous_frame]
+        if previous_frame is not None and settings.get('keypose_seed'):
             # Advance toward the continuous feasible keypose seed before local
             # correction, instead of repeatedly starting from a stalled pose.
-            mujoco.mj_differentiatePos(m,difference,1.,q[f-1],original[f])
+            mujoco.mj_differentiatePos(m,difference,1.,q[previous_frame],original[f])
             rate=np.full(dim,np.deg2rad(4.));rate[:3]=.012;rate[3:6]=np.deg2rad(2.)
             for k,j in enumerate(joints,6):
                 if j in finger_joints:rate[k]=np.deg2rad(6.)
@@ -166,7 +176,7 @@ def run(source, destination, only_frame=None):
             # Predictor is only a warm start: never leap through the table
             # before the local constrained solve has a chance to act.
             for fraction in [1.,.5,.25,.125,.0625,0.]:
-                d.qpos[:]=q[f-1];mujoco.mj_integratePos(m,d.qpos,velocity,fraction);kin(m,d)
+                d.qpos[:]=q[previous_frame];mujoco.mj_integratePos(m,d.qpos,velocity,fraction);kin(m,d)
                 depth=max([-float(c.dist) for c in d.contact if robot[c.geom1] or robot[c.geom2]]+[0.])
                 if best is None or depth<best[0]:best=(depth,d.qpos.copy())
                 if depth<=1e-8:break
@@ -249,13 +259,13 @@ def run(source, destination, only_frame=None):
                     cj.append(j1[2,active].copy());ce.append(.001-gap_to_ground)
             worst = 0.
             samples=[(d,1.)]
-            if only_frame is None and f and not independent:
-                mujoco.mj_differentiatePos(m,interpolation_velocity,1.,q[f-1],d.qpos)
+            if previous_frame is not None and not independent:
+                mujoco.mj_differentiatePos(m,interpolation_velocity,1.,q[previous_frame],d.qpos)
                 for fraction in [.25,.5,.75]:
-                    midpoint_data.qpos[:]=q[f-1]
+                    midpoint_data.qpos[:]=q[previous_frame]
                     mujoco.mj_integratePos(m,midpoint_data.qpos,interpolation_velocity,fraction)
-                    midpoint_data.mocap_pos[0]=(1-fraction)*objects['position'][f-1]+fraction*objects['position'][f]
-                    a=objects['quaternion_wxyz'][f-1];b=objects['quaternion_wxyz'][f];b=b if a@b>=0 else -b
+                    midpoint_data.mocap_pos[0]=(1-fraction)*objects['position'][previous_frame]+fraction*objects['position'][f]
+                    a=objects['quaternion_wxyz'][previous_frame];b=objects['quaternion_wxyz'][f];b=b if a@b>=0 else -b
                     midpoint_data.mocap_quat[0]=(1-fraction)*a+fraction*b
                     midpoint_data.mocap_quat[0]/=np.linalg.norm(midpoint_data.mocap_quat[0])
                     kin(m,midpoint_data)
@@ -307,8 +317,8 @@ def run(source, destination, only_frame=None):
                 adr = m.jnt_qposadr[j]
                 lower[k] = max(lower[k], m.jnt_range[j, 0]-d.qpos[adr])
                 upper[k] = min(upper[k], m.jnt_range[j, 1]-d.qpos[adr])
-            if only_frame is None and f and not independent:
-                mujoco.mj_differentiatePos(m,difference,1.,d.qpos,q[f-1])
+            if previous_frame is not None and not independent:
+                mujoco.mj_differentiatePos(m,difference,1.,d.qpos,q[previous_frame])
                 rate=np.full(dim,np.deg2rad(4.));rate[:3]=.012;rate[3:6]=np.deg2rad(2.)
                 for k,j in enumerate(joints,6):
                     if j in finger_joints:rate[k]=np.deg2rad(6.)
@@ -391,6 +401,7 @@ def run(source, destination, only_frame=None):
                    grip_error_m=float(np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3, 3)@grip_offset-target_grip)),
                    foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
         rows_out.append(row)
+        write(destination/'repair_rows.json',rows_out)
         contact_error=max(row['digit_surface_gaps_m'],default=float('inf')) if front_rim else max(row['both_hand_errors_m'])
         if only_frame is None and contact and (contact_error>.005 or row['foot_error_m']>.005):
             np.savez(destination/'repair_failed_frame.npz',qpos=q,failed_frame=f)
@@ -400,9 +411,10 @@ def run(source, destination, only_frame=None):
             np.savez(destination/'repair_failed_frame.npz',qpos=q,failed_frame=f)
             write(destination/'repair_failure.json',row)
             raise RuntimeError(f'Candidate rejected at frame {f}: penetration {worst:.6f} m; prefix and failed pose preserved')
-        if only_frame is not None or f % 20 == 0:
+        if only_frame is not None or f % 20 == 0 or previous_frame is None:
             print(json.dumps(row), flush=True)
-            np.savez(destination/'repair_progress.npz',qpos=q,completed_frame=f)
+            np.savez(destination/'repair_progress.npz',qpos=q,completed_frame=f,fitted_frames=np.array([r['frame'] for r in rows_out]))
+        previous_frame = f
     positions = []
     for pose in q:
         d.qpos[:] = pose
@@ -412,7 +424,7 @@ def run(source, destination, only_frame=None):
                   joint_positions=q[:, 7:], body_positions=np.array(positions))
     np.savez(destination/'g1_motion.npz', **motion)
     candidate_valid=all(row['max_penetration_m']<=1e-8 and row['foot_error_m']<=.005 and (not (contact_frame<=row['frame']<settings.get('release_start',len(q))) or max(row['digit_surface_gaps_m'],default=float('inf'))<=.005) for row in rows_out)
-    write(destination/'wholebody_repair_audit.json', dict(frames=rows_out, only_frame=only_frame,candidate_valid=candidate_valid,
+    write(destination/'wholebody_repair_audit.json', dict(frames=rows_out, only_frame=only_frame,frame_range=frame_range,full_sequence=len(rows_out)==len(q),candidate_valid=candidate_valid,
                                                         physical_grasp_validated=False,grasp_height_above_object_center_m=float(dimensions[2]/2-.009),bimanual=True,contact_frame=contact_frame))
     print('CANDIDATE_FIT_VALID' if candidate_valid else 'CANDIDATE_FIT_REJECTED', flush=True)
 
@@ -422,5 +434,6 @@ if __name__ == '__main__':
     p.add_argument('source', type=Path)
     p.add_argument('destination', type=Path)
     p.add_argument('--only-frame', type=int)
+    p.add_argument('--frame-range',type=int,nargs=2,metavar=('START','END'),help='Inclusive fitting segment; descending endpoints solve backward from a validated pose')
     a = p.parse_args()
-    run(a.source, a.destination, a.only_frame)
+    run(a.source, a.destination, a.only_frame,a.frame_range)
