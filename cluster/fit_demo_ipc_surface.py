@@ -84,7 +84,21 @@ for stage,(frame,alpha) in enumerate(stages,1):
             trial=x+step*fraction;tc=contacts(trial)
             if energy(trial,goal,tc)<=before+1e-12:break
             fraction*=.5
-        else:raise RuntimeError('IPC energy line search failed')
+        else:
+            # Projected Newton need not be a descent direction at an active
+            # floor constraint. Fall back to Euclidean projected gradient,
+            # retaining the same IPC and floor checks instead of accepting an
+            # energy-increasing or penetrating step.
+            step=-gradient.reshape(-1,3)/max(1.,float(np.max(np.abs(hessian.diagonal()))))
+            if floor is not None:
+                missing=np.maximum(floor+floor_clearance-((x+step)@floor_normal+floor_origin),0.)
+                step+=missing[:,None]*floor_normal[None]/np.dot(floor_normal,floor_normal)
+            fraction=min(1.,float(ipctk.compute_collision_free_stepsize(mesh,x,x+step))*.99)
+            for backtrack in range(30):
+                trial=x+step*fraction;tc=contacts(trial)
+                if energy(trial,goal,tc)<=before+1e-12:break
+                fraction*=.5
+            else:raise RuntimeError('IPC projected-gradient line search failed')
         x=trial
         if np.linalg.norm(step*fraction,axis=1).max()<1e-5:break
     bad=bool(ipctk.has_intersections(mesh,x))
