@@ -38,8 +38,12 @@ def run(source, destination, only_frame=None):
     motion = dict(np.load(source/'g1_motion.npz'))
     objects = dict(np.load(source/'object_motion.npz'))
     q = motion['qpos'].copy()
+    q_reference = q.copy()
     clip=int(source.name.removeprefix('clip'))
     settings=json.loads((source/'manual_path_edits.json').read_text())
+    approach_guide = np.load(source/'approach_guide.npz') if (source/'approach_guide.npz').exists() else None
+    if approach_guide is not None:
+        shutil.copy2(source/'approach_guide.npz', destination/'approach_guide.npz')
     support_path=Path(settings.get('support_reference',str(source.parents[1]/'demo_reconstruction_v12_manual12/clip03')))
     support_reference=np.load(support_path/'g1_motion.npz')['qpos']
     approach_start=settings.get('approach_start',90);contact_frame=settings.get('contact_frame',140)
@@ -74,7 +78,7 @@ def run(source, destination, only_frame=None):
         bottom=min(lowest_point(m,d,g)[2] for g in ground_geoms)
         if bottom<floor_z:original[f,2]+=floor_z+.001-bottom
     rows_out = []
-    frames = [only_frame] if only_frame is not None else range(settings.get("repair_start_frame",0),len(q))
+    frames = [only_frame] if only_frame is not None else range(settings.get("repair_start_frame",0),settings.get('repair_end_frame',len(q)))
     for f in frames:
         d.qpos[:] = support_reference[f]
         d.mocap_pos[0] = objects['position'][f]
@@ -115,6 +119,8 @@ def run(source, destination, only_frame=None):
         target_up /= np.linalg.norm(target_up)
         target_grip = objects['position'][f] + [0, 0, .04] if contact else initial_grip
         target_grip = (1-blend)*target_grip+blend*(objects['position'][f]+[0,0,.04])
+        if approach_guide is not None and f < contact_frame:
+            target_grip = approach_guide['grip_position'][f]
         target_rotation = grip_rotation if contact else initial_rotation
         if only_frame is None and f:
             d.qpos[:] = q[f-1]
@@ -132,6 +138,13 @@ def run(source, destination, only_frame=None):
         def residuals():
             kin(m, d)
             task_j, task_e, cj, ce = [], [], [], []
+            if approach_guide is not None:
+                # Rejoin the already validated carry without changing its endpoint.
+                join = np.clip((f-contact_frame)/20.,0.,1.)
+                if join > 0:
+                    mujoco.mj_differentiatePos(m,difference,1.,d.qpos,q_reference[f])
+                    task_j.extend(np.eye(dim)*(30*join))
+                    task_e.extend(difference[active]*(30*join))
             for j,target in zip(range(37,44),finger_target):
                 row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=3.
                 task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*3.)
