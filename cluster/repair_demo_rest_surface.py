@@ -16,7 +16,7 @@ from scipy.sparse.csgraph import connected_components
 from audit_demo_human_self import crossing
 
 
-def intersections(vertices, faces):
+def reference_intersections(vertices, faces):
     tri = vertices[faces]
     center = tri.mean(1)
     radius = np.linalg.norm(tri-center[:, None], axis=2).max(1)
@@ -30,6 +30,23 @@ def intersections(vertices, faces):
     i, j = i[keep], j[keep]
     hit = crossing(tri[i], tri[j])
     return np.column_stack((i[hit], j[hit]))
+
+
+def intersections(vertices, faces):
+    """Exact same narrow-phase test with a bounded-memory AABB sweep."""
+    tri=vertices[faces];lo=tri.min(1);hi=tri.max(1)
+    axis=int(np.ptp(vertices,axis=0).argmax())
+    order=np.argsort(lo[:,axis]);starts=lo[order,axis];rows=[]
+    for position,i in enumerate(order):
+        end=np.searchsorted(starts,hi[i,axis],side='right')
+        j=order[position+1:end]
+        keep=((hi[i]>=lo[j])&(hi[j]>=lo[i])).all(1)
+        j=j[keep]
+        j=j[~(faces[i,:,None]==faces[j,None,:]).any((1,2))]
+        if len(j):rows.append(np.column_stack((np.full(len(j),i),j)))
+    if not rows:return np.empty((0,2),dtype=int)
+    pairs=np.concatenate(rows);hit=crossing(tri[pairs[:,0]],tri[pairs[:,1]])
+    return np.sort(pairs[hit],axis=1)
 
 
 def separation(a, b):
