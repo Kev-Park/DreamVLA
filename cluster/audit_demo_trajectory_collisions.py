@@ -3,11 +3,14 @@ import argparse,json
 from pathlib import Path
 import mujoco,numpy as np
 from fit_demo_dreamcontrol_hands import kin,belongs,write
+from prepare_demo_crate_placement import object_scene_distances
 
 def audit(folder):
  m=mujoco.MjModel.from_xml_path(str(folder/'scene.xml'));m.opt.disableflags=0;d=mujoco.MjData(m)
  q=np.load(folder/'g1_motion.npz')['qpos'];o=np.load(folder/'object_motion.npz');obj=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');pelvis=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'pelvis')
  robot=[belongs(m,int(b),pelvis) for b in m.geom_bodyid];worst={};samples=[];vel=np.zeros(m.nv);vobj=np.zeros(3)
+ object_geoms=np.flatnonzero(m.geom_bodyid==obj)
+ scene_geoms=np.array([g for g in range(m.ngeom) if m.geom_bodyid[g]!=obj and not robot[g] and m.geom_contype[g]],dtype=int)
  for f in range(len(q)):
   for fraction in ([0,.25,.5,.75] if f<len(q)-1 else [0]):
    d.qpos[:]=q[f];d.mocap_pos[0]=o['position'][f];d.mocap_quat[0]=o['quaternion_wxyz'][f]
@@ -18,6 +21,11 @@ def audit(folder):
     a=o['quaternion_wxyz'][f];b=o['quaternion_wxyz'][f+1];b=b if a@b>=0 else -b
     d.mocap_quat[0]=(1-fraction)*a+fraction*b;d.mocap_quat[0]/=np.linalg.norm(d.mocap_quat[0])
    kin(m,d);depth=0
+   object_gap,object_pair=object_scene_distances(m,d,object_geoms,scene_geoms)
+   if object_gap<0:
+    depth=-object_gap
+    key='DIRECT: '+' / '.join(mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or str(g) for g in object_pair)
+    if -object_gap>worst.get(key,{}).get('depth_m',0):worst[key]=dict(depth_m=-object_gap,frame=f,fraction=fraction,bodies=[mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_BODY,int(m.geom_bodyid[g])) for g in object_pair])
    for c in d.contact:
     b1=int(m.geom_bodyid[c.geom1]);b2=int(m.geom_bodyid[c.geom2])
     if not(robot[c.geom1] or robot[c.geom2] or b1==obj or b2==obj):continue

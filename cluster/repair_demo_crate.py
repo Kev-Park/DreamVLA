@@ -23,7 +23,7 @@ def run(source, destination, only_frame=None):
     destination.mkdir(parents=True, exist_ok=False)
     for name in ['scene.xml', 'scene_parameters.json', 'retarget_receipt.json',
                  'human_parameters.npz', 'g1_motion.npz', 'object_motion.npz',
-                 'hand_model.json', 'manual_path_edits.json']:
+                 'hand_model.json', 'manual_path_edits.json', 'object_scene_audit.json']:
         if (source/name).exists():
             shutil.copy2(source/name, destination/name)
     (destination/'environment').symlink_to((source/'environment').resolve(), target_is_directory=True)
@@ -41,6 +41,10 @@ def run(source, destination, only_frame=None):
     q = motion['qpos'].copy()
     clip=int(source.name.removeprefix('clip'))
     settings=json.loads((source/'manual_path_edits.json').read_text())
+    if settings.get('source_task') == 'floor pickup, tabletop placement, release':
+        audit=json.loads((source/'object_scene_audit.json').read_text())
+        if audit['max_penetration_m']>1e-8:
+            raise RuntimeError('Object path intersects environment; repair it before fitting the robot')
     support_path=Path(settings.get('support_reference',str(source.parents[1]/'demo_reconstruction_v12_manual12/clip03')))
     support_reference=np.load(support_path/'g1_motion.npz')['qpos']
     approach_start=settings.get('approach_start',90);contact_frame=settings.get('contact_frame',140)
@@ -122,8 +126,13 @@ def run(source, destination, only_frame=None):
         unused_offset=np.array([-.15*np.cos(yaw)-.13*np.sin(yaw),-.15*np.sin(yaw)+.13*np.cos(yaw),.08]) if clip in [3,4] else np.array([-.08*np.cos(yaw)-.18*np.sin(yaw),-.08*np.sin(yaw)+.18*np.cos(yaw),-.22])
         initial_grip = d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset
         initial_rotation = d.xmat[wrist].reshape(3, 3).copy()
-        contact = f >= contact_frame
+        release_start=settings.get('release_start',len(q))
+        release_end=settings.get('release_end',len(q)+1)
+        release=float(np.clip((f-release_start)/max(1,release_end-release_start),0,1))
+        release=release*release*(3-2*release)
+        contact = f >= contact_frame and f < release_start
         blend = float(np.clip((f-approach_start)/(contact_frame-approach_start), 0, 1));blend = blend*blend*(3-2*blend)
+        blend *= 1-release
         object_rotation=Rotation.from_quat(objects['quaternion_wxyz'][f,[1,2,3,0]]).as_matrix()
         lift_blend=float(np.clip((objects['position'][f,2]-dimensions[2]/2-.04)/.30,0,1))
         desired_rotation=object_rotation@np.column_stack(([0,0,-1],[1,0,0],[0,-1,0]))
@@ -136,9 +145,9 @@ def run(source, destination, only_frame=None):
                 point=objects['position'][f]+object_rotation@np.array([side*.07,dimensions[1]/2,dimensions[2]/2-.009])
                 desired_rotation=object_rotation@np.column_stack(([0,0,-1],[0,side,0],[side,0,0]))
             else:point=objects['position'][f]+object_rotation@np.array([side*dimensions[0]/2,0,dimensions[2]/2-.009])
-            target=current if settings.get('prepared_bilateral_approach') and not contact else current*(1-blend)+point*blend
+            target=current if settings.get('prepared_bilateral_approach') and f<contact_frame else current*(1-blend)+point*blend
             current_R=d.xmat[hand].reshape(3,3)
-            rotation=current_R if settings.get('prepared_bilateral_approach') and not contact else Rotation.from_rotvec(Rotation.from_matrix(desired_rotation@current_R.T).as_rotvec()*blend).as_matrix()@current_R
+            rotation=current_R if settings.get('prepared_bilateral_approach') and f<contact_frame else Rotation.from_rotvec(Rotation.from_matrix(desired_rotation@current_R.T).as_rotvec()*blend).as_matrix()@current_R
             targets.append((hand,offset,target,rotation))
         target_grip=targets[0][2]
         if only_frame is None and f and not independent:d.qpos[:]=q[f-1]
@@ -247,7 +256,7 @@ def run(source, destination, only_frame=None):
             if front_rim and contact:
                 feasible_hands=len(digit_gaps)==6 and max(digit_gaps)<.001
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.002
-            fingers_settled=max(digit_gaps,default=0)<.001 if front_rim else max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target))<np.deg2rad(3)
+            fingers_settled=max(digit_gaps,default=0)<.001 if front_rim and contact else max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target))<np.deg2rad(3)
             settled=iteration>=20 and feasible_hands and feasible_feet and fingers_settled
             if worst <= .00002 and (np.linalg.norm(e) < .03 or settled):
                 break
