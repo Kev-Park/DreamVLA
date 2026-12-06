@@ -26,7 +26,7 @@ def measure(x):
     return np.array(gaps),float(max(angular_gaps)),depth
 def cost(x):
     global calls
-    gaps,angular_gap,depth=measure(x);value=1e6*np.sum((gaps-.0003)**2)+1e9*depth**2+100*max(0.,angular_gap-(np.pi-.15))**2+.001*np.sum((x-seed)**2);calls+=1
+    gaps,angular_gap,depth=measure(x);value=1e6*np.sum((gaps-.0003)**2)+1e9*depth**2+100*max(0.,angular_gap-(.75*np.pi))**2+.001*np.sum((x-seed)**2);calls+=1
     if calls%300==0:print(json.dumps(dict(calls=calls,cost=float(value),digit_gaps_m=gaps.tolist(),max_angular_gap_deg=float(np.degrees(angular_gap)),penetration_m=depth)),flush=True)
     return value
 rows=[];best=None
