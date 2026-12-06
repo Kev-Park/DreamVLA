@@ -17,7 +17,7 @@ import traceback
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--phase", choices=("assets", "references", "simulation", "data", "groot"), required=True)
+    parser.add_argument("--phase", choices=("assets", "references", "simulation", "data", "groot", "groot_resume"), required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--gpu", type=int, default=2)
     parser.add_argument("--conversion-python", type=Path)
@@ -74,7 +74,7 @@ def main():
     def probe(name, filename, arguments, **kw):
         run(name, [sys.executable, probes / filename, *arguments], **kw)
 
-    reservation = args.phase in ("assets", "simulation", "groot")
+    reservation = args.phase in ("assets", "simulation", "groot", "groot_resume")
     owner = str(os.getpid())
     slots = [sys.executable, str(root / "cluster/gpu_slots.py")]
     reserved = False
@@ -143,6 +143,16 @@ def main():
                 run("serve", [args.groot_python, probes / "probe_izat_native_serve.py",
                               "--dataset", dataset, "--model", phase / "train/student",
                               "--port", "15871", "--output", phase / "serve"], gpu=True)
+        elif args.phase == "groot_resume":
+            if args.groot_python is None or args.base_model is None:
+                raise ValueError("--groot-python and --base-model are required")
+            for step in ("initial", "resume"):
+                run(step, [args.groot_python, probes / "probe_gr00t_train_resume.py",
+                           "--checkpoint", args.base_model, "--dataset", output / "data/conversion/lerobot",
+                           "--output", phase / "lifecycle", "--phase", step, "--absolute-actions"],
+                    gpu=True, timeout=1800)
+                if not report["checks"][-1].get("passed"):
+                    break
         report["completed"] = bool(report["checks"]) and all(row.get("passed") for row in report["checks"])
     except Exception:
         report["error"] = traceback.format_exc()

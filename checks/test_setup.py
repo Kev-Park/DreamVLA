@@ -47,7 +47,28 @@ def test_setup_creates_every_profile_and_writes_completion_receipt(tmp_path, mon
     receipt = json.loads((Path(result["prefix"]) / "dreamvla_workspace.json").read_text())
     assert receipt["completed"]
     assert receipt["completed_profiles"] == created == list(result["profiles"])
-    assert calls == result["source_commands"]
+    assert calls[:-1] == result["source_commands"]
+    assert calls[-1] == [
+        str(Path(result["profiles"]["simulation"]["prefix"]) / "bin/python"),
+        str(ROOT / "src/dreamvla/toolchain.py"), "--prefix", result["cuda_toolchain"],
+    ]
+
+
+def test_compiler_install_failure_never_reports_a_complete_workspace(tmp_path, monkeypatch):
+    result = proposal(tmp_path)
+    prepare_fake_install(monkeypatch)
+    monkeypatch.setattr(setup.environments, "create", lambda single: None)
+
+    def run(command, **kwargs):
+        if "--prefix" in command:
+            raise RuntimeError("compiler checksum mismatch")
+
+    monkeypatch.setattr(setup.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="checksum mismatch"):
+        setup.create(result)
+    receipt = json.loads((Path(result["prefix"]) / "dreamvla_workspace.json").read_text())
+    assert not receipt["completed"] and "finished" in receipt
+    assert set(receipt["completed_profiles"]) == {"simulation", "groot", "conversion"}
 
 
 def test_failed_install_keeps_sources_and_records_only_finished_profiles(tmp_path, monkeypatch):
@@ -96,3 +117,5 @@ def test_runtime_dispatch_sets_paths_and_uses_selected_interpreter(tmp_path, mon
     assert command == [str(python), "-m", "dreamvla", "--help"]
     assert env["ISAAC_GROOT_DIR"] == result["dependency_checkouts"]["groot"]
     assert env["GR00T_WHOLEBODYCONTROL_DIR"] == result["dependency_checkouts"]["sonic"]
+    assert env["CUDA_HOME"] == result["cuda_toolchain"]
+    assert env["PATH"].split(setup.os.pathsep)[0] == str(Path(result["cuda_toolchain"]) / "bin")

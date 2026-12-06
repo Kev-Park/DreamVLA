@@ -6,6 +6,7 @@ import platform
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import time
 import urllib.request
 
@@ -61,7 +62,14 @@ def create(destination):
                                               license=manifest[name]["license"])
         version = subprocess.check_output([str(destination / "bin/nvcc"), "--version"], text=True)
         assert "release 12.8" in version
-        report.update(completed=True, nvcc_version=version)
+        with tempfile.TemporaryDirectory(prefix="compiler-check-", dir=destination) as temporary:
+            source = Path(temporary) / "probe.cu"
+            source.write_text("__global__ void probe(float *x) { x[0] += 1.0f; }\n")
+            obj = source.with_suffix(".o")
+            subprocess.run([str(destination / "bin/nvcc"), "-c", str(source), "-o", str(obj),
+                            "-gencode=arch=compute_80,code=sm_80"], check=True, timeout=120)
+            assert obj.stat().st_size > 0
+        report.update(completed=True, nvcc_version=version, cuda_kernel_compile=True)
     finally:
         report["finished"] = time.time()
         (destination / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")

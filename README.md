@@ -15,8 +15,9 @@ managed together. From a clean checkout on a supported Linux GPU host with
 python tools/setup.py create --prefix /new/dreamvla-workspace
 ```
 
-This prepares all three captured software profiles and pinned dependency
-checkouts. It has not yet been qualified as a complete fresh-machine release:
+This requires the full Git checkout and prepares all three captured software
+profiles, pinned dependency checkouts and a user-local CUDA compiler toolchain.
+It has not yet been qualified as a complete fresh-machine release:
 licensed assets/model provisioning and legacy motion-generation profiles remain
 separate requirements. Use `plan` instead of `create` to inspect it first.
 
@@ -74,6 +75,8 @@ export DREAMVLA_WORKSPACE=/path/to/dreamvla-workspace
 export DREAMVLA_SONIC_REPO="$DREAMVLA_WORKSPACE/sources/sonic"
 export DREAMVLA_GROOT_REPO="$DREAMVLA_WORKSPACE/sources/groot"
 export DREAMVLA_ASSET_ROOT=/path/to/dreamvla-assets
+export CUDA_HOME="$DREAMVLA_WORKSPACE/toolchains/cuda-12.8.1"
+export PATH="$CUDA_HOME/bin:$PATH"
 
 # Resolve tracked robot/scene assets (requires Git LFS installed).
 git lfs install --local

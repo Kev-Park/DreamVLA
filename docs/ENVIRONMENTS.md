@@ -34,7 +34,8 @@ Use the installed project CLI from any managed runtime to dispatch commands:
 ```
 
 Dispatch selects the appropriate interpreter and exports dependency source
-paths. Existing scientific scripts keep their arguments and recipes.
+paths. GR00T dispatch also exports the managed CUDA compiler's `CUDA_HOME` and
+`bin` path. Existing scientific scripts keep their arguments and recipes.
 Pass `--asset-root /path/to/assets` during setup to record an existing asset
 root for dispatched commands.
 
@@ -90,6 +91,17 @@ The GR00T profile includes a recorded correction to the capture:
 old environment. This installs the declared dependency without selecting a
 different training backend. TorchCodec is pinned to the exact CPU wheel to
 prevent the additional CUDA index from selecting a different local build.
+
+The GPU runtime audit also found that importing DeepSpeed's compatibility
+checks requires a CUDA compiler even when the selected Trainer uses ordinary
+AdamW. PyTorch's CUDA runtime wheels alone do not provide that compiler. The
+common setup therefore prepares user-local CUDA 12.8.1 compiler/runtime headers
+from [NVIDIA's redistributions](https://developer.download.nvidia.com/compute/cuda/redist/redistrib_12.8.1.json),
+with pinned component SHA-256 checks and retained licenses. It does not install
+or change the host driver or a system CUDA installation. Component acquisition
+and `nvcc --version` passed in the isolated release audit. Training qualification
+is a separate gate. For direct interpreter use, export
+`CUDA_HOME=PREFIX/toolchains/cuda-12.8.1` and prepend `$CUDA_HOME/bin` to `PATH`.
 
 ## Prepare dependency source checkouts
 
