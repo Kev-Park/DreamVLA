@@ -12,7 +12,8 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--frame',type=int,required=True);p.add_argument('--surface-correction',type=Path);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--frame',type=int,required=True)
+corrections=p.add_mutually_exclusive_group();corrections.add_argument('--surface-correction',type=Path);corrections.add_argument('--surface-sequence',type=Path);a=p.parse_args()
 meta=json.loads((a.folder/'retarget_receipt.json').read_text())
 tree=E.parse(a.folder/'scene.xml');root=tree.getroot()
 r=np.array(meta['camera_to_robotworld_rotation'])@np.diag([1,-1,-1])
@@ -31,6 +32,14 @@ if a.surface_correction:
  correction=np.load(a.surface_correction)
  if not np.array_equal(correction['faces'],human.faces) or not np.allclose(vertices,correction['reference_vertices'],atol=1e-6,rtol=0):raise ValueError('Surface correction does not match this exact parametric pose')
  vertices=vertices+correction['offset']
+if a.surface_sequence:
+ sequence=np.load(a.surface_sequence)
+ if not np.array_equal(sequence['faces'],human.faces):raise ValueError('Surface sequence topology mismatch')
+ selected=np.flatnonzero(sequence['frames']==a.frame)
+ if len(selected)!=1:raise ValueError('Requested frame absent or duplicated in surface sequence')
+ offset=sequence['offsets'][selected[0]]
+ if offset.shape!=vertices.shape or not np.isfinite(offset).all():raise ValueError('Invalid surface offsets')
+ vertices=vertices+offset
 vertices=vertices@np.array(meta['camera_to_robotworld_rotation']).T*meta['human_to_robot_scale']+meta['camera_position']
 world=root.find('worldbody')
 for child in list(world):
@@ -48,5 +57,5 @@ for azimuth in [None,45,135,245]:
   camera=mujoco.MjvCamera();camera.lookat[:]=vertices.mean(0);camera.lookat[2]=.55;camera.distance=2.1;camera.azimuth=azimuth;camera.elevation=-15;label=f'Orbit {azimuth}'
  renderer.update_scene(d,camera=camera);img=renderer.render().copy();cv2.putText(img,f'{label}, frame {a.frame}',(10,25),cv2.FONT_HERSHEY_SIMPLEX,.6,(255,255,255),1);panels.append(img)
 image=np.concatenate([np.concatenate(panels[:2],axis=1),np.concatenate(panels[2:],axis=1)],axis=0)
-suffix='_corrected' if a.surface_correction else ''
+suffix='_corrected' if a.surface_correction or a.surface_sequence else ''
 cv2.imwrite(str(a.folder/f'human_pose_{a.frame:04d}{suffix}_views.jpg'),cv2.cvtColor(image,cv2.COLOR_RGB2BGR));renderer.close();print('POSE_VIEWS_COMPLETE',flush=True)
