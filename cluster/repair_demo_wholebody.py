@@ -50,6 +50,7 @@ def run(source, destination, only_frame=None, frame_range=None):
         canonical_grasp=json.loads(grasp_path.read_text())
         canonical_grasp=canonical_grasp.get('best',canonical_grasp)
         shutil.copy2(grasp_path,destination/'grasp_candidate.json')
+    collision_weight=1e8 if canonical_grasp else 1e6
     approach_guide = np.load(source/'approach_guide.npz') if (source/'approach_guide.npz').exists() else None
     if approach_guide is not None:
         shutil.copy2(source/'approach_guide.npz', destination/'approach_guide.npz')
@@ -275,6 +276,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                     continue
                 b1, b2 = int(m.geom_bodyid[c.geom1]), int(m.geom_bodyid[c.geom2])
                 margin = .0005+.004*(1-blend) if oid in [b1,b2] else .00005 if any(m.geom_type[g]==mujoco.mjtGeom.mjGEOM_PLANE for g in [c.geom1,c.geom2]) else .002
+                if canonical_grasp and contact and oid in [b1,b2]:margin=.0001
                 worst = max(worst, -float(c.dist))
                 if c.dist >= margin:
                     continue
@@ -325,11 +327,11 @@ def run(source, destination, only_frame=None, frame_range=None):
                               constraints=[dict(type='ineq', fun=lambda x: C@x-gap, jac=lambda x: C)] if len(gap) else [],
                               method='SLSQP', options=dict(maxiter=50, ftol=1e-8))
             step = result.x
-            gradient = -2*(A.T@e+C.T@gap*1e6)
+            gradient = -2*(A.T@e+C.T@gap*collision_weight)
             if not result.success or gradient@step >= 0:
-                step = lsq_linear(np.vstack([A,C*1000,np.eye(dim)*np.sqrt(reg)]),np.r_[e,gap*1000,np.sqrt(reg)*difference[active]],bounds=(lower,upper),method='bvls',max_iter=100).x
+                step = lsq_linear(np.vstack([A,C*np.sqrt(collision_weight),np.eye(dim)*np.sqrt(reg)]),np.r_[e,gap*np.sqrt(collision_weight),np.sqrt(reg)*difference[active]],bounds=(lower,upper),method='bvls',max_iter=100).x
             before = d.qpos.copy()
-            score = e@e + gap@gap*1e6
+            score = e@e + gap@gap*collision_weight
             accepted = False
             for fraction in [1., .5, .25, .125, .0625, .03125, .015625, .0078125, .00390625, .001953125]:
                 d.qpos[:] = before
@@ -337,20 +339,20 @@ def run(source, destination, only_frame=None, frame_range=None):
                 velocity[active] = step*fraction
                 mujoco.mj_integratePos(m, d.qpos, velocity, 1.)
                 _, ne, _, ng, _ = residuals()
-                if ne@ne + ng@ng*1e6 < score-1e-10:
+                if ne@ne + ng@ng*collision_weight < score-1e-10:
                     accepted = True
                     break
             if not accepted:
                 # A rank-deficient contact QP can give a poor nonlinear step.
                 # Fall back to a projected, diagonally scaled merit gradient.
-                gradient=-2*(A.T@e+C.T@gap*1e6)
-                diagonal=(A*A).sum(0)+(C*C).sum(0)*1e6+reg
+                gradient=-2*(A.T@e+C.T@gap*collision_weight)
+                diagonal=(A*A).sum(0)+(C*C).sum(0)*collision_weight+reg
                 steepest=np.clip(-gradient/(2*diagonal),lower,upper)
                 for fraction in [1.,.5,.25,.125,.0625,.03125,.015625,.0078125,.00390625,.001953125,.0009765625,.00048828125,.000244140625,.0001220703125,.00006103515625]:
                     d.qpos[:]=before;velocity=np.zeros(m.nv);velocity[active]=steepest*fraction
                     mujoco.mj_integratePos(m,d.qpos,velocity,1.)
                     _,ne,_,ng,_=residuals()
-                    if ne@ne+ng@ng*1e6<score-1e-10:
+                    if ne@ne+ng@ng*collision_weight<score-1e-10:
                         accepted=True;break
             if not accepted:
                 d.qpos[:] = before
@@ -363,9 +365,9 @@ def run(source, destination, only_frame=None, frame_range=None):
                             velocity = np.zeros(m.nv);velocity[active[k]] = sign*1e-6
                             mujoco.mj_integratePos(m, d.qpos, velocity, 1.)
                             _, te, _, cg, _ = residuals()
-                            values.append(te@te+cg@cg*1e6)
+                            values.append(te@te+cg@cg*collision_weight)
                         numerical.append((values[1]-values[0])/2e-6)
-                    analytic = -2*(A.T@e+C.T@gap*1e6)
+                    analytic = -2*(A.T@e+C.T@gap*collision_weight)
                     print('STALLED',dict(success=bool(result.success),message=str(result.message),score=float(score),gradient_error=float(np.max(np.abs(np.array(numerical)-analytic))),numeric=numerical,analytic=analytic.tolist()),flush=True)
                     d.qpos[:] = before
                 break
