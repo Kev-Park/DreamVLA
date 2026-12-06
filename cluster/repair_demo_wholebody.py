@@ -113,6 +113,24 @@ def run(source, destination, only_frame=None):
                     mesh=m.geom_dataid[g];start=m.mesh_vertadr[mesh];count=m.mesh_vertnum[mesh]
                     bottoms.append(np.min(m.mesh_vert[start:start+count]@Rg[2]+center[2]))
             if bottoms:foot_positions[index,2] -= min(bottoms)-(floor_z+.001)
+            if canonical_grasp:
+                # Both feet are planted in these bottle clips. Preserve stance
+                # and heading, but do not inherit tilted sole rotations from
+                # the older retarget (which can force ankle casing overlap).
+                old_rotation=d.xmat[foot].reshape(3,3)
+                heading=np.arctan2(old_rotation[1,0],old_rotation[0,0])
+                flat=Rotation.from_euler('z',heading).as_matrix();relative_bottom=[]
+                for g in ground_geoms:
+                    if not belongs(m,int(m.geom_bodyid[g]),foot):continue
+                    if m.geom_type[g]==mujoco.mjtGeom.mjGEOM_MESH:
+                        mesh=m.geom_dataid[g];start=m.mesh_vertadr[mesh];count=m.mesh_vertnum[mesh];points=m.mesh_vert[start:start+count]
+                    elif m.geom_type[g]==mujoco.mjtGeom.mjGEOM_BOX:
+                        points=(np.indices((2,2,2)).reshape(3,-1).T*2-1)*m.geom_size[g]
+                    else:continue
+                    local=(points@d.geom_xmat[g].reshape(3,3).T+d.geom_xpos[g]-d.xpos[foot])@old_rotation
+                    relative_bottom.append(float((local@flat.T)[:,2].min()))
+                if relative_bottom:foot_positions[index,2]=floor_z+.001-min(relative_bottom)
+                foot_rotations[index]=flat
         d.qpos[:]=original[f];kin(m,d)
         yaw=Rotation.from_quat(support_reference[f,[4,5,6,3]]).as_euler('xyz')[2]
         unused_offset=np.array([-.15*np.cos(yaw)-.13*np.sin(yaw),-.15*np.sin(yaw)+.13*np.cos(yaw),.08]) if clip in [3,4] else np.array([-.08*np.cos(yaw)-.18*np.sin(yaw),-.08*np.sin(yaw)+.18*np.cos(yaw),-.22])
