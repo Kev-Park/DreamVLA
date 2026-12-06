@@ -15,6 +15,7 @@ import torch
 from scipy.spatial import ConvexHull
 
 from fit_demo_dreamcontrol_hands import belongs, write
+from demo_triangle_box import triangle_box_overlap
 
 
 def run(folder, surface_correction=None, surface_sequence=None):
@@ -52,6 +53,7 @@ def run(folder, surface_correction=None, surface_sequence=None):
     geoms = [g for g in geoms if m.geom_type[g] in supported or g in mesh_hulls]
     skipped=[mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) for g in range(m.ngeom) if m.geom_contype[g] and not belongs(m,int(m.geom_bodyid[g]),pelvis) and m.geom_type[g] not in supported and g not in mesh_hulls]
     worst, counts = {}, {}
+    triangle_box_hits={}
     labels=human.lbs_weights.argmax(1).numpy()
     feet=[np.isin(labels,[7,10]),np.isin(labels,[8,11])]
     digits={name:np.isin(labels,ids) for name,ids in [('left_index',[25,26,27]),('left_middle',[28,29,30]),('left_thumb',[37,38,39]),('right_index',[40,41,42]),('right_middle',[43,44,45]),('right_thumb',[52,53,54])]}
@@ -86,6 +88,10 @@ def run(folder, surface_correction=None, surface_sequence=None):
                 elif kind==mujoco.mjtGeom.mjGEOM_BOX:
                     z=np.abs(v)-size
                     distance=np.linalg.norm(np.maximum(z,0),axis=1)+np.minimum(np.max(z,axis=1),0)
+                    hit=triangle_box_overlap(v[np.asarray(human.faces)],size)
+                    if hit.any():
+                        name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or str(g)
+                        triangle_box_hits.setdefault(name,[]).append(dict(frame=f,triangles=int(hit.sum()),example_faces=np.flatnonzero(hit)[:8].tolist()))
                 elif kind==mujoco.mjtGeom.mjGEOM_SPHERE:distance=np.linalg.norm(v,axis=1)-size[0]
                 elif kind==mujoco.mjtGeom.mjGEOM_ELLIPSOID:distance=(np.linalg.norm(v/size,axis=1)-1)*min(size)
                 elif kind==mujoco.mjtGeom.mjGEOM_CAPSULE:
@@ -109,6 +115,8 @@ def run(folder, surface_correction=None, surface_sequence=None):
     report=dict(worst=worst,frames_with_intersections_by_geom=counts,unsupported_collision_geoms=skipped,
                 scope='SMPL-X skin vertices versus analytic solids and convex mesh collision hulls; self-intersection and triangle-only crossings are not tested',audit_modified_parameters=False)
     report.update(frames_checked=len(support_contacts),full_source_sequence_checked=len(support_contacts)==len(h['incam_body_pose']),surface_correction=str(surface_correction or surface_sequence) if surface_correction or surface_sequence else None,penetration_tolerance_m=1e-8)
+    report['triangle_box_interior_overlaps']=triangle_box_hits
+    report['scope']='Skin vertices versus analytic solids/convex mesh hulls, plus triangle-interior overlap against boxes. Curved solids and mesh hulls retain vertex-only tests. No continuous-time certificate.'
     write(output/'human_scene_mesh_audit.json',report)
     write(output/'human_support_contact_audit.json',dict(frames=support_contacts,scope='Sampled skin-vertex sole separation and digit-to-object distances. Distances alone do not certify a physically stable grasp.'))
     print(json.dumps(report),flush=True)
