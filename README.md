@@ -96,6 +96,8 @@ used for compatibility/reproduction tests are temporary external fixtures.
 Installation must document required checkpoints and companion files and check
 their availability; it must not silently substitute another encoder or model.
 See [release boundaries](docs/PACKAGING.md#weight-free-public-release).
+See [external assets](docs/EXTERNAL_ASSETS.md) for required companions,
+configuration and the release-manifest format.
 
 ## Development
 

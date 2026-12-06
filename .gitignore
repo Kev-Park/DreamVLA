@@ -68,6 +68,13 @@ _build
 
 # Pre-Trained Checkpoints
 /.pretrained_checkpoints/
+# Model weights are supplied externally, including local validation fixtures.
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.engine
 
 # Teleop Recorded Dataset
 # datasets

@@ -25,7 +25,6 @@ def main(argv=None):
         from .tasks.__main__ import main as task_main
 
         return task_main(argv[1:])
-    # Existing module/argument semantics stay intact.
     sys.argv = ["dreamvla drawer-button", *argv[1:]]
     runpy.run_module("dreamvla_drawer_button", run_name="__main__")
     return 0

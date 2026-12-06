@@ -2,25 +2,7 @@ name: Release package contracts
 
 on:
   push:
-    paths:
-      - pyproject.toml
-      - src/**
-      - tools/environment.py
-      - tools/setup.py
-      - checks/**
-      - contrib/drawer_button/dreamvla_drawer_button/**
-      - Training/scripts/reinforcement_learning/rsl_rl/vla_sonic/**
-      - .github/workflows/package.yml
   pull_request:
-    paths:
-      - pyproject.toml
-      - src/**
-      - tools/environment.py
-      - tools/setup.py
-      - checks/**
-      - contrib/drawer_button/dreamvla_drawer_button/**
-      - Training/scripts/reinforcement_learning/rsl_rl/vla_sonic/**
-      - .github/workflows/package.yml
 
 permissions:
   contents: read
@@ -39,4 +21,5 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install 'setuptools>=68' build pytest 'numpy>=1.24,<3'
+      - run: python tools/check_release_weights.py
       - run: python -m pytest checks -q

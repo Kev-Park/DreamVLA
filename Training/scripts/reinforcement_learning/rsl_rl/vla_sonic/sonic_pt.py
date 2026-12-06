@@ -1,10 +1,7 @@
 """Load a native SONIC PyTorch checkpoint (groot.rl-era) as plain torch MLPs.
 
-Why this exists
----------------
 The v1.0 release ships ONNX (``model_encoder.onnx`` / ``model_decoder.onnx``) which we
-run through onnx2torch. Newer checkpoints (e.g. ``sonic_release_3pt_heading_wrist_81``)
-ship only a training ``.pt``. Rather than depend on the ``groot.rl`` package to
+run through onnx2torch. Native checkpoints can instead supply a training ``.pt``. Rather than depend on the ``groot.rl`` package to
 re-export ONNX, we rebuild the two MLPs we need directly from the state_dict — the
 architecture is a plain SiLU MLP stack, fully determined by the weight shapes:
 
@@ -13,7 +10,7 @@ architecture is a plain SiLU MLP stack, fully determined by the weight shapes:
                            -> 1024 -> 1024 -> 512 -> 512 -> 29
 
 Loading the checkpoint requires unpickling trainer metadata that references HuggingFace
-TRL (``trl.experimental.ppo.ppo_trainer.OnlineTrainerState``). We do NOT install trl —
+TRL (``trl.experimental.ppo.ppo_trainer.OnlineTrainerState``). The loader does not require trl —
 a throwaway meta-path stub satisfies the unpickler, and the tensors we want are plain.
 
 Encoder input layout (g1 mode), reproduced from gear_sonic source:

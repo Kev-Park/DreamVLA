@@ -1,6 +1,6 @@
-"""Grasp-success criterion for the pick task (user-specified, 2026-09-20).
+"""Grasp-success criterion for the pick task.
 
-Three rules, deliberately simple. Extra rules get added only when labelled motions reveal a hole.
+Four checks cover falls, final palm containment and slipping.
 
   1. FALLEN (height)      reject if the object drops below half the table height at any point
   2. HELD  (palm box)     a rectangular box anchored at the right palm, extending along the palm
@@ -24,7 +24,7 @@ commands closed after the bottle is already gone (z spread of 1.17 m).
 NOTE the box tracks the object's ROOT (centre). Tipping the bottle swings its centre several cm,
 so a heavily tilted grasp can fall outside a box this tight. Rule 3 rejects near-horizontal cases
 outright, but tilts between roughly 30 and 80 degrees are neither rejected by rule 3 nor reliably
-inside the box. Worth watching for while labelling.
+inside the box. This is a limitation of the calibrated containment criterion.
 """
 
 from __future__ import annotations
@@ -36,31 +36,15 @@ BOX_LO = np.array([0.082, 0.062, -0.071])   # p05 of the demos' hold phase (palm
 BOX_HI = np.array([0.148, 0.099, -0.005])   # p95
 BOX_MARGIN = 0.020                          # m, added to every face
 
-# --- post-audit (af60v2) calibration ------------------------------------------------------------
-# The box above was calibrated on the pre-audit demos. The af60v2 residual (additive_free, post-
-# audit config 6996378) holds the bottle ~10 cm HIGHER in the palm: object z - palm z is -0.002
-# against the old -0.045, so 97% of its frames sit above the old ceiling and the old box rejects
-# 100% of the episodes. The palm itself is in the same place (palm pos in root frame differs by
-# <5 cm, object absolute height by 8 mm), so this is a different GRASP, not a frame change.
-#
-# Same procedure as the original: p05/p95 of the object's palm-frame position over the hold phase
-# (longest contiguous commanded-closed run, >=25 frames), pooled over episodes that pass rules
-# 1/3/4. Source: 54 clean episodes, 16168 frames, 2026-09-29. Widths are essentially unchanged
-# (x 0.066->0.063, z 0.066->0.058; y widens 0.037->0.057), i.e. an equally tight grasp, sited
-# higher -- the shift is a translation, not a loosening.
-#
-# NOT yet validated against hand labels the way the original was (36/36, 0 FP / 0 FN). Spot-check
-# before trusting it for anything comparative.
+# af60v2: p05/p95 over 16,168 commanded-closed frames from 54 episodes
+# passing height, orientation and slip checks. This calibration places the box
+# higher in the palm; it has not been validated against manual labels.
 BOX_LO_AF60 = np.array([0.073, 0.041, 0.031])
 BOX_HI_AF60 = np.array([0.136, 0.098, 0.089])
 
-# --- af60v7 calibration (hands 15/3/3, 0.603 kg; 2026-10-03) --------------------------------------
-# af60v7 seats the bottle lower in the palm than af60v2: its hold-phase z p05 is 0.006 against the
-# AF60 floor of 0.031, so the AF60 box rejected 17 of 162 af60v7 demos on rule 2 ALONE (every other
-# rule passed). Same procedure as above; source: 143 clean af60v7 episodes, 42456 frames. x is
-# unchanged, y narrows (0.057 -> 0.031), z shifts down ~2.5 cm with a similar width (0.058 -> 0.072).
-# Re-scoring the af60v7 GR00T evals with this box changes nothing (every failure also trips rule 1, 3
-# or 4); it only affects which expert episodes enter training.
+# af60v7: p05/p95 from 143 episodes / 42,456 hold-phase frames.
+# The lower z range accommodates this expert's grasp with hands 15/3/3 and
+# object mass 0.603 kg. Use the calibration matching the experiment.
 BOX_LO_AF60V7 = np.array([0.078, 0.054, 0.006])
 BOX_HI_AF60V7 = np.array([0.137, 0.084, 0.078])
 
