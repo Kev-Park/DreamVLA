@@ -6,7 +6,7 @@ frame from the previous collision-free surface. Scene collisions remain a
 separate required check; these outputs are never promoted automatically.
 No posed boolean union or removal of intersecting limbs is performed.
 """
-import argparse,json,os,sys
+import argparse,json,os,sys,faulthandler
 from pathlib import Path
 import numpy as np
 import torch
@@ -20,6 +20,8 @@ from demo_ground_clearance import ground_height
 
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--sequence',action='store_true');p.add_argument('--initial-correction',type=Path);a=p.parse_args()
 src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
+ipctk.set_num_threads(len(os.sched_getaffinity(0)))
+faulthandler.dump_traceback_later(120,repeat=True)
 torch.set_num_threads(1);root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
 from hmr4d.utils.body_model.smplx_lite import SmplxLite
 model=load_surface(SmplxLite().eval(),src);h=np.load(src/'human_parameters.npz')
