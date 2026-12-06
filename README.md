@@ -65,6 +65,19 @@ and DAgger corrections, and fine-tune GR00T on their own data. Dataset conversio
 and training produce the associated statistics and checkpoint companions.
 GR00T fine-tuning still requires the official pretrained base model and its
 backbone access; a trained DreamVLA GR00T policy is not a prerequisite.
+Accept/request [Cosmos access](https://huggingface.co/nvidia/Cosmos-Reason2-2B)
+with your own Hugging Face account before acquiring GR00T's prerequisites:
+
+```bash
+"/path/to/dreamvla-workspace/envs/groot/bin/hf" auth login
+"/path/to/dreamvla-workspace/envs/groot/bin/python" tools/acquire_public_groot.py \
+  --output /path/to/new/public-models
+```
+
+Use `/path/to/new/public-models/base` as the pretrained base-model argument.
+The backbone is acquired into the standard Hugging Face cache; use the same
+account/cache for training and serving. This is the public acquisition path.
+Existing model files may be reused for validation without downloading them again.
 
 After the setup above, set these paths to your workspace and checkout. Run the
 following in a Linux shell from the DreamVLA repository root:
