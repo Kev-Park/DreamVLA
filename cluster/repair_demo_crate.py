@@ -162,6 +162,20 @@ def run(source, destination, only_frame=None, frame_range=None):
             targets.append((hand,offset,target,rotation))
         if approach is not None and f<contact_frame:
             targets=[(hand,offset,approach['positions'][f,k],approach['rotations'][f,k]) for k,(hand,offset,_,_) in enumerate(targets)]
+        if contact and previous_frame is not None and contact_frame<=previous_frame<release_start:
+            # Once an actual rim grasp exists, guide its wrists with the
+            # object, rather than an independently interpolated arm pose.
+            # Surface-contact and collision tests still decide feasibility.
+            midpoint_data.qpos[:]=q[previous_frame];kin(m,midpoint_data)
+            old_R=Rotation.from_quat(objects['quaternion_wxyz'][previous_frame,[1,2,3,0]]).as_matrix()
+            transport=object_rotation@old_R.T
+            carried=[]
+            for hand,offset,_,_ in targets:
+                old_hand_R=midpoint_data.xmat[hand].reshape(3,3)
+                old_point=midpoint_data.xpos[hand]+old_hand_R@offset
+                point=objects['position'][f]+transport@(old_point-objects['position'][previous_frame])
+                carried.append((hand,offset,point,transport@old_hand_R))
+            targets=carried
         target_grip=targets[0][2]
         if previous_frame is not None and not independent:d.qpos[:]=q[previous_frame]
         if previous_frame is not None and settings.get('keypose_seed'):
