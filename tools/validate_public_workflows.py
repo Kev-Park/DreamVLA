@@ -105,14 +105,18 @@ def main():
                       ["--source-root", root, "--base-root", root / "TrajGen/sample",
                        "--kind", kind, "--output", phase / kind], timeout=1800)
         elif args.phase == "simulation":
+            reference_dirs = {
+                kind: Path(json.loads((output / "references" / kind / "report.json").read_text())["output"]).parent
+                for kind in ("stand", "button")
+            }
             probe("configurations", "probe_izat_task_configs.py",
                   ["--output", phase / "configurations", "--device", "cuda:0"], gpu=True, kit=True)
             cases = [
                 ("pick", "Isaac-Motion-Tracking-Pick-Cam-HOI-v0", root / "TrajGen/sample/Pick_sim2"),
                 ("drawer", "DreamVLA-DrawerButton-Open-Drawer-SONIC-Teacher-Repair-v0",
-                 output / "references/stand/generated"),
+                 reference_dirs["stand"]),
                 ("button", "DreamVLA-DrawerButton-Button-Press-Standing-SONIC-v0",
-                 output / "references/button/generated"),
+                 reference_dirs["button"]),
             ]
             for name, task, refs in cases:
                 probe(name + "_render", "probe_task.py", ["--task", task, "--ref-motions-path", refs,
@@ -120,7 +124,7 @@ def main():
                       "--device", "cuda:0"], gpu=True, kit=True)
             for task, kind in (("drawer", "stand"), ("standing_button", "button")):
                 probe(task + "_ppo", "probe_izat_train_resume.py", ["--task", task,
-                      "--references", output / ("references/" + kind + "/generated"),
+                      "--references", reference_dirs[kind],
                       "--output", phase / (task + "_ppo"), "--device", "cuda:0"], gpu=True, kit=True)
         elif args.phase == "data":
             if args.conversion_python is None:
