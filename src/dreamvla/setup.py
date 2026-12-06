@@ -9,6 +9,7 @@ import time
 
 from . import environments
 from .project import repository_root
+from . import toolchain
 
 
 def plan(prefix, *, root=None, asset_root=None):
@@ -39,6 +40,7 @@ def plan(prefix, *, root=None, asset_root=None):
         "dreamvla_revision": environments.git_revision(root),
         "asset_root": str(Path(asset_root).expanduser().resolve()) if asset_root else None,
         "dependency_checkouts": sources,
+        "cuda_toolchain": str(prefix / "toolchains" / ("cuda-" + toolchain.RELEASE)),
         "source_revisions": {name: spec["commit"] for name, spec in data["sources"].items()},
         "source_commands": commands,
         "profiles": {
@@ -88,6 +90,7 @@ def create(proposal):
         (prefix / "sources").mkdir()
         for command in proposal["source_commands"]:
             subprocess.run(command, check=True)
+        toolchain.create(proposal["cuda_toolchain"])
         for name, spec in proposal["profiles"].items():
             _verify(proposal)
             single = environments.plan(
@@ -116,6 +119,9 @@ def run(prefix, profile, arguments):
     if not arguments:
         raise ValueError("Supply Python arguments after the runtime name, e.g. -m dreamvla --help")
     env = dict(os.environ, DREAMVLA_ROOT=receipt["source_checkout"])
+    if profile == "groot" and receipt.get("cuda_toolchain"):
+        env["CUDA_HOME"] = receipt["cuda_toolchain"]
+        env["PATH"] = str(Path(receipt["cuda_toolchain"]) / "bin") + os.pathsep + env.get("PATH", "")
     for name, keys in {
         "sonic": ("DREAMVLA_SONIC_REPO", "GR00T_WHOLEBODYCONTROL_DIR"),
         "groot": ("DREAMVLA_GROOT_REPO", "ISAAC_GROOT_DIR"),
