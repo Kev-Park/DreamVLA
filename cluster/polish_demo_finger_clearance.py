@@ -22,7 +22,7 @@ m=mujoco.MjModel.from_xml_path(str(a.destination/'scene.xml'));m.opt.disableflag
 d=mujoco.MjData(m);motion=dict(np.load(a.source/'g1_motion.npz'));q=motion['qpos'].copy();obj=np.load(a.source/'object_motion.npz')
 joints=[j for j in range(1,m.njnt) if (mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_JOINT,j) or '').startswith('right_hand_')]
 if len(joints)!=7:raise ValueError(f'Expected DreamControl right hand, got {len(joints)} joints')
-qa=m.jnt_qposadr[joints];va=m.jnt_dofadr[joints];first=max(1,min(bad)-3);last=min(len(q)-2,max(bad)+4);n=last-first+1;k=len(joints)
+qa=m.jnt_qposadr[joints];va=m.jnt_dofadr[joints];first=max(1,int(np.floor(min(bad)))-3);last=min(len(q)-2,int(np.ceil(max(bad)))+4);n=last-first+1;k=len(joints)
 original=q[first:last+1,qa].copy();base=q[:,qa].copy();j1=np.zeros((3,m.nv));j2=j1.copy();vel=np.zeros(m.nv);calls=0
 def objective(flat):
     global calls
