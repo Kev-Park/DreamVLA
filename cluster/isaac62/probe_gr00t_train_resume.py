@@ -19,6 +19,8 @@ def main():
     p.add_argument('--dataset', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--phase', choices=('initial', 'resume'), required=True)
+    p.add_argument('--absolute-actions', action='store_true',
+                   help='Qualify the drawer/button absolute-token action convention')
     args = p.parse_args()
     visible_gpu = os.environ.get('CUDA_VISIBLE_DEVICES', '')
     assert visible_gpu.isdecimal(), 'Expose exactly one reviewed physical GPU index'
@@ -36,7 +38,8 @@ def main():
     assert checkpoint.is_dir() if resume else not checkpoint.exists()
     report = dict(started=time.time(), phase=args.phase, completed=False, torch=torch.__version__,
                   source_checkpoint=str(args.checkpoint), dataset=str(args.dataset), batch_size=1,
-                  maximum_steps=2, warmup_ratio=0, device='cuda:0')
+                  maximum_steps=2, warmup_ratio=0, device='cuda:0',
+                  use_relative_action=not args.absolute_actions)
     config = get_default_config().load_dict({'data': {'download_cache': False, 'datasets': [
         {'dataset_paths': [str(args.dataset)], 'mix_ratio': 1., 'embodiment_tag': 'unitree_g1_sonic'}]}})
     config.training.start_from_checkpoint = str(args.checkpoint)
@@ -48,7 +51,7 @@ def main():
     config.model.load_bf16 = False
     config.model.backbone_trainable_params_fp32 = True
     config.model.model_name = 'nvidia/Cosmos-Reason2-2B'
-    config.model.use_relative_action = True
+    config.model.use_relative_action = not args.absolute_actions
     config.model.reproject_vision = False
     # Keep the production shard size/split rate: shards smaller than an episode
     # subsequence can create empty greedy-assignment shards in the real loader.

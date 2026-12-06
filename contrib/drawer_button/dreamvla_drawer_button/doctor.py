@@ -23,7 +23,7 @@ def main():
     add_external_paths()
     dependencies = {
         "isaac": ["isaaclab", "isaaclab_tasks", "rsl_rl", "onnxruntime", "onnx"],
-        "reference": ["torch", "pytorch_kinematics", "pyroki", "jaxlie"],
+        "reference": ["torch", "pytorch_kinematics", "jax", "jaxlie"],
         "data": ["gear_sonic", "cv2", "pyarrow"],
         "groot": ["gr00t", "transformers", "torch"],
     }
@@ -65,6 +65,10 @@ def main():
             dict(
                 stage=a.stage,
                 modules=modules,
+                optional_viewer_modules={
+                    name: importlib.util.find_spec(name) is not None
+                    for name in ("pyroki", "viser", "yourdfpy")
+                } if a.stage == "reference" else {},
                 files=files,
                 ffmpeg=encoder,
                 backend=str(BACKEND_ROOT),

@@ -14,6 +14,34 @@ identifies code, not the model/data revision. Default public SONIC is the basis
 for new training; it does not establish equivalence to historical experiments
 that used the private custom encoder.
 
+## GR00T base and backbone acquisition
+
+The pinned GR00T implementation uses `nvidia/Cosmos-Reason2-2B` as its
+vision-language backbone. This is part of GR00T, not an additional task policy.
+Downloading the GR00T base checkpoint alone does not populate the separate
+backbone cache. New users must accept/request the model's terms at
+[its Hugging Face page](https://huggingface.co/nvidia/Cosmos-Reason2-2B) and
+authenticate their own account if the files are not already cached:
+
+```bash
+"$DREAMVLA_WORKSPACE/envs/groot/bin/hf" auth login
+"$DREAMVLA_WORKSPACE/envs/groot/bin/python" tools/acquire_public_groot.py \
+  --output /new/public-model-download
+```
+
+The helper honors standard Hugging Face authentication and records resolved
+model revisions without recording credentials. Keep `HF_HOME` consistent between
+download and training. Use `--anonymous` only to test anonymous acquisition.
+On 2026-12-06, anonymous acquisition of `nvidia/GR00T-N1.7-3B` succeeded;
+Cosmos file acquisition returned HTTP 401 in the empty audit cache. Runtime
+qualification therefore uses the existing, previously acquired Cosmos snapshot
+`9ce19a195e423419c349abfc86fd07178b230561`. That cache-assisted test does not
+certify a fresh authenticated download or access rights for a different user.
+
+The full workflow requires a Git checkout, including Git LFS assets and the
+backend source trees. The lightweight wheel/sdist packages alone do not contain
+the complete simulator workspace or `tools/setup.py`.
+
 ## Required components
 
 | Component | Required files and identity | Configuration |

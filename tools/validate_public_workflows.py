@@ -88,13 +88,16 @@ def main():
                 raise RuntimeError("Reviewed GPU reservation unavailable")
             reserved = True
         if args.phase == "assets":
+            if args.conversion_python is None:
+                raise ValueError("--conversion-python is required for the data-profile preflight")
             run("robot_usd", [sys.executable, "-m", "dreamvla_drawer_button",
                               "prepare-robot-asset", "--device", "cuda:0"], gpu=True, kit=True)
             run("button_usd", [sys.executable, "-m", "dreamvla_drawer_button",
                                "prepare-button-asset", "--source", root / "Training/assets/Collected_ElevatorLobby",
                                "--source-commit", report["source_commit"], "--build"])
             for stage in ("isaac", "reference", "data"):
-                run("doctor_" + stage, [sys.executable, "-m", "dreamvla_drawer_button",
+                interpreter = args.conversion_python if stage == "data" else sys.executable
+                run("doctor_" + stage, [interpreter, "-m", "dreamvla_drawer_button",
                                         "doctor", "--stage", stage])
         elif args.phase == "references":
             for kind in ("stand", "squat", "button"):
