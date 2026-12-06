@@ -70,10 +70,13 @@ def main():
         run("download_sonic", [sys.executable, str(sonic / "download_from_hf.py"),
                                "--output-dir", str(prefix / "sonic-models")])
         source = prefix / "dreamvla-assets-source"
-        run("clone_assets", ["git", "clone", "--filter=blob:none", "--no-checkout",
-                             "https://github.com/Kev-Park/DreamVLA.git", str(source)])
+        run("init_assets", ["git", "init", str(source)])
+        run("remote_assets", ["git", "remote", "add", "origin",
+                              "https://github.com/Kev-Park/DreamVLA.git"], source)
+        # LFS 3.0 enumerates blob sizes; a blobless clone causes per-object fetches.
+        run("fetch_assets", ["git", "fetch", "--depth=1", "origin", args.revision], source)
         run("select_assets", ["git", "sparse-checkout", "set", *ASSET_PATHS], source)
-        run("checkout_assets", ["git", "checkout", "--detach", args.revision], source)
+        run("checkout_assets", ["git", "checkout", "--detach", "FETCH_HEAD"], source)
         run("lfs_assets", ["git", "-c", "lfs.concurrenttransfers=2", "lfs", "pull",
                            "--include=" + ",".join(p + "/**" for p in ASSET_PATHS),
                            "--exclude="], source)
