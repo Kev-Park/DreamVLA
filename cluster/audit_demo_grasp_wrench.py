@@ -11,7 +11,7 @@ from fit_demo_dreamcontrol_hands import kin
 p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--frame',type=int,required=True);p.add_argument('--motion-file',type=Path);a=p.parse_args()
 m=mujoco.MjModel.from_xml_path(str(a.folder/'scene.xml'));d=mujoco.MjData(m)
 motion=np.load(a.motion_file or a.folder/'g1_motion.npz');o=np.load(a.folder/'object_motion.npz');d.qpos[:]=motion['qpos'][a.frame];d.mocap_pos[0]=o['position'][a.frame];d.mocap_quat[0]=o['quaternion_wxyz'][a.frame];kin(m,d)
-oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');obj=np.flatnonzero(m.geom_bodyid==oid);columns=[];sides=[];contacts=[]
+oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');obj=np.flatnonzero((m.geom_bodyid==oid)&(m.geom_contype!=0));columns=[];sides=[];contacts=[]
 for g in range(m.ngeom):
     name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_BODY,int(m.geom_bodyid[g])) or ''
     if not ('_hand_' in name and m.geom_contype[g]):continue
