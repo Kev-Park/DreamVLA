@@ -366,7 +366,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                 point_tasks.append((pelvis,d.xpos[pelvis],original[f,:3],60))
             for body_id,point,target,weight in point_tasks:
                 mujoco.mj_jac(m,d,j1,None,point,body_id);task_j.extend(j1[:,active]*weight);task_e.extend((target-point)*weight)
-            support_rotation_weight=120 if held_grasp else 12
+            support_rotation_weight=1200 if held_grasp else 12
             rotation_tasks=[(feet[0],foot_rotations[0],support_rotation_weight),(feet[1],foot_rotations[1],support_rotation_weight)]+[(hand,rotation,600 if held_grasp and contact else 2 if contact else 8) for hand,offset,target,rotation in targets]
             for body_id,rotation,weight in rotation_tasks:
                 mujoco.mj_jac(m,d,None,rotj,d.xpos[body_id],body_id)
