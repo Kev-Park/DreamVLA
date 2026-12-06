@@ -131,7 +131,9 @@ def run(source, destination, only_frame=None, frame_range=None):
                 elif m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
                     mesh=m.geom_dataid[g];start=m.mesh_vertadr[mesh];count=m.mesh_vertnum[mesh]
                     bottoms.append(np.min(m.mesh_vert[start:start+count]@Rg[2]+center[2]))
-            if bottoms:foot_positions[index,2] -= min(bottoms)-.0001
+            # Match the existing 1 mm ground-clearance constraint instead of
+            # asking the foot target to sit 0.9 mm inside that clearance band.
+            if bottoms:foot_positions[index,2] -= min(bottoms)-(floor_z+.001)
         d.qpos[:]=original[f];kin(m,d)
         yaw=Rotation.from_quat(support_reference[f,[4,5,6,3]]).as_euler('xyz')[2]
         unused_offset=np.array([-.15*np.cos(yaw)-.13*np.sin(yaw),-.15*np.sin(yaw)+.13*np.cos(yaw),.08]) if clip in [3,4] else np.array([-.08*np.cos(yaw)-.18*np.sin(yaw),-.08*np.sin(yaw)+.18*np.cos(yaw),-.22])
