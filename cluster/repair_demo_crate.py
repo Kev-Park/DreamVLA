@@ -468,6 +468,7 @@ def run(source, destination, only_frame=None, frame_range=None):
         _, e, _, gap, worst = residuals()
         row = dict(frame=f, iterations=iteration+1, max_penetration_m=worst,
                    digit_surface_gaps_m=digit_gaps,
+                   side_contact_offset_m=side_contact_error if settings.get('grasp_layout')=='side_rims' else None,
                    both_hand_errors_m=[float(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)) for hand,offset,target,rotation in targets],
                    grip_error_m=float(np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3, 3)@grip_offset-target_grip)),
                    foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
@@ -494,7 +495,7 @@ def run(source, destination, only_frame=None, frame_range=None):
     motion.update(qpos=q, root_translation=q[:, :3], root_quaternion_wxyz=q[:, 3:7],
                   joint_positions=q[:, 7:], body_positions=np.array(positions))
     np.savez(destination/'g1_motion.npz', **motion)
-    candidate_valid=all(row['max_penetration_m']<=1e-8 and row['foot_error_m']<=.005 and (not (contact_frame<=row['frame']<settings.get('release_start',len(q))) or max(row['digit_surface_gaps_m'],default=float('inf'))<=.005) for row in rows_out)
+    candidate_valid=all(row['max_penetration_m']<=1e-8 and row['foot_error_m']<=.005 and (row['side_contact_offset_m'] is None or row['side_contact_offset_m']<=.035) and (not (contact_frame<=row['frame']<settings.get('release_start',len(q))) or max(row['digit_surface_gaps_m'],default=float('inf'))<=.005) for row in rows_out)
     write(destination/'wholebody_repair_audit.json', dict(frames=rows_out, only_frame=only_frame,frame_range=frame_range,full_sequence=len(rows_out)==len(q),candidate_valid=candidate_valid,
                                                         temporal_limits=dict(body_joint_deg_per_frame=6,hand_joint_deg_per_frame=6,root_axis_m_per_frame=.025,root_rotation_deg_per_frame=3,fps=30),
                                                         physical_grasp_validated=False,grasp_height_above_object_center_m=float(dimensions[2]/2-.009),bimanual=True,contact_frame=contact_frame))
