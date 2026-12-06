@@ -290,6 +290,22 @@ def run(source, destination, only_frame=None, frame_range=None):
                         points=v@d.geom_xmat[g].reshape(3,3).T+d.geom_xpos[g];local=(points-center)@RR;nearest=np.clip(local,-size,size);delta=local-nearest;dist=np.linalg.norm(delta,axis=1);idx=int(np.argmin(dist));candidates.append((float(dist[idx]),g,points[idx],delta[idx]))
                     gap,g,point,delta=min(candidates,key=lambda x:x[0]);digit_gaps.append(gap)
                     if settings.get('grasp_layout')=='side_rims':
+                        # Thumb and fingers must oppose across the narrow rail,
+                        # rather than all touching the same face. Use the real
+                        # articulated mesh vertices, preserving collision tests.
+                        rail_side=-1 if digit_index//3==0 else 1
+                        face_side=-rail_side if digit_index%3==0 else rail_side
+                        face_candidates=[]
+                        for fg,fv in parts:
+                            fp=fv@d.geom_xmat[fg].reshape(3,3).T+d.geom_xpos[fg]
+                            fl=(fp-center)@RR
+                            ft=fl.copy();ft[:,0]=face_side*(size[0]+.0006)
+                            ft[:,1]=np.clip(ft[:,1],-.025,.025);ft[:,2]=0.
+                            fi=int(np.argmin(np.linalg.norm(ft-fl,axis=1)))
+                            face_candidates.append((float(np.linalg.norm(ft[fi]-fl[fi])),fg,fp[fi],RR@(ft[fi]-fl[fi])))
+                        _,fg,fp,fe=min(face_candidates,key=lambda x:x[0])
+                        mujoco.mj_jac(m,d,j1,None,fp,int(m.geom_bodyid[fg]))
+                        task_j.extend(j1[:,active]*120);task_e.extend(fe*120)
                         # Contact near the side-rail midpoint supports the COM;
                         # merely touching its front corner recreates the large
                         # unsupported pitching moment of the front-rim grasp.
