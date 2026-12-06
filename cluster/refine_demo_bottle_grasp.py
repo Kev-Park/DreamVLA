@@ -35,7 +35,8 @@ def clearance(x):
     minimum=min([float(c.dist) for c in d.contact]+[.003])
     return np.r_[gaps-.00015,.0008-gaps,minimum-.00005]
 near_bounds=[(max(lo,float(value)-radius),min(hi,float(value)+radius)) for (lo,hi),value,radius in zip(bounds,seed,[.025,.025]+[.4]*len(joints))]
-global_fit=differential_evolution(cost,near_bounds,maxiter=200,popsize=10,seed=0,workers=1,polish=False,x0=seed)
+# Search beyond the old enclosure, which traps all digits on one side.
+global_fit=differential_evolution(cost,bounds,maxiter=500,popsize=15,seed=0,workers=1,polish=False,x0=seed)
 (a.destination/'global_configuration.json').write_text(json.dumps(dict(parameters=global_fit.x.tolist(),score=float(global_fit.fun)),indent=2))
 for trial,initial in enumerate([global_fit.x,seed]):
     result=minimize(cost,initial,method='SLSQP',bounds=bounds,constraints=[dict(type='ineq',fun=clearance)],options=dict(maxiter=500,ftol=1e-12))
