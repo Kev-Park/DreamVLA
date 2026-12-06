@@ -159,6 +159,10 @@ def run(source, destination, only_frame=None):
             desired_rotation=object_rotation@relative_rotation.T
             target_rotation=Rotation.from_rotvec(blend*Rotation.from_matrix(desired_rotation@initial_rotation.T).as_rotvec()).as_matrix()@initial_rotation
             target_grip=(1-blend)*initial_grip+blend*objects['position'][f]
+            if approach_guide is not None and f < contact_frame:
+                # The route is independent of the hand's grasp coordinates.
+                # The original guide ended 4 cm above the object center.
+                target_grip=approach_guide['grip_position'][f]-np.array([0.,0.,.04])*blend
         if only_frame is None and f:
             d.qpos[:] = q[f-1]
         for j in range(37, 44):
@@ -178,7 +182,7 @@ def run(source, destination, only_frame=None):
         def residuals():
             kin(m, d)
             task_j, task_e, cj, ce = [], [], [], []
-            if approach_guide is not None:
+            if approach_guide is not None and not canonical_grasp:
                 # Rejoin the already validated carry without changing its endpoint.
                 join = np.clip((f-contact_frame)/20.,0.,1.)
                 if join > 0:
