@@ -12,7 +12,7 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--frame',type=int,required=True);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--frame',type=int,required=True);p.add_argument('--surface-correction',type=Path);a=p.parse_args()
 meta=json.loads((a.folder/'retarget_receipt.json').read_text())
 tree=E.parse(a.folder/'scene.xml');root=tree.getroot()
 r=np.array(meta['camera_to_robotworld_rotation'])@np.diag([1,-1,-1])
@@ -26,7 +26,12 @@ from demo_human_surface import load_surface
 human=load_surface(human,a.folder)
 params={k:torch.tensor(h['incam_'+k][a.frame:a.frame+1]) for k in ['body_pose','betas','global_orient','transl']}
 if 'incam_other_pose' in h.files:human.other_default_pose=torch.tensor(h['incam_other_pose'][a.frame:a.frame+1])
-with torch.no_grad():vertices=human(**params).numpy()[0]@np.array(meta['camera_to_robotworld_rotation']).T*meta['human_to_robot_scale']+meta['camera_position']
+with torch.no_grad():vertices=human(**params).numpy()[0]
+if a.surface_correction:
+ correction=np.load(a.surface_correction)
+ if not np.array_equal(correction['faces'],human.faces) or not np.allclose(vertices,correction['reference_vertices'],atol=1e-6,rtol=0):raise ValueError('Surface correction does not match this exact parametric pose')
+ vertices=vertices+correction['offset']
+vertices=vertices@np.array(meta['camera_to_robotworld_rotation']).T*meta['human_to_robot_scale']+meta['camera_position']
 world=root.find('worldbody')
 for child in list(world):
  if child.tag=='body' and child.get('name')=='pelvis':world.remove(child)
@@ -43,4 +48,5 @@ for azimuth in [None,45,135,245]:
   camera=mujoco.MjvCamera();camera.lookat[:]=vertices.mean(0);camera.lookat[2]=.55;camera.distance=2.1;camera.azimuth=azimuth;camera.elevation=-15;label=f'Orbit {azimuth}'
  renderer.update_scene(d,camera=camera);img=renderer.render().copy();cv2.putText(img,f'{label}, frame {a.frame}',(10,25),cv2.FONT_HERSHEY_SIMPLEX,.6,(255,255,255),1);panels.append(img)
 image=np.concatenate([np.concatenate(panels[:2],axis=1),np.concatenate(panels[2:],axis=1)],axis=0)
-cv2.imwrite(str(a.folder/f'human_pose_{a.frame:04d}_views.jpg'),cv2.cvtColor(image,cv2.COLOR_RGB2BGR));renderer.close();print('POSE_VIEWS_COMPLETE',flush=True)
+suffix='_corrected' if a.surface_correction else ''
+cv2.imwrite(str(a.folder/f'human_pose_{a.frame:04d}{suffix}_views.jpg'),cv2.cvtColor(image,cv2.COLOR_RGB2BGR));renderer.close();print('POSE_VIEWS_COMPLETE',flush=True)
