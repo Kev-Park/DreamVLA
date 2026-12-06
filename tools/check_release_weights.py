@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 
-WEIGHT_SUFFIXES = {".pt", ".pth", ".ckpt", ".safetensors", ".onnx", ".engine"}
+WEIGHT_SUFFIXES = {".pt", ".pth", ".ckpt", ".safetensors", ".onnx", ".engine", ".jit", ".torchscript"}
 
 
 def is_weight(path):

@@ -75,6 +75,8 @@ _build
 *.safetensors
 *.onnx
 *.engine
+*.jit
+*.torchscript
 
 # Teleop Recorded Dataset
 # datasets
