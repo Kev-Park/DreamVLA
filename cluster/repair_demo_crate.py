@@ -97,6 +97,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                     grid=np.linspace(-1,1,5);v=np.array(np.meshgrid(grid,grid,grid)).reshape(3,-1).T;v=v[np.max(np.abs(v),axis=1)==1]*m.geom_size[g];parts.append((g,v))
             digit_parts.append(parts)
     digit_gaps=[]
+    side_contact_error=0.
     # A deeply embedded slab pose has two possible escape directions. Seed above it.
     for f in range(len(original)):
         d.qpos[:]=original[f];kin(m,d)
@@ -269,7 +270,7 @@ def run(source, destination, only_frame=None, frame_range=None):
             print('WRIST_ABOVE_RIM_SEED',dict(frame=f,cost=float(fitted.cost),evaluations=fitted.nfev),flush=True)
 
         def residuals():
-            nonlocal digit_gaps
+            nonlocal digit_gaps,side_contact_error
             kin(m, d)
             task_j, task_e, cj, ce = [], [], [], []
             for j,target in zip(finger_joints,finger_target):
@@ -279,6 +280,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                 row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=finger_weight
                 task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*finger_weight)
             digit_gaps=[]
+            side_contact_error=0.
             if rim_contact and blend>.8:
                 for digit_index,parts in enumerate(digit_parts):
                     contact_rail=contact_rails[digit_index//3]
@@ -292,6 +294,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                         # merely touching its front corner recreates the large
                         # unsupported pitching moment of the front-rim grasp.
                         along=float((point-center)@RR[:,1])
+                        side_contact_error=max(side_contact_error,abs(along))
                         if abs(along)>.035:
                             mujoco.mj_jac(m,d,j1,None,point,int(m.geom_bodyid[g]))
                             task_j.append((RR[:,1]@j1[:,active])*120)
@@ -369,6 +372,7 @@ def run(source, destination, only_frame=None, frame_range=None):
             feasible_hands=all(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)<.005 for hand,offset,target,rotation in targets)
             if rim_contact and contact:
                 feasible_hands=len(digit_gaps)==6 and max(digit_gaps)<.001
+                if settings.get('grasp_layout')=='side_rims':feasible_hands=feasible_hands and side_contact_error<=.035
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.002
             fingers_settled=max(digit_gaps,default=0)<.001 if rim_contact and contact else max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target))<np.deg2rad(3)
             settled=iteration>=20 and feasible_hands and feasible_feet and fingers_settled
