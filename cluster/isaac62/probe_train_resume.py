@@ -75,6 +75,8 @@ def main():
         def execute(phase, iterations, extra):
             log = output/(phase+'.log')
             command = [*common, '--max_iterations', str(iterations), '--run_name', phase,
+                       '--kit_args', f'--portable-root {output / ("kit_" + phase)} '
+                       '--/plugins/carb.tasking.plugin/threadCount=2',
                        *extra, *overrides, f'hydra.run.dir={output/phase}']
             with log.open('w') as stream:
                 result = subprocess.run(command, cwd=args.asset_cwd, stdout=stream,
