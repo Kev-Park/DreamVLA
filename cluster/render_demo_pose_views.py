@@ -10,14 +10,16 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--frame',type=int,required=True);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--frame',type=int,required=True);p.add_argument('--motion-file',type=Path);a=p.parse_args()
 meta=json.loads((a.folder/'retarget_receipt.json').read_text())
 tree=E.parse(a.folder/'scene.xml');root=tree.getroot()
 r=np.array(meta['camera_to_robotworld_rotation'])@np.diag([1,-1,-1])
 quat=Rotation.from_matrix(r).as_quat()[[3,0,1,2]]
 E.SubElement(root.find('worldbody'),'camera',name='review_source',pos=' '.join(map(str,meta['camera_position'])),quat=' '.join(map(str,quat)),fovy=str(np.degrees(2*np.arctan(960/(2*np.array(meta['camera_intrinsics'])[1,1])))))
 m=mujoco.MjModel.from_xml_string(E.tostring(root,encoding='unicode'));m.vis.global_.offwidth=640;m.vis.global_.offheight=640
-d=mujoco.MjData(m);d.qpos[:]=np.load(a.folder/'g1_motion.npz')['qpos'][a.frame];o=np.load(a.folder/'object_motion.npz');d.mocap_pos[0]=o['position'][a.frame];d.mocap_quat[0]=o['quaternion_wxyz'][a.frame];mujoco.mj_forward(m,d)
+motion=np.load(a.motion_file or a.folder/'g1_motion.npz')
+if 'completed_frame' in motion and a.frame>int(motion['completed_frame']):raise ValueError('Requested frame has not been fitted yet')
+d=mujoco.MjData(m);d.qpos[:]=motion['qpos'][a.frame];o=np.load(a.folder/'object_motion.npz');d.mocap_pos[0]=o['position'][a.frame];d.mocap_quat[0]=o['quaternion_wxyz'][a.frame];mujoco.mj_forward(m,d)
 renderer=mujoco.Renderer(m,height=640,width=640);panels=[]
 for azimuth in [None,45,135,245]:
  if azimuth is None:camera='review_source';label='Source camera'
