@@ -235,6 +235,8 @@ def run(source, destination, only_frame=None):
         for iteration in range(180):
             A, e, C, gap, worst = residuals()
             feasible_hands=all(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)<.005 for hand,offset,target,rotation in targets)
+            if front_rim and contact:
+                feasible_hands=len(digit_gaps)==6 and max(digit_gaps)<.001
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.002
             fingers_settled=max(digit_gaps,default=0)<.001 if front_rim else max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target))<np.deg2rad(3)
             settled=iteration>=20 and feasible_hands and feasible_feet and fingers_settled
