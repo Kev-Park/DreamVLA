@@ -18,7 +18,7 @@ from fit_demo_dreamcontrol_hands import belongs, kin, write
 from demo_ground_clearance import lowest_point,ground_height
 
 
-def run(source, destination, only_frame=None):
+def run(source, destination, only_frame=None, frame_range=None):
     destination.mkdir(parents=True, exist_ok=False)
     for name in ['scene.xml', 'scene_parameters.json', 'retarget_receipt.json',
                  'human_parameters.npz', 'g1_motion.npz', 'object_motion.npz',
@@ -89,6 +89,13 @@ def run(source, destination, only_frame=None):
         if bottom<floor_z:original[f,2]+=floor_z+.001-bottom
     rows_out = []
     frames = [only_frame] if only_frame is not None else range(settings.get("repair_start_frame",0),settings.get('repair_end_frame',len(q)))
+    if frame_range is not None:
+        if only_frame is not None:raise ValueError('Choose a keypose or a segment')
+        start,end=frame_range
+        if not 0<=min(start,end)<=max(start,end)<len(q):raise ValueError('Invalid segment')
+        frames=range(start,end+(1 if end>=start else -1),1 if end>=start else -1)
+        original[start]=q[start]
+    previous_frame=None
     for f in frames:
         d.qpos[:] = support_reference[f]
         d.mocap_pos[0] = objects['position'][f]
@@ -163,8 +170,8 @@ def run(source, destination, only_frame=None):
                 # The route is independent of the hand's grasp coordinates.
                 # The original guide ended 4 cm above the object center.
                 target_grip=approach_guide['grip_position'][f]-np.array([0.,0.,.04])*blend
-        if only_frame is None and f:
-            d.qpos[:] = q[f-1]
+        if previous_frame is not None:
+            d.qpos[:] = q[previous_frame]
         for j in range(37, 44):
             d.qpos[m.jnt_qposadr[j]] = original[f, m.jnt_qposadr[j]]
             if canonical_grasp:
@@ -176,7 +183,7 @@ def run(source, destination, only_frame=None):
                 d.qpos[m.jnt_qposadr[j]] = value
 
         finger_target=d.qpos[[m.jnt_qposadr[j] for j in range(37,44)]].copy()
-        if only_frame is None and f:
+        if previous_frame is not None:
             for j in range(37,44):d.qpos[m.jnt_qposadr[j]]=q[f-1,m.jnt_qposadr[j]]
 
         def residuals():
@@ -243,13 +250,13 @@ def run(source, destination, only_frame=None):
                     cj.append(j1[2,active].copy());ce.append(.001-gap_to_ground)
             worst = 0.
             samples=[(d,1.)]
-            if only_frame is None and f:
-                mujoco.mj_differentiatePos(m,interpolation_velocity,1.,q[f-1],d.qpos)
+            if previous_frame is not None:
+                mujoco.mj_differentiatePos(m,interpolation_velocity,1.,q[previous_frame],d.qpos)
                 for fraction in [.25,.5,.75]:
-                    midpoint_data.qpos[:]=q[f-1]
+                    midpoint_data.qpos[:]=q[previous_frame]
                     mujoco.mj_integratePos(m,midpoint_data.qpos,interpolation_velocity,fraction)
-                    midpoint_data.mocap_pos[0]=(1-fraction)*objects['position'][f-1]+fraction*objects['position'][f]
-                    a=objects['quaternion_wxyz'][f-1];b=objects['quaternion_wxyz'][f];b=b if a@b>=0 else -b
+                    midpoint_data.mocap_pos[0]=(1-fraction)*objects['position'][previous_frame]+fraction*objects['position'][f]
+                    a=objects['quaternion_wxyz'][previous_frame];b=objects['quaternion_wxyz'][f];b=b if a@b>=0 else -b
                     midpoint_data.mocap_quat[0]=(1-fraction)*a+fraction*b
                     midpoint_data.mocap_quat[0]/=np.linalg.norm(midpoint_data.mocap_quat[0])
                     kin(m,midpoint_data)
@@ -303,8 +310,8 @@ def run(source, destination, only_frame=None):
                 adr = m.jnt_qposadr[j]
                 lower[k] = max(lower[k], m.jnt_range[j, 0]-d.qpos[adr])
                 upper[k] = min(upper[k], m.jnt_range[j, 1]-d.qpos[adr])
-            if only_frame is None and f:
-                mujoco.mj_differentiatePos(m,difference,1.,d.qpos,q[f-1])
+            if previous_frame is not None:
+                mujoco.mj_differentiatePos(m,difference,1.,d.qpos,q[previous_frame])
                 rate=np.full(dim,np.deg2rad(4.));rate[:3]=.012;rate[3:6]=np.deg2rad(2.)
                 for k,j in enumerate(joints,6):
                     if j>=37:rate[k]=np.deg2rad(6.)
@@ -371,9 +378,14 @@ def run(source, destination, only_frame=None):
                    foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
         rows_out.append(row)
         write(destination/'repair_rows.json',rows_out)
+        if only_frame is None and (worst>1e-8 or row['foot_error_m']>.005 or (contact and (row['grip_error_m']>.005 or row['wrist_rotation_error_rad']>.01))):
+            np.savez(destination/'repair_failed_frame.npz',qpos=q,failed_frame=f)
+            write(destination/'repair_failure.json',row)
+            raise RuntimeError(f'Invalid bottle pose at frame {f}; preserved output and stopped propagation')
         if only_frame is not None or f % 20 == 0:
             print(json.dumps(row), flush=True)
-            np.savez(destination/'repair_progress.npz',qpos=q,completed_frame=f)
+            np.savez(destination/'repair_progress.npz',qpos=q,completed_frame=f,fitted_frames=np.array([r['frame'] for r in rows_out]))
+        previous_frame=f
     positions = []
     for pose in q:
         d.qpos[:] = pose
@@ -397,5 +409,6 @@ if __name__ == '__main__':
     p.add_argument('source', type=Path)
     p.add_argument('destination', type=Path)
     p.add_argument('--only-frame', type=int)
+    p.add_argument('--frame-range',type=int,nargs=2)
     a = p.parse_args()
-    run(a.source, a.destination, a.only_frame)
+    run(a.source, a.destination, a.only_frame,a.frame_range)
