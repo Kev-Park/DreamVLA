@@ -32,13 +32,14 @@ for iteration in range(250):
     loss.backward();opt.step()
     with torch.no_grad():delta.clamp_(-.15,.15)
 delta=best[1].numpy();before=old['incam_joints_smpl24'].copy();old['incam_body_pose']=old['incam_body_pose'].copy();old['incam_body_pose'][:,indices.numpy()]+=delta
-old['global_body_pose']=old['incam_body_pose'].copy();jmodel=SmplxLiteSmplN24().eval()
+old['global_body_pose']=old['global_body_pose'].copy();old['global_body_pose'][:,indices.numpy()]+=delta
+jmodel=SmplxLiteSmplN24().float().eval()
 for coordinate in ['incam','global']:
     joints=[]
     for start in range(0,len(before),8):
         end=min(start+8,len(before))
-        if coordinate+'_other_pose' in old:jmodel.other_default_pose=torch.tensor(old[coordinate+'_other_pose'][start:end])
-        with torch.no_grad():joints.append(jmodel(**{k:torch.tensor(old[coordinate+'_'+k][start:end]) for k in ['body_pose','betas','global_orient','transl']}).numpy())
+        if coordinate+'_other_pose' in old:jmodel.other_default_pose=torch.tensor(old[coordinate+'_other_pose'][start:end],dtype=torch.float32)
+        with torch.no_grad():joints.append(jmodel(**{k:torch.tensor(old[coordinate+'_'+k][start:end],dtype=torch.float32) for k in ['body_pose','betas','global_orient','transl']}).numpy())
     old[coordinate+'_joints_smpl24']=np.concatenate(joints)
 np.savez(dst/'human_parameters.npz',**old);meta=json.loads((src/'retarget_receipt.json').read_text());motion=dict(np.load(src/'g1_motion.npz'));motion['target_joints_zup']=old['incam_joints_smpl24']@np.array(meta['camera_to_robotworld_rotation']).T*meta['human_to_robot_scale']+meta['camera_position'];np.savez(dst/'g1_motion.npz',**motion)
 K=old['K_fullimg'];project=lambda j:(lambda x:x[...,:2]/x[...,2:])(np.einsum('fij,fkj->fki',K,j));pixel=np.linalg.norm(project(old['incam_joints_smpl24'])-project(before),axis=-1)
