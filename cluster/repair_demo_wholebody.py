@@ -184,7 +184,7 @@ def run(source, destination, only_frame=None, frame_range=None):
 
         finger_target=d.qpos[[m.jnt_qposadr[j] for j in range(37,44)]].copy()
         if previous_frame is not None:
-            for j in range(37,44):d.qpos[m.jnt_qposadr[j]]=q[f-1,m.jnt_qposadr[j]]
+            for j in range(37,44):d.qpos[m.jnt_qposadr[j]]=q[previous_frame,m.jnt_qposadr[j]]
 
         def residuals():
             kin(m, d)
