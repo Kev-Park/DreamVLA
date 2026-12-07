@@ -404,6 +404,11 @@ def run(source, destination, only_frame=None, frame_range=None):
                         b1,b2=int(m.geom_bodyid[c.geom1]),int(m.geom_bodyid[c.geom2])
                         is_floor=any((mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or '') in ['collision_floor','v6_floor_slab'] for g in [c.geom1,c.geom2])
                         margin=.0005 if oid in [b1,b2] else .0001 if is_floor else .004
+                        # Neighboring articulated links can be separated by less
+                        # than the scene buffer even in their nominal geometry.
+                        # Keep a positive self-clearance without forcing ankle
+                        # articulation to compete with flat-foot support.
+                        if robot[c.geom1] and robot[c.geom2]:margin=.0001
                         worst=max(worst,-float(c.dist))
                         if c.dist>=margin:continue
                         mujoco.mj_jac(m,midpoint_data,j1,None,getattr(c,"point1",c.pos),b1);mujoco.mj_jac(m,midpoint_data,j2,None,getattr(c,"point2",c.pos),b2)
@@ -415,6 +420,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                 b1, b2 = int(m.geom_bodyid[c.geom1]), int(m.geom_bodyid[c.geom2])
                 is_floor=any((mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or '') in ['collision_floor','v6_floor_slab'] for g in [c.geom1,c.geom2])
                 margin = .0005+.004*(1-blend) if oid in [b1,b2] else .0001 if is_floor else .005
+                if robot[c.geom1] and robot[c.geom2]:margin=.0001
                 worst = max(worst, -float(c.dist))
                 if c.dist >= margin:
                     continue
