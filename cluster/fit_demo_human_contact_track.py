@@ -50,7 +50,7 @@ if a.resume_candidate:
  for direction in [range(f,last+1),range(f-1,first-1,-1)]:
   for frame in direction:
    row=candidates.get(frame)
-   if row is None or row['maximum_anchor_error_m']>.001 or row['maximum_hand_object_penetration_m']>1e-8 or max(row['digit_gaps_m'])>.002:break
+   if row is None or row['maximum_anchor_error_m']>.002 or row['maximum_hand_object_penetration_m']>1e-8 or max(row['digit_gaps_m'])>.003:break
    for coordinate in ['incam','global']:
     for field in ['body_pose','other_pose']:h[coordinate+'_'+field][frame]=prior[coordinate+'_'+field][frame]
    reused[frame]=row;rows.append(row)
@@ -59,12 +59,13 @@ if a.resume_candidate:
 # can trap the fingers on the opposite side of the vessel's collision barrier.
 # Continue actual articulation, not an offset relative to a changing source pose.
 blocks=[]
+block_size=1 if a.resume_candidate else 4
 for direction_frames in [np.arange(f,last+1),np.arange(f-1,first-1,-1)]:
  seed=t(template['incam_body_pose'][f,indices.cpu().numpy()])
  while len(direction_frames) and int(direction_frames[0]) in reused:
   seed=t(h['incam_body_pose'][direction_frames[0],indices.cpu().numpy()]);direction_frames=direction_frames[1:]
- for start in range(0,len(direction_frames),4):
-  blocks.append((direction_frames[start:start+4],seed if start==0 else None))
+ for start in range(0,len(direction_frames),block_size):
+  blocks.append((direction_frames[start:start+block_size],seed if start==0 else None))
 for frames,seed in blocks:
  if seed is not None:previous=seed
  params={k:t(original['incam_'+k][frames]) for k in ['body_pose','betas','global_orient','transl']};other=t(original['incam_other_pose'][frames]);model.other_default_pose=other
