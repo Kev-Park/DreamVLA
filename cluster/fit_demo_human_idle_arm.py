@@ -10,7 +10,7 @@ import numpy as np,torch
 from demo_human_surface import load_surface
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('surface_progress',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--start-frame',type=int);a=p.parse_args()
 src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
-for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json']:
+for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json','human_surface_settings.json']:
     if (src/name).exists():shutil.copy2(src/name,dst/name)
 for name in ['environment','human_surface_model.npz']:
     (dst/name).symlink_to((src/name).resolve(),target_is_directory=(src/name).is_dir())
