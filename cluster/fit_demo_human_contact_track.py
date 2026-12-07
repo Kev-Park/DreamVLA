@@ -40,8 +40,16 @@ colliders=[(t(m.geom_pos[g]),t(Rotation.from_quat(m.geom_quat[g,[1,2,3,0]]).as_m
 first,last=a.frame_range
 if not 0<=first<=f<=last<len(h['incam_body_pose']):raise ValueError('Invalid contact span')
 rows=[];previous=None
-for start in range(first,last+1,8):
- frames=np.arange(start,min(start+8,last+1));params={k:t(original['incam_'+k][frames]) for k in ['body_pose','betas','global_orient','transl']};other=t(original['incam_other_pose'][frames]);model.other_default_pose=other
+# Grow outwards from the independently audited grasp. Starting before contact
+# can trap the fingers on the opposite side of the vessel's collision barrier.
+# Continue actual articulation, not an offset relative to a changing source pose.
+blocks=[]
+for direction_frames in [np.arange(f,last+1),np.arange(f-1,first-1,-1)]:
+ for start in range(0,len(direction_frames),4):
+  blocks.append((direction_frames[start:start+4],start==0))
+for frames,reset in blocks:
+ if reset:previous=t(template['incam_body_pose'][f,indices.cpu().numpy()])
+ params={k:t(original['incam_'+k][frames]) for k in ['body_pose','betas','global_orient','transl']};other=t(original['incam_other_pose'][frames]);model.other_default_pose=other
  with torch.no_grad():original_vertices=model(**params);image_reference=torch.stack([original_vertices[:,ids].mean(1) for ids in image_groups],dim=1)
  image_reference=image_reference[...,:2]/image_reference[...,2:].clamp_min(.1)
  other[:,finger_indices]=t(template['incam_other_pose'][f,finger_indices.cpu().numpy()]);model.other_default_pose=other
@@ -49,8 +57,7 @@ for start in range(first,last+1,8):
  with torch.no_grad():
   # The recovered wrist rotates sharply near the grasp. Initialize from the
   # actual template articulation, not one additive offset shared by all poses.
-  delta[:]=t(template['incam_body_pose'][f,indices.cpu().numpy()])[None]-params['body_pose'][:,indices]
-  if previous is not None:delta[:,:9]=previous[:9]
+  delta[:]=previous[None]-params['body_pose'][:,indices]
   delta[:,:3].clamp_(-.35,.35);delta[:,3:6].clamp_(-.7,.7);delta[:,6:9].clamp_(-1.,1.);delta[:,9:].clamp_(-1.5,1.5)
  optim=torch.optim.Adam([delta],lr=.003);best=None
  def evaluate():
@@ -64,14 +71,15 @@ for start in range(first,last+1,8):
    with torch.no_grad():delta.copy_(best[1])
    optim=torch.optim.Adam([delta],lr=.0005)
   optim.zero_grad();pose,pred,sdf,image_points=evaluate();violation=(.0002-sdf).clamp_min(0)
-  smooth=(delta[1:]-delta[:-1]).square().mean() if len(frames)>1 else delta.sum()*0
-  if previous is not None:smooth=smooth+(delta[0]-previous).square().mean()
+  articulation=pose[:,indices]
+  smooth=(articulation[1:]-articulation[:-1]).square().mean() if len(frames)>1 else delta.sum()*0
+  smooth=smooth+(articulation[0]-previous).square().mean()
   patches=torch.stack([sdf[:,ids].abs().topk(min(6,len(ids)),largest=False).values.mean(-1) for ids in digit_groups],dim=-1)
-  loss=(pred-anchors).square().sum(-1).mean()*100+100*(image_points-image_reference).square().sum(-1).mean()+1000*(patches-.0002).square().mean()+1e6*(violation.square().mean()+violation.square().amax(-1).mean())+.002*delta.square().mean()+.01*smooth
+  loss=(pred-anchors).square().sum(-1).mean()*10000+100*(image_points-image_reference).square().sum(-1).mean()+1000*(patches-.0002).square().mean()+1e6*(violation.square().mean()+violation.square().amax(-1).mean())+.002*delta.square().mean()+.01*smooth
   if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone())
   loss.backward();optim.step()
   with torch.no_grad():delta[:,:3].clamp_(-.35,.35);delta[:,3:6].clamp_(-.7,.7);delta[:,6:9].clamp_(-1.,1.);delta[:,9:].clamp_(-1.5,1.5)
- with torch.no_grad():delta.copy_(best[1]);pose,pred,sdf,image_points=evaluate();changes=delta.cpu().numpy();previous=delta[-1].detach().clone();errors=(pred-anchors).norm(dim=-1).amax(-1).cpu().numpy();penetration=(-sdf).clamp_min(0).amax(-1).cpu().numpy();digit_gaps=torch.stack([sdf[:,ids].abs().amin(-1) for ids in digit_groups],dim=-1).cpu().numpy();image_delta=(image_points-image_reference).cpu().numpy();image_errors=np.linalg.norm(np.einsum('bij,bkj->bki',original['K_fullimg'][frames,:2,:2],image_delta),axis=-1).max(-1)
+ with torch.no_grad():delta.copy_(best[1]);pose,pred,sdf,image_points=evaluate();changes=delta.cpu().numpy();previous=pose[-1,indices].detach().clone();errors=(pred-anchors).norm(dim=-1).amax(-1).cpu().numpy();penetration=(-sdf).clamp_min(0).amax(-1).cpu().numpy();digit_gaps=torch.stack([sdf[:,ids].abs().amin(-1) for ids in digit_groups],dim=-1).cpu().numpy();image_delta=(image_points-image_reference).cpu().numpy();image_errors=np.linalg.norm(np.einsum('bij,bkj->bki',original['K_fullimg'][frames,:2,:2],image_delta),axis=-1).max(-1)
  for coordinate in ['incam','global']:
   h[coordinate+'_body_pose'][np.ix_(frames,indices.cpu().numpy())]+=changes
   h[coordinate+'_other_pose'][np.ix_(frames,finger_indices.cpu().numpy())]+=other[:,finger_indices].cpu().numpy()-original['incam_other_pose'][np.ix_(frames,finger_indices.cpu().numpy())]
