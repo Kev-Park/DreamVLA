@@ -604,6 +604,21 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     accepted=physical_pose_is_valid(verified)
                     print('CRATE_PREVIOUS_STANCE_POLISH',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
                     if not accepted:
+                        # Solve Cartesian wrist targets directly before the
+                        # nonsmooth norm-violation fallback. This preserves the
+                        # same physical targets and final acceptance checks.
+                        def wrist_equalities(step):
+                            physical_constraints(step);values=[]
+                            for hand,offset,target,rotation in targets:
+                                values.extend(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)
+                                values.extend(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())
+                            return 1000*np.array(values)
+                        def environmental_constraints(step):
+                            values=physical_constraints(step);return np.r_[values[:2],values[6:]]
+                        exact=minimize(lambda x:(float(x@x),2*x),retry.x,jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='eq',fun=wrist_equalities),dict(type='ineq',fun=environmental_constraints)],method='SLSQP',options=dict(maxiter=240,ftol=1e-12,eps=1e-6))
+                        margins=physical_constraints(exact.x);_,_,_,_,verified=residuals();accepted=physical_pose_is_valid(verified)
+                        print('CRATE_CARTESIAN_RETRY',dict(frame=f,accepted=accepted,iterations=exact.nit,worst_margin=float(margins.min())),flush=True)
+                    if not accepted:
                         # First reduce violated constraints directly; minimizing
                         # displacement alone can stall on multiple active limits.
                         feasibility=least_squares(lambda x:np.r_[np.minimum(physical_constraints(x),0.),1e-4*x],np.clip(retry.x,lo,hi),bounds=(lo,hi),jac='3-point',diff_step=1e-4,max_nfev=600,ftol=1e-12,xtol=1e-12,gtol=1e-12)
