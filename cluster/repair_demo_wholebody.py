@@ -20,7 +20,8 @@ from demo_box_separation import stable_contacts
 from demo_merit_refinement import refine_merit
 
 
-def run(source, destination, only_frame=None, frame_range=None):
+def run(source, destination, only_frame=None, frame_range=None, fixed_start=False):
+    if fixed_start and frame_range is None:raise ValueError('Fixed start requires a trajectory segment')
     destination.mkdir(parents=True, exist_ok=False)
     for name in ['scene.xml', 'scene_parameters.json', 'retarget_receipt.json',
                  'human_parameters.npz', 'g1_motion.npz', 'object_motion.npz',
@@ -100,6 +101,7 @@ def run(source, destination, only_frame=None, frame_range=None):
         original[start]=q[start]
     previous_frame=None
     for f in frames:
+        input_start_pose=q[f].copy()
         d.qpos[:] = support_reference[f]
         d.mocap_pos[0] = objects['position'][f]
         d.mocap_quat[0] = objects['quaternion_wxyz'][f]
@@ -328,7 +330,8 @@ def run(source, destination, only_frame=None, frame_range=None):
                     ce.append(margin-c.dist)
             return np.array(task_j), np.array(task_e), np.array(cj).reshape(-1, dim), np.array(ce), worst
 
-        for iteration in range(360 if canonical_grasp else 180):
+        iteration=-1
+        for iteration in range(0 if fixed_start and previous_frame is None else 360 if canonical_grasp else 180):
             A, e, C, gap, worst = residuals()
             feasible_grip=np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3,3)@grip_offset-target_grip)<.0015
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.001
@@ -433,6 +436,8 @@ def run(source, destination, only_frame=None, frame_range=None):
                     print('STALLED',dict(success=bool(result.success),message=str(result.message),score=float(score),gradient_error=float(np.max(np.abs(np.array(numerical)-analytic))),numeric=numerical,analytic=analytic.tolist()),flush=True)
                     d.qpos[:] = before
                 break
+        if fixed_start and previous_frame is None and not np.allclose(d.qpos,input_start_pose,atol=1e-12,rtol=0):
+            raise RuntimeError('Fixed boundary pose changed during initialization')
         q[f] = d.qpos
         _, e, _, gap, worst = residuals()
         row = dict(frame=f, iterations=iteration+1, max_penetration_m=worst,
@@ -462,6 +467,7 @@ def run(source, destination, only_frame=None, frame_range=None):
     support_valid=all(row['foot_error_m']<=.005 for row in rows_out)
     grasp_valid=all(row['grip_error_m']<=.005 and row['wrist_rotation_error_rad']<=.01 for row in rows_out if row['frame']>=contact_frame)
     write(destination/'wholebody_repair_audit.json', dict(frames=rows_out, only_frame=only_frame,
+                                                        fixed_start=fixed_start,frame_range=frame_range,
                                                         candidate_valid=geometry_valid and support_valid and grasp_valid,
                                                         full_sequence=len(rows_out)==len(q),interpolation_validated=False,
                                                         physical_grasp_validated=False,grasp_height_above_object_center_m=0. if canonical_grasp else .04,contact_frame=contact_frame))
@@ -474,5 +480,6 @@ if __name__ == '__main__':
     p.add_argument('destination', type=Path)
     p.add_argument('--only-frame', type=int)
     p.add_argument('--frame-range',type=int,nargs=2)
+    p.add_argument('--fixed-start',action='store_true')
     a = p.parse_args()
-    run(a.source, a.destination, a.only_frame,a.frame_range)
+    run(a.source, a.destination, a.only_frame,a.frame_range,a.fixed_start)
