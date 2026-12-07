@@ -80,7 +80,8 @@ barrier=ipctk.BarrierPotential(.001,1e8)
 # million refinements stalls on nearly degenerate contacts in these meshes.
 # Keep geometric tolerance and conservative rescaling unchanged.
 # https://github.com/Continuous-Collision-Detection/Tight-Inclusion
-ccd=ipctk.TightInclusionCCD(tolerance=1e-6,max_iterations=100000,conservative_rescaling=.8)
+ccd=ipctk.TightInclusionCCD(tolerance=1e-6,max_iterations=10000,conservative_rescaling=.8)
+print('CCD_CONSERVATIVE_EARLY_TERMINATION',dict(tolerance=1e-6,max_iterations=10000,conservative_rescaling=.8),flush=True)
 history=[]
 
 def collision_free_fraction(current,step):
