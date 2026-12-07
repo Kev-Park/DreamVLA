@@ -434,7 +434,7 @@ def run(source, destination, only_frame=None, frame_range=None):
             raise RuntimeError(f'Invalid bottle pose at frame {f}; preserved output and stopped propagation')
         if only_frame is not None or f % 20 == 0:
             print(json.dumps(row), flush=True)
-            np.savez(destination/'repair_progress.npz',qpos=q,completed_frame=f,fitted_frames=np.array([r['frame'] for r in rows_out]))
+        np.savez(destination/'repair_progress.npz',qpos=q,completed_frame=f,fitted_frames=np.array([r['frame'] for r in rows_out]))
         previous_frame=f
     positions = []
     for pose in q:
