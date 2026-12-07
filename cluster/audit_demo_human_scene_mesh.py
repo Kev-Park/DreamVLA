@@ -5,6 +5,7 @@ triangle crossings without an interior vertex, and reports unsupported meshes.
 """
 import argparse
 import json
+import hashlib
 import os
 from pathlib import Path
 import sys
@@ -18,7 +19,7 @@ from fit_demo_dreamcontrol_hands import belongs, write
 from demo_triangle_box import triangle_box_overlap
 
 
-def run(folder, surface_correction=None, surface_sequence=None, surface_playback=None):
+def run(folder, surface_correction=None, surface_sequence=None, surface_playback=None, output_folder=None):
     torch.set_num_threads(1)
     root = Path.home()/'kevin/GVHMR'
     os.chdir(root)
@@ -41,6 +42,8 @@ def run(folder, surface_correction=None, surface_sequence=None, surface_playback
         playback=json.loads((surface_playback/'playback_progress.json').read_text())
         if Path(playback['source']).resolve()!=folder.resolve() or Path(playback['sequence']).resolve()!=surface_sequence.resolve():raise ValueError('Playback provenance mismatch')
         output=surface_playback
+    if output_folder is not None:
+        output=output_folder.resolve();output.mkdir(parents=True,exist_ok=True)
     meta = json.loads((folder/'retarget_receipt.json').read_text())
     objects = np.load(folder/'object_motion.npz')
     m = mujoco.MjModel.from_xml_path(str(folder/'scene.xml'))
@@ -161,7 +164,7 @@ def run(folder, surface_correction=None, surface_sequence=None, surface_playback
             print('HUMAN_MESH_SAMPLE',len(support_contacts),'source_frame',f,flush=True)
             write(output/'human_scene_mesh_progress.json',dict(samples_checked=len(support_contacts),source_frame=float(f),complete=False))
             next_progress_sample=(len(support_contacts)//40+1)*40
-    report=dict(worst=worst,frames_with_intersections_by_geom=counts,unsupported_collision_geoms=skipped,
+    report=dict(source_folder=str(folder),input_sha256={name:hashlib.sha256((folder/name).read_bytes()).hexdigest() for name in ['scene.xml','object_motion.npz','human_parameters.npz']},worst=worst,frames_with_intersections_by_geom=counts,unsupported_collision_geoms=skipped,
                 scope='SMPL-X skin vertices versus analytic solids and convex mesh collision hulls; self-intersection and triangle-only crossings are not tested',audit_modified_parameters=False)
     report.update(frames_checked=len(support_contacts),full_source_sequence_checked=playback is None and len(support_contacts)==len(h['incam_body_pose']),surface_correction=str(surface_correction or surface_sequence) if surface_correction or surface_sequence else None,penetration_tolerance_m=1e-8,playback_nodes_checked=playback is not None,playback_source=str(surface_playback) if surface_playback else None)
     report['triangle_box_interior_overlaps']=triangle_box_hits
@@ -172,4 +175,4 @@ def run(folder, surface_correction=None, surface_sequence=None, surface_playback
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('folder',type=Path);g=p.add_mutually_exclusive_group();g.add_argument('--surface-correction',type=Path);g.add_argument('--surface-sequence',type=Path);p.add_argument('--surface-playback',type=Path);a=p.parse_args();run(a.folder.resolve(),a.surface_correction.resolve() if a.surface_correction else None,a.surface_sequence.resolve() if a.surface_sequence else None,a.surface_playback.resolve() if a.surface_playback else None)
+    p=argparse.ArgumentParser();p.add_argument('folder',type=Path);g=p.add_mutually_exclusive_group();g.add_argument('--surface-correction',type=Path);g.add_argument('--surface-sequence',type=Path);p.add_argument('--surface-playback',type=Path);p.add_argument('--output-folder',type=Path);a=p.parse_args();run(a.folder.resolve(),a.surface_correction.resolve() if a.surface_correction else None,a.surface_sequence.resolve() if a.surface_sequence else None,a.surface_playback.resolve() if a.surface_playback else None,a.output_folder)
