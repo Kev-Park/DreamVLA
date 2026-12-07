@@ -56,11 +56,26 @@ def scene_violation(vertices):
   for fraction in [.25,.5,.75]:samples.append(triangles[:,first]*(1-fraction)+triangles[:,second]*fraction)
  samples=torch.cat(samples,0)
  distances=[]
+ triangle_violations=[]
  for center,rotation,size in scene_boxes:
   q=((samples-center)@rotation).abs()-size
   distances.append(q.clamp_min(0).norm(dim=-1)+q.amax(-1).clamp_max(0))
+  # Complete triangle/box separating axes catch interior crossings that
+  # finite edge samples miss. Degenerate axes cannot establish separation.
+  tri=(triangles-center)@rotation
+  edges=torch.stack([tri[:,1]-tri[:,0],tri[:,2]-tri[:,1],tri[:,0]-tri[:,2]],1)
+  basis=torch.eye(3,device=device)
+  normal=torch.linalg.cross(edges[:,0],edges[:,1],dim=-1)[:,None]
+  cross=torch.linalg.cross(edges[:,:,None,:].expand(-1,-1,3,-1),basis[None,None].expand(len(tri),3,-1,-1),dim=-1).reshape(-1,9,3)
+  axes=torch.cat([basis[None].expand(len(tri),-1,-1),normal,cross],1)
+  norms=axes.norm(dim=-1);axes=axes/norms.clamp_min(1e-12)[:,:,None]
+  projected=torch.einsum('nvc,nac->nav',tri,axes)
+  radius=(axes.abs()*size).sum(-1)
+  gap=torch.maximum(projected.amin(-1)-radius,-radius-projected.amax(-1))
+  gap=gap.masked_fill(norms<1e-10,-torch.inf).amax(-1)
+  triangle_violations.append((.0002-gap).clamp_min(0))
  sdf=torch.stack(distances).amin(0)
- return (.0002-sdf).clamp_min(0),(-sdf).clamp_min(0).max()
+ return torch.cat([(.0002-sdf).clamp_min(0),*triangle_violations]),(-sdf).clamp_min(0).max()
 with torch.no_grad():original=model(**params)[0];initial=(original+offset)@R.T*scale+origin
 initial_local=(initial-center)@rotation;wrist=t(h['incam_joints_smpl24'][f,21])@R.T*scale+origin;radial=(wrist-center)@rotation;theta=float(torch.atan2(radial[1],radial[0]).cpu())
 targets=[]
