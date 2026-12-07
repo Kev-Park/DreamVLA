@@ -7,6 +7,7 @@ import argparse,json,os,sys
 from pathlib import Path
 import numpy as np,torch,mujoco,ipctk
 from demo_human_surface import load_surface
+from demo_cylinder_triangle_projection import cylinder_triangle_step
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('playback',type=Path);p.add_argument('destination',type=Path);a=p.parse_args()
 src=a.source.resolve();old=a.playback.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
 receipt=json.loads((old/'playback_progress.json').read_text());seq=np.load(receipt['sequence']);h=np.load(src/'human_parameters.npz');objects=np.load(src/'object_motion.npz');meta=json.loads((src/'retarget_receipt.json').read_text());R=np.array(meta['camera_to_robotworld_rotation']);scale=meta['human_to_robot_scale'];origin=np.array(meta['camera_position'])
@@ -35,6 +36,9 @@ for row in receipt['transitions']:
     if m.geom_type[g]==mujoco.mjtGeom.mjGEOM_CYLINDER:
      radial=np.linalg.norm(v[:,:2],axis=1);dr=radial-size[0];dz=np.abs(v[:,2])-size[1];inside=(dr<0)&(dz<0);depth=max(depth,float(np.maximum(0,-np.maximum(dr,dz)).max()));side=inside&(dr>=dz);cap=inside&~side
      v[side,:2]*=((size[0]+.0002)/np.maximum(radial[side],1e-12))[:,None];v[cap,2]=np.where(v[cap,2]>=0,1.,-1.)*(size[1]+.0002)
+     triangle_step,triangle_hits=cylinder_triangle_step(v,faces,size[0],size[1])
+     if triangle_hits:
+      depth=max(depth,2e-8);v+=triangle_step;inside|=np.linalg.norm(triangle_step,axis=1)>0
     elif m.geom_type[g]==mujoco.mjtGeom.mjGEOM_BOX:
      q=np.abs(v)-size;inside=(q<0).all(1);depth=max(depth,float(np.maximum(0,-q.max(1)).max()));ids=np.flatnonzero(inside);axis=np.argmax(q[inside],axis=1);v[ids,axis]=np.where(v[ids,axis]>=0,1.,-1.)*(size[axis]+.0002)
     else:raise ValueError('Unsupported object primitive')
