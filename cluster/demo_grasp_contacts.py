@@ -23,10 +23,17 @@ def wrench_contacts(m,d,oid):
   for h in obj:
    points=np.zeros(6);gap=float(mujoco.mj_geomDistance(m,d,g,int(h),.001,points))
    if not 0<gap<.001:continue
-   candidates=[surface(point,h) for point in [points[:3],points[3:]]];endpoint=int(np.argmin([s[0] for s in candidates]));point=points.reshape(2,3)[endpoint];normal=-candidates[endpoint][1]
+   # mj_geomDistance returns the segment geom1 -> geom2. At a box edge,
+   # choosing the closest face by roundoff produces arbitrary wrench normals.
+   # The separating segment gives the actual inward object force direction.
+   point=points[3:].copy();segment=point-points[:3];length=float(np.linalg.norm(segment))
+   if not np.isfinite(length) or length<=1e-12 or abs(length-gap)>1e-6:
+    raise ValueError('Invalid closest-point segment for grasp diagnostic')
+   normal=segment/length;surface_residual=surface(point,h)[0]
+   if surface_residual>1e-6:raise ValueError('Closest-point endpoint is not on object surface')
    t=np.cross(normal,[0,0,1] if abs(normal[2])<.9 else [1,0,0]);t/=np.linalg.norm(t);u=np.cross(normal,t)
    mu=min(.5,float(m.geom_friction[g,0]),float(m.geom_friction[h,0]));side=0 if name.startswith('left_') else 1
    for tangent in [t,-t,u,-u]:
     force=normal+mu*tangent;columns.append(np.r_[force,np.cross(point-d.xipos[oid],force)]);sides.append(side)
-   contacts.append(dict(robot_geom=name,object_geom=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,int(h)),gap_m=gap,object_point=point.tolist(),force_normal=normal.tolist(),surface_residual_m=candidates[endpoint][0]))
+   contacts.append(dict(robot_geom=name,object_geom=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,int(h)),gap_m=gap,object_point=point.tolist(),force_normal=normal.tolist(),surface_residual_m=surface_residual,normal_method='geom1_to_geom2_closest_point_segment'))
  return columns,sides,contacts
