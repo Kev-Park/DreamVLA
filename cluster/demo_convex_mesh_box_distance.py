@@ -10,15 +10,19 @@ from scipy.optimize import minimize
 from scipy.spatial import ConvexHull
 
 _cache={}
+_cache_model=None
 def mesh_box_distance(m,d,g,h,limit=.001):
+    global _cache_model
+    if _cache_model is not m:
+        _cache.clear();_cache_model=m
     assert m.geom_type[g]==mujoco.mjtGeom.mjGEOM_MESH and m.geom_type[h]==mujoco.mjtGeom.mjGEOM_BOX
     mesh=int(m.geom_dataid[g]);key=(id(m),mesh)
     if key not in _cache:
         first=int(m.mesh_vertadr[mesh]);count=int(m.mesh_vertnum[mesh])
         vertices=np.asarray(m.mesh_vert[first:first+count],dtype=float)*1000
         hull=ConvexHull(vertices)
-        _cache[key]=(m,vertices[hull.vertices].copy(),hull.equations.copy())
-    _,vertices,planes=_cache[key]
+        _cache[key]=(vertices[hull.vertices].copy(),hull.equations.copy())
+    vertices,planes=_cache[key]
     rg=d.geom_xmat[g].reshape(3,3);rh=d.geom_xmat[h].reshape(3,3)
     transform=rh.T@rg;translation=rh.T@(d.geom_xpos[g]-d.geom_xpos[h])*1000
     v=vertices@transform.T+translation;size=m.geom_size[h]*1000
