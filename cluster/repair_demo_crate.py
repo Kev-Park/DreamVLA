@@ -619,7 +619,15 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                             return 1000*np.array(values)
                         def environmental_constraints(step):
                             values=physical_constraints(step);return np.r_[values[:2],values[6:]]
-                        exact=minimize_until_feasible(lambda x:(float(x@x),2*x),retry.x,is_feasible=accepted_step,jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='eq',fun=wrist_equalities),dict(type='ineq',fun=environmental_constraints)],method='SLSQP',options=dict(maxiter=240,ftol=1e-12,eps=1e-6))
+                        # A failed norm-constrained solve can be far from the
+                        # preceding feasible posture. Preserve its articulation
+                        # and transport the root with the object instead; this
+                        # starts with exact wrist poses for untranslated rotation.
+                        cartesian_seed=np.zeros(dim)
+                        if abs(float(objects['quaternion_wxyz'][f]@objects['quaternion_wxyz'][previous_frame]))>1-1e-10:
+                            cartesian_seed[:3]=objects['position'][f]-objects['position'][previous_frame]
+                        cartesian_seed=np.clip(cartesian_seed,lo,hi)
+                        exact=minimize_until_feasible(lambda x:(float(x@x),2*x),cartesian_seed,is_feasible=accepted_step,jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='eq',fun=wrist_equalities),dict(type='ineq',fun=environmental_constraints)],method='SLSQP',options=dict(maxiter=240,ftol=1e-12,eps=1e-6))
                         margins=physical_constraints(exact.x);_,_,_,_,verified=residuals();accepted=physical_pose_is_valid(verified)
                         print('CRATE_CARTESIAN_RETRY',dict(frame=f,accepted=accepted,iterations=exact.nit,worst_margin=float(margins.min())),flush=True)
                     if not accepted:
