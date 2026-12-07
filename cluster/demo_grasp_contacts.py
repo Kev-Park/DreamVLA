@@ -2,6 +2,14 @@
 import mujoco
 import numpy as np
 
+def gravity_supported(m,d,oid):
+ from scipy.optimize import linprog
+ columns,sides,_=wrench_contacts(m,d,oid)
+ if not columns:return False
+ W=np.array(columns).T;hand_bounds=np.array([[float(s==side) for s in sides] for side in [0,1]])
+ result=linprog(np.ones(len(columns)),A_ub=hand_bounds,b_ub=[50.,50.],A_eq=W,b_eq=np.r_[-m.body_mass[oid]*m.opt.gravity,[0.,0.,0.]],bounds=(0,None),method='highs')
+ return bool(result.success)
+
 def wrench_contacts(m,d,oid):
  obj=np.flatnonzero((m.geom_bodyid==oid)&(m.geom_contype!=0));columns=[];sides=[];contacts=[]
  def surface(point,h):

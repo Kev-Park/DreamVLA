@@ -20,6 +20,7 @@ from demo_ground_clearance import lowest_point,ground_height,near_ground_points
 from demo_box_separation import stable_contacts
 from demo_merit_refinement import refine_merit
 from demo_feasible_slsqp import minimize_until_feasible
+from demo_grasp_contacts import gravity_supported
 
 
 def run(source, destination, only_frame=None, frame_range=None, fixed_start=False):
@@ -685,10 +686,17 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                    both_hand_errors_m=[float(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)) for hand,offset,target,rotation in targets],
                    grip_error_m=float(np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3, 3)@grip_offset-target_grip)),
                    foot_error_m=float(np.linalg.norm(d.xpos[feet]-foot_positions, axis=1).max()))
+        row['held_gravity_feasible']=gravity_supported(m,d,oid) if held_grasp and contact else None
+        row['held_finger_error_rad']=max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target)) if held_grasp and contact else None
+        row['held_wrist_rotation_error_rad']=max(np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec()) for hand,offset,target,rotation in targets) if held_grasp and contact else None
+        # An explicit supported grasp need not put every digit on the same
+        # nominated rail. Preserve its wrist/finger articulation and check its
+        # actual gravity wrench instead of rejecting an intentionally free digit.
+        row['held_grasp_pass']=bool(row['held_gravity_feasible'] and row['held_finger_error_rad']<=.001 and row['held_wrist_rotation_error_rad']<=.0001 and max(row['both_hand_errors_m'])<=.0001) if held_grasp and contact else None
         rows_out.append(row)
         write(destination/'repair_rows.json',rows_out)
-        contact_error=max(row['digit_surface_gaps_m'],default=float('inf')) if rim_contact else max(row['both_hand_errors_m'])
-        if only_frame is None and contact and (contact_error>.005 or row['foot_error_m']>.005):
+        contact_error=max(row['both_hand_errors_m']) if held_grasp else max(row['digit_surface_gaps_m'],default=float('inf')) if rim_contact else max(row['both_hand_errors_m'])
+        if only_frame is None and contact and (contact_error>.005 or row['foot_error_m']>.005 or (held_grasp and not row['held_grasp_pass'])):
             np.savez(destination/'repair_failed_frame.npz',qpos=q,failed_frame=f)
             write(destination/'repair_failure.json',dict(**row,reason='Lost grasp/support; collision clearance alone is insufficient'))
             raise RuntimeError(f'Candidate lost grasp/support at frame {f}; refusing to propagate invalid contact')
@@ -708,7 +716,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
     motion.update(qpos=q, root_translation=q[:, :3], root_quaternion_wxyz=q[:, 3:7],
                   joint_positions=q[:, 7:], body_positions=np.array(positions))
     np.savez(destination/'g1_motion.npz', **motion)
-    candidate_valid=all(row['max_penetration_m']<=1e-8 and row['foot_error_m']<=.005 and (row['side_contact_offset_m'] is None or row['side_contact_offset_m']<=.035) and (not (contact_frame<=row['frame']<settings.get('release_start',len(q))) or max(row['digit_surface_gaps_m'],default=float('inf'))<=.005) for row in rows_out)
+    candidate_valid=all(row['max_penetration_m']<=1e-8 and row['foot_error_m']<=.005 and (row['side_contact_offset_m'] is None or row['side_contact_offset_m']<=.035) and (row['held_grasp_pass'] if row['held_grasp_pass'] is not None else not (contact_frame<=row['frame']<settings.get('release_start',len(q))) or max(row['digit_surface_gaps_m'],default=float('inf'))<=.005) for row in rows_out)
     write(destination/'wholebody_repair_audit.json', dict(frames=rows_out, only_frame=only_frame,frame_range=frame_range,full_sequence=len(rows_out)==len(q),candidate_valid=candidate_valid,
                                                         temporal_limits=dict(body_joint_deg_per_frame=6,hand_joint_deg_per_frame=6,root_axis_m_per_frame=.025,root_rotation_deg_per_frame=3,fps=30),
                                                         physical_grasp_validated=False,grasp_height_above_object_center_m=float(dimensions[2]/2-.009),bimanual=True,contact_frame=contact_frame))
