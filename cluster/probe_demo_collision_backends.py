@@ -3,6 +3,7 @@ import argparse,json
 from pathlib import Path
 import mujoco,numpy as np
 from fit_demo_dreamcontrol_hands import kin
+from demo_box_separation import box_separation
 
 p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--frame',type=int,required=True);a=p.parse_args()
 m=mujoco.MjModel.from_xml_path(str(a.folder/'scene.xml'));d=mujoco.MjData(m)
@@ -27,6 +28,7 @@ for backend,flags,tolerance,iterations in [('native_default',0,m.opt.ccd_toleran
    # including for the convex hull used by MuJoCo. Negative is inconclusive.
    separation=float(np.max(np.maximum(local.min(0)-m.geom_size[b],-m.geom_size[b]-local.max(0))))
    contacts=[float(c.dist) for c in d.contact if set([c.geom1,c.geom2])==set([g,b])]
-   rows.append(dict(backend=backend,axis=axis,perturbation_rad=sign*1e-6,contact_distances=contacts,box_axis_separation_lower_bound_m=separation))
+   sat=box_separation(d.geom_xpos[g],d.geom_xmat[g].reshape(3,3),m.geom_size[g],d.geom_xpos[b],d.geom_xmat[b].reshape(3,3),m.geom_size[b])[0] if m.geom_type[g]==mujoco.mjtGeom.mjGEOM_BOX else None
+   rows.append(dict(backend=backend,axis=axis,perturbation_rad=sign*1e-6,contact_distances=contacts,box_axis_separation_lower_bound_m=separation,full_box_sat_gap_m=sat))
 report=dict(mujoco_version=mujoco.__version__,frame=a.frame,rows=rows,geometry_modified=False)
 (a.folder/'collision_backend_probe.json').write_text(json.dumps(report,indent=2));print(json.dumps(report))
