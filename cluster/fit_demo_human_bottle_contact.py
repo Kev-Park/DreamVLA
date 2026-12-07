@@ -5,7 +5,7 @@ import numpy as np,torch,mujoco
 from scipy.spatial.transform import Rotation
 from demo_human_surface import load_surface
 from fit_demo_dreamcontrol_hands import belongs
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,required=True);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,required=True);p.add_argument('--initial-candidate',type=Path);a=p.parse_args()
 src=a.source.resolve();out=a.destination.resolve();out.mkdir(parents=True,exist_ok=False);f=a.frame
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json','human_surface_settings.json']:
  if (src/name).exists():shutil.copy2(src/name,out/name)
@@ -61,6 +61,12 @@ for ids,angle in zip(digit_ids,[theta-1.6,theta-1.5,theta+1.6]):
  height=float(initial_local[ids,2].mean().clamp(-half_height+.02,half_height-.02).cpu());targets.append(t([(radius+.001)*np.cos(angle),(radius+.001)*np.sin(angle),height]))
 body_indices=torch.tensor([3*(j-1)+k for j in [14,17,19,21] for k in range(3)],device=device);finger_indices=torch.arange(54,99,device=device)
 delta=torch.zeros(57,device=device,requires_grad=True);optim=torch.optim.Adam([delta],lr=.015);best=None
+if a.initial_candidate:
+ seed=json.loads((a.initial_candidate/'human_grasp_candidate.json').read_text())
+ if seed['frame']!=f or Path(seed['source']).resolve()!=src:raise ValueError('Initial candidate has different source or frame')
+ with torch.no_grad():
+  delta.copy_(t(seed['body_delta_rad']+seed['finger_delta_rad']))
+  delta[:9].clamp_(-.35,.35);delta[9:12].clamp_(-.6,.6);delta[12:].clamp_(-1.2,1.2)
 def evaluate():
  pose=params['body_pose'].clone();pose[:,body_indices]+=delta[:12];fingers=other.clone();fingers[:,finger_indices]+=delta[12:];model.other_default_pose=fingers
  vertices=model(**dict(params,body_pose=pose))[0];world=(vertices+offset)@R.T*scale+origin;local=(world-center)@rotation
@@ -83,7 +89,8 @@ for step in range(3000):
  image_loss=(image_error.square().sum(-1)*confidence).sum()/confidence.sum()
  patches=torch.stack([sdf[ids].abs().topk(min(6,len(ids)),largest=False).values.mean() for ids in digit_ids])
  scene_gap,_=scene_violation(vertices)
- loss=contact*100+collision*1e6+image_loss+1000*(patches-.0002).square().mean()+1e6*(scene_gap.square().mean()+scene_gap.square().max())+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
+ patch_error=(patches-.0002).square()
+ loss=contact*100+collision*1e6+image_loss+10000*(patch_error.mean()+patch_error.max())+1e6*(scene_gap.square().mean()+scene_gap.square().max())+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
  if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone())
  loss.backward();optim.step()
  with torch.no_grad():delta[:9].clamp_(-.35,.35);delta[9:12].clamp_(-.6,.6);delta[12:].clamp_(-1.2,1.2)
@@ -101,4 +108,5 @@ motion=dict(np.load(src/'g1_motion.npz'));motion['target_joints_zup']=h['incam_j
 report=dict(frame=f,candidate_only=True,only_one_frame_changed=True,temporal_continuity_not_validated=True,source=str(src),body_delta_rad=body_delta.tolist(),finger_delta_rad=finger_delta.tolist(),digit_minimum_absolute_gap_m=[float(sdf[ids].abs().min().detach()) for ids in digit_ids],maximum_hand_penetration_m=float((-sdf[hand_ids]).clamp_min(0).max().detach()),self_collision_and_scene_audit_required=True)
 report.update(observed_right_arm_keypoints=detector[image_ids].tolist(),right_arm_image_error_before_px=initial_image_error.tolist(),right_arm_image_error_after_px=final_image_error.tolist(),source_image_prior=True)
 report.update(right_arm_static_box_penetration_m=float(scene_depth),scene_samples='Right-arm vertices and triangle centroids; independent full scene audit required')
+report['initial_candidate']=str(a.initial_candidate) if a.initial_candidate else None
 (out/'human_grasp_candidate.json').write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True)
