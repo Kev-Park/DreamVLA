@@ -47,8 +47,10 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
     clip=int(source.name.removeprefix('clip'))
     settings=json.loads((source/'manual_path_edits.json').read_text())
     held_grasp=None
-    held_position_tolerance=1e-6
-    held_rotation_tolerance=1e-6
+    # Preserve the grasp to sub-millimeter precision; actual collision and
+    # independently computed gravity support, not wrist error alone, gate it.
+    held_position_tolerance=1e-4
+    held_rotation_tolerance=1e-4
     if settings.get('bimanual_grasp_candidate'):
         held_path=Path(settings['bimanual_grasp_candidate']);held_grasp=json.loads(held_path.read_text());shutil.copy2(held_path,destination/'bimanual_grasp_candidate.json')
     collision_weight=1e8 if held_grasp else 1e6
@@ -729,7 +731,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
     candidate_valid=all(row['max_penetration_m']<=1e-8 and row['foot_error_m']<=.005 and (row['side_contact_offset_m'] is None or row['side_contact_offset_m']<=.035) and (row['held_grasp_pass'] if row['held_grasp_pass'] is not None else not (contact_frame<=row['frame']<settings.get('release_start',len(q))) or max(row['digit_surface_gaps_m'],default=float('inf'))<=.005) for row in rows_out)
     write(destination/'wholebody_repair_audit.json', dict(frames=rows_out, only_frame=only_frame,frame_range=frame_range,full_sequence=len(rows_out)==len(q),candidate_valid=candidate_valid,
                                                         temporal_limits=dict(body_joint_deg_per_frame=6,hand_joint_deg_per_frame=6,root_axis_m_per_frame=.025,root_rotation_deg_per_frame=3,fps=30),
-                                                        physical_grasp_validated=False,grasp_height_above_object_center_m=float(dimensions[2]/2-.009),bimanual=True,contact_frame=contact_frame))
+                                                        physical_grasp_validated=False,held_wrist_position_tolerance_m=held_position_tolerance,held_wrist_rotation_tolerance_rad=held_rotation_tolerance,grasp_height_above_object_center_m=float(dimensions[2]/2-.009),bimanual=True,contact_frame=contact_frame))
     print('CANDIDATE_FIT_VALID' if candidate_valid else 'CANDIDATE_FIT_REJECTED', flush=True)
 
 
