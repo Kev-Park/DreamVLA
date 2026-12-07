@@ -9,7 +9,10 @@ def static_box_surface(model, data, metadata, endpoints):
     rotation=np.asarray(metadata['camera_to_robotworld_rotation'])
     scale=metadata['human_to_robot_scale'];origin=np.asarray(metadata['camera_position'])
     world=endpoints.reshape(-1,3)@rotation.T*scale+origin
-    lo=world.min(0)-.03;hi=world.max(0)+.03
+    # Both the corrected endpoints and the candidate path may differ from the
+    # underlying parametric skin by 2 cm. Include the sum of those bounds.
+    margin=.04*abs(scale)+.001
+    lo=world.min(0)-margin;hi=world.max(0)+margin
     pelvis=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,'pelvis')
     obj=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,'demo_object')
     corners=np.indices((2,2,2)).reshape(3,-1).T*2-1
