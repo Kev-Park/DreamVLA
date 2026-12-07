@@ -20,8 +20,10 @@ params={k:t(h['incam_'+k][f:f+1]) for k in ['body_pose','betas','global_orient',
 R=t(meta['camera_to_robotworld_rotation']);scale=meta['human_to_robot_scale'];origin=t(meta['camera_position']);obj=np.load(src/'object_motion.npz')
 m=mujoco.MjModel.from_xml_path(str(src/'scene.xml'));d=mujoco.MjData(m);d.mocap_pos[0]=obj['position'][f];d.mocap_quat[0]=obj['quaternion_wxyz'][f];mujoco.mj_kinematics(m,d)
 oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');geoms=[g for g in range(m.ngeom) if m.geom_bodyid[g]==oid and m.geom_type[g]==mujoco.mjtGeom.mjGEOM_CYLINDER and m.geom_contype[g]]
-if len(geoms)!=1:raise ValueError('Pilot requires one cylindrical bottle collider')
-g=geoms[0];center=t(d.geom_xpos[g]);rotation=t(d.geom_xmat[g].reshape(3,3));radius=float(m.geom_size[g,0]);half_height=float(m.geom_size[g,1]);labels=model.lbs_weights.argmax(1)
+if not geoms:raise ValueError('Pilot requires cylindrical bottle colliders')
+# Fit contacts to the main vessel, but retain the cap in penetration checks.
+g=max(geoms,key=lambda i:float(m.geom_size[i,0]**2*m.geom_size[i,1]));center=t(d.geom_xpos[g]);rotation=t(d.geom_xmat[g].reshape(3,3));radius=float(m.geom_size[g,0]);half_height=float(m.geom_size[g,1]);labels=model.lbs_weights.argmax(1)
+colliders=[(t(d.geom_xpos[i]),t(d.geom_xmat[i].reshape(3,3)),float(m.geom_size[i,0]),float(m.geom_size[i,1])) for i in geoms]
 digit_ids=[torch.where(labels==j)[0] for j in [42,45,54]];hand_ids=torch.where((labels==21)|(labels>=40))[0]
 with torch.no_grad():original=model(**params)[0];initial=(original+offset)@R.T*scale+origin
 initial_local=(initial-center)@rotation;wrist=t(h['incam_joints_smpl24'][f,21])@R.T*scale+origin;radial=(wrist-center)@rotation;theta=float(torch.atan2(radial[1],radial[0]).cpu())
@@ -33,7 +35,11 @@ delta=torch.zeros(57,device=device,requires_grad=True);optim=torch.optim.Adam([d
 def evaluate():
  pose=params['body_pose'].clone();pose[:,body_indices]+=delta[:12];fingers=other.clone();fingers[:,finger_indices]+=delta[12:];model.other_default_pose=fingers
  vertices=model(**dict(params,body_pose=pose))[0];world=(vertices+offset)@R.T*scale+origin;local=(world-center)@rotation
- q=torch.stack([local[:,:2].norm(dim=-1)-radius,local[:,2].abs()-half_height],dim=-1);sdf=q.clamp_min(0).norm(dim=-1)+q.amax(-1).clamp_max(0)
+ distances=[]
+ for c,r,rad,height in colliders:
+  v=(world-c)@r;q=torch.stack([v[:,:2].norm(dim=-1)-rad,v[:,2].abs()-height],dim=-1)
+  distances.append(q.clamp_min(0).norm(dim=-1)+q.amax(-1).clamp_max(0))
+ sdf=torch.stack(distances).amin(0)
  return pose,fingers,vertices,local,sdf
 for step in range(500):
  optim.zero_grad();pose,fingers,vertices,local,sdf=evaluate()
