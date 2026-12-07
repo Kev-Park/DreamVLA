@@ -44,7 +44,7 @@ def measure(x):
  depth=max([max(0.,-float(c.dist)) for c in stable_contacts(m,d)]+[max(0.,-min(gaps))]);return np.array(gaps),depth,float(fit.fun) if fit.success else 1e3
 def cost(x):
  global calls,best
- gaps,depth,residual=measure(x);score=1e6*np.sum((gaps-.0003)**2)+1e9*depth**2+1e3*residual**2+.001*np.sum((x-seed)**2);calls+=1
+ gaps,depth,residual=measure(x);score=1e6*np.sum((gaps-.0003)**2)+1e9*(depth**2+np.sum(np.maximum(5e-5-gaps,0)**2))+1e3*residual**2+.001*np.sum((x-seed)**2);calls+=1
  if score<best:
   best=score;row=dict(frame=a.frame,source=str(a.source),score=float(score),digit_gaps_m=gaps.tolist(),max_penetration_m=depth,load_margin_factor=1.15,static_margin_residual=residual,candidate_only=True)
   R=d.xmat[oid].reshape(3,3)
@@ -57,10 +57,10 @@ fit=minimize(lambda x:cost(x)/1e4,seed,method='Powell',bounds=bounds,options=dic
 saved=json.loads((a.destination/'best_candidate.json').read_text());start=np.r_[saved['left']['finger_qpos'],saved['right']['finger_qpos']]
 def physical_constraints(x):
  gaps,depth,residual=measure(x)
- return np.r_[1000*(1e-10-depth),1000*(.001-gaps),1e-6-residual]
+ return np.r_[1000*(1e-10-depth),1000*(.001-gaps),1000*(gaps-5e-5),1e-6-residual]
 polish=minimize(lambda x:(float((x-start)@(x-start)),2*(x-start)),start,jac=True,bounds=bounds,
  constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12))
-gaps,depth,residual=measure(polish.x);feasible=bool(depth<=1e-8 and max(gaps)<=.001 and residual<=1e-6)
+gaps,depth,residual=measure(polish.x);feasible=bool(depth<=1e-8 and min(gaps)>=5e-5 and max(gaps)<=.001 and residual<=1e-6)
 if feasible:
  best=float('inf');cost(polish.x)
 (a.destination/'completion.json').write_text(json.dumps(dict(optimizer_success=bool(fit.success),message=fit.message,evaluations=calls,best_score=best,physical_polish_feasible=feasible,polish_penetration_m=depth,polish_digit_gaps_m=gaps.tolist(),polish_load_residual=residual,wholebody_not_checked=True),indent=2));print('CRATE_GRASP_SEARCH_COMPLETE',flush=True)

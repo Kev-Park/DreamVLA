@@ -457,13 +457,15 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     grip = np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3,3)@grip_offset-target_grip)
                     rotation = np.linalg.norm(Rotation.from_matrix(target_rotation@d.xmat[wrist].reshape(3,3).T).as_rotvec())
                     support = np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()
-                    return 1000*np.array([1e-10-depth,1e-4-grip,1e-4-rotation,.005-support])
+                    # Aim inside the physical limits so SLSQP's small
+                    # inequality residual does not land just outside them.
+                    return 1000*np.array([1e-10-depth,9.9e-5-grip,9.9e-5-rotation,.004999-support])
                 polish = minimize(lambda x: (float(x@x),2*x),np.zeros(dim),jac=True,
                     bounds=list(zip(lower,upper)),constraints=[dict(type='ineq',fun=polish_constraints)],
                     method='SLSQP',options=dict(maxiter=60,ftol=1e-12))
                 margins = polish_constraints(polish.x)
                 _, _, _, _, verified_depth = residuals()
-                accepted_polish = bool(verified_depth<=1e-8 and np.all(margins[1:]>=0))
+                accepted_polish = bool(verified_depth<=1e-8 and np.all(margins[1:]>=-.001))
                 print('PHYSICAL_POLISH',dict(frame=f,accepted=accepted_polish,success=bool(polish.success),margins=margins.tolist()),flush=True)
                 if not accepted_polish and contact and previous_frame is not None:
                     failed_origin=polish_origin.copy()
@@ -476,7 +478,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                         adr=m.jnt_qposadr[j];lo[k]=max(lo[k],m.jnt_range[j,0]-polish_origin[adr]);hi[k]=min(hi[k],m.jnt_range[j,1]-polish_origin[adr])
                     retry=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=polish_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12))
                     margins=polish_constraints(retry.x);_,_,_,_,verified_depth=residuals()
-                    accepted_polish=bool(verified_depth<=1e-8 and np.all(margins[1:]>=0))
+                    accepted_polish=bool(verified_depth<=1e-8 and np.all(margins[1:]>=-.001))
                     print('PREVIOUS_STANCE_POLISH',dict(frame=f,accepted=accepted_polish,margins=margins.tolist()),flush=True)
                     if not accepted_polish:polish_origin=failed_origin
                 if not accepted_polish:d.qpos[:]=polish_origin
