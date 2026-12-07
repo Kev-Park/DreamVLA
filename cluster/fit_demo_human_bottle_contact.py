@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np,torch,mujoco
 from scipy.spatial.transform import Rotation
 from demo_human_surface import load_surface
+from fit_demo_dreamcontrol_hands import belongs
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,required=True);a=p.parse_args()
 src=a.source.resolve();out=a.destination.resolve();out.mkdir(parents=True,exist_ok=False);f=a.frame
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json','human_surface_settings.json']:
@@ -38,6 +39,21 @@ if not geoms:raise ValueError('Pilot requires cylindrical bottle colliders')
 g=max(geoms,key=lambda i:float(m.geom_size[i,0]**2*m.geom_size[i,1]));center=t(d.geom_xpos[g]);rotation=t(d.geom_xmat[g].reshape(3,3));radius=float(m.geom_size[g,0]);half_height=float(m.geom_size[g,1]);labels=model.lbs_weights.argmax(1)
 colliders=[(t(d.geom_xpos[i]),t(d.geom_xmat[i].reshape(3,3)),float(m.geom_size[i,0]),float(m.geom_size[i,1])) for i in geoms]
 digit_ids=[torch.where(labels==j)[0] for j in [42,45,54]];hand_ids=torch.where((labels==21)|(labels>=40))[0]
+arm_mask=torch.isin(labels,torch.tensor([14,17,19,21,*range(40,55)],device=device));arm_ids=torch.where(arm_mask)[0]
+surface_faces=torch.tensor(np.asarray(model.faces,dtype=np.int64),device=device)
+arm_faces=surface_faces[arm_mask[surface_faces].any(-1)]
+pelvis=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'pelvis')
+scene_boxes=[(t(d.geom_xpos[i]),t(d.geom_xmat[i].reshape(3,3)),t(m.geom_size[i])) for i in range(m.ngeom)
+             if m.geom_contype[i] and m.geom_type[i]==mujoco.mjtGeom.mjGEOM_BOX and not belongs(m,int(m.geom_bodyid[i]),pelvis) and not belongs(m,int(m.geom_bodyid[i]),oid)]
+def scene_violation(vertices):
+ world=(vertices+offset)@R.T*scale+origin
+ samples=torch.cat([world[arm_ids],world[arm_faces].mean(1)],0)
+ distances=[]
+ for center,rotation,size in scene_boxes:
+  q=((samples-center)@rotation).abs()-size
+  distances.append(q.clamp_min(0).norm(dim=-1)+q.amax(-1).clamp_max(0))
+ sdf=torch.stack(distances).amin(0)
+ return (.0002-sdf).clamp_min(0),(-sdf).clamp_min(0).max()
 with torch.no_grad():original=model(**params)[0];initial=(original+offset)@R.T*scale+origin
 initial_local=(initial-center)@rotation;wrist=t(h['incam_joints_smpl24'][f,21])@R.T*scale+origin;radial=(wrist-center)@rotation;theta=float(torch.atan2(radial[1],radial[0]).cpu())
 targets=[]
@@ -65,12 +81,14 @@ for step in range(3000):
  collision=violation.square().mean()+violation.square().amax()
  image_error=image_residual(pose,fingers)/100.
  image_loss=(image_error.square().sum(-1)*confidence).sum()/confidence.sum()
- loss=contact*100+collision*1e6+image_loss+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
+ patches=torch.stack([sdf[ids].abs().topk(min(6,len(ids)),largest=False).values.mean() for ids in digit_ids])
+ scene_gap,_=scene_violation(vertices)
+ loss=contact*100+collision*1e6+image_loss+1000*(patches-.0002).square().mean()+1e6*(scene_gap.square().mean()+scene_gap.square().max())+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
  if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone())
  loss.backward();optim.step()
  with torch.no_grad():delta[:9].clamp_(-.35,.35);delta[9:12].clamp_(-.6,.6);delta[12:].clamp_(-1.2,1.2)
  if step%100==0:print('HUMAN_GRASP',step,float(loss.detach()),float((-sdf[hand_ids]).clamp_min(0).max().detach()),flush=True)
-with torch.no_grad():delta.copy_(best[1]);pose,fingers,vertices,local,sdf=evaluate();body_delta=delta[:12].cpu().numpy();finger_delta=delta[12:].cpu().numpy();reference=vertices.cpu().numpy();final_image_error=image_residual(pose,fingers).norm(dim=-1).cpu().numpy()
+with torch.no_grad():delta.copy_(best[1]);pose,fingers,vertices,local,sdf=evaluate();body_delta=delta[:12].cpu().numpy();finger_delta=delta[12:].cpu().numpy();reference=vertices.cpu().numpy();final_image_error=image_residual(pose,fingers).norm(dim=-1).cpu().numpy();_,scene_depth=scene_violation(vertices)
 for coordinate in ['incam','global']:
  h[coordinate+'_body_pose']=h[coordinate+'_body_pose'].copy();h[coordinate+'_body_pose'][f,body_indices.cpu().numpy()]+=body_delta
  h[coordinate+'_other_pose']=h[coordinate+'_other_pose'].copy();h[coordinate+'_other_pose'][f,finger_indices.cpu().numpy()]+=finger_delta
@@ -82,4 +100,5 @@ np.savez(out/'human_parameters.npz',**h);np.savez(out/'surface_corrective.npz',r
 motion=dict(np.load(src/'g1_motion.npz'));motion['target_joints_zup']=h['incam_joints_smpl24']@np.array(meta['camera_to_robotworld_rotation']).T*scale+np.array(meta['camera_position']);np.savez(out/'g1_motion.npz',**motion)
 report=dict(frame=f,candidate_only=True,only_one_frame_changed=True,temporal_continuity_not_validated=True,source=str(src),body_delta_rad=body_delta.tolist(),finger_delta_rad=finger_delta.tolist(),digit_minimum_absolute_gap_m=[float(sdf[ids].abs().min().detach()) for ids in digit_ids],maximum_hand_penetration_m=float((-sdf[hand_ids]).clamp_min(0).max().detach()),self_collision_and_scene_audit_required=True)
 report.update(observed_right_arm_keypoints=detector[image_ids].tolist(),right_arm_image_error_before_px=initial_image_error.tolist(),right_arm_image_error_after_px=final_image_error.tolist(),source_image_prior=True)
+report.update(right_arm_static_box_penetration_m=float(scene_depth),scene_samples='Right-arm vertices and triangle centroids; independent full scene audit required')
 (out/'human_grasp_candidate.json').write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True)
