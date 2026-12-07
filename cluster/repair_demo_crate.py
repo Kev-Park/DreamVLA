@@ -573,7 +573,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     for hand,offset,target,rotation in targets:
                         margins.extend([.00009-np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target),.00009-np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())])
                     return 1000*np.array(margins)
-                fit=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lower,upper)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12))
+                fit=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lower,upper)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12,eps=1e-6))
                 margins=physical_constraints(fit.x);_,_,_,_,verified=residuals()
                 accepted=bool(verified<=1e-8 and np.all(margins[1:]>=-.001))
                 print('CRATE_PHYSICAL_POLISH',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
@@ -582,15 +582,15 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     lo=np.full(dim,-np.deg2rad(4.));hi=-lo;lo[:3]=-.012;hi[:3]=.012;lo[3:6]=-np.deg2rad(2.);hi[3:6]=np.deg2rad(2.)
                     for k,j in enumerate(joints,6):
                         adr=m.jnt_qposadr[j];lo[k]=max(lo[k],m.jnt_range[j,0]-origin[adr]);hi[k]=min(hi[k],m.jnt_range[j,1]-origin[adr])
-                    retry=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=240,ftol=1e-12))
+                    retry=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=240,ftol=1e-12,eps=1e-6))
                     margins=physical_constraints(retry.x);_,_,_,_,verified=residuals()
                     accepted=bool(verified<=1e-8 and np.all(margins[1:]>=-.001))
                     print('CRATE_PREVIOUS_STANCE_POLISH',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
                     if not accepted:
                         # First reduce violated constraints directly; minimizing
                         # displacement alone can stall on multiple active limits.
-                        feasibility=least_squares(lambda x:np.minimum(physical_constraints(x),0.),np.clip(retry.x,lo,hi),bounds=(lo,hi),max_nfev=600,ftol=1e-12,xtol=1e-12,gtol=1e-12)
-                        retry=minimize(lambda x:(float(x@x),2*x),feasibility.x,jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12))
+                        feasibility=least_squares(lambda x:np.r_[np.minimum(physical_constraints(x),0.),1e-4*x],np.clip(retry.x,lo,hi),bounds=(lo,hi),jac='3-point',diff_step=1e-4,max_nfev=600,ftol=1e-12,xtol=1e-12,gtol=1e-12)
+                        retry=minimize(lambda x:(float(x@x),2*x),feasibility.x,jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12,eps=1e-6))
                         # The displacement-minimizing polish can worsen feasibility.
                         # Retain the better constraint solve instead of discarding it.
                         candidates=[feasibility.x,retry.x]

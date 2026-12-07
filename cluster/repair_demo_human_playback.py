@@ -92,7 +92,10 @@ for frame in selected:
   (dst/'failure.json').write_text(json.dumps(dict(frame=frame,max_offset_m=max_offset,reason='Playback deformation exceeds unchanged 2 cm limit'),indent=2))
   raise RuntimeError('Playback deformation exceeds unchanged 2 cm limit')
  checks=[float(ipctk.compute_collision_free_stepsize(mesh,u,v,narrow_phase_ccd=ccd)) for u,v in zip(path[:-1],path[1:])]
- if min(checks)<1-1e-12:raise RuntimeError('Independent path CCD audit failed')
+ if min(checks)<1-1e-12:
+  np.savez(dst/f'rejected_ccd_transition_{frame:04d}.npz',positions=path,fractions=times,offsets=offsets,source_frames=np.array([frame-1,frame]),faces=faces)
+  (dst/'failure.json').write_text(json.dumps(dict(frame=frame,reason='Independent path CCD audit failed',checks=checks,reverse_solve=a.reverse_solve),indent=2))
+  raise RuntimeError('Independent path CCD audit failed')
  if len(path)>2:np.savez(dst/f'transition_{frame:04d}.npz',fractions=times,offsets=offsets,source_frames=np.array([frame-1,frame]),faces=faces)
  row=dict(frame=frame,nodes=len(path),max_offset_m=max_offset,minimum_ccd_fraction=min(checks),endpoints_unchanged=True,scene_checked=False);rows.append(row)
  (dst/'playback_progress.json').write_text(json.dumps(dict(source=str(src),sequence=str(a.sequence),transitions=rows,candidate_only=True),indent=2));print(json.dumps(row),flush=True)
