@@ -32,7 +32,10 @@ def measure(x):
   for tangent in [t,-t,u,-u]:
    force=normal+.5*tangent;columns.append(np.r_[force,np.cross(point-d.xipos[oid],force)]);sides.append(i//3)
  W=np.array(columns).T;n=W.shape[1];hand_bounds=np.array([[float(s==side) for s in sides] for side in [0,1]]);desired=np.r_[-1.15*m.body_mass[oid]*m.opt.gravity,[0.,0.,0.]]
- fit=linprog(np.r_[np.zeros(n),[1,1,1,30,30,30],[1,1,1,30,30,30]],A_ub=np.c_[hand_bounds,np.zeros((2,12))],b_ub=[50,50],A_eq=np.c_[W,np.eye(6),-np.eye(6)],b_eq=desired,bounds=(0,None),method='highs')
+ # Match the independent audit: a digit farther than 1 mm cannot supply
+ # support force. Otherwise a detached finger falsely improves load capacity.
+ force_bounds=[(0,None if gaps[i//4]<=.001 else 0) for i in range(n)]+[(0,None)]*12
+ fit=linprog(np.r_[np.zeros(n),[1,1,1,30,30,30],[1,1,1,30,30,30]],A_ub=np.c_[hand_bounds,np.zeros((2,12))],b_ub=[50,50],A_eq=np.c_[W,np.eye(6),-np.eye(6)],b_eq=desired,bounds=force_bounds,method='highs')
  depth=max([max(0.,-float(c.dist)) for c in stable_contacts(m,d)]+[max(0.,-min(gaps))]);return np.array(gaps),depth,float(fit.fun) if fit.success else 1e3
 def cost(x):
  global calls,best
@@ -45,5 +48,5 @@ def cost(x):
   (a.destination/'best_candidate.json').write_text(json.dumps(row,indent=2))
  if calls%100==0:print('GRASP',calls,best,flush=True)
  return score
-fit=minimize(lambda x:cost(x)/1e4,seed,method='SLSQP',bounds=bounds,options=dict(maxiter=500,ftol=1e-12))
+fit=minimize(lambda x:cost(x)/1e4,seed,method='Powell',bounds=bounds,options=dict(maxiter=80,maxfev=12000,ftol=1e-10,xtol=1e-7))
 (a.destination/'completion.json').write_text(json.dumps(dict(optimizer_success=bool(fit.success),message=fit.message,evaluations=calls,best_score=best,wholebody_not_checked=True),indent=2));print('CRATE_GRASP_SEARCH_COMPLETE',flush=True)
