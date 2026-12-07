@@ -42,7 +42,8 @@ for frame in selected:
  initial_fraction=float(ipctk.compute_collision_free_stepsize(mesh,x,goal,narrow_phase_ccd=ccd))
  for target_fraction in ([1.] if initial_fraction>=1-1e-12 else np.linspace(.125,1.,8)):
   goal=(1-target_fraction)*endpoints[0]+target_fraction*endpoints[1]
-  for iteration in range(120):
+  strength=1e8;barrier=ipctk.BarrierPotential(.001,strength)
+  for iteration in range(240):
    direct=float(ipctk.compute_collision_free_stepsize(mesh,x,goal,narrow_phase_ccd=ccd))
    if direct>=1-1e-12:x=goal.copy();path.append(x.copy());break
    c=contacts(x);gradient=Q@(x-goal).ravel()+barrier.gradient(c,mesh,x);H=Q+barrier.hessian(c,mesh,x,ipctk.PSDProjectionMethod.CLAMP)
@@ -55,11 +56,23 @@ for frame in selected:
     trial=x+fraction*step
     if energy(trial,contacts(trial))<=before+1e-12:break
     fraction*=.5
-   else:raise RuntimeError('Playback line search stalled')
+   else:
+    if strength>1e-6:
+     strength/=10;barrier=ipctk.BarrierPotential(.001,strength)
+     print('BARRIER_CONTINUATION',frame,target_fraction,strength,flush=True)
+     continue
+    raise RuntimeError('Playback line search stalled')
    change=float(np.linalg.norm(trial-x,axis=1).max());x=trial;path.append(x.copy())
    if iteration%10==0:print('PATH',frame,target_fraction,iteration,'remaining',float(np.linalg.norm(x-goal,axis=1).max()),'direct',direct,flush=True)
    if change<1e-6:
     if target_fraction<1:break
+    # The fixed barrier has a nonzero equilibrium offset even when the exact
+    # endpoint is collision-free. Reduce only its optimization weight; CCD
+    # still checks every proposed segment and the independent final audit.
+    if strength>1e-6:
+     strength/=10;barrier=ipctk.BarrierPotential(.001,strength)
+     print('BARRIER_CONTINUATION',frame,target_fraction,strength,flush=True)
+     continue
     raise RuntimeError('Playback path stalled before final endpoint')
   else:
    if target_fraction==1:raise RuntimeError('Playback connection budget exhausted')
