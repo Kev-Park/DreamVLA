@@ -88,7 +88,7 @@ delta=torch.zeros(57,device=device,requires_grad=True);optim=torch.optim.Adam([d
 # allowing collar/arm/wrist corrections within these explicit finite bounds.
 body_limit=t([.6]*3+[.7]*6+[.9]*3)
 def clamp_delta():
- delta[:12].copy_(torch.maximum(torch.minimum(delta[:12],body_limit),-body_limit));delta[12:].clamp_(-1.2,1.2)
+ delta[:12].copy_(torch.maximum(torch.minimum(delta[:12],body_limit),-body_limit));delta[12:48].clamp_(-1.2,1.2);delta[48:].clamp_(-1.57,1.57)
 if a.initial_candidate:
  seed=json.loads((a.initial_candidate/'human_grasp_candidate.json').read_text())
  if seed['frame']!=f or Path(seed['source']).resolve()!=src:raise ValueError('Initial candidate has different source or frame')
@@ -138,4 +138,5 @@ report.update(observed_right_arm_keypoints=detector[image_ids].tolist(),right_ar
 report.update(right_arm_static_box_penetration_m=float(scene_depth),scene_samples='Right-arm vertices, triangle centroids and quarter-edge samples; independent exact triangle-box audit required')
 report['initial_candidate']=str(a.initial_candidate) if a.initial_candidate else None
 report['body_correction_bounds_rad']=body_limit.cpu().tolist()
+report['finger_correction_bounds_rad']=[1.2]*36+[1.57]*9
 (out/'human_grasp_candidate.json').write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True)
