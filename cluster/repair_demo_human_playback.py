@@ -1,0 +1,60 @@
+"""Find a CCD-checked surface path between unchanged corrected endpoints.
+
+The skeletal source and frame timing remain unchanged. This candidate skin
+path requires a separate scene audit before playback; it is not promoted here.
+"""
+import argparse,json,os,sys
+from pathlib import Path
+import numpy as np,torch,ipctk
+from scipy.sparse import coo_matrix,diags,eye,kron
+from scipy.sparse.linalg import cg,spsolve,factorized,LinearOperator
+from demo_human_surface import load_surface
+
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int);a=p.parse_args()
+src=a.source.resolve();z=np.load(a.sequence);dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
+torch.set_num_threads(1);ipctk.set_num_threads(len(os.sched_getaffinity(0)))
+root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
+from hmr4d.utils.body_model.smplx_lite import SmplxLite
+model=load_surface(SmplxLite().eval(),src);h=np.load(src/'human_parameters.npz');faces=np.asarray(model.faces,dtype=np.int32)
+if not np.array_equal(faces,z['faces']) or not np.array_equal(z['frames'],np.arange(len(z['frames']))):raise ValueError('Invalid source sequence')
+edges=np.unique(np.sort(np.concatenate([faces[:,[0,1]],faces[:,[1,2]],faces[:,[2,0]]]),axis=1),axis=0)
+adj=coo_matrix((np.ones(2*len(edges)),(np.r_[edges[:,0],edges[:,1]],np.r_[edges[:,1],edges[:,0]])),shape=(len(z['offsets'][0]),)*2).tocsr()
+lap=diags(np.asarray(adj.sum(1)).ravel())-adj;Q=kron(eye(adj.shape[0])+2*lap,eye(3),format='csc');solve=factorized(Q);M=LinearOperator(Q.shape,matvec=solve,dtype=np.float64)
+barrier=ipctk.BarrierPotential(.001,1e8);ccd=ipctk.TightInclusionCCD(tolerance=1e-8,max_iterations=1000000,conservative_rescaling=.8)
+rows=[]
+for frame in ([a.frame] if a.frame is not None else range(1,len(z['frames']))):
+ if not 1<=frame<len(z['frames']):raise ValueError('Invalid endpoint frame')
+ params={k:torch.tensor(h['incam_'+k][frame-1:frame+1]) for k in ['body_pose','betas','global_orient','transl']}
+ if 'incam_other_pose' in h:model.other_default_pose=torch.tensor(h['incam_other_pose'][frame-1:frame+1])
+ with torch.no_grad():base=model(**params).numpy().astype(np.float64)
+ endpoints=base+z['offsets'][frame-1:frame+1];x=endpoints[0].copy();goal=endpoints[1];mesh=ipctk.CollisionMesh(x,edges,faces)
+ if any(ipctk.has_intersections(mesh,v) for v in endpoints):raise RuntimeError('Endpoint intersection')
+ def contacts(v):
+  c=ipctk.NormalCollisions();c.build(mesh,v,.001);return c
+ def energy(v,c):
+  delta=(v-goal).ravel();return .5*delta@(Q@delta)+barrier(c,mesh,v)
+ path=[x.copy()]
+ for iteration in range(240):
+  direct=float(ipctk.compute_collision_free_stepsize(mesh,x,goal,narrow_phase_ccd=ccd))
+  if direct>=1-1e-12:path.append(goal.copy());break
+  c=contacts(x);gradient=Q@(x-goal).ravel()+barrier.gradient(c,mesh,x);H=Q+barrier.hessian(c,mesh,x,ipctk.PSDProjectionMethod.CLAMP)
+  direction,status=cg(H,-gradient,M=M,rtol=1e-8,atol=1e-10,maxiter=300)
+  if status or not np.isfinite(direction).all() or np.linalg.norm(H@direction+gradient)>1e-7*max(1.,np.linalg.norm(gradient)):direction=spsolve(H,-gradient)
+  step=direction.reshape(-1,3);fraction=.99*float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd));before=energy(x,c)
+  for backtrack in range(30):
+   trial=x+fraction*step
+   if energy(trial,contacts(trial))<=before+1e-12:break
+   fraction*=.5
+  else:raise RuntimeError('Playback line search stalled')
+  if np.linalg.norm(trial-x,axis=1).max()<1e-10:raise RuntimeError('Playback path stalled before connection')
+  x=trial;path.append(x.copy())
+  if iteration%10==0:print('PATH',frame,iteration,'remaining',float(np.linalg.norm(x-goal,axis=1).max()),'direct',direct,flush=True)
+ else:raise RuntimeError('Playback connection budget exhausted')
+ path=np.array(path);length=np.linalg.norm(np.diff(path,axis=0).reshape(len(path)-1,-1),axis=1);times=np.r_[0,np.cumsum(length)]/max(length.sum(),1e-30)
+ baseline=base[0][None]*(1-times[:,None,None])+base[1][None]*times[:,None,None];offsets=path-baseline;max_offset=float(np.linalg.norm(offsets,axis=-1).max())
+ if max_offset>.02:raise RuntimeError('Playback deformation exceeds unchanged 2 cm limit')
+ checks=[float(ipctk.compute_collision_free_stepsize(mesh,u,v,narrow_phase_ccd=ccd)) for u,v in zip(path[:-1],path[1:])]
+ if min(checks)<1-1e-12:raise RuntimeError('Independent path CCD audit failed')
+ np.savez(dst/f'transition_{frame:04d}.npz',fractions=times,offsets=offsets,source_frames=np.array([frame-1,frame]),faces=faces)
+ row=dict(frame=frame,nodes=len(path),max_offset_m=max_offset,minimum_ccd_fraction=min(checks),endpoints_unchanged=True,scene_checked=False);rows.append(row)
+ (dst/'playback_progress.json').write_text(json.dumps(dict(source=str(src),sequence=str(a.sequence),transitions=rows,candidate_only=True),indent=2));print(json.dumps(row),flush=True)
