@@ -21,7 +21,8 @@ from demo_box_separation import stable_contacts
 from demo_merit_refinement import refine_merit
 
 
-def run(source, destination, only_frame=None, frame_range=None):
+def run(source, destination, only_frame=None, frame_range=None, fixed_start=False):
+    if fixed_start and frame_range is None:raise ValueError('Fixed start requires a bounded segment')
     destination.mkdir(parents=True, exist_ok=False)
     for name in ['scene.xml', 'scene_parameters.json', 'retarget_receipt.json',
                  'human_parameters.npz', 'g1_motion.npz', 'object_motion.npz',
@@ -439,7 +440,9 @@ def run(source, destination, only_frame=None, frame_range=None):
                     ce.append(margin-c.dist)
             return np.array(task_j), np.array(task_e), np.array(cj).reshape(-1, dim), np.array(ce), worst
 
-        for iteration in range(360):
+        if fixed_start and previous_frame is None:d.qpos[:]=q[f]
+        iteration=-1
+        for iteration in range(0 if fixed_start and previous_frame is None else 360):
             A, e, C, gap, worst = residuals()
             feasible_hands=all(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)<.005 for hand,offset,target,rotation in targets)
             if rim_contact and contact:
@@ -549,6 +552,24 @@ def run(source, destination, only_frame=None, frame_range=None):
                     if accepted:continue
                     d.qpos[:] = before
                 break
+        if held_grasp and contact and not (fixed_start and previous_frame is None):
+            _,_,_,_,depth=residuals()
+            support=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()
+            if depth>1e-8 or support>.005:
+                origin=d.qpos.copy()
+                def physical_constraints(step):
+                    d.qpos[:]=origin;velocity=np.zeros(m.nv);velocity[active]=step
+                    mujoco.mj_integratePos(m,d.qpos,velocity,1.)
+                    _,_,_,_,penetration=residuals()
+                    margins=[1e-10-penetration,.005-np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()]
+                    for hand,offset,target,rotation in targets:
+                        margins.extend([.0001-np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target),.0001-np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())])
+                    return 1000*np.array(margins)
+                fit=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lower,upper)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12))
+                margins=physical_constraints(fit.x);_,_,_,_,verified=residuals()
+                accepted=bool(verified<=1e-8 and np.all(margins[1:]>=0))
+                print('CRATE_PHYSICAL_POLISH',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
+                if not accepted:d.qpos[:]=origin
         q[f] = d.qpos
         _, e, _, gap, worst = residuals()
         row = dict(frame=f, iterations=iteration+1, max_penetration_m=worst,
@@ -592,6 +613,7 @@ if __name__ == '__main__':
     p.add_argument('source', type=Path)
     p.add_argument('destination', type=Path)
     p.add_argument('--only-frame', type=int)
+    p.add_argument('--fixed-start',action='store_true')
     p.add_argument('--frame-range',type=int,nargs=2,metavar=('START','END'),help='Inclusive fitting segment; descending endpoints solve backward from a validated pose')
     a = p.parse_args()
-    run(a.source, a.destination, a.only_frame,a.frame_range)
+    run(a.source, a.destination, a.only_frame,a.frame_range,a.fixed_start)
