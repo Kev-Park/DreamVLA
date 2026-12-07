@@ -17,6 +17,7 @@ from scipy.ndimage import gaussian_filter1d
 
 from fit_demo_dreamcontrol_hands import belongs, kin, write
 from demo_ground_clearance import lowest_point,ground_height,near_ground_points
+from demo_box_separation import stable_contacts
 
 
 def run(source, destination, only_frame=None, frame_range=None):
@@ -263,14 +264,14 @@ def run(source, destination, only_frame=None, frame_range=None):
             same_rotation=abs(float(objects['quaternion_wxyz'][f]@objects['quaternion_wxyz'][previous_frame]))>1-1e-10
             if contact and contact_frame<=previous_frame<release_start and same_rotation and np.max(np.abs(delta))<=.025:
                 d.qpos[:]=q[previous_frame];d.qpos[:3]+=delta;kin(m,d)
-                depth=max([-float(c.dist) for c in d.contact if robot[c.geom1] or robot[c.geom2]]+[0.])
+                depth=max([-float(c.dist) for c in stable_contacts(m,d) if robot[c.geom1] or robot[c.geom2]]+[0.])
                 best=(depth,d.qpos.copy())
             # Predictor is only a warm start: never leap through the table
             # before the local constrained solve has a chance to act.
             for fraction in [1.,.5,.25,.125,.0625,0.]:
                 if best is not None and best[0]<=1e-8:break
                 d.qpos[:]=q[previous_frame];mujoco.mj_integratePos(m,d.qpos,velocity,fraction);kin(m,d)
-                depth=max([-float(c.dist) for c in d.contact if robot[c.geom1] or robot[c.geom2]]+[0.])
+                depth=max([-float(c.dist) for c in stable_contacts(m,d) if robot[c.geom1] or robot[c.geom2]]+[0.])
                 if best is None or depth<best[0]:best=(depth,d.qpos.copy())
                 if depth<=1e-8:break
             d.qpos[:]=best[1]
@@ -397,17 +398,17 @@ def run(source, destination, only_frame=None, frame_range=None):
                     midpoint_data.mocap_quat[0]/=np.linalg.norm(midpoint_data.mocap_quat[0])
                     kin(m,midpoint_data)
                     # Materialize contact rows now; the midpoint data is reused.
-                    for c in midpoint_data.contact:
+                    for c in stable_contacts(m,midpoint_data):
                         if not(robot[c.geom1] or robot[c.geom2]):continue
                         b1,b2=int(m.geom_bodyid[c.geom1]),int(m.geom_bodyid[c.geom2])
                         is_floor=any((mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or '') in ['collision_floor','v6_floor_slab'] for g in [c.geom1,c.geom2])
                         margin=.0005 if oid in [b1,b2] else .0001 if is_floor else .004
                         worst=max(worst,-float(c.dist))
                         if c.dist>=margin:continue
-                        mujoco.mj_jac(m,midpoint_data,j1,None,c.pos,b1);mujoco.mj_jac(m,midpoint_data,j2,None,c.pos,b2)
+                        mujoco.mj_jac(m,midpoint_data,j1,None,getattr(c,"point1",c.pos),b1);mujoco.mj_jac(m,midpoint_data,j2,None,getattr(c,"point2",c.pos),b2)
                         row=np.array(c.frame[:3])@(j2-j1)[:,active]*fraction
                         if np.linalg.norm(row)>1e-10:cj.append(row);ce.append(margin-c.dist)
-            for c in d.contact:
+            for c in stable_contacts(m,d):
                 if not (robot[c.geom1] or robot[c.geom2]):
                     continue
                 b1, b2 = int(m.geom_bodyid[c.geom1]), int(m.geom_bodyid[c.geom2])
@@ -416,8 +417,8 @@ def run(source, destination, only_frame=None, frame_range=None):
                 worst = max(worst, -float(c.dist))
                 if c.dist >= margin:
                     continue
-                mujoco.mj_jac(m, d, j1, None, c.pos, b1)
-                mujoco.mj_jac(m, d, j2, None, c.pos, b2)
+                mujoco.mj_jac(m, d, j1, None, getattr(c,"point1",c.pos), b1)
+                mujoco.mj_jac(m, d, j2, None, getattr(c,"point2",c.pos), b2)
                 row = np.array(c.frame[:3]) @ (j2-j1)[:, active]
                 if np.linalg.norm(row) > 1e-10:
                     cj.append(row)
