@@ -84,8 +84,8 @@ def energy(v,goal,c):
     delta=(v-goal).ravel();return .5*delta@(quadratic@delta)+barrier(c,mesh,v)
 stages=[(a.frame,float(alpha)) for alpha in np.linspace(0,1,21)[1:]]
 if a.initial_correction:stages=[(a.frame,1.)]
+if resume is not None:stages=[]
 if a.sequence:stages += [(frame,1.) for frame in range(a.frame+1,len(h['incam_body_pose']))]
-if resume is not None:stages=stages[1:]
 stages=[(frame,alpha,part) for frame,alpha in stages for part in ([.25,.5,.75,1.] if a.sequence and frame>a.frame else [1.])]
 saved_frames=list(map(int,resume['frames'])) if resume is not None else []
 offsets=list(resume['offsets']) if resume is not None else []
