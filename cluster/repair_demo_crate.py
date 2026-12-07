@@ -455,8 +455,16 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
 
         if fixed_start and previous_frame is None:d.qpos[:]=q[f]
         iteration=-1
+        previous_merit=None;stagnant_steps=0
         for iteration in range(0 if fixed_start and previous_frame is None else 360):
             A, e, C, gap, worst = residuals()
+            current_merit=float(e@e+gap@gap*collision_weight)
+            if previous_merit is not None:
+                stagnant_steps=stagnant_steps+1 if previous_merit-current_merit<=1e-7*max(1.,abs(previous_merit)) else 0
+            previous_merit=current_merit
+            if iteration>=20 and stagnant_steps>=3:
+                print('CONTACT_MERIT_PLATEAU',dict(frame=f,iteration=iteration,merit=current_merit,physical_checks_pending=True),flush=True)
+                break
             feasible_hands=all(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)<.005 for hand,offset,target,rotation in targets)
             if rim_contact and contact:
                 feasible_hands=len(digit_gaps)==6 and max(digit_gaps)<.001
