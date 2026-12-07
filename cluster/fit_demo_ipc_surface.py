@@ -18,7 +18,8 @@ from demo_human_surface import load_surface
 from repair_demo_rest_surface import intersections
 from demo_ground_clearance import ground_height
 
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--sequence',action='store_true');p.add_argument('--initial-correction',type=Path);p.add_argument('--resume-sequence',type=Path);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--sequence',action='store_true');p.add_argument('--initial-correction',type=Path);p.add_argument('--initial-pose-source',type=Path);p.add_argument('--resume-sequence',type=Path);a=p.parse_args()
+if a.initial_pose_source and (not a.initial_correction or a.sequence):raise ValueError('Alternate-pose initialization requires a correction and a single-frame solve')
 resume=np.load(a.resume_sequence) if a.resume_sequence else None
 if resume is not None:
     if not a.sequence or a.initial_correction:raise ValueError('Resume requires sequence mode and excludes initial correction')
@@ -45,6 +46,15 @@ if resume is not None:
     x=target(1.)+resume['offsets'][-1]
 if a.initial_correction:
     initial=np.load(a.initial_correction);goal=target(1.)
+    if a.initial_pose_source:
+        previous_source=a.initial_pose_source.resolve();previous_h=np.load(previous_source/'human_parameters.npz')
+        old_meta=json.loads((previous_source/'retarget_receipt.json').read_text());new_meta=json.loads((src/'retarget_receipt.json').read_text())
+        for key in ['camera_to_robotworld_rotation','human_to_robot_scale','camera_position']:
+            if not np.array_equal(old_meta[key],new_meta[key]):raise ValueError('Alternate pose uses another world transform')
+        if int(initial['source_frame'])!=a.frame:raise ValueError('Alternate initialization frame mismatch')
+        model.other_default_pose=torch.tensor(previous_h['incam_other_pose'][a.frame:a.frame+1])
+        with torch.no_grad():goal=model(**{k:torch.tensor(previous_h['incam_'+k][a.frame:a.frame+1]) for k in params}).numpy()[0].astype(np.float64)
+        model.other_default_pose=other
     if not np.array_equal(initial['faces'],faces) or not np.allclose(goal,initial['reference_vertices'],atol=1e-6,rtol=0):raise ValueError('Initial correction does not match the exact source pose and surface')
     x=goal+initial['offset']
 floor=None
@@ -89,9 +99,11 @@ if a.initial_correction:stages=[(a.frame,1.)]
 if resume is not None:stages=[]
 if a.sequence:stages += [(frame,1.) for frame in range(a.frame+1,len(h['incam_body_pose']))]
 stages=[(frame,alpha,part) for frame,alpha in stages for part in ([.25,.5,.75,1.] if a.sequence and frame>a.frame else [1.])]
+if a.initial_pose_source:stages=[(a.frame,1.,float(part)) for part in np.linspace(.1,1.,10)]
 saved_frames=list(map(int,resume['frames'])) if resume is not None else []
 offsets=list(resume['offsets']) if resume is not None else []
 frame_checks=[];previous_goal=target(1.) if resume is not None else None;active_frame=None
+if a.initial_pose_source:previous_goal=initial['reference_vertices'].astype(np.float64)
 for stage,(frame,alpha,transition) in enumerate(stages,1):
     params={k:torch.tensor(h['incam_'+k][frame:frame+1]) for k in ['body_pose','betas','global_orient','transl']}
     body=params['body_pose'].clone()
