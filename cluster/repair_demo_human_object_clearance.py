@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np,torch,mujoco,ipctk
 from demo_human_surface import load_surface
 from repair_demo_rest_surface import intersections
+from fit_demo_dreamcontrol_hands import belongs
 
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('destination',type=Path);a=p.parse_args()
 src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
@@ -19,6 +20,10 @@ if not np.array_equal(sequence['faces'],faces):raise ValueError('Surface topolog
 offsets=sequence['offsets'].copy();frames=sequence['frames'].copy()
 meta=json.loads((src/'retarget_receipt.json').read_text());R=np.array(meta['camera_to_robotworld_rotation']);scale=meta['human_to_robot_scale'];origin=np.array(meta['camera_position'])
 m=mujoco.MjModel.from_xml_path(str(src/'scene.xml'));d=mujoco.MjData(m);obj=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');geoms=np.flatnonzero((m.geom_bodyid==obj)&(m.geom_contype!=0));o=np.load(src/'object_motion.npz')
+pelvis=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'pelvis')
+# Include the analytic table/apron/floor solids. All other scene geometry
+# remains covered by the mandatory independent scene audit.
+geoms=[g for g in range(m.ngeom) if m.geom_contype[g] and not belongs(m,int(m.geom_bodyid[g]),pelvis) and m.geom_type[g] in [mujoco.mjtGeom.mjGEOM_BOX,mujoco.mjtGeom.mjGEOM_CYLINDER,mujoco.mjtGeom.mjGEOM_PLANE]]
 edges=np.unique(np.sort(np.concatenate([faces[:,[0,1]],faces[:,[1,2]],faces[:,[2,0]]]),axis=1),axis=0)
 ccd=ipctk.TightInclusionCCD(tolerance=1e-6,max_iterations=100000,conservative_rescaling=.8)
 rows=[]
@@ -41,7 +46,9 @@ for index,f in enumerate(frames):
     q=np.abs(local)-size;inside=(q<0).all(1);depth=max(depth,float(np.maximum(0,-q.max(1)).max()))
     rows_inside=np.flatnonzero(inside);axis=np.argmax(q[inside],axis=1)
     local[rows_inside,axis]=np.where(local[rows_inside,axis]>=0,1.,-1.)*(size[axis]+.0002)
-   else:raise ValueError('Object clearance requires box or cylinder')
+   elif m.geom_type[g]==mujoco.mjtGeom.mjGEOM_PLANE:
+    inside=local[:,2]<0;depth=max(depth,float(np.maximum(0,-local[:,2]).max()));local[inside,2]=.0002
+   else:raise ValueError('Unsupported analytic clearance solid')
    corrected[inside]=local[inside]@rot.T+d.geom_xpos[g]
   if depth<=1e-8:break
   if mesh is None:
