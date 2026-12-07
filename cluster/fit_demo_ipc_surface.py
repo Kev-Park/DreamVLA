@@ -13,7 +13,7 @@ import torch
 import ipctk
 import mujoco
 from scipy.sparse import coo_matrix,diags,eye,kron
-from scipy.sparse.linalg import spsolve
+from scipy.sparse.linalg import spsolve,cg,factorized,LinearOperator
 from demo_human_surface import load_surface
 from repair_demo_rest_surface import intersections
 from demo_ground_clearance import ground_height
@@ -62,6 +62,8 @@ if ipctk.has_intersections(mesh,x):raise RuntimeError('Initial canonical shape i
 adj=coo_matrix((np.ones(2*len(edges)),(np.r_[edges[:,0],edges[:,1]],np.r_[edges[:,1],edges[:,0]])),shape=(len(x),len(x))).tocsr()
 lap=diags(np.asarray(adj.sum(1)).ravel())-adj
 quadratic=kron(eye(len(x))+2*lap,eye(3),format='csc')
+solve_quadratic=factorized(quadratic)
+preconditioner=LinearOperator(quadratic.shape,matvec=solve_quadratic,dtype=np.float64)
 barrier=ipctk.BarrierPotential(.001,1e8)
 # Tight-Inclusion supports conservative early termination. The default ten
 # million refinements stalls on nearly degenerate contacts in these meshes.
@@ -103,7 +105,15 @@ for stage,(frame,alpha,transition) in enumerate(stages,1):
         c=contacts(x);delta=(x-goal).ravel()
         gradient=quadratic@delta+barrier.gradient(c,mesh,x)
         hessian=quadratic+barrier.hessian(c,mesh,x,ipctk.PSDProjectionMethod.CLAMP)
-        step=spsolve(hessian,-gradient).reshape(-1,3)
+        # The fixed smoothness matrix is factored once. Reuse it as an SPD
+        # preconditioner instead of repeatedly factoring a large contact
+        # Hessian. Verify the actual linear residual and retain direct solve
+        # as a fallback; all line-search and collision gates remain unchanged.
+        direction,status=cg(hessian,-gradient,M=preconditioner,rtol=1e-8,atol=1e-10,maxiter=300)
+        linear_error=np.linalg.norm(hessian@direction+gradient)/max(1.,np.linalg.norm(gradient))
+        if status!=0 or not np.isfinite(direction).all() or linear_error>1e-7:
+            direction=spsolve(hessian,-gradient)
+        step=direction.reshape(-1,3)
         if not np.isfinite(step).all():raise RuntimeError('Nonfinite IPC step')
         if floor is not None:
             # Project only the proposed normal displacement. Both endpoints of
