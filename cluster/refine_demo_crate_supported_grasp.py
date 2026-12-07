@@ -61,6 +61,13 @@ def physical_constraints(x):
 polish=minimize(lambda x:(float((x-start)@(x-start)),2*(x-start)),start,jac=True,bounds=bounds,
  constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12))
 gaps,depth,residual=measure(polish.x);feasible=bool(depth<=1e-8 and min(gaps)>=5e-5 and max(gaps)<=.001 and residual<=1e-6)
+# Preserve the constrained iterate even when the optional load margin fails.
+# This is evidence, never a pass: independent geometry/support audits still gate use.
+polished=dict(saved)
+polished.update(max_penetration_m=depth,digit_gaps_m=gaps.tolist(),static_margin_residual=residual,physical_polish_feasible=feasible)
+for side,start in [('left',0),('right',7)]:
+ polished[side]=dict(saved[side],finger_qpos=polish.x[start:start+7].tolist())
+(a.destination/'polished_candidate.json').write_text(json.dumps(polished,indent=2))
 if feasible:
  best=float('inf');cost(polish.x)
 (a.destination/'completion.json').write_text(json.dumps(dict(optimizer_success=bool(fit.success),message=fit.message,evaluations=calls,best_score=best,physical_polish_feasible=feasible,polish_penetration_m=depth,polish_digit_gaps_m=gaps.tolist(),polish_load_residual=residual,wholebody_not_checked=True),indent=2));print('CRATE_GRASP_SEARCH_COMPLETE',flush=True)
