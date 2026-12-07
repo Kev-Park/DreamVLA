@@ -108,9 +108,24 @@ def run(folder, surface_correction=None, surface_sequence=None, surface_playback
             d.mocap_quat[0]=(1-t)*qa+t*qb;d.mocap_quat[0]/=np.linalg.norm(d.mocap_quat[0])
             mujoco.mj_kinematics(m,d)
             contact_record=dict(frame=f,sole_gaps_m=[float('inf')]*2,digit_object_gaps_m={name:float('inf') for name in digits})
+            world_lo,world_hi=world.min(0),world.max(0)
             for g in geoms:
-                v=(world-d.geom_xpos[g])@d.geom_xmat[g].reshape(3,3)
                 size=m.geom_size[g];kind=m.geom_type[g]
+                # Conservative whole-surface broad phase. Preserve floor and
+                # object distance measurements even when they are separated.
+                name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or ''
+                rotation_g=d.geom_xmat[g].reshape(3,3)
+                if kind!=mujoco.mjtGeom.mjGEOM_PLANE and name not in ['collision_floor','v6_floor_slab'] and m.body_mocapid[m.geom_bodyid[g]]<0:
+                    center=np.zeros(3)
+                    if g in mesh_hulls:
+                        bound_lo,bound_hi,_=mesh_hulls[g];center=(bound_lo+bound_hi)/2;extent=(bound_hi-bound_lo)/2
+                    elif kind==mujoco.mjtGeom.mjGEOM_SPHERE:extent=np.full(3,size[0])
+                    elif kind==mujoco.mjtGeom.mjGEOM_CYLINDER:extent=np.array([size[0],size[0],size[1]])
+                    elif kind==mujoco.mjtGeom.mjGEOM_CAPSULE:extent=np.array([size[0],size[0],size[1]+size[0]])
+                    else:extent=size
+                    center=d.geom_xpos[g]+rotation_g@center;extent=np.abs(rotation_g)@extent+1e-8
+                    if np.any(world_hi<center-extent) or np.any(world_lo>center+extent):continue
+                v=(world-d.geom_xpos[g])@rotation_g
                 if g in mesh_hulls:
                     lo,hi,equations=mesh_hulls[g];inside=np.all((v>=lo)&(v<=hi),axis=1)
                     distance=np.ones(len(v))
