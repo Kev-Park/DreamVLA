@@ -51,9 +51,10 @@ for coordinate in ['incam','global']:
     old[coordinate+'_joints_smpl24']=np.concatenate(joints)
 np.savez(dst/'human_parameters.npz',**old);meta=json.loads((src/'retarget_receipt.json').read_text());motion=dict(np.load(src/'g1_motion.npz'));motion['target_joints_zup']=old['incam_joints_smpl24']@np.array(meta['camera_to_robotworld_rotation']).T*meta['human_to_robot_scale']+meta['camera_position'];np.savez(dst/'g1_motion.npz',**motion)
 K=old['K_fullimg'];project=lambda j:(lambda x:x[...,:2]/x[...,2:])(np.einsum('fij,fkj->fki',K,j));pixel=np.linalg.norm(project(old['incam_joints_smpl24'])-project(before),axis=-1)
-receipt=dict(candidate_only=True,source=str(src),joints=['left_collar','left_shoulder','left_elbow'],rotation_vector_offset_rad=delta.reshape(3,3).tolist(),maximum_axis_change_deg=float(np.degrees(abs(delta).max())),mean_joint_pixel_change=float(pixel.mean()),maximum_joint_pixel_change=float(pixel.max()),same_offset_all_frames=True,robot_qpos_unchanged=True,full_collision_review_required=True)
+receipt=dict(candidate_only=True,source=str(src),joints=['left_collar','left_shoulder','left_elbow'],rotation_vector_offset_rad=delta.reshape(-1,3).tolist(),maximum_axis_change_deg=float(np.degrees(abs(delta).max())),mean_joint_pixel_change=float(pixel.mean()),maximum_joint_pixel_change=float(pixel.max()),same_offset_all_frames=True,robot_qpos_unchanged=True,full_collision_review_required=True)
 receipt['fitting_frame']=a.frame
 receipt['joints']=['left_collar','left_shoulder','left_elbow']+(['left_wrist'] if a.include_wrist else [])
 receipt['same_offset_all_frames']=a.start_frame is None
 receipt['smooth_correction_onset_frame']=a.start_frame
 (dst/'idle_arm_correction.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt),flush=True)
+
