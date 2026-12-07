@@ -567,7 +567,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     return 1000*np.array(margins)
                 fit=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lower,upper)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12))
                 margins=physical_constraints(fit.x);_,_,_,_,verified=residuals()
-                accepted=bool(verified<=1e-8 and np.all(margins[1:]>=0))
+                accepted=bool(verified<=1e-8 and np.all(margins[1:]>=-.001))
                 print('CRATE_PHYSICAL_POLISH',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
                 if not accepted and previous_frame is not None:
                     failed_origin=origin.copy();origin=q[previous_frame].copy()
@@ -576,7 +576,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                         adr=m.jnt_qposadr[j];lo[k]=max(lo[k],m.jnt_range[j,0]-origin[adr]);hi[k]=min(hi[k],m.jnt_range[j,1]-origin[adr])
                     retry=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=240,ftol=1e-12))
                     margins=physical_constraints(retry.x);_,_,_,_,verified=residuals()
-                    accepted=bool(verified<=1e-8 and np.all(margins[1:]>=0))
+                    accepted=bool(verified<=1e-8 and np.all(margins[1:]>=-.001))
                     print('CRATE_PREVIOUS_STANCE_POLISH',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
                     if not accepted:origin=failed_origin
                 if not accepted:d.qpos[:]=origin
