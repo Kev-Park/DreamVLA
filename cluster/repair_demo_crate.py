@@ -561,14 +561,24 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     d.qpos[:]=origin;velocity=np.zeros(m.nv);velocity[active]=step
                     mujoco.mj_integratePos(m,d.qpos,velocity,1.)
                     _,_,_,_,penetration=residuals()
-                    margins=[1e-10-penetration,.005-np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()]
+                    margins=[1e-10-penetration,.00499-np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()]
                     for hand,offset,target,rotation in targets:
-                        margins.extend([.0001-np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target),.0001-np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())])
+                        margins.extend([.00009-np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target),.00009-np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())])
                     return 1000*np.array(margins)
                 fit=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lower,upper)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12))
                 margins=physical_constraints(fit.x);_,_,_,_,verified=residuals()
                 accepted=bool(verified<=1e-8 and np.all(margins[1:]>=0))
                 print('CRATE_PHYSICAL_POLISH',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
+                if not accepted and previous_frame is not None:
+                    failed_origin=origin.copy();origin=q[previous_frame].copy()
+                    lo=np.full(dim,-np.deg2rad(4.));hi=-lo;lo[:3]=-.012;hi[:3]=.012;lo[3:6]=-np.deg2rad(2.);hi[3:6]=np.deg2rad(2.)
+                    for k,j in enumerate(joints,6):
+                        adr=m.jnt_qposadr[j];lo[k]=max(lo[k],m.jnt_range[j,0]-origin[adr]);hi[k]=min(hi[k],m.jnt_range[j,1]-origin[adr])
+                    retry=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=240,ftol=1e-12))
+                    margins=physical_constraints(retry.x);_,_,_,_,verified=residuals()
+                    accepted=bool(verified<=1e-8 and np.all(margins[1:]>=0))
+                    print('CRATE_PREVIOUS_STANCE_POLISH',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
+                    if not accepted:origin=failed_origin
                 if not accepted:d.qpos[:]=origin
         q[f] = d.qpos
         _, e, _, gap, worst = residuals()
