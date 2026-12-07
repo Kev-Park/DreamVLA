@@ -29,6 +29,7 @@ with torch.no_grad():v=model(**{k:t(template['incam_'+k][f:f+1]) for k in ['body
 if not np.allclose(v.cpu().numpy(),correction['reference_vertices'],atol=1e-6,rtol=0):raise ValueError('Template correction does not match pose')
 rotations=Rotation.from_quat(obj['quaternion_wxyz'][:,[1,2,3,0]]).as_matrix();world=(v+t(correction['offset']))@R.T*scale+origin;local=(world-t(obj['position'][f]))@t(rotations[f])
 labels=model.lbs_weights.argmax(1);groups=[torch.where(labels==j)[0] for j in [21,40,43,52,42,45,54]];anchors=torch.stack([local[ids].mean(0) for ids in groups]);hand_ids=torch.where((labels==21)|(labels>=40))[0]
+digit_groups=[torch.where(labels[hand_ids]==j)[0] for j in [42,45,54]]
 indices=torch.tensor([3*(j-1)+k for j in [14,17,19,21] for k in range(3)],device=device);finger_indices=torch.arange(54,99,device=device)
 # Vessel and cap dimensions come directly from the unchanged scene.
 import mujoco
@@ -61,15 +62,16 @@ for start in range(first,last+1,8):
   optim.zero_grad();pose,pred,sdf=evaluate();violation=(.0002-sdf).clamp_min(0)
   smooth=(delta[1:]-delta[:-1]).square().mean() if len(frames)>1 else delta.sum()*0
   if previous is not None:smooth=smooth+(delta[0]-previous).square().mean()
-  loss=(pred-anchors).square().sum(-1).mean()*100+1e6*(violation.square().mean()+violation.square().amax(-1).mean())+.002*delta.square().mean()+.01*smooth
+  patches=torch.stack([sdf[:,ids].abs().topk(min(6,len(ids)),largest=False).values.mean(-1) for ids in digit_groups],dim=-1)
+  loss=(pred-anchors).square().sum(-1).mean()*100+1000*(patches-.0002).square().mean()+1e6*(violation.square().mean()+violation.square().amax(-1).mean())+.002*delta.square().mean()+.01*smooth
   if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone())
   loss.backward();optim.step()
   with torch.no_grad():delta[:,:9].clamp_(-.35,.35);delta[:,9:].clamp_(-1.5,1.5)
- with torch.no_grad():delta.copy_(best[1]);pose,pred,sdf=evaluate();changes=delta.cpu().numpy();previous=delta[-1].detach().clone();errors=(pred-anchors).norm(dim=-1).amax(-1).cpu().numpy();penetration=(-sdf).clamp_min(0).amax(-1).cpu().numpy()
+ with torch.no_grad():delta.copy_(best[1]);pose,pred,sdf=evaluate();changes=delta.cpu().numpy();previous=delta[-1].detach().clone();errors=(pred-anchors).norm(dim=-1).amax(-1).cpu().numpy();penetration=(-sdf).clamp_min(0).amax(-1).cpu().numpy();digit_gaps=torch.stack([sdf[:,ids].abs().amin(-1) for ids in digit_groups],dim=-1).cpu().numpy()
  for coordinate in ['incam','global']:
   h[coordinate+'_body_pose'][np.ix_(frames,indices.cpu().numpy())]+=changes
   h[coordinate+'_other_pose'][np.ix_(frames,finger_indices.cpu().numpy())]+=other[:,finger_indices].cpu().numpy()-original['incam_other_pose'][np.ix_(frames,finger_indices.cpu().numpy())]
- for frame,error,depth in zip(frames,errors,penetration):rows.append(dict(frame=int(frame),maximum_anchor_error_m=float(error),maximum_hand_object_penetration_m=float(depth)))
+ for frame,error,depth,gaps in zip(frames,errors,penetration,digit_gaps):rows.append(dict(frame=int(frame),maximum_anchor_error_m=float(error),maximum_hand_object_penetration_m=float(depth),digit_gaps_m=gaps.tolist()))
  (out/'contact_track_progress.json').write_text(json.dumps(dict(candidate_only=True,frames=rows,self_scene_temporal_audits_required=True),indent=2));print('CONTACT_BLOCK',dict(first=int(frames[0]),last=int(frames[-1]),maximum_anchor_error_m=float(errors.max()),maximum_hand_object_penetration_m=float(penetration.max())),flush=True)
 jmodel=SmplxLiteSmplN24().to(device).eval()
 for coordinate in ['incam','global']:
