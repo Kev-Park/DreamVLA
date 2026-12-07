@@ -38,7 +38,7 @@ for f in range(start,end+(1 if end>=start else -1),1 if end>=start else -1):
     d.qpos[3:7]=np.roll((R*rootrelative).as_quat(),1);d.qpos[adr]=q[previous,adr];place(f)
     def residual(x):
         d.qpos[adr]=x;kin(m,d)
-        return np.r_[(d.xpos[feet]-footpos).ravel(),*[Rotation.from_matrix(footrot[k]@d.xmat[b].reshape(3,3).T).as_rotvec()*.2 for k,b in enumerate(feet)]]
+        return np.concatenate([(d.xpos[feet]-footpos).ravel()]+[Rotation.from_matrix(footrot[k]@d.xmat[b].reshape(3,3).T).as_rotvec()*.2 for k,b in enumerate(feet)])
     fit=least_squares(residual,np.clip(d.qpos[adr],lower,upper),bounds=(lower,upper),xtol=1e-12,gtol=1e-12,ftol=1e-12,max_nfev=300)
     residual(fit.x);q[f]=d.qpos
     depth=max([0.]+[-float(c.dist) for c in stable_contacts(m,d) if robot[c.geom1] or robot[c.geom2]])
