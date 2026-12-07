@@ -8,7 +8,7 @@ import argparse,json,os,sys,shutil
 from pathlib import Path
 import numpy as np,torch
 from demo_human_surface import load_surface
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('surface_progress',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--start-frame',type=int);p.add_argument('--include-wrist',action='store_true');p.add_argument('--include-fingers',action='store_true',help='Fit the free left hand articulation too; never use for an established grasp without contact validation');p.add_argument('--outward-clearance-m',type=float,default=0);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('surface_progress',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--start-frame',type=int);p.add_argument('--include-wrist',action='store_true');p.add_argument('--include-fingers',action='store_true',help='Fit the free left hand articulation too; never use for an established grasp without contact validation');p.add_argument('--compensate-body-clearance',action='store_true',help='Move the free hand opposite the failed solve\'s largest nearby body displacement');p.add_argument('--outward-clearance-m',type=float,default=0);a=p.parse_args()
 src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json','human_surface_settings.json']:
     if (src/name).exists():shutil.copy2(src/name,dst/name)
@@ -23,6 +23,19 @@ params={k:torch.tensor(old['incam_'+k][a.frame:a.frame+1]) for k in ['body_pose'
 if 'incam_other_pose' in old:model.other_default_pose=torch.tensor(old['incam_other_pose'][a.frame:a.frame+1])
 with torch.no_grad():original=model(**params)[0]
 target=torch.tensor(np.load(a.surface_progress)['positions'],dtype=torch.float32);labels=model.lbs_weights.argmax(1);mask=torch.isin(labels,torch.tensor([13,16,18,20,*range(25,40)]));ids=torch.where(mask)[0]
+body_compensation=None
+if a.compensate_body_clearance:
+ if a.outward_clearance_m:raise ValueError('Use one clearance target construction')
+ hand=(labels==20)|torch.isin(labels,torch.arange(25,40))
+ nearby=(original-original[hand].mean(0)).norm(dim=1)<.30
+ eligible=(~mask)&nearby&(labels<25)
+ displacement=target-original
+ scores=displacement.norm(dim=1);scores[~eligible]=-1
+ vertex=int(scores.argmax());shift=-displacement[vertex]
+ if not .005<float(shift.norm())<=.10:raise ValueError('No bounded nearby body deformation to compensate')
+ gain=torch.zeros(len(labels));gain[labels==18]=.5;gain[hand]=1
+ target=target+gain[:,None]*shift[None]
+ body_compensation=dict(body_vertex=vertex,body_joint=int(labels[vertex]),hand_translation_camera_m=shift.tolist(),magnitude_m=float(shift.norm()))
 if a.outward_clearance_m:
  if not 0<a.outward_clearance_m<=.1:raise ValueError('Idle-hand displacement must be bounded to 10 cm')
  joints=old['incam_joints_smpl24'][a.frame];direction=joints[16]-joints[17];direction/=np.linalg.norm(direction)
@@ -45,7 +58,7 @@ for iteration in range(250):
     if a.include_fingers:loss=loss+.00001*(finger_delta**2).sum()
     if best is None or loss.item()<best[0]:best=(loss.item(),delta.detach().clone(),finger_delta.detach().clone())
     loss.backward();opt.step()
-    with torch.no_grad():delta.clamp_(-.15,.15);finger_delta.clamp_(-.35,.35)
+    with torch.no_grad():delta.clamp_(-.35 if a.compensate_body_clearance else -.15,.35 if a.compensate_body_clearance else .15);finger_delta.clamp_(-.35,.35)
 delta=best[1].numpy();before=old['incam_joints_smpl24'].copy()
 gain=np.ones(len(before))
 if a.start_frame is not None:
@@ -75,5 +88,6 @@ receipt['smooth_correction_onset_frame']=a.start_frame
 receipt['outward_clearance_target_m']=a.outward_clearance_m
 receipt['left_fingers_refit']=a.include_fingers
 receipt['left_finger_offset_rad']=best[2].reshape(-1,3).tolist() if a.include_fingers else None
+receipt['body_clearance_compensation']=body_compensation
 (dst/'idle_arm_correction.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt),flush=True)
 
