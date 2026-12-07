@@ -12,11 +12,24 @@ for name in ['environment','human_surface_model.npz']:
  if (src/name).exists():(out/name).symlink_to((src/name).resolve(),target_is_directory=(src/name).is_dir())
 if (src.parent/'shared_scene.json').exists():shutil.copy2(src.parent/'shared_scene.json',out.parent/'shared_scene.json')
 torch.set_num_threads(1);root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
-from hmr4d.utils.body_model.smplx_lite import SmplxLite,SmplxLiteSmplN24
+from hmr4d.utils.body_model.smplx_lite import SmplxLite,SmplxLiteSmplN24,SmplxLiteCoco17
 device='cuda';model=load_surface(SmplxLite().to(device).eval(),src);h=dict(np.load(src/'human_parameters.npz'));seq=np.load(a.sequence);meta=json.loads((src/'retarget_receipt.json').read_text())
 if not np.array_equal(seq['faces'],model.faces):raise ValueError('Surface topology mismatch')
 t=lambda x:torch.tensor(np.array(x),dtype=torch.float32,device=device)
 params={k:t(h['incam_'+k][f:f+1]) for k in ['body_pose','betas','global_orient','transl']};other=t(h['incam_other_pose'][f:f+1]);offset=t(seq['offsets'][f]);model.other_default_pose=other
+detector_path=Path.home()/'kevin/eval_videos/demo_reconstruction'/src.name/'preprocess/vitpose.pt'
+detector=torch.load(detector_path,map_location='cpu')[f].numpy()
+image_ids=[6,8,10]  # COCO right shoulder, elbow and wrist.
+observed=t(detector[image_ids,:2]);confidence=t(detector[image_ids,2])
+confidence=confidence.square()*(confidence>=.5)
+if float(confidence.sum())==0:raise ValueError('No confident observed right-arm joints')
+image_model=SmplxLiteCoco17().float().to(device).eval();K=t(h['K_fullimg'][f])
+def image_residual(pose,fingers):
+ image_model.other_default_pose=fingers
+ joints=image_model(**dict(params,body_pose=pose))[0,image_ids]
+ pixels=joints@K.T;pixels=pixels[:,:2]/pixels[:,2:].clamp_min(.1)
+ return pixels-observed
+with torch.no_grad():initial_image_error=image_residual(params['body_pose'],other).norm(dim=-1).cpu().numpy()
 R=t(meta['camera_to_robotworld_rotation']);scale=meta['human_to_robot_scale'];origin=t(meta['camera_position']);obj=np.load(src/'object_motion.npz')
 m=mujoco.MjModel.from_xml_path(str(src/'scene.xml'));d=mujoco.MjData(m);d.mocap_pos[0]=obj['position'][f];d.mocap_quat[0]=obj['quaternion_wxyz'][f];mujoco.mj_kinematics(m,d)
 oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');geoms=[g for g in range(m.ngeom) if m.geom_bodyid[g]==oid and m.geom_type[g]==mujoco.mjtGeom.mjGEOM_CYLINDER and m.geom_contype[g]]
@@ -50,12 +63,14 @@ for step in range(3000):
  violation=(.0002-sdf[hand_ids]).clamp_min(0)
  # A mean alone dilutes a localized penetrating fingertip across the hand.
  collision=violation.square().mean()+violation.square().amax()
- loss=contact*100+collision*1e6+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
+ image_error=image_residual(pose,fingers)/100.
+ image_loss=(image_error.square().sum(-1)*confidence).sum()/confidence.sum()
+ loss=contact*100+collision*1e6+image_loss+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
  if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone())
  loss.backward();optim.step()
  with torch.no_grad():delta[:9].clamp_(-.35,.35);delta[9:12].clamp_(-.6,.6);delta[12:].clamp_(-1.2,1.2)
  if step%100==0:print('HUMAN_GRASP',step,float(loss.detach()),float((-sdf[hand_ids]).clamp_min(0).max().detach()),flush=True)
-with torch.no_grad():delta.copy_(best[1]);pose,fingers,vertices,local,sdf=evaluate();body_delta=delta[:12].cpu().numpy();finger_delta=delta[12:].cpu().numpy();reference=vertices.cpu().numpy()
+with torch.no_grad():delta.copy_(best[1]);pose,fingers,vertices,local,sdf=evaluate();body_delta=delta[:12].cpu().numpy();finger_delta=delta[12:].cpu().numpy();reference=vertices.cpu().numpy();final_image_error=image_residual(pose,fingers).norm(dim=-1).cpu().numpy()
 for coordinate in ['incam','global']:
  h[coordinate+'_body_pose']=h[coordinate+'_body_pose'].copy();h[coordinate+'_body_pose'][f,body_indices.cpu().numpy()]+=body_delta
  h[coordinate+'_other_pose']=h[coordinate+'_other_pose'].copy();h[coordinate+'_other_pose'][f,finger_indices.cpu().numpy()]+=finger_delta
@@ -66,4 +81,5 @@ for coordinate in ['incam','global']:
 np.savez(out/'human_parameters.npz',**h);np.savez(out/'surface_corrective.npz',reference_vertices=reference,offset=offset.cpu().numpy(),faces=model.faces,source_frame=f)
 motion=dict(np.load(src/'g1_motion.npz'));motion['target_joints_zup']=h['incam_joints_smpl24']@np.array(meta['camera_to_robotworld_rotation']).T*scale+np.array(meta['camera_position']);np.savez(out/'g1_motion.npz',**motion)
 report=dict(frame=f,candidate_only=True,only_one_frame_changed=True,temporal_continuity_not_validated=True,source=str(src),body_delta_rad=body_delta.tolist(),finger_delta_rad=finger_delta.tolist(),digit_minimum_absolute_gap_m=[float(sdf[ids].abs().min().detach()) for ids in digit_ids],maximum_hand_penetration_m=float((-sdf[hand_ids]).clamp_min(0).max().detach()),self_collision_and_scene_audit_required=True)
+report.update(observed_right_arm_keypoints=detector[image_ids].tolist(),right_arm_image_error_before_px=initial_image_error.tolist(),right_arm_image_error_after_px=final_image_error.tolist(),source_image_prior=True)
 (out/'human_grasp_candidate.json').write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True)
