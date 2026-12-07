@@ -319,9 +319,11 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
             print('WRIST_ABOVE_RIM_SEED',dict(frame=f,cost=float(fitted.cost),evaluations=fitted.nfev),flush=True)
 
         physical_minimum_clearance=.003
+        physical_pair_clearances={}
         def residuals():
-            nonlocal physical_minimum_clearance
+            nonlocal physical_minimum_clearance,physical_pair_clearances
             physical_minimum_clearance=.003
+            physical_pair_clearances={}
             nonlocal digit_gaps,side_contact_error
             kin(m, d)
             task_j, task_e, cj, ce = [], [], [], []
@@ -424,6 +426,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                         if robot[c.geom1] and robot[c.geom2]:margin=.0001
                         worst=max(worst,-float(c.dist))
                         physical_minimum_clearance=min(physical_minimum_clearance,float(c.dist))
+                        pair=tuple(sorted((int(c.geom1),int(c.geom2))));physical_pair_clearances[pair]=min(physical_pair_clearances.get(pair,.003),float(c.dist))
                         if c.dist>=margin:continue
                         mujoco.mj_jac(m,midpoint_data,j1,None,getattr(c,"point1",c.pos),b1);mujoco.mj_jac(m,midpoint_data,j2,None,getattr(c,"point2",c.pos),b2)
                         row=np.array(c.frame[:3])@(j2-j1)[:,active]*fraction
@@ -438,6 +441,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                 if robot[c.geom1] and robot[c.geom2]:margin=.0001
                 worst = max(worst, -float(c.dist))
                 physical_minimum_clearance=min(physical_minimum_clearance,float(c.dist))
+                pair=tuple(sorted((int(c.geom1),int(c.geom2))));physical_pair_clearances[pair]=min(physical_pair_clearances.get(pair,.003),float(c.dist))
                 if c.dist >= margin:
                     continue
                 mujoco.mj_jac(m, d, j1, None, getattr(c,"point1",c.pos), b1)
@@ -565,6 +569,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
             support=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()
             if depth>1e-8 or support>.005:
                 origin=d.qpos.copy()
+                constrained_pairs=sorted(physical_pair_clearances)
                 def physical_constraints(step):
                     d.qpos[:]=origin;velocity=np.zeros(m.nv);velocity[active]=step
                     mujoco.mj_integratePos(m,d.qpos,velocity,1.)
@@ -572,6 +577,9 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     margins=[physical_minimum_clearance-1e-5,.00499-np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()]
                     for hand,offset,target,rotation in targets:
                         margins.extend([.00009-np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target),.00009-np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())])
+                    # Expose separate active contacts to the optimizer instead
+                    # of forcing it to differentiate only a nonsmooth minimum.
+                    margins.extend(physical_pair_clearances.get(pair,.003)-1e-5 for pair in constrained_pairs)
                     return 1000*np.array(margins)
                 def physical_pose_is_valid(depth):
                     # Interior targets aid optimization; acceptance uses the

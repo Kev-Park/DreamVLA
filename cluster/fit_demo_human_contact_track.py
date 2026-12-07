@@ -55,7 +55,7 @@ for start in range(first,last+1,8):
   optim.zero_grad();pose,pred,sdf=evaluate();violation=(.0002-sdf).clamp_min(0)
   smooth=(delta[1:]-delta[:-1]).square().mean() if len(frames)>1 else delta.sum()*0
   if previous is not None:smooth=smooth+(delta[0]-previous).square().mean()
-  loss=(pred-anchors).square().sum(-1).mean()*100+1e6*(violation.square().mean()+violation.square().amax())+.002*delta.square().mean()+.01*smooth
+  loss=(pred-anchors).square().sum(-1).mean()*100+1e6*(violation.square().mean()+violation.square().amax(-1).mean())+.002*delta.square().mean()+.01*smooth
   if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone())
   loss.backward();optim.step()
   with torch.no_grad():delta[:,:9].clamp_(-.35,.35);delta[:,9:].clamp_(-.6,.6)
