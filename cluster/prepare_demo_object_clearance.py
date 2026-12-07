@@ -5,7 +5,7 @@ import numpy as np
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frames',type=int,nargs=2,required=True);p.add_argument('--offset',type=float,nargs=3,required=True);a=p.parse_args()
 src=a.source.resolve();dst=a.destination.resolve();first,last=a.frames
 objects=dict(np.load(src/'object_motion.npz'));original=objects['position'].copy();offset=np.array(a.offset)
-if not 0<=first<last<len(original) or np.linalg.norm(offset)>.01:raise ValueError('Invalid bounded clearance adjustment')
+if not 0<=first<last<len(original) or np.linalg.norm(offset)>.05:raise ValueError('Invalid bounded clearance adjustment')
 dst.mkdir(parents=True,exist_ok=False)
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','hand_model.json','manual_path_edits.json','approach_guide.npz','human_surface_settings.json']:
  if (src/name).exists():shutil.copy2(src/name,dst/name)
