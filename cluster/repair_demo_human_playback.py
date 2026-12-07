@@ -49,7 +49,11 @@ for frame in selected:
  # Short continuation targets keep avoidance localized instead of allowing
  # different limbs to race toward the final endpoint at different rates.
  initial_fraction=float(ipctk.compute_collision_free_stepsize(mesh,full(x),full(goal),narrow_phase_ccd=ccd))
- for target_fraction in ([1.] if initial_fraction>=1-1e-12 else np.linspace(.125,1.,8)):
+ # Keep continuation increments below a quarter of the unchanged 2 cm
+ # deformation budget. Large fixed increments can force avoidable skin
+ # detours even when both source endpoints are already valid.
+ continuation_steps=max(8,int(np.ceil(np.linalg.norm(goal-x,axis=1).max()/.005)))
+ for target_fraction in ([1.] if initial_fraction>=1-1e-12 else np.linspace(1/continuation_steps,1.,continuation_steps)):
   goal=(1-target_fraction)*endpoints[0]+target_fraction*endpoints[1]
   strength=1e8;barrier=ipctk.BarrierPotential(.001,strength)
   for iteration in range(240):
