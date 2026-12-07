@@ -64,6 +64,7 @@ def run(folder, surface_correction=None, surface_sequence=None, surface_playback
     feet=[np.isin(labels,[7,10]),np.isin(labels,[8,11])]
     digits={name:np.isin(labels,ids) for name,ids in [('left_index',[25,26,27]),('left_middle',[28,29,30]),('left_thumb',[37,38,39]),('right_index',[40,41,42]),('right_middle',[43,44,45]),('right_thumb',[52,53,54])]}
     support_contacts=[]
+    next_progress_sample=40
     rotation = np.array(meta['camera_to_robotworld_rotation'])
     scale = meta['human_to_robot_scale']
     count=len(sequence['frames']) if sequence is not None else len(h['incam_body_pose'])
@@ -141,7 +142,10 @@ def run(folder, surface_correction=None, surface_sequence=None, surface_playback
                     if depth>worst.get(name,{}).get('depth_m',0):
                         worst[name]=dict(frame=f,depth_m=depth,interior_vertices=int((distance<-1e-8).sum()))
             support_contacts.append(contact_record)
-        if len(support_contacts)%40==0:print('HUMAN_MESH_SAMPLE',len(support_contacts),'source_frame',f,flush=True)
+        if len(support_contacts)>=next_progress_sample:
+            print('HUMAN_MESH_SAMPLE',len(support_contacts),'source_frame',f,flush=True)
+            write(output/'human_scene_mesh_progress.json',dict(samples_checked=len(support_contacts),source_frame=float(f),complete=False))
+            next_progress_sample=(len(support_contacts)//40+1)*40
     report=dict(worst=worst,frames_with_intersections_by_geom=counts,unsupported_collision_geoms=skipped,
                 scope='SMPL-X skin vertices versus analytic solids and convex mesh collision hulls; self-intersection and triangle-only crossings are not tested',audit_modified_parameters=False)
     report.update(frames_checked=len(support_contacts),full_source_sequence_checked=playback is None and len(support_contacts)==len(h['incam_body_pose']),surface_correction=str(surface_correction or surface_sequence) if surface_correction or surface_sequence else None,penetration_tolerance_m=1e-8,playback_nodes_checked=playback is not None,playback_source=str(surface_playback) if surface_playback else None)
