@@ -54,13 +54,13 @@ root = Path.home()/'kevin/GVHMR'
 os.chdir(root)
 sys.path.insert(0, str(root))
 from hmr4d.utils.body_model.smplx_lite import SmplxLiteSmplN24
-model = SmplxLiteSmplN24().eval()
+model = SmplxLiteSmplN24().float().eval()
 for coordinate in ['incam', 'global']:
     parts = []
     for i in range(0, len(h[coordinate+'_body_pose']), 8):
-        model.other_default_pose = torch.tensor(h[coordinate+'_other_pose'][i:i+8])
+        model.other_default_pose = torch.tensor(h[coordinate+'_other_pose'][i:i+8], dtype=torch.float32)
         with torch.no_grad():
-            parts.append(model(**{key: torch.tensor(h[coordinate+'_'+key][i:i+8])
+            parts.append(model(**{key: torch.tensor(h[coordinate+'_'+key][i:i+8], dtype=torch.float32)
                                   for key in ['body_pose', 'betas', 'global_orient', 'transl']}).numpy())
     h[coordinate+'_joints_smpl24'] = np.concatenate(parts)
 np.savez(dst/'human_parameters.npz', **h)

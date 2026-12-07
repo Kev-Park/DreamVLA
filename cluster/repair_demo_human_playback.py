@@ -39,7 +39,7 @@ for frame in selected:
  collision_faces=np.vstack([faces,static_faces+count]).astype(np.int32)
  collision_edges=np.unique(np.sort(np.concatenate([collision_faces[:,[0,1]],collision_faces[:,[1,2]],collision_faces[:,[2,0]]]),axis=1),axis=0)
  mesh=ipctk.CollisionMesh(full(x),collision_edges,collision_faces)
- mesh.can_collide=lambda i,j:i<count or j<count
+ mesh.can_collide=ipctk.make_static_obstacle_filter(count)
  if any(ipctk.has_intersections(mesh,full(v)) for v in endpoints):raise RuntimeError('Endpoint self/static-box intersection')
  def contacts(v):
   c=ipctk.NormalCollisions();c.build(mesh,full(v),.001);return c
