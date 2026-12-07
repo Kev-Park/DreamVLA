@@ -63,6 +63,15 @@ for index,f in enumerate(frames):
   # resulting step still goes through CCD and the same deformation limit.
   neighbor=average@step;step+=.5*neighbor+.25*(average@neighbor)
   fraction=float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd))*.99
+  if fraction<1e-4:
+   # A touching finger patch can block a local projection. A submillimetre
+   # rigid translation preserves every self separation and lets the outer
+   # scene-projection loop recheck all solids, including the floor.
+   raw=(corrected-world)@R/scale;shift=raw[np.linalg.norm(raw,axis=1).argmax()]
+   if np.linalg.norm(shift)*scale<.001:
+    step=np.broadcast_to(shift,x.shape).copy()
+    fraction=float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd))*.99
+    print('RIGID_CLEARANCE_RETRY',int(f),iteration,float(np.linalg.norm(shift)*scale),fraction,flush=True)
   if iteration%10==0:print('SCENE_CLEARANCE_STEP',int(f),iteration,depth,fraction,flush=True)
   x=x+step*min(1.,fraction);changed=True
  else:
