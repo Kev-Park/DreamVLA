@@ -27,3 +27,26 @@ def static_box_surface(model, data, metadata, endpoints):
         names.append(mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,g))
     return (np.concatenate(vertices) if vertices else np.empty((0,3)),
             np.concatenate(faces) if faces else np.empty((0,3),dtype=int),names)
+
+
+def held_object_surface(model,data,metadata):
+    """Conservative closed object solids for an isolated, fixed-object solve."""
+    rotation=np.asarray(metadata['camera_to_robotworld_rotation']);scale=metadata['human_to_robot_scale'];origin=np.asarray(metadata['camera_position'])
+    obj=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,'demo_object')
+    vertices=[];faces=[];names=[];count=0
+    for g in range(model.ngeom):
+        if not model.geom_contype[g] or not belongs(model,int(model.geom_bodyid[g]),obj):continue
+        if model.geom_type[g]==mujoco.mjtGeom.mjGEOM_BOX:
+            points=(np.indices((2,2,2)).reshape(3,-1).T*2-1)*model.geom_size[g]
+        elif model.geom_type[g]==mujoco.mjtGeom.mjGEOM_CYLINDER:
+            # A circumscribed 128-gon contains the analytic cylinder, so a
+            # mesh-clear candidate cannot hide an analytic surface penetration.
+            theta=np.arange(128)*2*np.pi/128
+            radius=(float(model.geom_size[g,0])+1e-6)/np.cos(np.pi/128)
+            height=float(model.geom_size[g,1])+1e-6
+            points=np.array([[radius*np.cos(t),radius*np.sin(t),z] for z in [-height,height] for t in theta])
+        else:raise ValueError('Unsupported object collider in isolated contact surface solve')
+        faces.append(ConvexHull(points).simplices+count);count+=len(points)
+        world=points@data.geom_xmat[g].reshape(3,3).T+data.geom_xpos[g]
+        vertices.append((world-origin)@rotation/scale);names.append(mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,g))
+    return np.concatenate(vertices),np.concatenate(faces),names
