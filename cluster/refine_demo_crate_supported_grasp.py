@@ -49,4 +49,13 @@ def cost(x):
  if calls%100==0:print('GRASP',calls,best,flush=True)
  return score
 fit=minimize(lambda x:cost(x)/1e4,seed,method='Powell',bounds=bounds,options=dict(maxiter=80,maxfev=12000,ftol=1e-10,xtol=1e-7))
-(a.destination/'completion.json').write_text(json.dumps(dict(optimizer_success=bool(fit.success),message=fit.message,evaluations=calls,best_score=best,wholebody_not_checked=True),indent=2));print('CRATE_GRASP_SEARCH_COMPLETE',flush=True)
+saved=json.loads((a.destination/'best_candidate.json').read_text());start=np.r_[saved['left']['finger_qpos'],saved['right']['finger_qpos']]
+def physical_constraints(x):
+ gaps,depth,residual=measure(x)
+ return np.r_[1000*(1e-10-depth),1000*(.001-gaps),1e-6-residual]
+polish=minimize(lambda x:(float((x-start)@(x-start)),2*(x-start)),start,jac=True,bounds=bounds,
+ constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12))
+gaps,depth,residual=measure(polish.x);feasible=bool(depth<=1e-8 and max(gaps)<=.001 and residual<=1e-6)
+if feasible:
+ best=float('inf');cost(polish.x)
+(a.destination/'completion.json').write_text(json.dumps(dict(optimizer_success=bool(fit.success),message=fit.message,evaluations=calls,best_score=best,physical_polish_feasible=feasible,polish_penetration_m=depth,polish_digit_gaps_m=gaps.tolist(),polish_load_residual=residual,wholebody_not_checked=True),indent=2));print('CRATE_GRASP_SEARCH_COMPLETE',flush=True)
