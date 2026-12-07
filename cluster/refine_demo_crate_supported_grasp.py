@@ -13,7 +13,7 @@ from demo_grasp_contacts import wrench_contacts
 
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,required=True);a=p.parse_args();a.destination.mkdir(parents=True,exist_ok=False)
 m=mujoco.MjModel.from_xml_path(str(a.source/'scene.xml'));m.opt.disableflags=0;m.geom_margin[:]=.003;d=mujoco.MjData(m);d.qpos[:]=np.load(a.source/'g1_motion.npz')['qpos'][a.frame];o=np.load(a.source/'object_motion.npz');d.mocap_pos[0]=o['position'][a.frame];d.mocap_quat[0]=o['quaternion_wxyz'][a.frame];kin(m,d)
-oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');joints=list(range(23,30))+list(range(37,44));adr=m.jnt_qposadr[joints];seed=d.qpos[adr].copy();bounds=list(zip(np.maximum(m.jnt_range[joints,0],seed-.25),np.minimum(m.jnt_range[joints,1],seed+.25)))
+oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');joints=list(range(23,30))+list(range(37,44));adr=m.jnt_qposadr[joints];seed=d.qpos[adr].copy();bounds=list(map(tuple,m.jnt_range[joints]))
 rails=[max([g for g in range(m.ngeom) if m.geom_bodyid[g]==oid and m.geom_type[g]==mujoco.mjtGeom.mjGEOM_BOX and m.geom_size[g,1]>.1 and sign*m.geom_pos[g,0]>0],key=lambda g:m.geom_pos[g,2]) for sign in [1,-1]]
 groups=[]
 for side in ['left','right']:
@@ -53,7 +53,13 @@ def cost(x):
   (a.destination/'best_candidate.json').write_text(json.dumps(row,indent=2))
  if calls%100==0:print('GRASP',calls,best,flush=True)
  return score
-fit=minimize(lambda x:cost(x)/1e4,seed,method='Powell',bounds=bounds,options=dict(maxiter=80,maxfev=12000,ftol=1e-10,xtol=1e-7))
+lower,upper=np.array(bounds).T;rng=np.random.default_rng(261)
+starts=[seed]+[np.clip(seed+rng.normal(0,.15,len(seed))*(upper-lower),lower,upper) for _ in range(3)]
+searches=[]
+for start in starts:
+ fit=minimize(lambda x:cost(x)/1e4,start,method='Powell',bounds=bounds,options=dict(maxiter=80,maxfev=3000,ftol=1e-10,xtol=1e-7))
+ searches.append(dict(success=bool(fit.success),evaluations=int(fit.nfev),score=float(fit.fun)))
+(a.destination/'search_receipt.json').write_text(json.dumps(dict(seed=261,starts=len(starts),bounds=bounds,searches=searches,wrists_fixed=True,force_limits_unchanged=True),indent=2))
 saved=json.loads((a.destination/'best_candidate.json').read_text());start=np.r_[saved['left']['finger_qpos'],saved['right']['finger_qpos']]
 def physical_constraints(x):
  gaps,depth,residual=measure(x)
