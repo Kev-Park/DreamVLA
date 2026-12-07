@@ -457,9 +457,14 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     grip = np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3,3)@grip_offset-target_grip)
                     rotation = np.linalg.norm(Rotation.from_matrix(target_rotation@d.xmat[wrist].reshape(3,3).T).as_rotvec())
                     support = np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()
+                    ankle_distances=[]
+                    for contact_pair in stable_contacts(m,d):
+                        names=[mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_BODY,int(m.geom_bodyid[g])) or '' for g in [contact_pair.geom1,contact_pair.geom2]]
+                        if all('_ankle_' in name for name in names):ankle_distances.append(float(contact_pair.dist))
+                    ankle_clearance=min(ankle_distances,default=.003)
                     # Aim inside the physical limits so SLSQP's small
                     # inequality residual does not land just outside them.
-                    return 1000*np.array([1e-10-depth,9e-5-grip,9e-5-rotation,.00499-support])
+                    return 1000*np.array([1e-10-depth,9e-5-grip,9e-5-rotation,.00499-support,ankle_clearance-1e-5])
                 polish = minimize(lambda x: (float(x@x),2*x),np.zeros(dim),jac=True,
                     bounds=list(zip(lower,upper)),constraints=[dict(type='ineq',fun=polish_constraints)],
                     method='SLSQP',options=dict(maxiter=60,ftol=1e-12))
