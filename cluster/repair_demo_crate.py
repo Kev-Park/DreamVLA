@@ -184,6 +184,8 @@ def run(source, destination, only_frame=None, frame_range=None):
         release=float(np.clip((f-release_start)/max(1,release_end-release_start),0,1))
         release=release*release*(3-2*release)
         contact = f >= contact_frame and f < release_start
+        joints=[j for j in range(1,m.njnt) if not (held_grasp and contact and j in finger_joints)]
+        active=np.r_[np.arange(6),[m.jnt_dofadr[j] for j in joints]].astype(int);dim=len(active)
         blend = float(np.clip((f-approach_start)/(contact_frame-approach_start), 0, 1));blend = blend*blend*(3-2*blend)
         blend *= 1-release
         object_rotation=Rotation.from_quat(objects['quaternion_wxyz'][f,[1,2,3,0]]).as_matrix()
@@ -286,6 +288,8 @@ def run(source, destination, only_frame=None, frame_range=None):
         if only_frame is not None and not (source/'repair_source.py').exists():
             for j,target in zip(finger_joints,finger_target):
                 d.qpos[m.jnt_qposadr[j]]=np.clip(target,*m.jnt_range[j])
+        if held_grasp and contact:
+            for j,target in zip(finger_joints,finger_target):d.qpos[m.jnt_qposadr[j]]=target
 
         resume_contact=False
         if only_frame is not None and (source/'wholebody_repair_audit.json').exists():
@@ -315,6 +319,7 @@ def run(source, destination, only_frame=None, frame_range=None):
             kin(m, d)
             task_j, task_e, cj, ce = [], [], [], []
             for j,target in zip(finger_joints,finger_target):
+                if j not in joints:continue
                 # The isolated-bar curl is an initialization prior. Once the
                 # real rim is engaged, it must not overpower surface contact.
                 finger_weight=240. if held_grasp and contact else .3 if contact else 3.
@@ -366,13 +371,13 @@ def run(source, destination, only_frame=None, frame_range=None):
             # Once the actual fingers engage, the inherited wrist guide must
             # yield to their surface constraints. Its accumulated offset is
             # not an independently observed contact target.
-            point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,1200 if held_grasp and contact else 2 if contact else 30) for hand,offset,target,rotation in targets]
+            point_tasks += [(hand,d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset,target,12000 if held_grasp and contact else 2 if contact else 30) for hand,offset,target,rotation in targets]
             if not contact:
                 point_tasks.append((pelvis,d.xpos[pelvis],original[f,:3],60))
             for body_id,point,target,weight in point_tasks:
                 mujoco.mj_jac(m,d,j1,None,point,body_id);task_j.extend(j1[:,active]*weight);task_e.extend((target-point)*weight)
             support_rotation_weight=1200 if held_grasp else 12
-            rotation_tasks=[(feet[0],foot_rotations[0],support_rotation_weight),(feet[1],foot_rotations[1],support_rotation_weight)]+[(hand,rotation,600 if held_grasp and contact else 2 if contact else 8) for hand,offset,target,rotation in targets]
+            rotation_tasks=[(feet[0],foot_rotations[0],support_rotation_weight),(feet[1],foot_rotations[1],support_rotation_weight)]+[(hand,rotation,6000 if held_grasp and contact else 2 if contact else 8) for hand,offset,target,rotation in targets]
             for body_id,rotation,weight in rotation_tasks:
                 mujoco.mj_jac(m,d,None,rotj,d.xpos[body_id],body_id)
                 task_j.extend(rotj[:,active]*weight);task_e.extend(Rotation.from_matrix(rotation@d.xmat[body_id].reshape(3,3).T).as_rotvec()*weight)
@@ -404,6 +409,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                         b1,b2=int(m.geom_bodyid[c.geom1]),int(m.geom_bodyid[c.geom2])
                         is_floor=any((mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or '') in ['collision_floor','v6_floor_slab'] for g in [c.geom1,c.geom2])
                         margin=.0005 if oid in [b1,b2] else .0001 if is_floor else .004
+                        if held_grasp and contact and oid in [b1,b2]:margin=.0001
                         # Neighboring articulated links can be separated by less
                         # than the scene buffer even in their nominal geometry.
                         # Keep a positive self-clearance without forcing ankle
@@ -420,6 +426,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                 b1, b2 = int(m.geom_bodyid[c.geom1]), int(m.geom_bodyid[c.geom2])
                 is_floor=any((mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or '') in ['collision_floor','v6_floor_slab'] for g in [c.geom1,c.geom2])
                 margin = .0005+.004*(1-blend) if oid in [b1,b2] else .0001 if is_floor else .005
+                if held_grasp and contact and oid in [b1,b2]:margin=.0001
                 if robot[c.geom1] and robot[c.geom2]:margin=.0001
                 worst = max(worst, -float(c.dist))
                 if c.dist >= margin:
