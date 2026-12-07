@@ -81,7 +81,6 @@ barrier=ipctk.BarrierPotential(.001,1e8)
 # Keep geometric tolerance and conservative rescaling unchanged.
 # https://github.com/Continuous-Collision-Detection/Tight-Inclusion
 ccd=ipctk.TightInclusionCCD(tolerance=1e-6,max_iterations=10000,conservative_rescaling=.8)
-proposal_ccd=ipctk.AdditiveCCD(max_iterations=10000,conservative_rescaling=.8)
 print('CCD_CONSERVATIVE_EARLY_TERMINATION',dict(tolerance=1e-6,max_iterations=10000,conservative_rescaling=.8),flush=True)
 history=[]
 
@@ -90,13 +89,7 @@ def collision_free_fraction(current,step):
     # near-degenerate query. Every accepted segment still passes CCD.
     for attempt in range(9):
         scale=2.**-attempt
-        try:
-            # Additive CCD only proposes a shorter step. It is not used as a
-            # certificate (its floating-point implementation can miss hits).
-            # Tight Inclusion still verifies every accepted segment below.
-            proposal=float(ipctk.compute_collision_free_stepsize(mesh,current,current+step*scale,narrow_phase_ccd=proposal_ccd))
-            if np.isfinite(proposal) and 0<proposal<1:scale*=.99*proposal
-            return scale*float(ipctk.compute_collision_free_stepsize(mesh,current,current+step*scale,narrow_phase_ccd=ccd))
+        try:return scale*float(ipctk.compute_collision_free_stepsize(mesh,current,current+step*scale,narrow_phase_ccd=ccd))
         except RuntimeError:
             if attempt==8:raise
 def contacts(v):
