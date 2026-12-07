@@ -33,7 +33,7 @@ for iteration in range(700):
     opt.zero_grad();v=model(**dict(params,body_pose=params['body_pose']+delta,transl=params['transl']+shift))[0]
     predicted=torch.stack([v[ids].mean(0) for ids in anchor_groups]);anchor_error=(predicted-anchors).norm(dim=1)
     torso_error=((v[torso]-target[torso])**2).sum(1)
-    loss=(torso_error*weights[torso]).mean()+100*((predicted-anchors)**2).sum(1).mean()+.0001*delta.square().sum()+.01*shift.square().sum()
+    loss=(torso_error*weights[torso]).mean()+.5*torso_error.max()+100*((predicted-anchors)**2).sum(1).mean()+.0001*delta.square().sum()+.01*shift.square().sum()
     score=float(loss.detach())
     if best is None or score<best[0]:best=(score,delta.detach().clone(),shift.detach().clone())
     loss.backward();opt.step()
