@@ -12,7 +12,7 @@ from fit_demo_dreamcontrol_hands import kin
 from demo_box_separation import stable_contacts
 from demo_grasp_contacts import wrench_contacts
 
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,required=True);a=p.parse_args();a.destination.mkdir(parents=True,exist_ok=False)
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,required=True);p.add_argument('--initial-candidate',type=Path);a=p.parse_args();a.destination.mkdir(parents=True,exist_ok=False)
 m=mujoco.MjModel.from_xml_path(str(a.source/'scene.xml'));m.opt.disableflags=0;m.geom_margin[:]=.003;d=mujoco.MjData(m);d.qpos[:]=np.load(a.source/'g1_motion.npz')['qpos'][a.frame];o=np.load(a.source/'object_motion.npz');d.mocap_pos[0]=o['position'][a.frame];d.mocap_quat[0]=o['quaternion_wxyz'][a.frame];kin(m,d)
 oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');finger_joints=list(range(23,30))+list(range(37,44))
 arm_joints=[j for j in range(m.njnt) if any(s in (mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_JOINT,j) or '') for s in ['shoulder','elbow','wrist'])]
@@ -63,6 +63,14 @@ def cost(x):
  return score
 lower,upper=np.array(bounds).T;rng=np.random.default_rng(261)
 starts=[seed]+[np.clip(seed+rng.normal(0,.15,len(seed))*(upper-lower),lower,upper) for _ in range(3)]
+if a.initial_candidate:
+ prior=json.loads(a.initial_candidate.read_text())
+ if Path(prior['source']).resolve()!=a.source.resolve() or prior['frame']!=a.frame:raise ValueError('Grasp seed has different source/frame')
+ warm=seed.copy();warm[:14]=np.r_[prior['left']['finger_qpos'],prior['right']['finger_qpos']]
+ if 'search_joint_ids' in prior:
+  values=dict(zip(prior['search_joint_ids'],prior['search_qpos']))
+  warm=np.array([values.get(j,x) for j,x in zip(joints,warm)])
+ starts.insert(0,np.clip(warm,lower,upper))
 searches=[]
 for start in starts:
  fit=minimize(lambda x:cost(x)/1e4,start,method='Powell',bounds=bounds,options=dict(maxiter=80,maxfev=3000,ftol=1e-10,xtol=1e-7))
