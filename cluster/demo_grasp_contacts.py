@@ -1,0 +1,32 @@
+"""Shared near-contact wrench geometry for grasp search and its audit."""
+import mujoco
+import numpy as np
+
+def wrench_contacts(m,d,oid):
+ obj=np.flatnonzero((m.geom_bodyid==oid)&(m.geom_contype!=0));columns=[];sides=[];contacts=[]
+ def surface(point,h):
+  rotation=d.geom_xmat[h].reshape(3,3);x=rotation.T@(point-d.geom_xpos[h]);size=m.geom_size[h]
+  if m.geom_type[h]==mujoco.mjtGeom.mjGEOM_BOX:
+   delta=x-np.clip(x,-size,size);outside=np.linalg.norm(delta)
+   if outside>1e-10:normal=delta/outside;distance=outside
+   else:
+    axis=int(np.argmin(size-np.abs(x)));normal=np.zeros(3);normal[axis]=1 if x[axis]>=0 else -1;distance=abs(x[axis])-size[axis]
+  elif m.geom_type[h]==mujoco.mjtGeom.mjGEOM_CYLINDER:
+   radius=np.linalg.norm(x[:2]);radial=radius-size[0];cap=abs(x[2])-size[1]
+   if radial>=cap:normal=np.r_[x[:2]/max(radius,1e-12),0.];distance=radial
+   else:normal=np.array([0.,0.,1. if x[2]>=0 else -1.]);distance=cap
+  else:raise ValueError('Static grasp diagnostic requires box/cylinder object geometry')
+  return float(abs(distance)),rotation@normal
+ for g in range(m.ngeom):
+  name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_BODY,int(m.geom_bodyid[g])) or ''
+  if not ('_hand_' in name and m.geom_contype[g]):continue
+  for h in obj:
+   points=np.zeros(6);gap=float(mujoco.mj_geomDistance(m,d,g,int(h),.001,points))
+   if not 0<gap<.001:continue
+   candidates=[surface(point,h) for point in [points[:3],points[3:]]];endpoint=int(np.argmin([s[0] for s in candidates]));point=points.reshape(2,3)[endpoint];normal=-candidates[endpoint][1]
+   t=np.cross(normal,[0,0,1] if abs(normal[2])<.9 else [1,0,0]);t/=np.linalg.norm(t);u=np.cross(normal,t)
+   mu=min(.5,float(m.geom_friction[g,0]),float(m.geom_friction[h,0]));side=0 if name.startswith('left_') else 1
+   for tangent in [t,-t,u,-u]:
+    force=normal+mu*tangent;columns.append(np.r_[force,np.cross(point-d.xipos[oid],force)]);sides.append(side)
+   contacts.append(dict(robot_geom=name,object_geom=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,int(h)),gap_m=gap,object_point=point.tolist(),force_normal=normal.tolist(),surface_residual_m=candidates[endpoint][0]))
+ return columns,sides,contacts

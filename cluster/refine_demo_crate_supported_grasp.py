@@ -9,6 +9,7 @@ import numpy as np,mujoco
 from scipy.optimize import minimize,linprog
 from fit_demo_dreamcontrol_hands import kin
 from demo_box_separation import stable_contacts
+from demo_grasp_contacts import wrench_contacts
 
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,required=True);a=p.parse_args();a.destination.mkdir(parents=True,exist_ok=False)
 m=mujoco.MjModel.from_xml_path(str(a.source/'scene.xml'));m.opt.disableflags=0;m.geom_margin[:]=.003;d=mujoco.MjData(m);d.qpos[:]=np.load(a.source/'g1_motion.npz')['qpos'][a.frame];o=np.load(a.source/'object_motion.npz');d.mocap_pos[0]=o['position'][a.frame];d.mocap_quat[0]=o['quaternion_wxyz'][a.frame];kin(m,d)
@@ -31,10 +32,14 @@ def measure(x):
   _,point,normal=min(surfaces,key=lambda t:t[0]);t=np.cross(normal,[0,0,1] if abs(normal[2])<.9 else [1,0,0]);t/=np.linalg.norm(t);u=np.cross(normal,t)
   for tangent in [t,-t,u,-u]:
    force=normal+.5*tangent;columns.append(np.r_[force,np.cross(point-d.xipos[oid],force)]);sides.append(i//3)
- W=np.array(columns).T;n=W.shape[1];hand_bounds=np.array([[float(s==side) for s in sides] for side in [0,1]]);desired=np.r_[-1.15*m.body_mass[oid]*m.opt.gravity,[0.,0.,0.]]
+ # Use exactly the audit's contacts, endpoint ordering and edge normals.
+ # The earlier rail-face approximation could predict support not present in
+ # the audit, especially for zero-gap or edge contacts.
+ columns,sides,_=wrench_contacts(m,d,oid)
+ W=np.array(columns).T if columns else np.empty((6,0));n=W.shape[1];hand_bounds=np.array([[float(s==side) for s in sides] for side in [0,1]]);desired=np.r_[-1.15*m.body_mass[oid]*m.opt.gravity,[0.,0.,0.]]
  # Match the independent audit: a digit farther than 1 mm cannot supply
  # support force. Otherwise a detached finger falsely improves load capacity.
- force_bounds=[(0,None if gaps[i//4]<=.001 else 0) for i in range(n)]+[(0,None)]*12
+ force_bounds=[(0,None)]*(n+12)
  fit=linprog(np.r_[np.zeros(n),[1,1,1,30,30,30],[1,1,1,30,30,30]],A_ub=np.c_[hand_bounds,np.zeros((2,12))],b_ub=[50,50],A_eq=np.c_[W,np.eye(6),-np.eye(6)],b_eq=desired,bounds=force_bounds,method='highs')
  depth=max([max(0.,-float(c.dist)) for c in stable_contacts(m,d)]+[max(0.,-min(gaps))]);return np.array(gaps),depth,float(fit.fun) if fit.success else 1e3
 def cost(x):
