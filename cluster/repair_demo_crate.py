@@ -573,9 +573,16 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     for hand,offset,target,rotation in targets:
                         margins.extend([.00009-np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target),.00009-np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())])
                     return 1000*np.array(margins)
+                def physical_pose_is_valid(depth):
+                    # Interior targets aid optimization; acceptance uses the
+                    # actual 5-mm support and 0.1-mm/0.1-mrad wrist limits.
+                    return bool(depth<=1e-8 and np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<=.005 and all(
+                        np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)<=.0001 and
+                        np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())<=.0001
+                        for hand,offset,target,rotation in targets))
                 fit=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lower,upper)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12,eps=1e-6))
                 margins=physical_constraints(fit.x);_,_,_,_,verified=residuals()
-                accepted=bool(verified<=1e-8 and np.all(margins[1:]>=-.001))
+                accepted=physical_pose_is_valid(verified)
                 print('CRATE_PHYSICAL_POLISH',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
                 if not accepted and previous_frame is not None:
                     failed_origin=origin.copy();origin=q[previous_frame].copy()
@@ -586,7 +593,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                         adr=m.jnt_qposadr[j];lo[k]=max(lo[k],m.jnt_range[j,0]-origin[adr]);hi[k]=min(hi[k],m.jnt_range[j,1]-origin[adr])
                     retry=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=240,ftol=1e-12,eps=1e-6))
                     margins=physical_constraints(retry.x);_,_,_,_,verified=residuals()
-                    accepted=bool(verified<=1e-8 and np.all(margins[1:]>=-.001))
+                    accepted=physical_pose_is_valid(verified)
                     print('CRATE_PREVIOUS_STANCE_POLISH',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
                     if not accepted:
                         # First reduce violated constraints directly; minimizing
@@ -601,7 +608,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                         print('CRATE_FEASIBILITY_CANDIDATES',dict(frame=f,worst_margins=scores,evaluations=feasibility.nfev),flush=True)
                         retry.x=selected
                         margins=physical_constraints(retry.x);_,_,_,_,verified=residuals()
-                        accepted=bool(verified<=1e-8 and np.all(margins[1:]>=-.001))
+                        accepted=physical_pose_is_valid(verified)
                         print('CRATE_FEASIBILITY_RETRY',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
                     if not accepted:origin=failed_origin
                 if not accepted:
