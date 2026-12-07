@@ -465,6 +465,20 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                 _, _, _, _, verified_depth = residuals()
                 accepted_polish = bool(verified_depth<=1e-8 and np.all(margins[1:]>=0))
                 print('PHYSICAL_POLISH',dict(frame=f,accepted=accepted_polish,success=bool(polish.success),margins=margins.tolist()),flush=True)
+                if not accepted_polish and contact and previous_frame is not None:
+                    failed_origin=polish_origin.copy()
+                    # A posture-driven iterate can enter a different contact
+                    # basin. Retry feasibility from the last validated stance,
+                    # while still targeting this frame's object and support.
+                    polish_origin=q[previous_frame].copy()
+                    lo=np.full(dim,-np.deg2rad(4.));hi=-lo;lo[:3]=-.012;hi[:3]=.012;lo[3:6]=-np.deg2rad(2.);hi[3:6]=np.deg2rad(2.)
+                    for k,j in enumerate(joints,6):
+                        adr=m.jnt_qposadr[j];lo[k]=max(lo[k],m.jnt_range[j,0]-polish_origin[adr]);hi[k]=min(hi[k],m.jnt_range[j,1]-polish_origin[adr])
+                    retry=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=polish_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12))
+                    margins=polish_constraints(retry.x);_,_,_,_,verified_depth=residuals()
+                    accepted_polish=bool(verified_depth<=1e-8 and np.all(margins[1:]>=0))
+                    print('PREVIOUS_STANCE_POLISH',dict(frame=f,accepted=accepted_polish,margins=margins.tolist()),flush=True)
+                    if not accepted_polish:polish_origin=failed_origin
                 if not accepted_polish:d.qpos[:]=polish_origin
         if fixed_start and previous_frame is None and not np.allclose(d.qpos,input_start_pose,atol=1e-12,rtol=0):
             raise RuntimeError('Fixed boundary pose changed during initialization')
