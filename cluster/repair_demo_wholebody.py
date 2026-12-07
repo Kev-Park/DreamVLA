@@ -420,7 +420,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                 print('NUMERICAL_MERIT',dict(frame=f,iteration=iteration,accepted=accepted,old_score=float(score),new_score=refined_score,**refinement),flush=True)
                 if accepted and canonical_grasp and score-refined_score<1e-7*max(1.,score):
                     _,_,_,_,remaining_depth=residuals()
-                    if remaining_depth<1e-4:
+                    if remaining_depth<1e-3:
                         print('POSTURE_STALLED_ENTER_PHYSICAL_POLISH',f,flush=True)
                         break
                 if accepted:continue
@@ -447,7 +447,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
         # This does not relax the final collision tolerance.
         if canonical_grasp and not (fixed_start and previous_frame is None):
             _, _, _, _, polish_depth = residuals()
-            if 1e-8 < polish_depth < 1e-4:
+            if 1e-8 < polish_depth < 1e-3:
                 polish_origin = d.qpos.copy()
                 def polish_constraints(step):
                     d.qpos[:] = polish_origin
@@ -457,7 +457,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     grip = np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3,3)@grip_offset-target_grip)
                     rotation = np.linalg.norm(Rotation.from_matrix(target_rotation@d.xmat[wrist].reshape(3,3).T).as_rotvec())
                     support = np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()
-                    return 1000*np.array([1e-10-depth,1e-4-grip,1e-4-rotation,.002-support])
+                    return 1000*np.array([1e-10-depth,1e-4-grip,1e-4-rotation,.005-support])
                 polish = minimize(lambda x: (float(x@x),2*x),np.zeros(dim),jac=True,
                     bounds=list(zip(lower,upper)),constraints=[dict(type='ineq',fun=polish_constraints)],
                     method='SLSQP',options=dict(maxiter=60,ftol=1e-12))
