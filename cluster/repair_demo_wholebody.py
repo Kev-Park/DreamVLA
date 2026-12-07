@@ -108,6 +108,9 @@ def run(source, destination, only_frame=None, frame_range=None):
         # Manual stance correction: place the right foot 10 cm outward
         # so the crouched knee does not occupy the reaching arm's corridor.
         if clip in [3,4]:foot_positions[1, :2] += [.06, .08]
+        stance_adjustment=np.asarray(settings.get('stance_adjustment_xy_m',[[0.,0.],[0.,0.]]),dtype=float)
+        if stance_adjustment.shape!=(2,2) or not np.isfinite(stance_adjustment).all():raise ValueError('Invalid stance adjustment')
+        foot_positions[:,:2]+=stance_adjustment
         foot_rotations = d.xmat[feet].reshape(2, 3, 3).copy()
         source_torso_up=observed_joints[f,12]-observed_joints[f,0];source_torso_up/=np.linalg.norm(source_torso_up)
         source_left=observed_joints[f,1]-observed_joints[f,2];source_left-=source_torso_up*(source_left@source_torso_up);source_left/=np.linalg.norm(source_left)
