@@ -20,12 +20,33 @@ if not np.array_equal(m.faces,z['faces']):raise ValueError('Surface topology mis
 old=z['fractions'];path=(1-old[:,None,None])*base[0]+old[:,None,None]*base[1]+z['offsets']
 if old[0]!=0 or old[-1]!=1 or np.any(np.diff(old)<=0):raise ValueError('Invalid source times')
 times=old.copy();delta=base[1]-base[0];quadratic=np.einsum('ij,ij->i',delta,delta)
+# Intersect the exact per-vertex feasible time intervals. A least-squares
+# clock (or independent narrow time windows) can reject a valid geometric
+# path merely because its worst vertex moves differently from the average.
+# This changes only subframe timestamps, never geometry or frame endpoints.
+lower=np.zeros(len(times));upper=np.ones(len(times));limit=.02-1e-9
+for i in range(len(times)):
+    displacement=path[i]-base[0]
+    linear=np.einsum('ij,ij->i',displacement,delta)
+    constant=np.einsum('ij,ij->i',displacement,displacement)-limit**2
+    moving=quadratic>1e-20
+    if np.any(constant[~moving]>0):raise ValueError('Stationary vertex exceeds deformation bound')
+    discriminant=linear[moving]**2-quadratic[moving]*constant[moving]
+    if np.any(discriminant<0):raise ValueError('Geometric path exceeds bound at every timestamp')
+    root=np.sqrt(discriminant)
+    lower[i]=max(0.,float(np.max((linear[moving]-root)/quadratic[moving])))
+    upper[i]=min(1.,float(np.min((linear[moving]+root)/quadratic[moving])))
+lower[0]=upper[0]=0.;lower[-1]=upper[-1]=1.
+spacing=1e-9
+for i in range(1,len(times)):lower[i]=max(lower[i],lower[i-1]+spacing)
+for i in range(len(times)-2,-1,-1):upper[i]=min(upper[i],upper[i+1]-spacing)
+if np.any(lower>upper):raise ValueError('No monotone clock satisfies the unchanged 2 cm bound')
 for i in range(1,len(times)-1):
     displacement=path[i]-base[0];linear=np.einsum('ij,ij->i',displacement,delta);constant=np.einsum('ij,ij->i',displacement,displacement)
     error=lambda t:float(np.max(constant-2*t*linear+t*t*quadratic))
-    bounds=((old[i-1]+old[i])/2,(old[i]+old[i+1])/2)
+    bounds=(max(lower[i],times[i-1]+spacing),upper[i])
     fit=minimize_scalar(error,bounds=bounds,method='bounded',options=dict(xatol=1e-12))
-    if error(fit.x)<error(old[i]):times[i]=fit.x
+    times[i]=fit.x
 if np.any(np.diff(times)<=0):raise ValueError('Lost monotonicity')
 offset=path-((1-times[:,None,None])*base[0]+times[:,None,None]*base[1])
 maximum=float(np.linalg.norm(offset,axis=-1).max());old_max=float(np.linalg.norm(z['offsets'],axis=-1).max())
