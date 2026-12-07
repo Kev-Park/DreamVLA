@@ -418,6 +418,11 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                 refined,refined_score,refinement=refine_merit(evaluate_step,lower,upper,score)
                 accepted=refined_score<score-1e-8
                 print('NUMERICAL_MERIT',dict(frame=f,iteration=iteration,accepted=accepted,old_score=float(score),new_score=refined_score,**refinement),flush=True)
+                if accepted and canonical_grasp and score-refined_score<1e-7*max(1.,score):
+                    _,_,_,_,remaining_depth=residuals()
+                    if remaining_depth<1e-4:
+                        print('POSTURE_STALLED_ENTER_PHYSICAL_POLISH',f,flush=True)
+                        break
                 if accepted:continue
             if not accepted:
                 d.qpos[:] = before
