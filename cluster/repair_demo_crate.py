@@ -641,7 +641,15 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     if not accepted:
                         # First reduce violated constraints directly; minimizing
                         # displacement alone can stall on multiple active limits.
-                        feasibility=least_squares(lambda x:np.r_[np.minimum(physical_constraints(x),0.),1e-4*x],np.clip(retry.x,lo,hi),bounds=(lo,hi),jac='3-point',diff_step=1e-4,max_nfev=600,ftol=1e-12,xtol=1e-12,gtol=1e-12)
+                        # Failed SLSQP steps can be much worse than the preceding
+                        # valid pose. Start from the best retained candidate,
+                        # measured with this frame's identical constraints.
+                        seeds=[np.zeros(dim),cartesian_seed,retry.x,exact.x]
+                        seeds=[np.clip(x,lo,hi) for x in seeds]
+                        seed_scores=[float(np.minimum(physical_constraints(x),0.)@np.minimum(physical_constraints(x),0.)) for x in seeds]
+                        seed=seeds[int(np.argmin(seed_scores))]
+                        print('CRATE_FEASIBILITY_SEED',dict(frame=f,squared_violation=seed_scores,selected=int(np.argmin(seed_scores))),flush=True)
+                        feasibility=least_squares(lambda x:np.r_[np.minimum(physical_constraints(x),0.),1e-4*x],seed,bounds=(lo,hi),jac='3-point',diff_step=1e-4,max_nfev=600,ftol=1e-12,xtol=1e-12,gtol=1e-12)
                         retry=minimize_until_feasible(lambda x:(float(x@x),2*x),feasibility.x,is_feasible=accepted_step,jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12,eps=1e-6))
                         # The displacement-minimizing polish can worsen feasibility.
                         # Retain the better constraint solve instead of discarding it.
