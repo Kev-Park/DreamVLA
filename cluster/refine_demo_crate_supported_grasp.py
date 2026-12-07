@@ -57,7 +57,14 @@ fit=minimize(lambda x:cost(x)/1e4,seed,method='Powell',bounds=bounds,options=dic
 saved=json.loads((a.destination/'best_candidate.json').read_text());start=np.r_[saved['left']['finger_qpos'],saved['right']['finger_qpos']]
 def physical_constraints(x):
  gaps,depth,residual=measure(x)
- return np.r_[1000*(1e-10-depth),1000*(.001-gaps),1000*(gaps-5e-5),1e-6-residual]
+ # Keep adjacent finger links slightly separated, rather than landing on
+ # a zero-distance plateau whose sign can flip in the independent audit.
+ hand_distances=[]
+ for contact in stable_contacts(m,d):
+  names=[mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_BODY,int(m.geom_bodyid[g])) or '' for g in [contact.geom1,contact.geom2]]
+  if all('_hand_' in name for name in names):hand_distances.append(float(contact.dist))
+ hand_clearance=min(hand_distances,default=.003)
+ return np.r_[1000*(1e-10-depth),1000*(hand_clearance-1e-5),1000*(.001-gaps),1000*(gaps-5e-5),1e-6-residual]
 polish=minimize(lambda x:(float((x-start)@(x-start)),2*(x-start)),start,jac=True,bounds=bounds,
  constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12))
 gaps,depth,residual=measure(polish.x);feasible=bool(depth<=1e-8 and min(gaps)>=5e-5 and max(gaps)<=.001 and residual<=1e-6)
