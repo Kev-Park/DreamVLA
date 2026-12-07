@@ -1,6 +1,7 @@
 """Shared near-contact wrench geometry for grasp search and its audit."""
 import mujoco
 import numpy as np
+from demo_convex_mesh_box_distance import mesh_box_distance
 
 def gravity_supported(m,d,oid):
  from scipy.optimize import linprog
@@ -29,7 +30,11 @@ def wrench_contacts(m,d,oid):
   name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_BODY,int(m.geom_bodyid[g])) or ''
   if not ('_hand_' in name and m.geom_contype[g]):continue
   for h in obj:
-   points=np.zeros(6);gap=float(mujoco.mj_geomDistance(m,d,g,int(h),.001,points))
+   points=np.zeros(6)
+   if m.geom_type[g]==mujoco.mjtGeom.mjGEOM_MESH and m.geom_type[h]==mujoco.mjtGeom.mjGEOM_BOX:
+    gap,closest=mesh_box_distance(m,d,g,int(h))
+    if closest is not None:points[:]=closest.ravel()
+   else:gap=float(mujoco.mj_geomDistance(m,d,g,int(h),.001,points))
    if not 0<gap<.001:continue
    # mj_geomDistance returns the segment geom1 -> geom2. At a box edge,
    # choosing the closest face by roundoff produces arbitrary wrench normals.
