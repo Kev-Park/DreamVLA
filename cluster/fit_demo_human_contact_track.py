@@ -40,7 +40,12 @@ rows=[];previous=None
 for start in range(first,last+1,8):
  frames=np.arange(start,min(start+8,last+1));params={k:t(original['incam_'+k][frames]) for k in ['body_pose','betas','global_orient','transl']};other=t(original['incam_other_pose'][frames]);other[:,finger_indices]=t(template['incam_other_pose'][f,finger_indices.cpu().numpy()]);model.other_default_pose=other
  offset=t(seq['offsets'][frames]);orot=t(rotations[frames]);opos=t(obj['position'][frames]);delta=torch.zeros((len(frames),12),device=device,requires_grad=True)
- with torch.no_grad():delta[:]=t(template['incam_body_pose'][f,indices.cpu().numpy()]-original['incam_body_pose'][f,indices.cpu().numpy()]) if previous is None else previous
+ with torch.no_grad():
+  # The recovered wrist rotates sharply near the grasp. Initialize from the
+  # actual template articulation, not one additive offset shared by all poses.
+  delta[:]=t(template['incam_body_pose'][f,indices.cpu().numpy()])[None]-params['body_pose'][:,indices]
+  if previous is not None:delta[:,:9]=previous[:9]
+  delta[:,:9].clamp_(-.35,.35);delta[:,9:].clamp_(-1.5,1.5)
  optim=torch.optim.Adam([delta],lr=.003);best=None
  def evaluate():
   pose=params['body_pose'].clone();pose[:,indices]+=delta;vertices=model(**dict(params,body_pose=pose));w=(vertices+offset)@R.T*scale+origin;l=torch.bmm(w-opos[:,None],orot)
@@ -58,7 +63,7 @@ for start in range(first,last+1,8):
   loss=(pred-anchors).square().sum(-1).mean()*100+1e6*(violation.square().mean()+violation.square().amax(-1).mean())+.002*delta.square().mean()+.01*smooth
   if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone())
   loss.backward();optim.step()
-  with torch.no_grad():delta[:,:9].clamp_(-.35,.35);delta[:,9:].clamp_(-.6,.6)
+  with torch.no_grad():delta[:,:9].clamp_(-.35,.35);delta[:,9:].clamp_(-1.5,1.5)
  with torch.no_grad():delta.copy_(best[1]);pose,pred,sdf=evaluate();changes=delta.cpu().numpy();previous=delta[-1].detach().clone();errors=(pred-anchors).norm(dim=-1).amax(-1).cpu().numpy();penetration=(-sdf).clamp_min(0).amax(-1).cpu().numpy()
  for coordinate in ['incam','global']:
   h[coordinate+'_body_pose'][np.ix_(frames,indices.cpu().numpy())]+=changes
