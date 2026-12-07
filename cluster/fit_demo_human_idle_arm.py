@@ -8,7 +8,7 @@ import argparse,json,os,sys,shutil
 from pathlib import Path
 import numpy as np,torch
 from demo_human_surface import load_surface
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('surface_progress',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--start-frame',type=int);p.add_argument('--include-wrist',action='store_true');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('surface_progress',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--start-frame',type=int);p.add_argument('--include-wrist',action='store_true');p.add_argument('--outward-clearance-m',type=float,default=0);a=p.parse_args()
 src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json','human_surface_settings.json']:
     if (src/name).exists():shutil.copy2(src/name,dst/name)
@@ -23,6 +23,12 @@ params={k:torch.tensor(old['incam_'+k][a.frame:a.frame+1]) for k in ['body_pose'
 if 'incam_other_pose' in old:model.other_default_pose=torch.tensor(old['incam_other_pose'][a.frame:a.frame+1])
 with torch.no_grad():original=model(**params)[0]
 target=torch.tensor(np.load(a.surface_progress)['positions'],dtype=torch.float32);labels=model.lbs_weights.argmax(1);mask=torch.isin(labels,torch.tensor([13,16,18,20,*range(25,40)]));ids=torch.where(mask)[0]
+if a.outward_clearance_m:
+ if not 0<a.outward_clearance_m<=.1:raise ValueError('Idle-hand displacement must be bounded to 10 cm')
+ joints=old['incam_joints_smpl24'][a.frame];direction=joints[16]-joints[17];direction/=np.linalg.norm(direction)
+ scale=json.loads((src/'retarget_receipt.json').read_text())['human_to_robot_scale']
+ gain=torch.zeros(len(labels));gain[labels==18]=.5;gain[(labels==20)|torch.isin(labels,torch.tensor(list(range(25,40))))]=1
+ target=original+gain[:,None]*torch.tensor(direction,dtype=torch.float32)[None]*(a.outward_clearance_m/scale)
 distance=(target-original).norm(dim=1);weights=1+20*(distance[ids]>.005).float()
 fit_joints=[13,16,18]+([20] if a.include_wrist else [])
 indices=torch.tensor([3*(j-1)+axis for j in fit_joints for axis in range(3)]);delta=torch.zeros(len(indices),requires_grad=True);opt=torch.optim.Adam([delta],lr=.008)
@@ -56,5 +62,6 @@ receipt['fitting_frame']=a.frame
 receipt['joints']=['left_collar','left_shoulder','left_elbow']+(['left_wrist'] if a.include_wrist else [])
 receipt['same_offset_all_frames']=a.start_frame is None
 receipt['smooth_correction_onset_frame']=a.start_frame
+receipt['outward_clearance_target_m']=a.outward_clearance_m
 (dst/'idle_arm_correction.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt),flush=True)
 
