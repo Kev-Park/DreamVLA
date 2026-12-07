@@ -41,11 +41,13 @@ def evaluate():
   distances.append(q.clamp_min(0).norm(dim=-1)+q.amax(-1).clamp_max(0))
  sdf=torch.stack(distances).amin(0)
  return pose,fingers,vertices,local,sdf
-for step in range(500):
+for step in range(1500):
  optim.zero_grad();pose,fingers,vertices,local,sdf=evaluate()
  contact=sum(((local[ids].mean(0)-target)**2).sum() for ids,target in zip(digit_ids,targets))
- collision=(.0002-sdf[hand_ids]).clamp_min(0).square().mean()
- loss=contact*100+collision*1e5+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
+ violation=(.0002-sdf[hand_ids]).clamp_min(0)
+ # A mean alone dilutes a localized penetrating fingertip across the hand.
+ collision=violation.square().mean()+violation.square().amax()
+ loss=contact*100+collision*1e6+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
  if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone())
  loss.backward();optim.step()
  with torch.no_grad():delta[:9].clamp_(-.35,.35);delta[9:12].clamp_(-.6,.6);delta[12:].clamp_(-1.2,1.2)
