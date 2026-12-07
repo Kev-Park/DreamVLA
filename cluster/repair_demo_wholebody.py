@@ -459,7 +459,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     support = np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()
                     # Aim inside the physical limits so SLSQP's small
                     # inequality residual does not land just outside them.
-                    return 1000*np.array([1e-10-depth,9.9e-5-grip,9.9e-5-rotation,.004999-support])
+                    return 1000*np.array([1e-10-depth,9e-5-grip,9e-5-rotation,.00499-support])
                 polish = minimize(lambda x: (float(x@x),2*x),np.zeros(dim),jac=True,
                     bounds=list(zip(lower,upper)),constraints=[dict(type='ineq',fun=polish_constraints)],
                     method='SLSQP',options=dict(maxiter=60,ftol=1e-12))
@@ -476,7 +476,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     lo=np.full(dim,-np.deg2rad(4.));hi=-lo;lo[:3]=-.012;hi[:3]=.012;lo[3:6]=-np.deg2rad(2.);hi[3:6]=np.deg2rad(2.)
                     for k,j in enumerate(joints,6):
                         adr=m.jnt_qposadr[j];lo[k]=max(lo[k],m.jnt_range[j,0]-polish_origin[adr]);hi[k]=min(hi[k],m.jnt_range[j,1]-polish_origin[adr])
-                    retry=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=polish_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12))
+                    retry=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=polish_constraints)],method='SLSQP',options=dict(maxiter=240,ftol=1e-12))
                     margins=polish_constraints(retry.x);_,_,_,_,verified_depth=residuals()
                     accepted_polish=bool(verified_depth<=1e-8 and np.all(margins[1:]>=-.001))
                     print('PREVIOUS_STANCE_POLISH',dict(frame=f,accepted=accepted_polish,margins=margins.tolist()),flush=True)

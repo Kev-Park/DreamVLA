@@ -36,7 +36,7 @@ for index,f in enumerate(frames):
  with torch.no_grad():reference=model(**params).numpy()[0].astype(float)
  x=reference+offsets[index];mesh=None;changed=False
  d.mocap_pos[0]=o['position'][f];d.mocap_quat[0]=o['quaternion_wxyz'][f];mujoco.mj_kinematics(m,d)
- for iteration in range(30):
+ for iteration in range(120):
   world=x@R.T*scale+origin;corrected=world.copy();depth=0.
   for g in geoms:
    rot=d.geom_xmat[g].reshape(3,3);local=(corrected-d.geom_xpos[g])@rot;size=m.geom_size[g]
@@ -63,6 +63,7 @@ for index,f in enumerate(frames):
   # resulting step still goes through CCD and the same deformation limit.
   neighbor=average@step;step+=.5*neighbor+.25*(average@neighbor)
   fraction=float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd))*.99
+  if iteration%10==0:print('SCENE_CLEARANCE_STEP',int(f),iteration,depth,fraction,flush=True)
   x=x+step*min(1.,fraction);changed=True
  else:
   np.savez(dst/'failed_surface.npz',positions=x,source_frame=f)
