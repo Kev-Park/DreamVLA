@@ -47,6 +47,8 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
     clip=int(source.name.removeprefix('clip'))
     settings=json.loads((source/'manual_path_edits.json').read_text())
     held_grasp=None
+    held_position_tolerance=1e-6
+    held_rotation_tolerance=1e-6
     if settings.get('bimanual_grasp_candidate'):
         held_path=Path(settings['bimanual_grasp_candidate']);held_grasp=json.loads(held_path.read_text());shutil.copy2(held_path,destination/'bimanual_grasp_candidate.json')
     collision_weight=1e8 if held_grasp else 1e6
@@ -473,7 +475,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
             feasible_feet=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<.002
             fingers_settled=max(digit_gaps,default=0)<.001 if rim_contact and contact else max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target))<np.deg2rad(3)
             if held_grasp and contact:
-                feasible_hands=all(np.linalg.norm(d.xpos[hand]-target)<.0002 and np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())<.001 for hand,offset,target,rotation in targets)
+                feasible_hands=all(np.linalg.norm(d.xpos[hand]-target)<held_position_tolerance and np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())<held_rotation_tolerance for hand,offset,target,rotation in targets)
                 fingers_settled=max(abs(target-d.qpos[m.jnt_qposadr[j]]) for j,target in zip(finger_joints,finger_target))<.001
             settled=iteration>=20 and feasible_hands and feasible_feet and fingers_settled
             if worst <= (1e-8 if held_grasp else .00002) and (np.linalg.norm(e) < .03 or settled):
@@ -577,7 +579,8 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
         if held_grasp and contact and not (fixed_start and previous_frame is None):
             _,_,_,_,depth=residuals()
             support=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()
-            if depth>1e-8 or support>.005:
+            wrist_drift=any(np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)>held_position_tolerance or np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())>held_rotation_tolerance for hand,offset,target,rotation in targets)
+            if depth>1e-8 or support>.005 or wrist_drift:
                 origin=d.qpos.copy()
                 constrained_pairs=sorted(physical_pair_clearances)
                 def physical_constraints(step):
@@ -586,7 +589,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     _,_,_,_,penetration=residuals()
                     margins=[physical_minimum_clearance-1e-5,*list(.00499-np.linalg.norm(d.xpos[feet]-foot_positions,axis=1))]
                     for hand,offset,target,rotation in targets:
-                        margins.extend([.00009-np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target),.00009-np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())])
+                        margins.extend([.9*held_position_tolerance-np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target),.9*held_rotation_tolerance-np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())])
                     # Expose separate active contacts to the optimizer instead
                     # of forcing it to differentiate only a nonsmooth minimum.
                     margins.extend(physical_pair_clearances.get(pair,.003)-1e-5 for pair in constrained_pairs)
@@ -595,8 +598,8 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     # Interior targets aid optimization; acceptance uses the
                     # actual 5-mm support and 0.1-mm/0.1-mrad wrist limits.
                     return bool(depth<=1e-8 and np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<=.005 and all(
-                        np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)<=.0001 and
-                        np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())<=.0001
+                        np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)<=held_position_tolerance and
+                        np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())<=held_rotation_tolerance
                         for hand,offset,target,rotation in targets))
                 def accepted_step(step):
                     physical_constraints(step);_,_,_,_,depth=residuals()
@@ -692,7 +695,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
         # An explicit supported grasp need not put every digit on the same
         # nominated rail. Preserve its wrist/finger articulation and check its
         # actual gravity wrench instead of rejecting an intentionally free digit.
-        row['held_grasp_pass']=bool(row['held_gravity_feasible'] and row['held_finger_error_rad']<=.001 and row['held_wrist_rotation_error_rad']<=.0001 and max(row['both_hand_errors_m'])<=.0001) if held_grasp and contact else None
+        row['held_grasp_pass']=bool(row['held_gravity_feasible'] and row['held_finger_error_rad']<=.001 and row['held_wrist_rotation_error_rad']<=held_rotation_tolerance and max(row['both_hand_errors_m'])<=held_position_tolerance) if held_grasp and contact else None
         rows_out.append(row)
         write(destination/'repair_rows.json',rows_out)
         contact_error=max(row['both_hand_errors_m']) if held_grasp else max(row['digit_surface_gaps_m'],default=float('inf')) if rim_contact else max(row['both_hand_errors_m'])
