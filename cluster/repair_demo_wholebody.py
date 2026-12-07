@@ -17,6 +17,7 @@ from scipy.ndimage import gaussian_filter1d
 from fit_demo_dreamcontrol_hands import belongs, kin, write
 from demo_ground_clearance import lowest_point,ground_height,near_ground_points
 from demo_box_separation import stable_contacts
+from demo_merit_refinement import refine_merit
 
 
 def run(source, destination, only_frame=None, frame_range=None):
@@ -376,6 +377,16 @@ def run(source, destination, only_frame=None, frame_range=None):
                     _,ne,_,ng,_=residuals()
                     if ne@ne+ng@ng*collision_weight<score-1e-10:
                         accepted=True;break
+            if not accepted:
+                def evaluate_step(step):
+                    d.qpos[:]=before;velocity=np.zeros(m.nv);velocity[active]=step
+                    mujoco.mj_integratePos(m,d.qpos,velocity,1.)
+                    _,ne,_,ng,_=residuals()
+                    return float(ne@ne+ng@ng*collision_weight)
+                refined,refined_score,refinement=refine_merit(evaluate_step,lower,upper,score)
+                accepted=refined_score<score-1e-8
+                print('NUMERICAL_MERIT',dict(frame=f,iteration=iteration,accepted=accepted,old_score=float(score),new_score=refined_score,**refinement),flush=True)
+                if accepted:continue
             if not accepted:
                 d.qpos[:] = before
                 if only_frame is not None:
