@@ -86,7 +86,7 @@ delta=torch.zeros(57,device=device,requires_grad=True);optim=torch.optim.Adam([d
 # Monocular depth errors can require more articulation than the original
 # 20-degree pilot box. Preserve image evidence and physical gates while
 # allowing collar/arm/wrist corrections within these explicit finite bounds.
-body_limit=t([.6]*3+[.7]*6+[.9]*3)
+body_limit=t([.7]*3+[.9]*6+[1.2]*3)
 def clamp_delta():
  delta[:12].copy_(torch.maximum(torch.minimum(delta[:12],body_limit),-body_limit));delta[12:48].clamp_(-1.2,1.2);delta[48:].clamp_(-1.57,1.57)
 if a.initial_candidate:
