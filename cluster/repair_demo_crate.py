@@ -422,7 +422,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                         b1,b2=int(m.geom_bodyid[c.geom1]),int(m.geom_bodyid[c.geom2])
                         is_floor=any((mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or '') in ['collision_floor','v6_floor_slab'] for g in [c.geom1,c.geom2])
                         margin=.0005 if oid in [b1,b2] else .0001 if is_floor else .004
-                        if held_grasp and contact and oid in [b1,b2]:margin=.0001
+                        if held_grasp and contact and oid in [b1,b2]:margin=0.
                         # Neighboring articulated links can be separated by less
                         # than the scene buffer even in their nominal geometry.
                         # Keep a positive self-clearance without forcing ankle
@@ -441,7 +441,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                 b1, b2 = int(m.geom_bodyid[c.geom1]), int(m.geom_bodyid[c.geom2])
                 is_floor=any((mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,g) or '') in ['collision_floor','v6_floor_slab'] for g in [c.geom1,c.geom2])
                 margin = .0005+.004*(1-blend) if oid in [b1,b2] else .0001 if is_floor else .005
-                if held_grasp and contact and oid in [b1,b2]:margin=.0001
+                if held_grasp and contact and oid in [b1,b2]:margin=0.
                 if robot[c.geom1] and robot[c.geom2]:margin=.0001
                 worst = max(worst, -float(c.dist))
                 physical_minimum_clearance=min(physical_minimum_clearance,float(c.dist))
@@ -583,20 +583,27 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
             if depth>1e-8 or support>.005 or wrist_drift:
                 origin=d.qpos.copy()
                 constrained_pairs=sorted(physical_pair_clearances)
+                def pair_clearance_target(pair):
+                    # A saved supported grasp already defines finger contact.
+                    # Requiring a positive air gap contradicts its exact wrist
+                    # and finger constraints. Other contacts retain the buffer;
+                    # final geometry and gravity checks remain unchanged.
+                    bodies=[int(m.geom_bodyid[g]) for g in pair]
+                    return -1e-8 if oid in bodies else 1e-5
                 def physical_constraints(step):
                     d.qpos[:]=origin;velocity=np.zeros(m.nv);velocity[active]=step
                     mujoco.mj_integratePos(m,d.qpos,velocity,1.)
                     _,_,_,_,penetration=residuals()
-                    margins=[physical_minimum_clearance-1e-5,*list(.00499-np.linalg.norm(d.xpos[feet]-foot_positions,axis=1))]
+                    margins=[physical_minimum_clearance+1e-8,*list(.00499-np.linalg.norm(d.xpos[feet]-foot_positions,axis=1))]
                     for hand,offset,target,rotation in targets:
                         margins.extend([.9*held_position_tolerance-np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target),.9*held_rotation_tolerance-np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())])
                     # Expose separate active contacts to the optimizer instead
                     # of forcing it to differentiate only a nonsmooth minimum.
-                    margins.extend(physical_pair_clearances.get(pair,.003)-1e-5 for pair in constrained_pairs)
+                    margins.extend(physical_pair_clearances.get(pair,.003)-pair_clearance_target(pair) for pair in constrained_pairs)
                     return 1000*np.array(margins)
                 def physical_pose_is_valid(depth):
                     # Interior targets aid optimization; acceptance uses the
-                    # actual 5-mm support and 0.1-mm/0.1-mrad wrist limits.
+                    # actual support and canonical-wrist limits.
                     return bool(depth<=1e-8 and np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()<=.005 and all(
                         np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target)<=held_position_tolerance and
                         np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())<=held_rotation_tolerance
