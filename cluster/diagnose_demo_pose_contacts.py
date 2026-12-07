@@ -15,4 +15,9 @@ for t in [.25,.5,.75,1.]:
  for contact in stable_contacts(m,d):
   if contact.dist>=-1e-8 or not any(belongs(m,int(m.geom_bodyid[g]),pelvis) for g in [contact.geom1,contact.geom2]):continue
   rows.append(dict(fraction=t,distance_m=float(contact.dist),geoms=[mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,int(g)) for g in [contact.geom1,contact.geom2]],bodies=[mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_BODY,int(m.geom_bodyid[g])) for g in [contact.geom1,contact.geom2]],normal=np.asarray(contact.frame[:3]).tolist(),position=np.asarray(contact.pos).tolist()))
-report=dict(frame=f,contacts=rows);(a.folder/f'contact_diagnosis_{f:04d}.json').write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True)
+geometry={}
+for row in rows:
+ for name in row['geoms']:
+  g=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_GEOM,name)
+  geometry[name]=dict(center=d.geom_xpos[g].tolist(),rotation=d.geom_xmat[g].reshape(3,3).tolist(),size=m.geom_size[g].tolist())
+report=dict(frame=f,contacts=rows,geometry=geometry,object_position=o['position'][f].tolist());(a.folder/f'contact_diagnosis_{f:04d}.json').write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True)
