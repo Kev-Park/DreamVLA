@@ -318,7 +318,10 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
             d.qpos[addresses]=fitted.x
             print('WRIST_ABOVE_RIM_SEED',dict(frame=f,cost=float(fitted.cost),evaluations=fitted.nfev),flush=True)
 
+        physical_minimum_clearance=.003
         def residuals():
+            nonlocal physical_minimum_clearance
+            physical_minimum_clearance=.003
             nonlocal digit_gaps,side_contact_error
             kin(m, d)
             task_j, task_e, cj, ce = [], [], [], []
@@ -420,6 +423,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                         # articulation to compete with flat-foot support.
                         if robot[c.geom1] and robot[c.geom2]:margin=.0001
                         worst=max(worst,-float(c.dist))
+                        physical_minimum_clearance=min(physical_minimum_clearance,float(c.dist))
                         if c.dist>=margin:continue
                         mujoco.mj_jac(m,midpoint_data,j1,None,getattr(c,"point1",c.pos),b1);mujoco.mj_jac(m,midpoint_data,j2,None,getattr(c,"point2",c.pos),b2)
                         row=np.array(c.frame[:3])@(j2-j1)[:,active]*fraction
@@ -433,6 +437,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                 if held_grasp and contact and oid in [b1,b2]:margin=.0001
                 if robot[c.geom1] and robot[c.geom2]:margin=.0001
                 worst = max(worst, -float(c.dist))
+                physical_minimum_clearance=min(physical_minimum_clearance,float(c.dist))
                 if c.dist >= margin:
                     continue
                 mujoco.mj_jac(m, d, j1, None, getattr(c,"point1",c.pos), b1)
@@ -564,7 +569,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     d.qpos[:]=origin;velocity=np.zeros(m.nv);velocity[active]=step
                     mujoco.mj_integratePos(m,d.qpos,velocity,1.)
                     _,_,_,_,penetration=residuals()
-                    margins=[1e-10-penetration,.00499-np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()]
+                    margins=[physical_minimum_clearance-1e-5,.00499-np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()]
                     for hand,offset,target,rotation in targets:
                         margins.extend([.00009-np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target),.00009-np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())])
                     return 1000*np.array(margins)
@@ -590,7 +595,13 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                         accepted=bool(verified<=1e-8 and np.all(margins[1:]>=-.001))
                         print('CRATE_FEASIBILITY_RETRY',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
                     if not accepted:origin=failed_origin
-                if not accepted:d.qpos[:]=origin
+                if not accepted:
+                    contacts=[]
+                    for pair in stable_contacts(m,d):
+                        if robot[pair.geom1] or robot[pair.geom2]:contacts.append(dict(distance=float(pair.dist),bodies=[mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_BODY,int(m.geom_bodyid[g])) for g in [pair.geom1,pair.geom2]]))
+                    np.savez(destination/'physical_polish_failed.npz',qpos=d.qpos.copy(),frame=f)
+                    write(destination/'physical_polish_failure.json',dict(frame=f,minimum_sampled_clearance_m=physical_minimum_clearance,end_contacts=sorted(contacts,key=lambda x:x['distance'])[:8],margins=margins.tolist()))
+                    d.qpos[:]=origin
         q[f] = d.qpos
         _, e, _, gap, worst = residuals()
         row = dict(frame=f, iterations=iteration+1, max_penetration_m=worst,
