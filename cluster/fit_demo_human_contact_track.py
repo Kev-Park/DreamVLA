@@ -114,7 +114,7 @@ for frames,seed in blocks:
   smooth=(articulation[1:]-articulation[:-1]).square().mean() if len(frames)>1 else delta.sum()*0
   smooth=smooth+(articulation[0]-previous).square().mean()
   patches=torch.stack([sdf[:,ids].abs().topk(min(6,len(ids)),largest=False).values.mean(-1) for ids in digit_groups],dim=-1)
-  loss=(pred-anchors).square().sum(-1).mean()*10000+100*(image_points-image_reference).square().sum(-1).mean()+1000*(patches-.0002).square().mean()+1e6*(violation.square().mean()+violation.square().amax(-1).mean())+1e8*(scene_gap.square().mean()+scene_gap.square().max())+.002*delta.square().mean()+.01*smooth
+  loss=(pred-anchors).square().sum(-1).mean()*100000+100*(image_points-image_reference).square().sum(-1).mean()+1000*(patches-.0002).square().mean()+1e6*(violation.square().mean()+violation.square().amax(-1).mean())+1e8*(scene_gap.square().mean()+scene_gap.square().max())+.002*delta.square().mean()+.01*smooth
   loss=loss+.002*finger_delta.square().mean()
   if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone(),finger_delta.detach().clone())
   if step%100==0:print('CONTACT_ITERATION',dict(first=int(frames[0]),last=int(frames[-1]),step=step,loss=float(loss.detach()),maximum_anchor_error_m=float((pred-anchors).norm(dim=-1).max().detach()),maximum_static_scene_penetration_m=float(scene_depth.max().detach())),flush=True)
