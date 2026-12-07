@@ -47,10 +47,10 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
     clip=int(source.name.removeprefix('clip'))
     settings=json.loads((source/'manual_path_edits.json').read_text())
     held_grasp=None
-    # Preserve the grasp to sub-millimeter precision; actual collision and
-    # independently computed gravity support, not wrist error alone, gate it.
-    held_position_tolerance=1e-4
-    held_rotation_tolerance=1e-4
+    # This rim grasp loses support under the tested 0.1-mm wrist drift.
+    # Preserve its relative pose tightly and still check geometry and gravity.
+    held_position_tolerance=1e-6
+    held_rotation_tolerance=1e-6
     if settings.get('bimanual_grasp_candidate'):
         held_path=Path(settings['bimanual_grasp_candidate']);held_grasp=json.loads(held_path.read_text());shutil.copy2(held_path,destination/'bimanual_grasp_candidate.json')
     collision_weight=1e8 if held_grasp else 1e6
