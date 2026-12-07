@@ -85,7 +85,7 @@ gaps,depth,residual=measure(polish.x);feasible=bool(depth<=1e-8 and min(gaps)>=5
 # Preserve the constrained iterate even when the optional load margin fails.
 # This is evidence, never a pass: independent geometry/support audits still gate use.
 polished=dict(saved)
-polished.update(max_penetration_m=depth,digit_gaps_m=gaps.tolist(),static_margin_residual=residual,physical_polish_feasible=feasible)
+polished.update(max_penetration_m=depth,digit_gaps_m=gaps.tolist(),static_margin_residual=residual,physical_polish_feasible=feasible,search_qpos=polish.x.tolist(),wrist_margins=wrist_margins().tolist())
 R=d.xmat[oid].reshape(3,3)
 for side,start in [('left',0),('right',7)]:
  w=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,side+'_wrist_yaw_link')
