@@ -41,7 +41,10 @@ def evaluate():
   distances.append(q.clamp_min(0).norm(dim=-1)+q.amax(-1).clamp_max(0))
  sdf=torch.stack(distances).amin(0)
  return pose,fingers,vertices,local,sdf
-for step in range(1500):
+for step in range(3000):
+ if step==500:
+  with torch.no_grad():delta.copy_(best[1])
+  optim=torch.optim.Adam([delta],lr=.001)
  optim.zero_grad();pose,fingers,vertices,local,sdf=evaluate()
  contact=sum(((local[ids].mean(0)-target)**2).sum() for ids,target in zip(digit_ids,targets))
  violation=(.0002-sdf[hand_ids]).clamp_min(0)
