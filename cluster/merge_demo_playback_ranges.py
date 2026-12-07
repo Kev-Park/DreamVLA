@@ -11,7 +11,7 @@ for folder,first,last in a.segment:
   for proc in Path('/proc').glob('[0-9]*'):
    try:
     cmd=(proc/'cmdline').read_bytes().split(b'\0')
-    if proc.stat().st_uid==os.getuid() and str(src).encode() in cmd and any(x.endswith(b'/audit_demo_human_scene_mesh.py') for x in cmd):active=True
+    if proc.stat().st_uid==os.getuid() and str(src).encode() in cmd and any(x.endswith((b'/audit_demo_human_scene_mesh.py',b'/repair_demo_human_playback.py')) for x in cmd):active=True
    except OSError:pass
   if not active:raise RuntimeError('Missing audit and no active auditor: '+str(src))
   print('WAITING_FOR_SCENE_AUDIT',src,flush=True);time.sleep(30)
