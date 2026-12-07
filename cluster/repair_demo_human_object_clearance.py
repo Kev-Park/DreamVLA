@@ -5,6 +5,7 @@ Outputs remain candidates: a full independent scene audit is required.
 import argparse,json,os,sys
 from pathlib import Path
 import numpy as np,torch,mujoco,ipctk
+from scipy.sparse import coo_matrix,diags
 from demo_human_surface import load_surface
 from repair_demo_rest_surface import intersections
 from fit_demo_dreamcontrol_hands import belongs
@@ -25,6 +26,8 @@ pelvis=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'pelvis')
 # remains covered by the mandatory independent scene audit.
 geoms=[g for g in range(m.ngeom) if m.geom_contype[g] and not belongs(m,int(m.geom_bodyid[g]),pelvis) and m.geom_type[g] in [mujoco.mjtGeom.mjGEOM_BOX,mujoco.mjtGeom.mjGEOM_CYLINDER,mujoco.mjtGeom.mjGEOM_PLANE]]
 edges=np.unique(np.sort(np.concatenate([faces[:,[0,1]],faces[:,[1,2]],faces[:,[2,0]]]),axis=1),axis=0)
+adj=coo_matrix((np.ones(2*len(edges)),(np.r_[edges[:,0],edges[:,1]],np.r_[edges[:,1],edges[:,0]])),shape=(offsets.shape[1],)*2).tocsr()
+average=diags(1/np.maximum(1,np.asarray(adj.sum(1)).ravel()))@adj
 ccd=ipctk.TightInclusionCCD(tolerance=1e-6,max_iterations=100000,conservative_rescaling=.8)
 rows=[]
 for index,f in enumerate(frames):
@@ -55,9 +58,16 @@ for index,f in enumerate(frames):
    mesh=ipctk.CollisionMesh(x,edges,faces)
    if ipctk.has_intersections(mesh,x):raise RuntimeError('Input skin intersects itself')
   step=(corrected-world)@R/scale
+  # Move a small neighboring patch with an interior vertex instead of
+  # pinching an isolated triangle through its own finger surface. Every
+  # resulting step still goes through CCD and the same deformation limit.
+  neighbor=average@step;step+=.5*neighbor+.25*(average@neighbor)
   fraction=float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd))*.99
   x=x+step*min(1.,fraction);changed=True
- else:raise RuntimeError(f'Object clearance did not converge at frame {f}')
+ else:
+  np.savez(dst/'failed_surface.npz',positions=x,source_frame=f)
+  (dst/'repair_failure.json').write_text(json.dumps(dict(frame=int(f),penetration_m=depth,reason='Analytic scene clearance did not converge'),indent=2))
+  raise RuntimeError(f'Object clearance did not converge at frame {f}')
  if changed and (ipctk.has_intersections(mesh,x) or len(intersections(x,faces))):raise RuntimeError('Self-intersection after object clearance')
  error=float(np.linalg.norm(x-reference,axis=1).max())
  if error>.02:raise RuntimeError(f'Frame {f} exceeds unchanged 2 cm deformation limit')
