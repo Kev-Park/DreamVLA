@@ -381,6 +381,18 @@ def run(source, destination, only_frame=None, frame_range=None):
                     if ne@ne+ng@ng*collision_weight<score-1e-10:
                         accepted=True;break
             if not accepted:
+                d.qpos[:]=before
+                _,_,_,_,current_penetration=residuals()
+                exact_grip=np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3,3)@grip_offset-target_grip)
+                exact_rotation=np.linalg.norm(Rotation.from_matrix(target_rotation@d.xmat[wrist].reshape(3,3).T).as_rotvec())
+                support_error=np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()
+                if canonical_grasp and current_penetration<=1e-8 and exact_grip<1e-4 and exact_rotation<1e-4 and support_error<.002:
+                    # A feasible pose at a stalled analytic step need not spend
+                    # thousands of numerical evaluations chasing a tiny soft
+                    # human-posture improvement. Keep the stricter physical
+                    # tolerances here; final/interpolated audits are unchanged.
+                    print('FEASIBLE_LOCAL_CONVERGENCE',f,iteration,flush=True)
+                    break
                 def evaluate_step(step):
                     d.qpos[:]=before;velocity=np.zeros(m.nv);velocity[active]=step
                     mujoco.mj_integratePos(m,d.qpos,velocity,1.)
