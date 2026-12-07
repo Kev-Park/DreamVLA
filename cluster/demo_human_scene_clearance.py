@@ -15,11 +15,22 @@ def scene_violation(vertices, offset, R, scale, origin, arm_ids, arm_faces, scen
  distances=[]
  triangle_violations=[]
  for center,rotation,size in scene_boxes:
+  tri=(triangles-center)@rotation
+  # All samples lie inside these triangle bounds. A separating box-local
+  # axis beyond the clearance margin guarantees zero violation for both
+  # sampled SDF and triangle SAT. Retain zero entries so reduction weights
+  # are unchanged, but avoid constructing 13 SAT axes for distant furniture.
+  with torch.no_grad():
+   low=tri.amin(dim=(0,1));high=tri.amax(dim=(0,1))
+   separated=bool(((low-size>.000201)|(-size-high>.000201)).any())
+  if separated:
+   distances.append(torch.ones(len(samples),device=device,dtype=vertices.dtype))
+   triangle_violations.append(torch.zeros(len(tri),device=device,dtype=vertices.dtype))
+   continue
   q=((samples-center)@rotation).abs()-size
   distances.append(q.clamp_min(0).norm(dim=-1)+q.amax(-1).clamp_max(0))
   # Complete triangle/box separating axes catch interior crossings that
   # finite edge samples miss. Degenerate axes cannot establish separation.
-  tri=(triangles-center)@rotation
   edges=torch.stack([tri[:,1]-tri[:,0],tri[:,2]-tri[:,1],tri[:,0]-tri[:,2]],1)
   basis=torch.eye(3,device=device)
   normal=torch.linalg.cross(edges[:,0],edges[:,1],dim=-1)[:,None]
