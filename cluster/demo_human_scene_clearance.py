@@ -32,4 +32,5 @@ def scene_violation(vertices, offset, R, scale, origin, arm_ids, arm_faces, scen
   gap=gap.masked_fill(norms<1e-10,-torch.inf).amax(-1)
   triangle_violations.append((.0002-gap).clamp_min(0))
  sdf=torch.stack(distances).amin(0)
- return torch.cat([(.0002-sdf).clamp_min(0),*triangle_violations]),(-sdf).clamp_min(0).max()
+ depth=torch.cat([(-sdf).clamp_min(0),*[(v-.0002).clamp_min(0) for v in triangle_violations]]).max()
+ return torch.cat([(.0002-sdf).clamp_min(0),*triangle_violations]),depth

@@ -57,7 +57,7 @@ if a.resume_candidate:
  for direction in [range(f,last+1),range(f-1,first-1,-1)]:
   for frame in direction:
    row=candidates.get(frame)
-   if row is None or row['maximum_anchor_error_m']>.002 or row['maximum_hand_object_penetration_m']>1e-8 or max(row['digit_gaps_m'])>.003:break
+   if row is None or row['maximum_anchor_error_m']>.002 or row['maximum_hand_object_penetration_m']>1e-8 or row.get('maximum_static_scene_penetration_m',float('inf'))>1e-8 or max(row['digit_gaps_m'])>.003:break
    for coordinate in ['incam','global']:
     for field in ['body_pose','other_pose']:h[coordinate+'_'+field][frame]=prior[coordinate+'_'+field][frame]
    reused[frame]=row;rows.append(row)
