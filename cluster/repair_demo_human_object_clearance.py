@@ -9,6 +9,7 @@ from scipy.sparse import coo_matrix,diags
 from demo_human_surface import load_surface
 from repair_demo_rest_surface import intersections
 from fit_demo_dreamcontrol_hands import belongs
+from demo_triangle_box import triangle_box_overlap
 
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('destination',type=Path);a=p.parse_args()
 src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
@@ -53,6 +54,19 @@ for index,f in enumerate(frames):
     inside=local[:,2]<0;depth=max(depth,float(np.maximum(0,-local[:,2]).max()));local[inside,2]=.0002
    else:raise ValueError('Unsupported analytic clearance solid')
    corrected[inside]=local[inside]@rot.T+d.geom_xpos[g]
+   if m.geom_type[g]==mujoco.mjtGeom.mjGEOM_BOX:
+    # Vertices outside a box can still leave a triangle cutting its corner.
+    # Move the entire crossing triangle beyond one face; self CCD below
+    # guards the resulting patch motion just as for vertex projections.
+    hits=np.flatnonzero(triangle_box_overlap(local[faces],size))
+    for face_id in hits:
+     ids=faces[face_id];tri=local[ids]
+     positive=size-tri.min(0)+.0002;negative=size+tri.max(0)+.0002
+     candidates=np.r_[positive,negative];axis=int(candidates.argmin());distance=float(candidates[axis])
+     if distance<=0:continue
+     depth=max(depth,distance-.0002)
+     local[ids,axis%3]+=distance*(1 if axis<3 else -1)
+     corrected[ids]=local[ids]@rot.T+d.geom_xpos[g]
   if depth<=1e-8:break
   if mesh is None:
    mesh=ipctk.CollisionMesh(x,edges,faces)

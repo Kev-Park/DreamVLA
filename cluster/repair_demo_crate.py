@@ -84,7 +84,10 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
     difference = np.zeros(m.nv)
     direction = np.array([-.8115167, .58432922, 0.])
     grip_rotation = np.column_stack((direction, np.cross([0, 0, 1], direction), [0, 0, 1]))
-    grasp=json.loads((source.parents[1]/'demo_dreamcontrol_grasp_geometry2/rail_enclosure_axisz.json').read_text())['best']
+    grasp_paths=[parent/'demo_dreamcontrol_grasp_geometry2/rail_enclosure_axisz.json' for parent in source.parents]
+    grasp_path=next((path for path in grasp_paths if path.exists()),None)
+    if grasp_path is None:raise FileNotFoundError('Missing canonical rail grasp beside reconstruction roots')
+    grasp=json.loads(grasp_path.read_text())['best']
     grip_offset=np.array(grasp['object_center_in_wrist'])
     left_offset=grip_offset*np.array([1,-1,1])
     if held_grasp:grip_offset=np.zeros(3);left_offset=np.zeros(3)
