@@ -13,7 +13,7 @@ for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_
  if (src/name).exists():shutil.copy2(src/name,dst/name)
 for name in ['environment','human_surface_model.npz']:
  if (src/name).exists():(dst/name).symlink_to((src/name).resolve(),target_is_directory=(src/name).is_dir())
-shutil.copy2(src.parent/'shared_scene.json',dst.parent/'shared_scene.json')
+if (src.parent/'shared_scene.json').exists():shutil.copy2(src.parent/'shared_scene.json',dst.parent/'shared_scene.json')
 h=dict(np.load(src/'human_parameters.npz'));before=h['incam_joints_smpl24'].copy();changes=[]
 # Principal rotations avoid treating equivalent axis-angle wraps differently.
 # A conservative 60-degree cone removes the observed near-reversed palms;
