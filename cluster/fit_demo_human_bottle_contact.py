@@ -47,7 +47,14 @@ scene_boxes=[(t(d.geom_xpos[i]),t(d.geom_xmat[i].reshape(3,3)),t(m.geom_size[i])
              if m.geom_contype[i] and m.geom_type[i]==mujoco.mjtGeom.mjGEOM_BOX and not belongs(m,int(m.geom_bodyid[i]),pelvis) and not belongs(m,int(m.geom_bodyid[i]),oid)]
 def scene_violation(vertices):
  world=(vertices+offset)@R.T*scale+origin
- samples=torch.cat([world[arm_ids],world[arm_faces].mean(1)],0)
+ triangles=world[arm_faces]
+ samples=[world[arm_ids],triangles.mean(1)]
+ # Vertex/centroid clearance alone misses a triangle crossing a box corner.
+ # Sample each edge too; the independent exact triangle-box audit remains
+ # authoritative rather than treating these optimization samples as proof.
+ for first,second in [(0,1),(1,2),(2,0)]:
+  for fraction in [.25,.5,.75]:samples.append(triangles[:,first]*(1-fraction)+triangles[:,second]*fraction)
+ samples=torch.cat(samples,0)
  distances=[]
  for center,rotation,size in scene_boxes:
   q=((samples-center)@rotation).abs()-size
@@ -90,7 +97,7 @@ for step in range(3000):
  patches=torch.stack([sdf[ids].abs().topk(min(6,len(ids)),largest=False).values.mean() for ids in digit_ids])
  scene_gap,_=scene_violation(vertices)
  patch_error=(patches-.0002).square()
- loss=contact*100+collision*1e6+image_loss+10000*(patch_error.mean()+patch_error.max())+1e6*(scene_gap.square().mean()+scene_gap.square().max())+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
+ loss=contact*100+collision*1e6+image_loss+10000*(patch_error.mean()+patch_error.max())+1e8*(scene_gap.square().mean()+scene_gap.square().max())+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
  if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone())
  loss.backward();optim.step()
  with torch.no_grad():delta[:9].clamp_(-.35,.35);delta[9:12].clamp_(-.6,.6);delta[12:].clamp_(-1.2,1.2)
@@ -107,6 +114,6 @@ np.savez(out/'human_parameters.npz',**h);np.savez(out/'surface_corrective.npz',r
 motion=dict(np.load(src/'g1_motion.npz'));motion['target_joints_zup']=h['incam_joints_smpl24']@np.array(meta['camera_to_robotworld_rotation']).T*scale+np.array(meta['camera_position']);np.savez(out/'g1_motion.npz',**motion)
 report=dict(frame=f,candidate_only=True,only_one_frame_changed=True,temporal_continuity_not_validated=True,source=str(src),body_delta_rad=body_delta.tolist(),finger_delta_rad=finger_delta.tolist(),digit_minimum_absolute_gap_m=[float(sdf[ids].abs().min().detach()) for ids in digit_ids],maximum_hand_penetration_m=float((-sdf[hand_ids]).clamp_min(0).max().detach()),self_collision_and_scene_audit_required=True)
 report.update(observed_right_arm_keypoints=detector[image_ids].tolist(),right_arm_image_error_before_px=initial_image_error.tolist(),right_arm_image_error_after_px=final_image_error.tolist(),source_image_prior=True)
-report.update(right_arm_static_box_penetration_m=float(scene_depth),scene_samples='Right-arm vertices and triangle centroids; independent full scene audit required')
+report.update(right_arm_static_box_penetration_m=float(scene_depth),scene_samples='Right-arm vertices, triangle centroids and quarter-edge samples; independent exact triangle-box audit required')
 report['initial_candidate']=str(a.initial_candidate) if a.initial_candidate else None
 (out/'human_grasp_candidate.json').write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True)
