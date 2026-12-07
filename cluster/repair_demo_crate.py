@@ -579,7 +579,9 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                 print('CRATE_PHYSICAL_POLISH',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
                 if not accepted and previous_frame is not None:
                     failed_origin=origin.copy();origin=q[previous_frame].copy()
-                    lo=np.full(dim,-np.deg2rad(4.));hi=-lo;lo[:3]=-.012;hi[:3]=.012;lo[3:6]=-np.deg2rad(2.);hi[3:6]=np.deg2rad(2.)
+                    # Use the same frame-to-frame limits as the main solve;
+                    # narrower retry bounds can exclude an otherwise valid stance.
+                    lo=np.full(dim,-np.deg2rad(6.));hi=-lo;lo[:3]=-.025;hi[:3]=.025;lo[3:6]=-np.deg2rad(3.);hi[3:6]=np.deg2rad(3.)
                     for k,j in enumerate(joints,6):
                         adr=m.jnt_qposadr[j];lo[k]=max(lo[k],m.jnt_range[j,0]-origin[adr]);hi[k]=min(hi[k],m.jnt_range[j,1]-origin[adr])
                     retry=minimize(lambda x:(float(x@x),2*x),np.zeros(dim),jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=240,ftol=1e-12,eps=1e-6))
