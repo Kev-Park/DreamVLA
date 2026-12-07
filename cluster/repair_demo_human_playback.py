@@ -50,9 +50,17 @@ for frame in ([a.frame] if a.frame is not None else range(1,len(z['frames']))):
   x=trial;path.append(x.copy())
   if iteration%10==0:print('PATH',frame,iteration,'remaining',float(np.linalg.norm(x-goal,axis=1).max()),'direct',direct,flush=True)
  else:raise RuntimeError('Playback connection budget exhausted')
- path=np.array(path);length=np.linalg.norm(np.diff(path,axis=0).reshape(len(path)-1,-1),axis=1);times=np.r_[0,np.cumsum(length)]/max(length.sum(),1e-30)
+ path=np.array(path)
+ # Match source-motion progress rather than optimizer arc length: skin
+ # avoidance iterations must not advance the underlying skeletal clock.
+ direction=(endpoints[1]-endpoints[0]).ravel();denom=float(direction@direction)
+ times=np.clip((path-endpoints[0]).reshape(len(path),-1)@direction/max(denom,1e-30),0,1)
+ times=np.maximum.accumulate(times);times=(1-1e-3)*times+1e-3*np.linspace(0,1,len(path));times[0]=0;times[-1]=1
  baseline=base[0][None]*(1-times[:,None,None])+base[1][None]*times[:,None,None];offsets=path-baseline;max_offset=float(np.linalg.norm(offsets,axis=-1).max())
- if max_offset>.02:raise RuntimeError('Playback deformation exceeds unchanged 2 cm limit')
+ if max_offset>.02:
+  np.savez(dst/f'rejected_transition_{frame:04d}.npz',fractions=times,offsets=offsets,source_frames=np.array([frame-1,frame]),faces=faces)
+  (dst/'failure.json').write_text(json.dumps(dict(frame=frame,max_offset_m=max_offset,reason='Playback deformation exceeds unchanged 2 cm limit'),indent=2))
+  raise RuntimeError('Playback deformation exceeds unchanged 2 cm limit')
  checks=[float(ipctk.compute_collision_free_stepsize(mesh,u,v,narrow_phase_ccd=ccd)) for u,v in zip(path[:-1],path[1:])]
  if min(checks)<1-1e-12:raise RuntimeError('Independent path CCD audit failed')
  np.savez(dst/f'transition_{frame:04d}.npz',fractions=times,offsets=offsets,source_frames=np.array([frame-1,frame]),faces=faces)
