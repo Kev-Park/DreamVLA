@@ -10,6 +10,7 @@ from scipy.sparse import coo_matrix,diags,eye,kron
 from scipy.sparse.linalg import cg,spsolve,factorized,LinearOperator
 from demo_human_surface import load_surface
 from demo_ground_clearance import ground_height
+from demo_static_scene_mesh import static_box_surface
 
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('destination',type=Path);p.add_argument('--reverse-solve',action='store_true');g=p.add_mutually_exclusive_group();g.add_argument('--frame',type=int);g.add_argument('--frame-range',type=int,nargs=2);a=p.parse_args()
 src=a.source.resolve();z=np.load(a.sequence);dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
@@ -32,28 +33,34 @@ for frame in selected:
  with torch.no_grad():base=model(**params).numpy().astype(np.float64)
  endpoints=base+z['offsets'][frame-1:frame+1]
  if a.reverse_solve:endpoints=endpoints[::-1].copy()
- x=endpoints[0].copy();goal=endpoints[1];mesh=ipctk.CollisionMesh(x,edges,faces)
- if any(ipctk.has_intersections(mesh,v) for v in endpoints):raise RuntimeError('Endpoint intersection')
+ x=endpoints[0].copy();goal=endpoints[1]
+ static_vertices,static_faces,static_names=static_box_surface(scene,sd,meta,endpoints)
+ count=len(x);full=lambda v:np.vstack([v,static_vertices])
+ collision_faces=np.vstack([faces,static_faces+count]).astype(np.int32)
+ collision_edges=np.unique(np.sort(np.concatenate([collision_faces[:,[0,1]],collision_faces[:,[1,2]],collision_faces[:,[2,0]]]),axis=1),axis=0)
+ mesh=ipctk.CollisionMesh(full(x),collision_edges,collision_faces)
+ mesh.can_collide=lambda i,j:i<count or j<count
+ if any(ipctk.has_intersections(mesh,full(v)) for v in endpoints):raise RuntimeError('Endpoint self/static-box intersection')
  def contacts(v):
-  c=ipctk.NormalCollisions();c.build(mesh,v,.001);return c
+  c=ipctk.NormalCollisions();c.build(mesh,full(v),.001);return c
  def energy(v,c):
-  delta=(v-goal).ravel();return .5*delta@(Q@delta)+barrier(c,mesh,v)
+  delta=(v-goal).ravel();return .5*delta@(Q@delta)+barrier(c,mesh,full(v))
  path=[x.copy()]
  # Short continuation targets keep avoidance localized instead of allowing
  # different limbs to race toward the final endpoint at different rates.
- initial_fraction=float(ipctk.compute_collision_free_stepsize(mesh,x,goal,narrow_phase_ccd=ccd))
+ initial_fraction=float(ipctk.compute_collision_free_stepsize(mesh,full(x),full(goal),narrow_phase_ccd=ccd))
  for target_fraction in ([1.] if initial_fraction>=1-1e-12 else np.linspace(.125,1.,8)):
   goal=(1-target_fraction)*endpoints[0]+target_fraction*endpoints[1]
   strength=1e8;barrier=ipctk.BarrierPotential(.001,strength)
   for iteration in range(240):
-   direct=float(ipctk.compute_collision_free_stepsize(mesh,x,goal,narrow_phase_ccd=ccd))
+   direct=float(ipctk.compute_collision_free_stepsize(mesh,full(x),full(goal),narrow_phase_ccd=ccd))
    if direct>=1-1e-12:x=goal.copy();path.append(x.copy());break
-   c=contacts(x);gradient=Q@(x-goal).ravel()+barrier.gradient(c,mesh,x);H=Q+barrier.hessian(c,mesh,x,ipctk.PSDProjectionMethod.CLAMP)
+   c=contacts(x);gradient=Q@(x-goal).ravel()+barrier.gradient(c,mesh,full(x))[:count*3];H=Q+barrier.hessian(c,mesh,full(x),ipctk.PSDProjectionMethod.CLAMP)[:count*3,:count*3]
    direction,status=cg(H,-gradient,M=M,rtol=1e-8,atol=1e-10,maxiter=300)
    if status or not np.isfinite(direction).all() or np.linalg.norm(H@direction+gradient)>1e-7*max(1.,np.linalg.norm(gradient)):direction=spsolve(H,-gradient)
    step=direction.reshape(-1,3)
    missing=np.maximum(floor+.0001-((x+step)@normal+origin),0);step+=missing[:,None]*normal/np.dot(normal,normal)
-   fraction=.99*float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd));before=energy(x,c)
+   fraction=.99*float(ipctk.compute_collision_free_stepsize(mesh,full(x),full(x+step),narrow_phase_ccd=ccd));before=energy(x,c)
    for backtrack in range(30):
     trial=x+fraction*step
     if energy(trial,contacts(trial))<=before+1e-12:break
@@ -91,11 +98,11 @@ for frame in selected:
   np.savez(dst/f'rejected_transition_{frame:04d}.npz',fractions=times,offsets=offsets,source_frames=np.array([frame-1,frame]),faces=faces)
   (dst/'failure.json').write_text(json.dumps(dict(frame=frame,max_offset_m=max_offset,reason='Playback deformation exceeds unchanged 2 cm limit'),indent=2))
   raise RuntimeError('Playback deformation exceeds unchanged 2 cm limit')
- checks=[float(ipctk.compute_collision_free_stepsize(mesh,u,v,narrow_phase_ccd=ccd)) for u,v in zip(path[:-1],path[1:])]
+ checks=[float(ipctk.compute_collision_free_stepsize(mesh,full(u),full(v),narrow_phase_ccd=ccd)) for u,v in zip(path[:-1],path[1:])]
  if min(checks)<1-1e-12:
   np.savez(dst/f'rejected_ccd_transition_{frame:04d}.npz',positions=path,fractions=times,offsets=offsets,source_frames=np.array([frame-1,frame]),faces=faces)
   (dst/'failure.json').write_text(json.dumps(dict(frame=frame,reason='Independent path CCD audit failed',checks=checks,reverse_solve=a.reverse_solve),indent=2))
   raise RuntimeError('Independent path CCD audit failed')
  if len(path)>2:np.savez(dst/f'transition_{frame:04d}.npz',fractions=times,offsets=offsets,source_frames=np.array([frame-1,frame]),faces=faces)
- row=dict(frame=frame,nodes=len(path),max_offset_m=max_offset,minimum_ccd_fraction=min(checks),endpoints_unchanged=True,scene_checked=False);rows.append(row)
+ row=dict(frame=frame,nodes=len(path),max_offset_m=max_offset,minimum_ccd_fraction=min(checks),endpoints_unchanged=True,scene_checked=False,static_box_ccd_geoms=static_names,moving_objects_and_other_scene_shapes_require_audit=True);rows.append(row)
  (dst/'playback_progress.json').write_text(json.dumps(dict(source=str(src),sequence=str(a.sequence),transitions=rows,candidate_only=True),indent=2));print(json.dumps(row),flush=True)
