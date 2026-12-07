@@ -13,9 +13,16 @@ ref=a.reference.resolve();dst=a.destination.resolve();motion=dict(np.load(ref/'g
 for path,first,last in a.segment:
  src=Path(path).resolve();first,last=int(first),int(last)
  if not 0<=first<=last<len(q):raise ValueError('Invalid segment interval')
- audit=json.loads((src/'wholebody_repair_audit.json').read_text())
- if not audit['candidate_valid']:raise ValueError('Rejected source candidate')
- available={row['frame']:row for row in audit['frames']};sq=np.load(src/'g1_motion.npz')['qpos'];so=np.load(src/'object_motion.npz')
+ if (src/'wholebody_repair_audit.json').exists():
+  audit=json.loads((src/'wholebody_repair_audit.json').read_text())
+  if not audit['candidate_valid']:raise ValueError('Rejected source candidate')
+  source_rows=audit['frames']
+ elif (src/'segment_export.json').exists():
+  export=json.loads((src/'segment_export.json').read_text())
+  if not export['frame_range'][0]<=first<=last<=export['frame_range'][1]:raise ValueError('Outside validated export interval')
+  source_rows=json.loads((src/'repair_rows.json').read_text())
+ else:raise ValueError('Missing validated source or exported segment receipt')
+ available={row['frame']:row for row in source_rows};sq=np.load(src/'g1_motion.npz')['qpos'];so=np.load(src/'object_motion.npz')
  for name in ['scene.xml','human_parameters.npz','retarget_receipt.json']:
   if hashlib.sha256((ref/name).read_bytes()).digest()!=hashlib.sha256((src/name).read_bytes()).digest():raise ValueError('Provenance mismatch: '+name)
  for name in ['position','quaternion_wxyz']:
