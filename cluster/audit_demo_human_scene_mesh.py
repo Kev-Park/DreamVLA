@@ -18,7 +18,7 @@ from fit_demo_dreamcontrol_hands import belongs, write
 from demo_triangle_box import triangle_box_overlap
 
 
-def run(folder, surface_correction=None, surface_sequence=None):
+def run(folder, surface_correction=None, surface_sequence=None, surface_playback=None):
     torch.set_num_threads(1)
     root = Path.home()/'kevin/GVHMR'
     os.chdir(root)
@@ -35,6 +35,12 @@ def run(folder, surface_correction=None, surface_sequence=None):
         if len(sequence['frames'])>len(h['incam_body_pose']) or not np.isfinite(sequence['offsets']).all():raise ValueError('Invalid surface correction sequence')
     selected_frame=int(correction['source_frame']) if correction is not None and 'source_frame' in correction else 0
     output=surface_correction.parent if surface_correction else surface_sequence.parent if surface_sequence else folder
+    playback=None
+    if surface_playback is not None:
+        if sequence is None or correction is not None:raise ValueError('Playback audit requires its endpoint sequence')
+        playback=json.loads((surface_playback/'playback_progress.json').read_text())
+        if Path(playback['source']).resolve()!=folder.resolve() or Path(playback['sequence']).resolve()!=surface_sequence.resolve():raise ValueError('Playback provenance mismatch')
+        output=surface_playback
     meta = json.loads((folder/'retarget_receipt.json').read_text())
     objects = np.load(folder/'object_motion.npz')
     m = mujoco.MjModel.from_xml_path(str(folder/'scene.xml'))
@@ -61,20 +67,44 @@ def run(folder, surface_correction=None, surface_sequence=None):
     rotation = np.array(meta['camera_to_robotworld_rotation'])
     scale = meta['human_to_robot_scale']
     count=len(sequence['frames']) if sequence is not None else len(h['incam_body_pose'])
-    for start in ([selected_frame] if correction is not None else range(0,count,4)):
-        end=start+1 if correction is not None else min(start+4,count)
-        params = {k:torch.tensor(h['incam_'+k][start:end]) for k in ['body_pose','betas','global_orient','transl']}
-        if 'incam_other_pose' in h.files:human.other_default_pose=torch.tensor(h['incam_other_pose'][start:end])
-        with torch.no_grad():
-            vertices = human(**params).numpy()
-        if correction is not None:
-            if not np.array_equal(correction['faces'],human.faces) or not np.allclose(vertices[0],correction['reference_vertices'],atol=1e-6,rtol=0):raise ValueError('Correction does not match the exact source pose')
-            vertices=vertices+correction['offset'][None]
-        if sequence is not None:vertices=vertices+sequence['offsets'][start:end]
+    def sampled_surfaces():
+        if playback is not None:
+            for receipt in playback['transitions']:
+                frame=int(receipt['frame']);start,end=frame-1,frame+1
+                params={k:torch.tensor(h['incam_'+k][start:end]) for k in ['body_pose','betas','global_orient','transl']}
+                if 'incam_other_pose' in h.files:human.other_default_pose=torch.tensor(h['incam_other_pose'][start:end])
+                with torch.no_grad():base=human(**params).numpy().astype(np.float64)
+                path=surface_playback/f'transition_{frame:04d}.npz'
+                if path.exists():
+                    saved=np.load(path)
+                    if not np.array_equal(saved['faces'],human.faces) or not np.array_equal(saved['source_frames'],[start,frame]):raise ValueError('Playback topology/frame mismatch')
+                    fractions=saved['fractions'];offsets=saved['offsets']
+                else:
+                    if receipt['nodes']!=2:raise ValueError('Missing corrected playback path')
+                    fractions=np.array([0.,1.]);offsets=sequence['offsets'][start:end]
+                if fractions[0]!=0 or fractions[-1]!=1 or np.any(np.diff(fractions)<=0):raise ValueError('Invalid playback times')
+                for first in range(0,len(fractions),4):
+                    t=fractions[first:first+4];vertices=(1-t[:,None,None])*base[0]+t[:,None,None]*base[1]+offsets[first:first+4]
+                    yield start+t,vertices
+            return
+        for start in ([selected_frame] if correction is not None else range(0,count,4)):
+            end=start+1 if correction is not None else min(start+4,count)
+            params={k:torch.tensor(h['incam_'+k][start:end]) for k in ['body_pose','betas','global_orient','transl']}
+            if 'incam_other_pose' in h.files:human.other_default_pose=torch.tensor(h['incam_other_pose'][start:end])
+            with torch.no_grad():vertices=human(**params).numpy()
+            if correction is not None:
+                if not np.array_equal(correction['faces'],human.faces) or not np.allclose(vertices[0],correction['reference_vertices'],atol=1e-6,rtol=0):raise ValueError('Correction does not match the exact source pose')
+                vertices=vertices+correction['offset'][None]
+            if sequence is not None:vertices=vertices+sequence['offsets'][start:end]
+            yield np.arange(start,end),vertices
+    for frame_ids,vertices in sampled_surfaces():
         vertices=vertices@rotation.T*scale+meta['camera_position']
         for k, world in enumerate(vertices):
-            f = start+k
-            d.mocap_pos[0]=objects['position'][f];d.mocap_quat[0]=objects['quaternion_wxyz'][f]
+            f=float(frame_ids[k]) if playback is not None else int(frame_ids[k])
+            lo=int(np.floor(f));hi=min(lo+1,len(objects['position'])-1);t=f-lo
+            d.mocap_pos[0]=(1-t)*objects['position'][lo]+t*objects['position'][hi]
+            qa=objects['quaternion_wxyz'][lo];qb=objects['quaternion_wxyz'][hi];qb=qb if qa@qb>=0 else -qb
+            d.mocap_quat[0]=(1-t)*qa+t*qb;d.mocap_quat[0]/=np.linalg.norm(d.mocap_quat[0])
             mujoco.mj_kinematics(m,d)
             contact_record=dict(frame=f,sole_gaps_m=[float('inf')]*2,digit_object_gaps_m={name:float('inf') for name in digits})
             for g in geoms:
@@ -111,10 +141,10 @@ def run(folder, surface_correction=None, surface_sequence=None):
                     if depth>worst.get(name,{}).get('depth_m',0):
                         worst[name]=dict(frame=f,depth_m=depth,interior_vertices=int((distance<-1e-8).sum()))
             support_contacts.append(contact_record)
-        if start%40==0:print('HUMAN_MESH_FRAME',start,flush=True)
+        if len(support_contacts)%40==0:print('HUMAN_MESH_SAMPLE',len(support_contacts),'source_frame',f,flush=True)
     report=dict(worst=worst,frames_with_intersections_by_geom=counts,unsupported_collision_geoms=skipped,
                 scope='SMPL-X skin vertices versus analytic solids and convex mesh collision hulls; self-intersection and triangle-only crossings are not tested',audit_modified_parameters=False)
-    report.update(frames_checked=len(support_contacts),full_source_sequence_checked=len(support_contacts)==len(h['incam_body_pose']),surface_correction=str(surface_correction or surface_sequence) if surface_correction or surface_sequence else None,penetration_tolerance_m=1e-8)
+    report.update(frames_checked=len(support_contacts),full_source_sequence_checked=playback is None and len(support_contacts)==len(h['incam_body_pose']),surface_correction=str(surface_correction or surface_sequence) if surface_correction or surface_sequence else None,penetration_tolerance_m=1e-8,playback_nodes_checked=playback is not None,playback_source=str(surface_playback) if surface_playback else None)
     report['triangle_box_interior_overlaps']=triangle_box_hits
     report['scope']='Skin vertices versus analytic solids/convex mesh hulls, plus triangle-interior overlap against boxes. Curved solids and mesh hulls retain vertex-only tests. No continuous-time certificate.'
     write(output/'human_scene_mesh_audit.json',report)
@@ -123,4 +153,4 @@ def run(folder, surface_correction=None, surface_sequence=None):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('folder',type=Path);g=p.add_mutually_exclusive_group();g.add_argument('--surface-correction',type=Path);g.add_argument('--surface-sequence',type=Path);a=p.parse_args();run(a.folder.resolve(),a.surface_correction.resolve() if a.surface_correction else None,a.surface_sequence.resolve() if a.surface_sequence else None)
+    p=argparse.ArgumentParser();p.add_argument('folder',type=Path);g=p.add_mutually_exclusive_group();g.add_argument('--surface-correction',type=Path);g.add_argument('--surface-sequence',type=Path);p.add_argument('--surface-playback',type=Path);a=p.parse_args();run(a.folder.resolve(),a.surface_correction.resolve() if a.surface_correction else None,a.surface_sequence.resolve() if a.surface_sequence else None,a.surface_playback.resolve() if a.surface_playback else None)
