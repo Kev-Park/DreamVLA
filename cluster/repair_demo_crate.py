@@ -581,6 +581,14 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     margins=physical_constraints(retry.x);_,_,_,_,verified=residuals()
                     accepted=bool(verified<=1e-8 and np.all(margins[1:]>=-.001))
                     print('CRATE_PREVIOUS_STANCE_POLISH',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
+                    if not accepted:
+                        # First reduce violated constraints directly; minimizing
+                        # displacement alone can stall on multiple active limits.
+                        feasibility=least_squares(lambda x:np.r_[np.minimum(physical_constraints(x),0.),1e-4*x],np.clip(retry.x,lo,hi),bounds=(lo,hi),max_nfev=200,ftol=1e-10,xtol=1e-10,gtol=1e-10)
+                        retry=minimize(lambda x:(float(x@x),2*x),feasibility.x,jac=True,bounds=list(zip(lo,hi)),constraints=[dict(type='ineq',fun=physical_constraints)],method='SLSQP',options=dict(maxiter=120,ftol=1e-12))
+                        margins=physical_constraints(retry.x);_,_,_,_,verified=residuals()
+                        accepted=bool(verified<=1e-8 and np.all(margins[1:]>=-.001))
+                        print('CRATE_FEASIBILITY_RETRY',dict(frame=f,accepted=accepted,margins=margins.tolist()),flush=True)
                     if not accepted:origin=failed_origin
                 if not accepted:d.qpos[:]=origin
         q[f] = d.qpos
