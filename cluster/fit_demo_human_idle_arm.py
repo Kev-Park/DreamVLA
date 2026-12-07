@@ -8,7 +8,7 @@ import argparse,json,os,sys,shutil
 from pathlib import Path
 import numpy as np,torch
 from demo_human_surface import load_surface
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('surface_progress',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('surface_progress',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--start-frame',type=int);a=p.parse_args()
 src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json']:
     if (src/name).exists():shutil.copy2(src/name,dst/name)
@@ -33,8 +33,13 @@ for iteration in range(250):
     if best is None or loss.item()<best[0]:best=(loss.item(),delta.detach().clone())
     loss.backward();opt.step()
     with torch.no_grad():delta.clamp_(-.15,.15)
-delta=best[1].numpy();before=old['incam_joints_smpl24'].copy();old['incam_body_pose']=old['incam_body_pose'].copy();old['incam_body_pose'][:,indices.numpy()]+=delta
-old['global_body_pose']=old['global_body_pose'].copy();old['global_body_pose'][:,indices.numpy()]+=delta
+delta=best[1].numpy();before=old['incam_joints_smpl24'].copy()
+gain=np.ones(len(before))
+if a.start_frame is not None:
+    if not 0<=a.start_frame<a.frame:raise ValueError('Correction onset must precede fitting frame')
+    t=np.clip((np.arange(len(before))-a.start_frame)/(a.frame-a.start_frame),0,1);gain=t*t*(3-2*t)
+old['incam_body_pose']=old['incam_body_pose'].copy();old['incam_body_pose'][:,indices.numpy()]+=gain[:,None]*delta
+old['global_body_pose']=old['global_body_pose'].copy();old['global_body_pose'][:,indices.numpy()]+=gain[:,None]*delta
 jmodel=SmplxLiteSmplN24().float().eval()
 for coordinate in ['incam','global']:
     joints=[]
@@ -47,4 +52,6 @@ np.savez(dst/'human_parameters.npz',**old);meta=json.loads((src/'retarget_receip
 K=old['K_fullimg'];project=lambda j:(lambda x:x[...,:2]/x[...,2:])(np.einsum('fij,fkj->fki',K,j));pixel=np.linalg.norm(project(old['incam_joints_smpl24'])-project(before),axis=-1)
 receipt=dict(candidate_only=True,source=str(src),joints=['left_collar','left_shoulder','left_elbow'],rotation_vector_offset_rad=delta.reshape(3,3).tolist(),maximum_axis_change_deg=float(np.degrees(abs(delta).max())),mean_joint_pixel_change=float(pixel.mean()),maximum_joint_pixel_change=float(pixel.max()),same_offset_all_frames=True,robot_qpos_unchanged=True,full_collision_review_required=True)
 receipt['fitting_frame']=a.frame
+receipt['same_offset_all_frames']=a.start_frame is None
+receipt['smooth_correction_onset_frame']=a.start_frame
 (dst/'idle_arm_correction.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt),flush=True)
