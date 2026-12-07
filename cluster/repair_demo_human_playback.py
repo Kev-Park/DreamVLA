@@ -34,22 +34,29 @@ for frame in ([a.frame] if a.frame is not None else range(1,len(z['frames']))):
  def energy(v,c):
   delta=(v-goal).ravel();return .5*delta@(Q@delta)+barrier(c,mesh,v)
  path=[x.copy()]
- for iteration in range(240):
-  direct=float(ipctk.compute_collision_free_stepsize(mesh,x,goal,narrow_phase_ccd=ccd))
-  if direct>=1-1e-12:path.append(goal.copy());break
-  c=contacts(x);gradient=Q@(x-goal).ravel()+barrier.gradient(c,mesh,x);H=Q+barrier.hessian(c,mesh,x,ipctk.PSDProjectionMethod.CLAMP)
-  direction,status=cg(H,-gradient,M=M,rtol=1e-8,atol=1e-10,maxiter=300)
-  if status or not np.isfinite(direction).all() or np.linalg.norm(H@direction+gradient)>1e-7*max(1.,np.linalg.norm(gradient)):direction=spsolve(H,-gradient)
-  step=direction.reshape(-1,3);fraction=.99*float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd));before=energy(x,c)
-  for backtrack in range(30):
-   trial=x+fraction*step
-   if energy(trial,contacts(trial))<=before+1e-12:break
-   fraction*=.5
-  else:raise RuntimeError('Playback line search stalled')
-  if np.linalg.norm(trial-x,axis=1).max()<1e-10:raise RuntimeError('Playback path stalled before connection')
-  x=trial;path.append(x.copy())
-  if iteration%10==0:print('PATH',frame,iteration,'remaining',float(np.linalg.norm(x-goal,axis=1).max()),'direct',direct,flush=True)
- else:raise RuntimeError('Playback connection budget exhausted')
+ # Short continuation targets keep avoidance localized instead of allowing
+ # different limbs to race toward the final endpoint at different rates.
+ for target_fraction in np.linspace(.125,1.,8):
+  goal=(1-target_fraction)*endpoints[0]+target_fraction*endpoints[1]
+  for iteration in range(120):
+   direct=float(ipctk.compute_collision_free_stepsize(mesh,x,goal,narrow_phase_ccd=ccd))
+   if direct>=1-1e-12:x=goal.copy();path.append(x.copy());break
+   c=contacts(x);gradient=Q@(x-goal).ravel()+barrier.gradient(c,mesh,x);H=Q+barrier.hessian(c,mesh,x,ipctk.PSDProjectionMethod.CLAMP)
+   direction,status=cg(H,-gradient,M=M,rtol=1e-8,atol=1e-10,maxiter=300)
+   if status or not np.isfinite(direction).all() or np.linalg.norm(H@direction+gradient)>1e-7*max(1.,np.linalg.norm(gradient)):direction=spsolve(H,-gradient)
+   step=direction.reshape(-1,3);fraction=.99*float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd));before=energy(x,c)
+   for backtrack in range(30):
+    trial=x+fraction*step
+    if energy(trial,contacts(trial))<=before+1e-12:break
+    fraction*=.5
+   else:raise RuntimeError('Playback line search stalled')
+   change=float(np.linalg.norm(trial-x,axis=1).max());x=trial;path.append(x.copy())
+   if iteration%10==0:print('PATH',frame,target_fraction,iteration,'remaining',float(np.linalg.norm(x-goal,axis=1).max()),'direct',direct,flush=True)
+   if change<1e-6:
+    if target_fraction<1:break
+    raise RuntimeError('Playback path stalled before final endpoint')
+  else:
+   if target_fraction==1:raise RuntimeError('Playback connection budget exhausted')
  path=np.array(path)
  # Match source-motion progress rather than optimizer arc length: skin
  # avoidance iterations must not advance the underlying skeletal clock.
