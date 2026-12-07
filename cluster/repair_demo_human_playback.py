@@ -11,7 +11,7 @@ from scipy.sparse.linalg import cg,spsolve,factorized,LinearOperator
 from demo_human_surface import load_surface
 from demo_ground_clearance import ground_height
 
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('destination',type=Path);g=p.add_mutually_exclusive_group();g.add_argument('--frame',type=int);g.add_argument('--frame-range',type=int,nargs=2);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('destination',type=Path);p.add_argument('--reverse-solve',action='store_true');g=p.add_mutually_exclusive_group();g.add_argument('--frame',type=int);g.add_argument('--frame-range',type=int,nargs=2);a=p.parse_args()
 src=a.source.resolve();z=np.load(a.sequence);dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
 torch.set_num_threads(1);ipctk.set_num_threads(len(os.sched_getaffinity(0)))
 root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
@@ -30,7 +30,9 @@ for frame in selected:
  params={k:torch.tensor(h['incam_'+k][frame-1:frame+1]) for k in ['body_pose','betas','global_orient','transl']}
  if 'incam_other_pose' in h:model.other_default_pose=torch.tensor(h['incam_other_pose'][frame-1:frame+1])
  with torch.no_grad():base=model(**params).numpy().astype(np.float64)
- endpoints=base+z['offsets'][frame-1:frame+1];x=endpoints[0].copy();goal=endpoints[1];mesh=ipctk.CollisionMesh(x,edges,faces)
+ endpoints=base+z['offsets'][frame-1:frame+1]
+ if a.reverse_solve:endpoints=endpoints[::-1].copy()
+ x=endpoints[0].copy();goal=endpoints[1];mesh=ipctk.CollisionMesh(x,edges,faces)
  if any(ipctk.has_intersections(mesh,v) for v in endpoints):raise RuntimeError('Endpoint intersection')
  def contacts(v):
   c=ipctk.NormalCollisions();c.build(mesh,v,.001);return c
@@ -77,6 +79,8 @@ for frame in selected:
   else:
    if target_fraction==1:raise RuntimeError('Playback connection budget exhausted')
  path=np.array(path)
+ if a.reverse_solve:
+  path=path[::-1].copy();endpoints=endpoints[::-1].copy()
  # Match source-motion progress rather than optimizer arc length: skin
  # avoidance iterations must not advance the underlying skeletal clock.
  direction=(endpoints[1]-endpoints[0]).ravel();denom=float(direction@direction)
