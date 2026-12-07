@@ -74,7 +74,7 @@ objects=np.load(src/'object_motion.npz');scene_data.mocap_pos[0]=objects['positi
 sv,sf,snames=static_box_surface(scene,scene_data,meta,np.stack([x,target(1.)]))
 ov,of,onames=held_object_surface(scene,scene_data,meta);static_vertices=np.vstack([sv,ov]);static_faces=np.vstack([sf,of+len(sv)])
 count=len(x);full=lambda v:np.vstack([v,static_vertices])
-all_faces=np.vstack([faces,static_faces+count]);all_edges=np.unique(np.sort(np.concatenate([all_faces[:,[0,1]],all_faces[:,[1,2]],all_faces[:,[2,0]]]),axis=1),axis=0)
+all_faces=np.vstack([faces,static_faces+count]).astype(np.int32);all_edges=np.unique(np.sort(np.concatenate([all_faces[:,[0,1]],all_faces[:,[1,2]],all_faces[:,[2,0]]]),axis=1),axis=0)
 mesh=ipctk.CollisionMesh(full(x),all_edges,all_faces);mesh.can_collide=ipctk.make_static_obstacle_filter(count)
 (dst/'obstacle_receipt.json').write_text(json.dumps(dict(fixed_frame=a.frame,static_boxes=snames,object_geoms=onames,cylinder_approximation='128-sided circumscribed; 1 micrometer padding',independent_analytic_audit_required=True),indent=2))
 if ipctk.has_intersections(mesh,full(x)):raise RuntimeError('Initial canonical shape intersects; refusing unsafe IPC initialization')
