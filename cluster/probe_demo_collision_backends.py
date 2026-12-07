@@ -10,8 +10,12 @@ q=np.load(a.folder/'g1_motion.npz')['qpos'][a.frame];o=np.load(a.folder/'object_
 d.mocap_pos[0]=o['position'][a.frame];d.mocap_quat[0]=o['quaternion_wxyz'][a.frame]
 g=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_GEOM,'dc_geom_110')
 b=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_GEOM,'v6_table_apron_backing_1_-1')
-assert m.geom_type[g]==mujoco.mjtGeom.mjGEOM_MESH and m.geom_type[b]==mujoco.mjtGeom.mjGEOM_BOX
-mesh=m.geom_dataid[g];vertices=m.mesh_vert[m.mesh_vertadr[mesh]:m.mesh_vertadr[mesh]+m.mesh_vertnum[mesh]]
+assert m.geom_type[b]==mujoco.mjtGeom.mjGEOM_BOX
+if m.geom_type[g]==mujoco.mjtGeom.mjGEOM_MESH:
+ mesh=m.geom_dataid[g];vertices=m.mesh_vert[m.mesh_vertadr[mesh]:m.mesh_vertadr[mesh]+m.mesh_vertnum[mesh]]
+elif m.geom_type[g]==mujoco.mjtGeom.mjGEOM_BOX:
+ vertices=(np.indices((2,2,2)).reshape(3,-1).T*2-1)*m.geom_size[g]
+else:raise ValueError('Probe requires polyhedral first geometry')
 rows=[]
 for backend,flags,tolerance,iterations in [('native_default',0,m.opt.ccd_tolerance,m.opt.ccd_iterations),('native_precise',0,1e-10,1000),('libccd',int(mujoco.mjtDisableBit.mjDSBL_NATIVECCD),1e-10,1000)]:
  m.opt.disableflags=flags;m.opt.ccd_tolerance=tolerance;m.opt.ccd_iterations=iterations;m.geom_margin[:]=.008;m.pair_margin[:]=.008
