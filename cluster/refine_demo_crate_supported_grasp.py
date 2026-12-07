@@ -45,5 +45,5 @@ def cost(x):
   (a.destination/'best_candidate.json').write_text(json.dumps(row,indent=2))
  if calls%100==0:print('GRASP',calls,best,flush=True)
  return score
-fit=minimize(cost,seed,method='SLSQP',bounds=bounds,options=dict(maxiter=500,ftol=1e-12))
+fit=minimize(lambda x:cost(x)/1e4,seed,method='SLSQP',bounds=bounds,options=dict(maxiter=500,ftol=1e-12))
 (a.destination/'completion.json').write_text(json.dumps(dict(optimizer_success=bool(fit.success),message=fit.message,evaluations=calls,best_score=best,wholebody_not_checked=True),indent=2));print('CRATE_GRASP_SEARCH_COMPLETE',flush=True)
