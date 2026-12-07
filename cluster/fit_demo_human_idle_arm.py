@@ -8,7 +8,7 @@ import argparse,json,os,sys,shutil
 from pathlib import Path
 import numpy as np,torch
 from demo_human_surface import load_surface
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('surface_progress',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--start-frame',type=int);p.add_argument('--include-wrist',action='store_true');p.add_argument('--outward-clearance-m',type=float,default=0);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('surface_progress',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--start-frame',type=int);p.add_argument('--include-wrist',action='store_true');p.add_argument('--include-fingers',action='store_true',help='Fit the free left hand articulation too; never use for an established grasp without contact validation');p.add_argument('--outward-clearance-m',type=float,default=0);a=p.parse_args()
 src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json','human_surface_settings.json']:
     if (src/name).exists():shutil.copy2(src/name,dst/name)
@@ -31,15 +31,21 @@ if a.outward_clearance_m:
  target=original+gain[:,None]*torch.tensor(direction,dtype=torch.float32)[None]*(a.outward_clearance_m/scale)
 distance=(target-original).norm(dim=1);weights=1+20*(distance[ids]>.005).float()
 fit_joints=[13,16,18]+([20] if a.include_wrist else [])
-indices=torch.tensor([3*(j-1)+axis for j in fit_joints for axis in range(3)]);delta=torch.zeros(len(indices),requires_grad=True);opt=torch.optim.Adam([delta],lr=.008)
+indices=torch.tensor([3*(j-1)+axis for j in fit_joints for axis in range(3)]);delta=torch.zeros(len(indices),requires_grad=True)
+finger_delta=torch.zeros(45,requires_grad=True);original_other=model.other_default_pose.detach().clone()
+opt=torch.optim.Adam([delta]+([finger_delta] if a.include_fingers else []),lr=.008)
 best=None
 for iteration in range(250):
     opt.zero_grad();pose=params['body_pose'].clone();pose[:,indices]=pose[:,indices]+delta
+    other=original_other.clone()
+    if a.include_fingers:other[:,9:54]+=finger_delta
+    model.other_default_pose=other
     prediction=model(**dict(params,body_pose=pose))[0]
     loss=(((prediction[ids]-target[ids])**2).sum(1)*weights).mean()+.0001*(delta**2).sum()
-    if best is None or loss.item()<best[0]:best=(loss.item(),delta.detach().clone())
+    if a.include_fingers:loss=loss+.00001*(finger_delta**2).sum()
+    if best is None or loss.item()<best[0]:best=(loss.item(),delta.detach().clone(),finger_delta.detach().clone())
     loss.backward();opt.step()
-    with torch.no_grad():delta.clamp_(-.15,.15)
+    with torch.no_grad():delta.clamp_(-.15,.15);finger_delta.clamp_(-.35,.35)
 delta=best[1].numpy();before=old['incam_joints_smpl24'].copy()
 gain=np.ones(len(before))
 if a.start_frame is not None:
@@ -47,6 +53,10 @@ if a.start_frame is not None:
     t=np.clip((np.arange(len(before))-a.start_frame)/(a.frame-a.start_frame),0,1);gain=t*t*(3-2*t)
 old['incam_body_pose']=old['incam_body_pose'].copy();old['incam_body_pose'][:,indices.numpy()]+=gain[:,None]*delta
 old['global_body_pose']=old['global_body_pose'].copy();old['global_body_pose'][:,indices.numpy()]+=gain[:,None]*delta
+if a.include_fingers:
+    for coordinate in ['incam','global']:
+        old[coordinate+'_other_pose']=old[coordinate+'_other_pose'].copy()
+        old[coordinate+'_other_pose'][:,9:54]+=gain[:,None]*best[2].numpy()
 jmodel=SmplxLiteSmplN24().float().eval()
 for coordinate in ['incam','global']:
     joints=[]
@@ -63,5 +73,7 @@ receipt['joints']=['left_collar','left_shoulder','left_elbow']+(['left_wrist'] i
 receipt['same_offset_all_frames']=a.start_frame is None
 receipt['smooth_correction_onset_frame']=a.start_frame
 receipt['outward_clearance_target_m']=a.outward_clearance_m
+receipt['left_fingers_refit']=a.include_fingers
+receipt['left_finger_offset_rad']=best[2].reshape(-1,3).tolist() if a.include_fingers else None
 (dst/'idle_arm_correction.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt),flush=True)
 
