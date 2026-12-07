@@ -11,7 +11,7 @@ for folder,first,last in a.segment:
   for proc in Path('/proc').glob('[0-9]*'):
    try:
     cmd=(proc/'cmdline').read_bytes().split(b'\0')
-    if proc.stat().st_uid==os.getuid() and str(folder).encode() in cmd and any(x.endswith((b'/repair_demo_wholebody.py',b'/repair_demo_crate.py')) for x in cmd):workers.append(int(proc.name))
+    if proc.stat().st_uid==os.getuid() and str(folder).encode() in cmd and any(x.endswith((b'/repair_demo_wholebody.py',b'/repair_demo_crate.py',b'/export_demo_repair_segment.py')) for x in cmd):workers.append(int(proc.name))
    except OSError:pass
   if not workers:raise RuntimeError('No live worker or validated receipt: '+str(folder))
   log.write_text(json.dumps(dict(stage='waiting_for_segment',folder=str(folder),pids=workers),indent=2));time.sleep(15)
