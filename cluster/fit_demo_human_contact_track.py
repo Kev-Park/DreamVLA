@@ -1,0 +1,73 @@
+"""Transfer an audited human grasp through an existing object track.
+
+Only a candidate: all modified skin poses and inter-frame paths require audits.
+"""
+import argparse,json,shutil,os,sys
+from pathlib import Path
+import numpy as np,torch
+from scipy.spatial.transform import Rotation
+from demo_human_surface import load_surface
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('template',type=Path);p.add_argument('correction',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame-range',type=int,nargs=2,required=True);a=p.parse_args()
+src=a.source.resolve();out=a.destination.resolve();out.mkdir(parents=True,exist_ok=False)
+for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json','human_surface_settings.json']:
+ if (src/name).exists():shutil.copy2(src/name,out/name)
+for name in ['environment','human_surface_model.npz']:
+ if (src/name).exists():(out/name).symlink_to((src/name).resolve(),target_is_directory=(src/name).is_dir())
+torch.set_num_threads(1);root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
+from hmr4d.utils.body_model.smplx_lite import SmplxLite,SmplxLiteSmplN24
+device='cuda';t=lambda x:torch.tensor(np.array(x),dtype=torch.float32,device=device)
+model=load_surface(SmplxLite().to(device).eval(),src);h=dict(np.load(src/'human_parameters.npz'));original={k:v.copy() for k,v in h.items()};template=np.load(a.template/'human_parameters.npz');correction=np.load(a.correction);seq=np.load(a.sequence);f=int(correction['source_frame'])
+meta=json.loads((src/'retarget_receipt.json').read_text());tm=json.loads((a.template/'retarget_receipt.json').read_text())
+for k in ['camera_to_robotworld_rotation','human_to_robot_scale','camera_position']:
+ if not np.array_equal(meta[k],tm[k]):raise ValueError('Template world transform differs')
+if not np.array_equal(model.faces,correction['faces']) or not np.array_equal(model.faces,seq['faces']):raise ValueError('Surface topology mismatch')
+R=t(meta['camera_to_robotworld_rotation']);scale=meta['human_to_robot_scale'];origin=t(meta['camera_position']);obj=np.load(src/'object_motion.npz');to=np.load(a.template/'object_motion.npz')
+if not np.array_equal(obj['position'],to['position']) or not np.array_equal(obj['quaternion_wxyz'],to['quaternion_wxyz']):raise ValueError('Template has another object route')
+model.other_default_pose=t(template['incam_other_pose'][f:f+1])
+with torch.no_grad():v=model(**{k:t(template['incam_'+k][f:f+1]) for k in ['body_pose','betas','global_orient','transl']})[0]
+if not np.allclose(v.cpu().numpy(),correction['reference_vertices'],atol=1e-6,rtol=0):raise ValueError('Template correction does not match pose')
+rotations=Rotation.from_quat(obj['quaternion_wxyz'][:,[1,2,3,0]]).as_matrix();world=(v+t(correction['offset']))@R.T*scale+origin;local=(world-t(obj['position'][f]))@t(rotations[f])
+labels=model.lbs_weights.argmax(1);groups=[torch.where(labels==j)[0] for j in [21,40,43,52,42,45,54]];anchors=torch.stack([local[ids].mean(0) for ids in groups]);hand_ids=torch.where((labels==21)|(labels>=40))[0]
+indices=torch.tensor([3*(j-1)+k for j in [14,17,19,21] for k in range(3)],device=device);finger_indices=torch.arange(54,99,device=device)
+# Vessel and cap dimensions come directly from the unchanged scene.
+import mujoco
+m=mujoco.MjModel.from_xml_path(str(src/'scene.xml'));oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');geoms=[g for g in range(m.ngeom) if m.geom_bodyid[g]==oid and m.geom_contype[g]]
+if any(m.geom_type[g]!=mujoco.mjtGeom.mjGEOM_CYLINDER for g in geoms):raise ValueError('This contact track requires cylindrical vessel/cap geometry')
+colliders=[(t(m.geom_pos[g]),t(Rotation.from_quat(m.geom_quat[g,[1,2,3,0]]).as_matrix()),float(m.geom_size[g,0]),float(m.geom_size[g,1])) for g in geoms]
+first,last=a.frame_range
+if not 0<=first<=f<=last<len(h['incam_body_pose']):raise ValueError('Invalid contact span')
+rows=[];previous=None
+for start in range(first,last+1,8):
+ frames=np.arange(start,min(start+8,last+1));params={k:t(original['incam_'+k][frames]) for k in ['body_pose','betas','global_orient','transl']};other=t(original['incam_other_pose'][frames]);other[:,finger_indices]=t(template['incam_other_pose'][f,finger_indices.cpu().numpy()]);model.other_default_pose=other
+ offset=t(seq['offsets'][frames]);orot=t(rotations[frames]);opos=t(obj['position'][frames]);delta=torch.zeros((len(frames),12),device=device,requires_grad=True)
+ with torch.no_grad():delta[:]=t(template['incam_body_pose'][f,indices.cpu().numpy()]-original['incam_body_pose'][f,indices.cpu().numpy()]) if previous is None else previous
+ optim=torch.optim.Adam([delta],lr=.003);best=None
+ def evaluate():
+  pose=params['body_pose'].clone();pose[:,indices]+=delta;vertices=model(**dict(params,body_pose=pose));w=(vertices+offset)@R.T*scale+origin;l=torch.bmm(w-opos[:,None],orot)
+  distances=[]
+  for c,r,rad,height in colliders:
+   q=(l[:,hand_ids]-c)@r;q=torch.stack([q[...,:2].norm(dim=-1)-rad,q[...,2].abs()-height],dim=-1);distances.append(q.clamp_min(0).norm(dim=-1)+q.amax(-1).clamp_max(0))
+  sdf=torch.stack(distances).amin(0);pred=torch.stack([l[:,ids].mean(1) for ids in groups],dim=1);return pose,pred,sdf
+ for step in range(1800):
+  if step==500:
+   with torch.no_grad():delta.copy_(best[1])
+   optim=torch.optim.Adam([delta],lr=.0005)
+  optim.zero_grad();pose,pred,sdf=evaluate();violation=(.0002-sdf).clamp_min(0)
+  smooth=(delta[1:]-delta[:-1]).square().mean() if len(frames)>1 else delta.sum()*0
+  if previous is not None:smooth=smooth+(delta[0]-previous).square().mean()
+  loss=(pred-anchors).square().sum(-1).mean()*100+1e6*(violation.square().mean()+violation.square().amax())+.002*delta.square().mean()+.01*smooth
+  if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone())
+  loss.backward();optim.step()
+  with torch.no_grad():delta[:,:9].clamp_(-.35,.35);delta[:,9:].clamp_(-.6,.6)
+ with torch.no_grad():delta.copy_(best[1]);pose,pred,sdf=evaluate();changes=delta.cpu().numpy();previous=delta[-1].detach().clone();errors=(pred-anchors).norm(dim=-1).amax(-1).cpu().numpy();penetration=(-sdf).clamp_min(0).amax(-1).cpu().numpy()
+ for coordinate in ['incam','global']:
+  h[coordinate+'_body_pose'][np.ix_(frames,indices.cpu().numpy())]+=changes
+  h[coordinate+'_other_pose'][np.ix_(frames,finger_indices.cpu().numpy())]+=other[:,finger_indices].cpu().numpy()-original['incam_other_pose'][np.ix_(frames,finger_indices.cpu().numpy())]
+ for frame,error,depth in zip(frames,errors,penetration):rows.append(dict(frame=int(frame),maximum_anchor_error_m=float(error),maximum_hand_object_penetration_m=float(depth)))
+ (out/'contact_track_progress.json').write_text(json.dumps(dict(candidate_only=True,frames=rows,self_scene_temporal_audits_required=True),indent=2));print('CONTACT_BLOCK',start,rows[-1],flush=True)
+jmodel=SmplxLiteSmplN24().to(device).eval()
+for coordinate in ['incam','global']:
+ jmodel.other_default_pose=t(h[coordinate+'_other_pose'])
+ with torch.no_grad():h[coordinate+'_joints_smpl24']=jmodel(**{k:t(h[coordinate+'_'+k]) for k in ['body_pose','betas','global_orient','transl']}).cpu().numpy()
+np.savez(out/'human_parameters.npz',**h);motion=dict(np.load(src/'g1_motion.npz'));motion['target_joints_zup']=h['incam_joints_smpl24']@np.array(meta['camera_to_robotworld_rotation']).T*scale+np.array(meta['camera_position']);np.savez(out/'g1_motion.npz',**motion)
+(out/'contact_track_audit.json').write_text(json.dumps(dict(candidate_only=True,source=str(src),template=str(a.template),correction=str(a.correction),frame_range=[first,last],frames=rows,object_and_robot_motion_unchanged=True,self_scene_temporal_audits_required=True),indent=2));print('CONTACT_TRACK_CANDIDATE_COMPLETE',flush=True)
