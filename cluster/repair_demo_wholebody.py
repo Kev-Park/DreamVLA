@@ -151,6 +151,9 @@ def run(source, destination, only_frame=None, frame_range=None):
             carry=float(np.clip((objects['position'][f,2]-.28)/.27,0,1))
             relaxed=np.array([-.08*np.cos(yaw)-.18*np.sin(yaw),-.08*np.sin(yaw)+.18*np.cos(yaw),-.22])
             unused_offset=unused_offset*(1-carry)+relaxed*carry
+        if canonical_grasp:
+            # Observe the idle arm instead of inventing a behind-the-body pose.
+            unused_offset=observed_joints[f,20]-observed_joints[f,0]
         initial_grip = d.xpos[wrist] + d.xmat[wrist].reshape(3, 3) @ grip_offset
         initial_rotation = d.xmat[wrist].reshape(3, 3).copy()
         torso_up=d.xmat[torso].reshape(3,3)[:,2].copy()
@@ -216,8 +219,9 @@ def run(source, destination, only_frame=None, frame_range=None):
                 task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*finger_weight)
             mujoco.mj_jac(m,d,j1,None,d.xpos[left_wrist],left_wrist)
             mujoco.mj_jac(m,d,j2,None,d.xpos[pelvis],pelvis)
-            task_j.extend((j1-j2)[:,active]*12)
-            task_e.extend((d.xpos[pelvis]+unused_offset-d.xpos[left_wrist])*12)
+            idle_weight=40 if canonical_grasp else 12
+            task_j.extend((j1-j2)[:,active]*idle_weight)
+            task_e.extend((d.xpos[pelvis]+unused_offset-d.xpos[left_wrist])*idle_weight)
             for b, point, target, weight in [
                 (feet[0], d.xpos[feet[0]], foot_positions[0], 1200 if canonical_grasp else 80),
                 (feet[1], d.xpos[feet[1]], foot_positions[1], 1200 if canonical_grasp else 80),
@@ -244,9 +248,11 @@ def run(source, destination, only_frame=None, frame_range=None):
                 # torso straightening to the height of the lifted object.
                 mujoco.mj_jac(m,d,None,rotj,d.xpos[torso],torso)
                 posture_error=Rotation.from_matrix(source_torso_rotation@d.xmat[torso].reshape(3,3).T).as_rotvec()
-                task_j.extend(rotj[:,active]*10)
-                task_e.extend(posture_error*10)
-                row=np.zeros(dim);row[2]=10;task_j.append(row);task_e.append((observed_joints[f,0,2]-d.qpos[2])*10)
+                task_j.extend(rotj[:,active]*100)
+                task_e.extend(posture_error*100)
+                mujoco.mj_jac(m,d,j1,None,d.xpos[pelvis],pelvis)
+                task_j.extend(j1[:,active]*100)
+                task_e.extend((observed_joints[f,0]-d.xpos[pelvis])*100)
             elif clip in [3,4] and lift_blend>0:
                 mujoco.mj_jac(m,d,None,rotj,d.xpos[torso],torso)
                 current_up=d.xmat[torso].reshape(3,3)[:,2]
