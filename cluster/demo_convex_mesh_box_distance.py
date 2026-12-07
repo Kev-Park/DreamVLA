@@ -17,8 +17,8 @@ def mesh_box_distance(m,d,g,h,limit=.001):
         first=int(m.mesh_vertadr[mesh]);count=int(m.mesh_vertnum[mesh])
         vertices=np.asarray(m.mesh_vert[first:first+count],dtype=float)*1000
         hull=ConvexHull(vertices)
-        _cache[key]=(vertices[hull.vertices].copy(),hull.equations.copy())
-    vertices,planes=_cache[key]
+        _cache[key]=(m,vertices[hull.vertices].copy(),hull.equations.copy())
+    _,vertices,planes=_cache[key]
     rg=d.geom_xmat[g].reshape(3,3);rh=d.geom_xmat[h].reshape(3,3)
     transform=rh.T@rg;translation=rh.T@(d.geom_xpos[g]-d.geom_xpos[h])*1000
     v=vertices@transform.T+translation;size=m.geom_size[h]*1000
@@ -36,7 +36,7 @@ def mesh_box_distance(m,d,g,h,limit=.001):
     if gap<=1e-7:return 0.,None
     normal=delta/gap
     lower=-float(abs(normal)@size)-float((v@normal).max())
-    if gap-lower>1e-4:raise ValueError('Convex distance failed independent support-plane bound')
+    if gap-lower>1e-4:raise ValueError(f'Convex distance failed support-plane bound: geoms={g,h}, gap_mm={gap}, lower_mm={lower}, status={fit.message}')
     if gap>=limit*1000:return limit,None
     points=np.stack([x[:3],x[3:]])/1000@rh.T+d.geom_xpos[h]
     return gap/1000,points
