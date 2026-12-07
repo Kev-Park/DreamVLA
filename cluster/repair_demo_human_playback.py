@@ -5,12 +5,13 @@ path requires a separate scene audit before playback; it is not promoted here.
 """
 import argparse,json,os,sys
 from pathlib import Path
-import numpy as np,torch,ipctk
+import numpy as np,torch,ipctk,mujoco
 from scipy.sparse import coo_matrix,diags,eye,kron
 from scipy.sparse.linalg import cg,spsolve,factorized,LinearOperator
 from demo_human_surface import load_surface
+from demo_ground_clearance import ground_height
 
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('destination',type=Path);g=p.add_mutually_exclusive_group();g.add_argument('--frame',type=int);g.add_argument('--frame-range',type=int,nargs=2);a=p.parse_args()
 src=a.source.resolve();z=np.load(a.sequence);dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
 torch.set_num_threads(1);ipctk.set_num_threads(len(os.sched_getaffinity(0)))
 root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
@@ -21,8 +22,10 @@ edges=np.unique(np.sort(np.concatenate([faces[:,[0,1]],faces[:,[1,2]],faces[:,[2
 adj=coo_matrix((np.ones(2*len(edges)),(np.r_[edges[:,0],edges[:,1]],np.r_[edges[:,1],edges[:,0]])),shape=(len(z['offsets'][0]),)*2).tocsr()
 lap=diags(np.asarray(adj.sum(1)).ravel())-adj;Q=kron(eye(adj.shape[0])+2*lap,eye(3),format='csc');solve=factorized(Q);M=LinearOperator(Q.shape,matvec=solve,dtype=np.float64)
 barrier=ipctk.BarrierPotential(.001,1e8);ccd=ipctk.TightInclusionCCD(tolerance=1e-8,max_iterations=1000000,conservative_rescaling=.8)
+scene=mujoco.MjModel.from_xml_path(str(src/'scene.xml'));sd=mujoco.MjData(scene);mujoco.mj_kinematics(scene,sd);floor=ground_height(scene,sd);meta=json.loads((src/'retarget_receipt.json').read_text());normal=np.array(meta['camera_to_robotworld_rotation'])[2]*meta['human_to_robot_scale'];origin=meta['camera_position'][2]
 rows=[]
-for frame in ([a.frame] if a.frame is not None else range(1,len(z['frames']))):
+selected=[a.frame] if a.frame is not None else range(a.frame_range[0],a.frame_range[1]+1) if a.frame_range else range(1,len(z['frames']))
+for frame in selected:
  if not 1<=frame<len(z['frames']):raise ValueError('Invalid endpoint frame')
  params={k:torch.tensor(h['incam_'+k][frame-1:frame+1]) for k in ['body_pose','betas','global_orient','transl']}
  if 'incam_other_pose' in h:model.other_default_pose=torch.tensor(h['incam_other_pose'][frame-1:frame+1])
@@ -36,7 +39,8 @@ for frame in ([a.frame] if a.frame is not None else range(1,len(z['frames']))):
  path=[x.copy()]
  # Short continuation targets keep avoidance localized instead of allowing
  # different limbs to race toward the final endpoint at different rates.
- for target_fraction in np.linspace(.125,1.,8):
+ initial_fraction=float(ipctk.compute_collision_free_stepsize(mesh,x,goal,narrow_phase_ccd=ccd))
+ for target_fraction in ([1.] if initial_fraction>=1-1e-12 else np.linspace(.125,1.,8)):
   goal=(1-target_fraction)*endpoints[0]+target_fraction*endpoints[1]
   for iteration in range(120):
    direct=float(ipctk.compute_collision_free_stepsize(mesh,x,goal,narrow_phase_ccd=ccd))
@@ -44,7 +48,9 @@ for frame in ([a.frame] if a.frame is not None else range(1,len(z['frames']))):
    c=contacts(x);gradient=Q@(x-goal).ravel()+barrier.gradient(c,mesh,x);H=Q+barrier.hessian(c,mesh,x,ipctk.PSDProjectionMethod.CLAMP)
    direction,status=cg(H,-gradient,M=M,rtol=1e-8,atol=1e-10,maxiter=300)
    if status or not np.isfinite(direction).all() or np.linalg.norm(H@direction+gradient)>1e-7*max(1.,np.linalg.norm(gradient)):direction=spsolve(H,-gradient)
-   step=direction.reshape(-1,3);fraction=.99*float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd));before=energy(x,c)
+   step=direction.reshape(-1,3)
+   missing=np.maximum(floor+.0001-((x+step)@normal+origin),0);step+=missing[:,None]*normal/np.dot(normal,normal)
+   fraction=.99*float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd));before=energy(x,c)
    for backtrack in range(30):
     trial=x+fraction*step
     if energy(trial,contacts(trial))<=before+1e-12:break
@@ -70,6 +76,6 @@ for frame in ([a.frame] if a.frame is not None else range(1,len(z['frames']))):
   raise RuntimeError('Playback deformation exceeds unchanged 2 cm limit')
  checks=[float(ipctk.compute_collision_free_stepsize(mesh,u,v,narrow_phase_ccd=ccd)) for u,v in zip(path[:-1],path[1:])]
  if min(checks)<1-1e-12:raise RuntimeError('Independent path CCD audit failed')
- np.savez(dst/f'transition_{frame:04d}.npz',fractions=times,offsets=offsets,source_frames=np.array([frame-1,frame]),faces=faces)
+ if len(path)>2:np.savez(dst/f'transition_{frame:04d}.npz',fractions=times,offsets=offsets,source_frames=np.array([frame-1,frame]),faces=faces)
  row=dict(frame=frame,nodes=len(path),max_offset_m=max_offset,minimum_ccd_fraction=min(checks),endpoints_unchanged=True,scene_checked=False);rows.append(row)
  (dst/'playback_progress.json').write_text(json.dumps(dict(source=str(src),sequence=str(a.sequence),transitions=rows,candidate_only=True),indent=2));print(json.dumps(row),flush=True)
