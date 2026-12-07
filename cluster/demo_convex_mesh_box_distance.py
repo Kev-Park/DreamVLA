@@ -29,7 +29,7 @@ def mesh_box_distance(m,d,g,h,limit=.001):
     def objective(x):
         delta=x[:3]-x[3:];return .5*float(delta@delta),np.r_[delta,-delta]
     center=v.mean(0);initial=np.r_[center,np.clip(center,-size,size)]
-    fit=minimize(objective,initial,jac=True,method='SLSQP',bounds=[(None,None)]*3+list(zip(-size,size)),constraints=[dict(type='ineq',fun=lambda x:b-C@x,jac=lambda x:-C)],options=dict(ftol=1e-12,maxiter=150))
+    fit=minimize(objective,initial,jac=True,method='SLSQP',bounds=[(None,None)]*3+list(zip(-size,size)),constraints=[dict(type='ineq',fun=lambda x:b-C@x,jac=lambda x:-C)],options=dict(ftol=1e-20,maxiter=300))
     x=fit.x;delta=x[3:]-x[:3];gap=float(np.linalg.norm(delta))
     violation=max(float((A@x[:3]-b).max()),float((abs(x[3:])-size).max()))
     if violation>1e-5:raise ValueError('Convex distance QP violated geometry constraints')
