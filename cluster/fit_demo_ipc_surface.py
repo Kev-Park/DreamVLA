@@ -6,7 +6,7 @@ frame from the previous collision-free surface. Scene collisions remain a
 separate required check; these outputs are never promoted automatically.
 No posed boolean union or removal of intersecting limbs is performed.
 """
-import argparse,json,os,sys,faulthandler
+import argparse,json,os,sys,faulthandler,shutil
 from pathlib import Path
 import numpy as np
 import torch
@@ -27,6 +27,7 @@ if resume is not None:
     if not np.isfinite(resume['offsets']).all() or np.linalg.norm(resume['offsets'],axis=-1).max()>.02:raise ValueError('Invalid resume deformation')
     a.frame=int(resume['frames'][-1])
 src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
+shutil.copy2(__file__,dst/'surface_fit_source.py')
 ipctk.set_num_threads(len(os.sched_getaffinity(0)))
 faulthandler.dump_traceback_later(120,repeat=True)
 torch.set_num_threads(1);root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))

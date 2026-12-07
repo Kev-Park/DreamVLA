@@ -9,6 +9,7 @@ from scipy.spatial.transform import Rotation
 from demo_human_surface import load_surface
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('template',type=Path);p.add_argument('correction',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame-range',type=int,nargs=2,required=True);a=p.parse_args()
 src=a.source.resolve();out=a.destination.resolve();out.mkdir(parents=True,exist_ok=False)
+shutil.copy2(__file__,out/'contact_fit_source.py')
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json','human_surface_settings.json']:
  if (src/name).exists():shutil.copy2(src/name,out/name)
 for name in ['environment','human_surface_model.npz']:
@@ -69,7 +70,7 @@ for start in range(first,last+1,8):
   h[coordinate+'_body_pose'][np.ix_(frames,indices.cpu().numpy())]+=changes
   h[coordinate+'_other_pose'][np.ix_(frames,finger_indices.cpu().numpy())]+=other[:,finger_indices].cpu().numpy()-original['incam_other_pose'][np.ix_(frames,finger_indices.cpu().numpy())]
  for frame,error,depth in zip(frames,errors,penetration):rows.append(dict(frame=int(frame),maximum_anchor_error_m=float(error),maximum_hand_object_penetration_m=float(depth)))
- (out/'contact_track_progress.json').write_text(json.dumps(dict(candidate_only=True,frames=rows,self_scene_temporal_audits_required=True),indent=2));print('CONTACT_BLOCK',start,rows[-1],flush=True)
+ (out/'contact_track_progress.json').write_text(json.dumps(dict(candidate_only=True,frames=rows,self_scene_temporal_audits_required=True),indent=2));print('CONTACT_BLOCK',dict(first=int(frames[0]),last=int(frames[-1]),maximum_anchor_error_m=float(errors.max()),maximum_hand_object_penetration_m=float(penetration.max())),flush=True)
 jmodel=SmplxLiteSmplN24().to(device).eval()
 for coordinate in ['incam','global']:
  jmodel.other_default_pose=t(h[coordinate+'_other_pose'])
