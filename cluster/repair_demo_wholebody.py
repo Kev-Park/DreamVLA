@@ -153,6 +153,13 @@ def run(source, destination, only_frame=None, frame_range=None):
         torso_up=torso_up*(1-lift_blend)+np.array([0,0,1])*lift_blend
         torso_up/=np.linalg.norm(torso_up)
         contact = f >= contact_frame
+        # A canonical grasp's finger configuration is part of the grasp,
+        # not a soft posture target that may drift to clear another contact.
+        joints = [j for j in range(1,m.njnt)
+                  if 'left_hand_' not in mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_JOINT,j)
+                  and not (canonical_grasp and contact and 37<=j<44)]
+        active=np.r_[np.arange(6),[m.jnt_dofadr[j] for j in joints]].astype(int)
+        dim=len(active)
         blend = float(np.clip((f-approach_start)/(contact_frame-approach_start), 0, 1));blend = blend*blend*(3-2*blend)
         target_up = initial_rotation[:, 2]*(1-blend)+np.array([0,0,1])*blend
         target_up /= np.linalg.norm(target_up)
@@ -184,7 +191,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                 d.qpos[m.jnt_qposadr[j]] = value
 
         finger_target=d.qpos[[m.jnt_qposadr[j] for j in range(37,44)]].copy()
-        if previous_frame is not None:
+        if previous_frame is not None and not (canonical_grasp and contact):
             for j in range(37,44):d.qpos[m.jnt_qposadr[j]]=q[previous_frame,m.jnt_qposadr[j]]
 
         def residuals():
@@ -198,6 +205,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                     task_j.extend(np.eye(dim)*(30*join))
                     task_e.extend(difference[active]*(30*join))
             for j,target in zip(range(37,44),finger_target):
+                if m.jnt_dofadr[j] not in active:continue
                 finger_weight=2400. if canonical_grasp and contact else 3.
                 row=np.zeros(dim);row[np.flatnonzero(active==m.jnt_dofadr[j])[0]]=finger_weight
                 task_j.append(row);task_e.append((target-d.qpos[m.jnt_qposadr[j]])*finger_weight)
@@ -243,6 +251,19 @@ def run(source, destination, only_frame=None, frame_range=None):
                 task_e.extend(upright_error*(30*lift_blend))
                 row=np.zeros(dim);row[2]=30*lift_blend
                 task_j.append(row);task_e.append((original[0,2]-.03-d.qpos[2])*30*lift_blend)
+            if canonical_grasp and contact:
+                point=d.xpos[wrist]+d.xmat[wrist].reshape(3,3)@grip_offset
+                mujoco.mj_jac(m,d,j1,None,point,wrist)
+                mujoco.mj_jac(m,d,None,rotj,d.xpos[wrist],wrist)
+                grasp_j=np.vstack([j1[:,active],rotj[:,active]])
+                grasp_e=np.r_[target_grip-point,Rotation.from_matrix(target_rotation@d.xmat[wrist].reshape(3,3).T).as_rotvec()]
+                # Keep the full wrist transform within 0.1 mm / 0.1 mrad
+                # during collision repair, rather than accepting a detached
+                # object because the broad kinematic gate is five millimeters.
+                for row,error in zip(grasp_j,grasp_e):
+                    for sign in [-1.,1.]:
+                        if sign*error>1e-4:
+                            cj.append(sign*row);ce.append(sign*error-1e-4)
             for g in ground_geoms:
                 if d.geom_xpos[g,2]-m.geom_rbound[g]>=floor_z+.001:continue
                 for point in near_ground_points(m,d,g,floor_z+.001):
