@@ -28,3 +28,24 @@ def ground_height(model,data):
         if g<0:continue
         values.append(float(data.geom_xpos[g,2]+(np.abs(data.geom_xmat[g].reshape(3,3)[2])@model.geom_size[g] if model.geom_type[g]==mujoco.mjtGeom.mjGEOM_BOX else 0)))
     return max(values)
+
+
+def near_ground_points(model,data,g,height):
+    """All active polyhedral support vertices, not one switching minimum.
+
+    Flat soles have several equally low vertices. A single argmin produces
+    discontinuous residual derivatives as the foot rotates through horizontal.
+    Keeping every vertex below the clearance plane preserves the same feasible
+    region while giving each active inequality its own smooth point Jacobian.
+    """
+    kind=model.geom_type[g]
+    if kind==mujoco.mjtGeom.mjGEOM_MESH:
+        lowest_point(model,data,g)  # Populate the cached convex-hull vertices.
+        local=_HULL_VERTICES[(id(model),int(model.geom_dataid[g]))]
+    elif kind==mujoco.mjtGeom.mjGEOM_BOX:
+        local=(np.indices((2,2,2)).reshape(3,-1).T*2-1)*model.geom_size[g]
+    else:
+        point=lowest_point(model,data,g)
+        return point[None] if point[2]<height else np.empty((0,3))
+    points=local@data.geom_xmat[g].reshape(3,3).T+data.geom_xpos[g]
+    return points[points[:,2]<height]

@@ -18,7 +18,13 @@ from demo_human_surface import load_surface
 from repair_demo_rest_surface import intersections
 from demo_ground_clearance import ground_height
 
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--sequence',action='store_true');p.add_argument('--initial-correction',type=Path);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,default=0);p.add_argument('--sequence',action='store_true');p.add_argument('--initial-correction',type=Path);p.add_argument('--resume-sequence',type=Path);a=p.parse_args()
+resume=np.load(a.resume_sequence) if a.resume_sequence else None
+if resume is not None:
+    if not a.sequence or a.initial_correction:raise ValueError('Resume requires sequence mode and excludes initial correction')
+    if not np.array_equal(resume['frames'],np.arange(len(resume['frames']))) or not len(resume['frames']):raise ValueError('Resume must be a contiguous prefix from frame zero')
+    if not np.isfinite(resume['offsets']).all() or np.linalg.norm(resume['offsets'],axis=-1).max()>.02:raise ValueError('Invalid resume deformation')
+    a.frame=int(resume['frames'][-1])
 src=a.source.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
 ipctk.set_num_threads(len(os.sched_getaffinity(0)))
 faulthandler.dump_traceback_later(120,repeat=True)
@@ -34,6 +40,9 @@ def target(alpha):
     values=dict(params);values['body_pose']=body*alpha
     with torch.no_grad():return model(**values).numpy()[0].astype(np.float64)
 x=target(0);faces=np.asarray(model.faces,dtype=np.int32)
+if resume is not None:
+    if not np.array_equal(resume['faces'],faces):raise ValueError('Resume topology mismatch')
+    x=target(1.)+resume['offsets'][-1]
 if a.initial_correction:
     initial=np.load(a.initial_correction);goal=target(1.)
     if not np.array_equal(initial['faces'],faces) or not np.allclose(goal,initial['reference_vertices'],atol=1e-6,rtol=0):raise ValueError('Initial correction does not match the exact source pose and surface')
@@ -60,6 +69,15 @@ barrier=ipctk.BarrierPotential(.001,1e8)
 # https://github.com/Continuous-Collision-Detection/Tight-Inclusion
 ccd=ipctk.TightInclusionCCD(tolerance=1e-6,max_iterations=100000,conservative_rescaling=.8)
 history=[]
+
+def collision_free_fraction(current,step):
+    # Retry a shorter proposed displacement when CCD cannot resolve a
+    # near-degenerate query. Every accepted segment still passes CCD.
+    for attempt in range(9):
+        scale=2.**-attempt
+        try:return scale*float(ipctk.compute_collision_free_stepsize(mesh,current,current+step*scale,narrow_phase_ccd=ccd))
+        except RuntimeError:
+            if attempt==8:raise
 def contacts(v):
     c=ipctk.NormalCollisions();c.build(mesh,v,.001);return c
 def energy(v,goal,c):
@@ -67,13 +85,21 @@ def energy(v,goal,c):
 stages=[(a.frame,float(alpha)) for alpha in np.linspace(0,1,21)[1:]]
 if a.initial_correction:stages=[(a.frame,1.)]
 if a.sequence:stages += [(frame,1.) for frame in range(a.frame+1,len(h['incam_body_pose']))]
-saved_frames=[];offsets=[];frame_checks=[]
-for stage,(frame,alpha) in enumerate(stages,1):
+if resume is not None:stages=stages[1:]
+stages=[(frame,alpha,part) for frame,alpha in stages for part in ([.25,.5,.75,1.] if a.sequence and frame>a.frame else [1.])]
+saved_frames=list(map(int,resume['frames'])) if resume is not None else []
+offsets=list(resume['offsets']) if resume is not None else []
+frame_checks=[];previous_goal=target(1.) if resume is not None else None;active_frame=None
+for stage,(frame,alpha,transition) in enumerate(stages,1):
     params={k:torch.tensor(h['incam_'+k][frame:frame+1]) for k in ['body_pose','betas','global_orient','transl']}
     body=params['body_pose'].clone()
     if 'incam_other_pose' in h:other=torch.tensor(h['incam_other_pose'][frame:frame+1])
-    goal=target(float(alpha))
-    for iteration in range(40):
+    endpoint_goal=target(float(alpha))
+    if active_frame!=frame:
+        transition_origin=previous_goal.copy() if previous_goal is not None else endpoint_goal.copy()
+        active_frame=frame
+    goal=transition_origin*(1-transition)+endpoint_goal*transition
+    for iteration in range(120):
         c=contacts(x);delta=(x-goal).ravel()
         gradient=quadratic@delta+barrier.gradient(c,mesh,x)
         hessian=quadratic+barrier.hessian(c,mesh,x,ipctk.PSDProjectionMethod.CLAMP)
@@ -84,7 +110,7 @@ for stage,(frame,alpha) in enumerate(stages,1):
             # the CCD segment then remain in the floor's admissible halfspace.
             missing=np.maximum(floor+floor_clearance-((x+step)@floor_normal+floor_origin),0.)
             step+=missing[:,None]*floor_normal[None]/np.dot(floor_normal,floor_normal)
-        fraction=float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd))
+        fraction=collision_free_fraction(x,step)
         fraction=min(1.,fraction*.99)
         before=energy(x,goal,c)
         for backtrack in range(24):
@@ -100,7 +126,7 @@ for stage,(frame,alpha) in enumerate(stages,1):
             if floor is not None:
                 missing=np.maximum(floor+floor_clearance-((x+step)@floor_normal+floor_origin),0.)
                 step+=missing[:,None]*floor_normal[None]/np.dot(floor_normal,floor_normal)
-            fraction=min(1.,float(ipctk.compute_collision_free_stepsize(mesh,x,x+step,narrow_phase_ccd=ccd))*.99)
+            fraction=min(1.,collision_free_fraction(x,step)*.99)
             for backtrack in range(30):
                 trial=x+step*fraction;tc=contacts(trial)
                 if energy(trial,goal,tc)<=before+1e-12:break
@@ -114,7 +140,9 @@ for stage,(frame,alpha) in enumerate(stages,1):
     history.append(row);print(json.dumps(row),flush=True)
     np.savez(dst/'surface_progress.npz',positions=x,stage=stage)
     if bad:raise RuntimeError('Independent IPC intersection check failed')
-    if alpha==1.:
+    row['transition_fraction']=transition
+    if transition==1.:previous_goal=endpoint_goal.copy()
+    if alpha==1. and transition==1.:
         if row['max_target_error_m']>.02:
             (dst/'repair_failure.json').write_text(json.dumps(dict(reason='Surface correction exceeds 2 cm candidate deformation budget',**row),indent=2))
             raise RuntimeError('Refit skeleton instead of accepting excessive skin deformation')

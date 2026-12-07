@@ -16,7 +16,7 @@ from scipy.spatial import ConvexHull
 from scipy.ndimage import gaussian_filter1d
 
 from fit_demo_dreamcontrol_hands import belongs, kin, write
-from demo_ground_clearance import lowest_point,ground_height
+from demo_ground_clearance import lowest_point,ground_height,near_ground_points
 
 
 def run(source, destination, only_frame=None, frame_range=None):
@@ -380,8 +380,8 @@ def run(source, destination, only_frame=None, frame_range=None):
                 row=np.zeros(dim);row[2]=weight;task_j.append(row);task_e.append((original[0,2]-.10-d.qpos[2])*weight)
             for g in ground_geoms:
                 if d.geom_xpos[g,2]-m.geom_rbound[g]>=floor_z+.001:continue
-                point=lowest_point(m,d,g);gap_to_ground=point[2]-floor_z
-                if gap_to_ground<.001:
+                for point in near_ground_points(m,d,g,floor_z+.001):
+                    gap_to_ground=point[2]-floor_z
                     mujoco.mj_jac(m,d,j1,None,point,int(m.geom_bodyid[g]))
                     cj.append(j1[2,active].copy());ce.append(.001-gap_to_ground)
             worst = 0.
