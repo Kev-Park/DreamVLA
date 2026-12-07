@@ -452,12 +452,13 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     grip = np.linalg.norm(d.xpos[wrist]+d.xmat[wrist].reshape(3,3)@grip_offset-target_grip)
                     rotation = np.linalg.norm(Rotation.from_matrix(target_rotation@d.xmat[wrist].reshape(3,3).T).as_rotvec())
                     support = np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()
-                    return 1000*np.array([1e-8-depth,1e-4-grip,1e-4-rotation,.002-support])
+                    return 1000*np.array([1e-10-depth,1e-4-grip,1e-4-rotation,.002-support])
                 polish = minimize(lambda x: (float(x@x),2*x),np.zeros(dim),jac=True,
                     bounds=list(zip(lower,upper)),constraints=[dict(type='ineq',fun=polish_constraints)],
                     method='SLSQP',options=dict(maxiter=60,ftol=1e-12))
                 margins = polish_constraints(polish.x)
-                accepted_polish = bool(np.all(margins>=0))
+                _, _, _, _, verified_depth = residuals()
+                accepted_polish = bool(verified_depth<=1e-8 and np.all(margins[1:]>=0))
                 print('PHYSICAL_POLISH',dict(frame=f,accepted=accepted_polish,success=bool(polish.success),margins=margins.tolist()),flush=True)
                 if not accepted_polish:d.qpos[:]=polish_origin
         if fixed_start and previous_frame is None and not np.allclose(d.qpos,input_start_pose,atol=1e-12,rtol=0):
