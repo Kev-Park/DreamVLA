@@ -292,6 +292,7 @@ def run(source, destination, only_frame=None, frame_range=None):
                         if not(robot[c.geom1] or robot[c.geom2]):continue
                         b1,b2=int(m.geom_bodyid[c.geom1]),int(m.geom_bodyid[c.geom2])
                         margin=.0001 if oid in [b1,b2] else .001
+                        if canonical_grasp:margin=.0001
                         if robot[c.geom1] and robot[c.geom2]:margin=.0001
                         worst=max(worst,-float(c.dist))
                         if c.dist>=margin:continue
@@ -304,6 +305,11 @@ def run(source, destination, only_frame=None, frame_range=None):
                 b1, b2 = int(m.geom_bodyid[c.geom1]), int(m.geom_bodyid[c.geom2])
                 margin = .0005+.004*(1-blend) if oid in [b1,b2] else .00005 if any(m.geom_type[g]==mujoco.mjtGeom.mjGEOM_PLANE for g in [c.geom1,c.geom2]) else .002
                 if canonical_grasp and contact and oid in [b1,b2]:margin=.0001
+                # In a tight supported grasp, the former 2 mm scene buffer can
+                # push the wrist off an otherwise separated finger enclosure.
+                # Use a positive 0.1 mm buffer; final zero-penetration and dense
+                # interpolation checks remain unchanged.
+                if canonical_grasp:margin=min(margin,.0001)
                 if robot[c.geom1] and robot[c.geom2]:margin=.0001
                 worst = max(worst, -float(c.dist))
                 if c.dist >= margin:
