@@ -68,12 +68,18 @@ for ids,angle in zip(digit_ids,[theta-1.6,theta-1.5,theta+1.6]):
  height=float(initial_local[ids,2].mean().clamp(-half_height+.02,half_height-.02).cpu());targets.append(t([(radius+.001)*np.cos(angle),(radius+.001)*np.sin(angle),height]))
 body_indices=torch.tensor([3*(j-1)+k for j in [14,17,19,21] for k in range(3)],device=device);finger_indices=torch.arange(54,99,device=device)
 delta=torch.zeros(57,device=device,requires_grad=True);optim=torch.optim.Adam([delta],lr=.015);best=None
+# Monocular depth errors can require more articulation than the original
+# 20-degree pilot box. Preserve image evidence and physical gates while
+# allowing collar/arm/wrist corrections within these explicit finite bounds.
+body_limit=t([.6]*3+[.7]*6+[.9]*3)
+def clamp_delta():
+ delta[:12].copy_(torch.maximum(torch.minimum(delta[:12],body_limit),-body_limit));delta[12:].clamp_(-1.2,1.2)
 if a.initial_candidate:
  seed=json.loads((a.initial_candidate/'human_grasp_candidate.json').read_text())
  if seed['frame']!=f or Path(seed['source']).resolve()!=src:raise ValueError('Initial candidate has different source or frame')
  with torch.no_grad():
   delta.copy_(t(seed['body_delta_rad']+seed['finger_delta_rad']))
-  delta[:9].clamp_(-.35,.35);delta[9:12].clamp_(-.6,.6);delta[12:].clamp_(-1.2,1.2)
+  clamp_delta()
 def evaluate():
  pose=params['body_pose'].clone();pose[:,body_indices]+=delta[:12];fingers=other.clone();fingers[:,finger_indices]+=delta[12:];model.other_default_pose=fingers
  vertices=model(**dict(params,body_pose=pose))[0];world=(vertices+offset)@R.T*scale+origin;local=(world-center)@rotation
@@ -100,7 +106,7 @@ for step in range(3000):
  loss=contact*100+collision*1e6+image_loss+10000*(patch_error.mean()+patch_error.max())+1e8*(scene_gap.square().mean()+scene_gap.square().max())+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
  if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone())
  loss.backward();optim.step()
- with torch.no_grad():delta[:9].clamp_(-.35,.35);delta[9:12].clamp_(-.6,.6);delta[12:].clamp_(-1.2,1.2)
+ with torch.no_grad():clamp_delta()
  if step%100==0:print('HUMAN_GRASP',step,float(loss.detach()),float((-sdf[hand_ids]).clamp_min(0).max().detach()),flush=True)
 with torch.no_grad():delta.copy_(best[1]);pose,fingers,vertices,local,sdf=evaluate();body_delta=delta[:12].cpu().numpy();finger_delta=delta[12:].cpu().numpy();reference=vertices.cpu().numpy();final_image_error=image_residual(pose,fingers).norm(dim=-1).cpu().numpy();_,scene_depth=scene_violation(vertices)
 for coordinate in ['incam','global']:
@@ -116,4 +122,5 @@ report=dict(frame=f,candidate_only=True,only_one_frame_changed=True,temporal_con
 report.update(observed_right_arm_keypoints=detector[image_ids].tolist(),right_arm_image_error_before_px=initial_image_error.tolist(),right_arm_image_error_after_px=final_image_error.tolist(),source_image_prior=True)
 report.update(right_arm_static_box_penetration_m=float(scene_depth),scene_samples='Right-arm vertices, triangle centroids and quarter-edge samples; independent exact triangle-box audit required')
 report['initial_candidate']=str(a.initial_candidate) if a.initial_candidate else None
+report['body_correction_bounds_rad']=body_limit.cpu().tolist()
 (out/'human_grasp_candidate.json').write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True)
