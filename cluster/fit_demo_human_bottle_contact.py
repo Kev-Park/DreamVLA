@@ -1,0 +1,58 @@
+"""Isolated articulated human bottle-grasp pilot; never promotes a trajectory."""
+import argparse,json,shutil,os,sys
+from pathlib import Path
+import numpy as np,torch,mujoco
+from scipy.spatial.transform import Rotation
+from demo_human_surface import load_surface
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('sequence',type=Path);p.add_argument('destination',type=Path);p.add_argument('--frame',type=int,required=True);a=p.parse_args()
+src=a.source.resolve();out=a.destination.resolve();out.mkdir(parents=True,exist_ok=False);f=a.frame
+for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','human_parameters.npz','g1_motion.npz','object_motion.npz','hand_model.json','manual_path_edits.json','human_surface_settings.json']:
+ if (src/name).exists():shutil.copy2(src/name,out/name)
+for name in ['environment','human_surface_model.npz']:
+ if (src/name).exists():(out/name).symlink_to((src/name).resolve(),target_is_directory=(src/name).is_dir())
+if (src.parent/'shared_scene.json').exists():shutil.copy2(src.parent/'shared_scene.json',out.parent/'shared_scene.json')
+torch.set_num_threads(1);root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
+from hmr4d.utils.body_model.smplx_lite import SmplxLite,SmplxLiteSmplN24
+device='cuda';model=load_surface(SmplxLite().to(device).eval(),src);h=dict(np.load(src/'human_parameters.npz'));seq=np.load(a.sequence);meta=json.loads((src/'retarget_receipt.json').read_text())
+if not np.array_equal(seq['faces'],model.faces):raise ValueError('Surface topology mismatch')
+t=lambda x:torch.tensor(np.array(x),dtype=torch.float32,device=device)
+params={k:t(h['incam_'+k][f:f+1]) for k in ['body_pose','betas','global_orient','transl']};other=t(h['incam_other_pose'][f:f+1]);offset=t(seq['offsets'][f]);model.other_default_pose=other
+R=t(meta['camera_to_robotworld_rotation']);scale=meta['human_to_robot_scale'];origin=t(meta['camera_position']);obj=np.load(src/'object_motion.npz')
+m=mujoco.MjModel.from_xml_path(str(src/'scene.xml'));d=mujoco.MjData(m);d.mocap_pos[0]=obj['position'][f];d.mocap_quat[0]=obj['quaternion_wxyz'][f];mujoco.mj_kinematics(m,d)
+oid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,'demo_object');geoms=[g for g in range(m.ngeom) if m.geom_bodyid[g]==oid and m.geom_type[g]==mujoco.mjtGeom.mjGEOM_CYLINDER and m.geom_contype[g]]
+if len(geoms)!=1:raise ValueError('Pilot requires one cylindrical bottle collider')
+g=geoms[0];center=t(d.geom_xpos[g]);rotation=t(d.geom_xmat[g].reshape(3,3));radius=float(m.geom_size[g,0]);half_height=float(m.geom_size[g,1]);labels=model.lbs_weights.argmax(1)
+digit_ids=[torch.where(labels==j)[0] for j in [42,45,54]];hand_ids=torch.where((labels==21)|(labels>=40))[0]
+with torch.no_grad():original=model(**params)[0];initial=(original+offset)@R.T*scale+origin
+initial_local=(initial-center)@rotation;wrist=t(h['incam_joints_smpl24'][f,21])@R.T*scale+origin;radial=(wrist-center)@rotation;theta=float(torch.atan2(radial[1],radial[0]).cpu())
+targets=[]
+for ids,angle in zip(digit_ids,[theta-1.6,theta-1.5,theta+1.6]):
+ height=float(initial_local[ids,2].mean().clamp(-half_height+.02,half_height-.02).cpu());targets.append(t([(radius+.001)*np.cos(angle),(radius+.001)*np.sin(angle),height]))
+body_indices=torch.tensor([3*(j-1)+k for j in [14,17,19,21] for k in range(3)],device=device);finger_indices=torch.arange(54,99,device=device)
+delta=torch.zeros(57,device=device,requires_grad=True);optim=torch.optim.Adam([delta],lr=.015);best=None
+def evaluate():
+ pose=params['body_pose'].clone();pose[:,body_indices]+=delta[:12];fingers=other.clone();fingers[:,finger_indices]+=delta[12:];model.other_default_pose=fingers
+ vertices=model(**dict(params,body_pose=pose))[0];world=(vertices+offset)@R.T*scale+origin;local=(world-center)@rotation
+ q=torch.stack([local[:,:2].norm(dim=-1)-radius,local[:,2].abs()-half_height],dim=-1);sdf=q.clamp_min(0).norm(dim=-1)+q.amax(-1).clamp_max(0)
+ return pose,fingers,vertices,local,sdf
+for step in range(500):
+ optim.zero_grad();pose,fingers,vertices,local,sdf=evaluate()
+ contact=sum(((local[ids].mean(0)-target)**2).sum() for ids,target in zip(digit_ids,targets))
+ collision=(.0002-sdf[hand_ids]).clamp_min(0).square().mean()
+ loss=contact*100+collision*1e5+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
+ if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone())
+ loss.backward();optim.step()
+ with torch.no_grad():delta[:9].clamp_(-.35,.35);delta[9:12].clamp_(-.6,.6);delta[12:].clamp_(-1.2,1.2)
+ if step%100==0:print('HUMAN_GRASP',step,float(loss.detach()),float((-sdf[hand_ids]).clamp_min(0).max().detach()),flush=True)
+with torch.no_grad():delta.copy_(best[1]);pose,fingers,vertices,local,sdf=evaluate();body_delta=delta[:12].cpu().numpy();finger_delta=delta[12:].cpu().numpy();reference=vertices.cpu().numpy()
+for coordinate in ['incam','global']:
+ h[coordinate+'_body_pose']=h[coordinate+'_body_pose'].copy();h[coordinate+'_body_pose'][f,body_indices.cpu().numpy()]+=body_delta
+ h[coordinate+'_other_pose']=h[coordinate+'_other_pose'].copy();h[coordinate+'_other_pose'][f,finger_indices.cpu().numpy()]+=finger_delta
+jmodel=SmplxLiteSmplN24().to(device).eval()
+for coordinate in ['incam','global']:
+ jmodel.other_default_pose=t(h[coordinate+'_other_pose'][f:f+1])
+ with torch.no_grad():h[coordinate+'_joints_smpl24'][f]=jmodel(**{k:t(h[coordinate+'_'+k][f:f+1]) for k in ['body_pose','betas','global_orient','transl']})[0].cpu().numpy()
+np.savez(out/'human_parameters.npz',**h);np.savez(out/'surface_corrective.npz',reference_vertices=reference,offset=offset.cpu().numpy(),faces=model.faces,source_frame=f)
+motion=dict(np.load(src/'g1_motion.npz'));motion['target_joints_zup']=h['incam_joints_smpl24']@np.array(meta['camera_to_robotworld_rotation']).T*scale+np.array(meta['camera_position']);np.savez(out/'g1_motion.npz',**motion)
+report=dict(frame=f,candidate_only=True,only_one_frame_changed=True,temporal_continuity_not_validated=True,source=str(src),body_delta_rad=body_delta.tolist(),finger_delta_rad=finger_delta.tolist(),digit_minimum_absolute_gap_m=[float(sdf[ids].abs().min().detach()) for ids in digit_ids],maximum_hand_penetration_m=float((-sdf[hand_ids]).clamp_min(0).max().detach()),self_collision_and_scene_audit_required=True)
+(out/'human_grasp_candidate.json').write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True)
