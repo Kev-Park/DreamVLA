@@ -118,7 +118,9 @@ for step in range(3000):
  patches=torch.stack([sdf[ids].abs().topk(min(6,len(ids)),largest=False).values.mean() for ids in digit_ids])
  scene_gap,_=scene_violation(vertices)
  patch_error=(patches-.0002).square()
- loss=contact*100+collision*1e6+image_loss+10000*(patch_error.mean()+patch_error.max())+1e8*(scene_gap.square().mean()+scene_gap.square().max())+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
+ # A distant thumb must not be traded for a slightly better image prior.
+ # Independent zero-intersection and contact checks still gate this candidate.
+ loss=contact*100+collision*1e6+image_loss+100000*(patch_error.mean()+patch_error.max())+1e8*(scene_gap.square().mean()+scene_gap.square().max())+.002*delta[:12].square().sum()+.0001*delta[12:].square().sum()
  if best is None or float(loss.detach())<best[0]:best=(float(loss.detach()),delta.detach().clone())
  loss.backward();optim.step()
  with torch.no_grad():clamp_delta()
@@ -139,4 +141,5 @@ report.update(right_arm_static_box_penetration_m=float(scene_depth),scene_sample
 report['initial_candidate']=str(a.initial_candidate) if a.initial_candidate else None
 report['body_correction_bounds_rad']=body_limit.cpu().tolist()
 report['finger_correction_bounds_rad']=[1.2]*36+[1.57]*9
+report['contact_patch_weight']=100000
 (out/'human_grasp_candidate.json').write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True)
