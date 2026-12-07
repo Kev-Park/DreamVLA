@@ -583,7 +583,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                     d.qpos[:]=origin;velocity=np.zeros(m.nv);velocity[active]=step
                     mujoco.mj_integratePos(m,d.qpos,velocity,1.)
                     _,_,_,_,penetration=residuals()
-                    margins=[physical_minimum_clearance-1e-5,.00499-np.linalg.norm(d.xpos[feet]-foot_positions,axis=1).max()]
+                    margins=[physical_minimum_clearance-1e-5,*list(.00499-np.linalg.norm(d.xpos[feet]-foot_positions,axis=1))]
                     for hand,offset,target,rotation in targets:
                         margins.extend([.00009-np.linalg.norm(d.xpos[hand]+d.xmat[hand].reshape(3,3)@offset-target),.00009-np.linalg.norm(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())])
                     # Expose separate active contacts to the optimizer instead
@@ -626,7 +626,7 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
                                 values.extend(Rotation.from_matrix(rotation@d.xmat[hand].reshape(3,3).T).as_rotvec())
                             return 1000*np.array(values)
                         def environmental_constraints(step):
-                            values=physical_constraints(step);return np.r_[values[:2],values[6:]]
+                            values=physical_constraints(step);return np.r_[values[:3],values[7:]]
                         # A failed norm-constrained solve can be far from the
                         # preceding feasible posture. Preserve its articulation
                         # and transport the root with the object instead; this
