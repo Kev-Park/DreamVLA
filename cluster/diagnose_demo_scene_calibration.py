@@ -93,30 +93,42 @@ if a.background_evidence:
     stand_has_observation = True
 stand_target = stand_observed if a.background_evidence else stand_before
 results = []
-for mode in ['rigid_table','camera_and_rigid_table','camera_and_shared_table']:
+human = np.load(src/'human_parameters.npz')
+foot_camera = human['incam_joints_smpl24'][:,[7,8,10,11],:].reshape(-1,3).astype(float)
+human_scale = meta['human_to_robot_scale']
+foot_reference_z = (foot_camera@rotation0.T*human_scale+camera0)[:,2]
+for mode in ['rigid_table','camera_and_rigid_table','camera_and_shared_table','camera_shared_grounded']:
     # Dimensions and tabletop height remain fixed. Camera corrections are bounded.
     initial = np.zeros(10)
     bound = np.r_[[1.,1.,np.pi/3],[.12,.12,.12],[.25,.25,.25],.25]
     if mode == 'rigid_table':
         active = np.arange(3)
+    elif mode == 'camera_shared_grounded':
+        # Preserve human image projections exactly: fixed intrinsics. Derive
+        # camera height from the existing mean ankle/toe world height.
+        active = np.arange(8)
     else:
         active = np.arange(10)
     def unpack(values):
         v = initial.copy(); v[active] = values
         x = x0.copy();x[:3] += v[:3]
-        if mode == 'camera_and_shared_table':
+        if mode in ['camera_and_shared_table','camera_shared_grounded']:
             # Category-size hypothesis, not a recovered metric measurement.
             # Preserve the existing human/world conversion for this diagnostic.
             x[3:] = np.array([2.74,1.525])*.5*meta['human_to_robot_scale']
         rot = rotation0@Rotation.from_rotvec(v[3:6]).as_matrix()
         cam = camera0+v[6:9]
+        if mode == 'camera_shared_grounded':
+            cam[2] = np.mean(foot_reference_z-(foot_camera@rot.T*human_scale)[:,2])
+            v[8] = cam[2]-camera0[2]
         K = K0.copy();K[0,0] *= np.exp(v[9]);K[1,1] *= np.exp(v[9])
         return v,x,rot,cam,K
     def residual(values):
         v,x,rot,cam,K = unpack(values)
+        grounded = ((foot_camera@rot.T*human_scale+cam)[:,2]-foot_reference_z)*1000 if mode=='camera_shared_grounded' else np.array([])
         return np.r_[table_residual(project(corners(x),rot,cam,K)),
                      (project(landmarks,rot,cam,K)-stand_target)[stand_valid].ravel(),
-                     v[:3]*[2,2,2],v[3:6]*30,v[6:9]*10,v[9]*10]
+                     v[:3]*[2,2,2],v[3:6]*30,v[6:9]*10,v[9]*10,grounded]
     fit = least_squares(residual,initial[active],bounds=(-bound[active],bound[active]),max_nfev=500)
     v,x,rot,cam,K = unpack(fit.x)
     projected = project(corners(x),rot,cam,K)
@@ -128,10 +140,14 @@ for mode in ['rigid_table','camera_and_rigid_table','camera_and_shared_table']:
                stand_change_rmse_px=float(np.sqrt(np.mean((sp-stand_before)**2))),
                stand_annotation_rmse_px=float(np.sqrt(np.mean((sp-stand_observed)[stand_valid]**2))) if stand_has_observation else None,
                correction=v.tolist(),projected_table_corners=projected.tolist())
-    if mode == 'camera_and_shared_table':
+    if mode in ['camera_and_shared_table','camera_shared_grounded']:
         row['dimension_prior'] = dict(unscaled_length_m=2.74,unscaled_width_m=1.525,
             source='https://joola.com/blogs/blog/how-to-play-table-tennis-basic-rules',
             status='Regulation table category hypothesis; exact model/metric scale not independently measured')
+    if mode == 'camera_shared_grounded':
+        row['grounding_constraint'] = dict(intrinsics_unchanged=True,
+            all_frame_foot_joint_height_change_max_m=float(np.abs((foot_camera@rot.T*human_scale+cam)[:,2]-foot_reference_z).max()),
+            scope='Preserve inherited ankle/toe joint heights, not a replacement for skin and continuous collision audits')
     results.append(row)
     image = cv2.imread(str(src/'source_start.png'))
     for poly,color in [(q0,(255,0,255)),(projected,(0,255,255)),(np.array(t['visible_polygon']),(0,255,0))]:
