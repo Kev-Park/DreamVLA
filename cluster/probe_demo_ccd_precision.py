@@ -14,9 +14,19 @@ from demo_static_scene_mesh import static_box_surface
 
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('failure',type=Path);p.add_argument('destination',type=Path)
-a=p.parse_args();r=json.loads((a.failure/'failure.json').read_text());frame=r['frame']
-saved=a.failure/f'stalled_transition_{frame:04d}.npz';z=np.load(saved);src=Path(r['source'])
-x,y,faces=z['positions'],z['target'],z['faces'];n=len(x)
+p.add_argument('--snapshot-frame',type=int)
+a=p.parse_args()
+if a.snapshot_frame is None:
+    receipt=a.failure/'failure.json';r=json.loads(receipt.read_text());frame=r['frame']
+    saved=a.failure/f'stalled_transition_{frame:04d}.npz';z=np.load(saved)
+    x,y,faces=z['positions'],z['target'],z['faces']
+else:
+    receipt=a.failure/'snapshot_receipt.json';r=json.loads(receipt.read_text());frame=a.snapshot_frame
+    if frame not in r['frames']:raise ValueError('Frame absent from snapshot receipt')
+    saved=a.failure/f'transition_{frame:04d}.npz';z=np.load(saved)
+    if not np.array_equal(z['source_frames'],[frame-1,frame]):raise ValueError('Snapshot identity mismatch')
+    x,y=z['positions'];faces=z['faces']
+src=Path(r['source']);n=len(x)
 scene=mujoco.MjModel.from_xml_path(str(src/'scene.xml'));sd=mujoco.MjData(scene);mujoco.mj_kinematics(scene,sd)
 meta=json.loads((src/'retarget_receipt.json').read_text());sv,sf,names=static_box_surface(scene,sd,meta,np.array([x,y]))
 ff=np.vstack([faces,sf+n]).astype(np.int32);u=np.vstack([x,sv]);v=np.vstack([y,sv])
@@ -33,7 +43,7 @@ for tolerance in [1e-8,1e-10,1e-12]:
     (a.destination/'precision_probe.json').write_text(json.dumps(dict(frame=frame,complete=len(rows)==3,
         endpoint_intersections=endpoint_intersections,measurements=rows,static_boxes=names,
         source_motion_modified=False,acceptance_gates_modified=False,
-        input_sha256={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in [saved,a.failure/'failure.json',src/'scene.xml',src/'retarget_receipt.json',Path(__file__)]},
+        input_sha256={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in [saved,receipt,src/'scene.xml',src/'retarget_receipt.json',Path(__file__)]},
         limitations=['Only this saved final connection, not the entire original path','Moving objects and non-box scene geometry excluded']),indent=2))
 
 # Ask the same narrow-phase implementation which features block the step.
