@@ -49,10 +49,27 @@ def main():
     from PIL import Image
     import numpy as np
     inputs=OUT/'sam3d_inputs';manifest=json.loads((inputs/'manifest.json').read_text());dest=OUT/'sam3d_proposals';dest.mkdir(exist_ok=True)
-    pipeline=Inference(str(model/'checkpoints/pipeline.yaml'),compile=False)
+    # Reuse the checksum-verified depth checkpoint from our isolated public
+    # download; do not resolve an unpinned revision or touch another HF cache.
+    from omegaconf import OmegaConf
+    depth_receipt=json.loads((ROOT/'models/moge_v1/download_receipt.json').read_text())
+    if digest(Path(depth_receipt['path']))!=depth_receipt['sha256']:raise RuntimeError('MoGe checksum mismatch')
+    runtime=dest/'runtime';runtime.mkdir(exist_ok=True)
+    for checkpoint in (model/'checkpoints').iterdir():
+        if checkpoint.name=='pipeline.yaml':continue
+        link=runtime/checkpoint.name
+        if not link.exists():link.symlink_to(checkpoint.resolve())
+        elif link.resolve()!=checkpoint.resolve():raise RuntimeError('Runtime checkpoint alias mismatch')
+    config=OmegaConf.load(model/'checkpoints/pipeline.yaml')
+    config.depth_model.model.pretrained_model_name_or_path=depth_receipt['path']
+    config_text=OmegaConf.to_yaml(config)
+    config_path=runtime/'pipeline.yaml'
+    if config_path.exists() and config_path.read_text()!=config_text:raise RuntimeError('Existing runtime configuration differs')
+    if not config_path.exists():config_path.write_text(config_text)
+    pipeline=Inference(str(config_path),compile=False)
     for item in manifest['objects']:
         if Path(item['name']).name!=item['name']:raise ValueError('Unsafe object name')
-        identity=dict(image_sha256=digest(inputs/manifest['image']),mask_sha256=digest(inputs/(item['name']+'_mask.png')),checkpoint_revision=REVISION,source_commit=SOURCE,seed=12)
+        identity=dict(image_sha256=digest(inputs/manifest['image']),mask_sha256=digest(inputs/(item['name']+'_mask.png')),checkpoint_revision=REVISION,source_commit=SOURCE,depth_checkpoint_sha256=depth_receipt['sha256'],runtime_config_sha256=digest(config_path),seed=12)
         target=dest/item['name']
         if target.exists():
             previous=target/'receipt.json'
