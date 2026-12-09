@@ -35,3 +35,29 @@ for tolerance in [1e-8,1e-10,1e-12]:
         source_motion_modified=False,acceptance_gates_modified=False,
         input_sha256={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in [saved,a.failure/'failure.json',src/'scene.xml',src/'retarget_receipt.json',Path(__file__)]},
         limitations=['Only this saved final connection, not the entire original path','Moving objects and non-box scene geometry excluded']),indent=2))
+
+# Ask the same narrow-phase implementation which features block the step.
+# This includes edge/coplanar cases excluded by the separate triangle-crossing
+# diagnostic; it does not waive any candidate or change collision filtering.
+candidates=ipctk.Candidates();candidates.build(mesh,u,v)
+ccd=ipctk.TightInclusionCCD(tolerance=1e-8,max_iterations=1000000,conservative_rescaling=.8)
+blockers=[];counts={}
+for kind in ['vv_candidates','ev_candidates','ee_candidates','fv_candidates','pv_candidates']:
+    group=getattr(candidates,kind);counts[kind]=len(group)
+    print('CCD_CANDIDATE_COUNT',frame,kind,len(group),flush=True)
+    for candidate in group:
+        hit,toi=candidate.ccd(candidate.dof(u,edges,ff),candidate.dof(v,edges,ff),narrow_phase_ccd=ccd)
+        if not hit:continue
+        ids=[int(i) for i in candidate.vertex_ids(edges,ff) if i>=0]
+        blockers.append(dict(kind=kind,time_of_impact=float(toi),vertex_ids=ids,
+            geometry=['human_surface' if i<n else names[(i-n)//8] for i in ids],
+            start_positions=u[ids].tolist(),end_positions=v[ids].tolist(),
+            start_distance_raw=float(candidate.compute_distance(u,edges,ff)),
+            end_distance_raw=float(candidate.compute_distance(v,edges,ff))))
+blockers.sort(key=lambda row:row['time_of_impact'])
+samples=[dict(fraction=float(t),ipc_intersection=bool(ipctk.has_intersections(mesh,(1-t)*u+t*v))) for t in [0.,1e-6,.001,.125,.5,.875,1.]]
+(a.destination/'blocking_features.json').write_text(json.dumps(dict(frame=frame,complete=True,
+    candidate_counts=counts,blocking_count=len(blockers),earliest_blockers=blockers[:30],
+    sampled_ipc_intersections=samples,motion_modified=False,
+    limitations=['Full stalled connection only; does not certify the full trajectory','Raw distance values follow the installed IPC API convention']),indent=2))
+print('CCD_BLOCKING_FEATURES_COMPLETE',frame,len(blockers),flush=True)
