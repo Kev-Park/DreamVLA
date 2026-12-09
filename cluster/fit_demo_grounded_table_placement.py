@@ -17,6 +17,8 @@ for key in ['source','sequence','assembly','camera','evidence','destination']:p.
 p.add_argument('--clip',type=int,required=True);a=p.parse_args();src=a.source.resolve();h=np.load(src/'human_parameters.npz');seq=np.load(a.sequence);assembly=json.loads(a.assembly.read_text());camera=json.loads(a.camera.read_text());evidence=next(r for r in json.loads(a.evidence.read_text())['clips'] if r['clip']==a.clip)
 sha=lambda x:hashlib.sha256(x.read_bytes()).hexdigest()
 if evidence['source_sha256']!=assembly['source_sha256']:raise ValueError('Image evidence mismatch')
+source_image=Path.home()/f'kevin/eval_videos/demo_reconstruction_v12/clip{a.clip:02d}/source_start.png'
+if sha(source_image)!=evidence['source_sha256']:raise ValueError('Source image changed')
 for path in [src/'human_parameters.npz',a.sequence,a.assembly]:
     if camera['input_sha256'].get(str(path.resolve()))!=sha(path):raise ValueError('Grounded camera inputs differ')
 if not camera['all_source_frames_checked'] or any(r['minimum_skin_height_m']<-1e-8 or r['table_triangle_crossings'] for r in camera['frames']):raise ValueError('Grounded baseline not clear for all frames')
@@ -51,6 +53,6 @@ best=min(clear,key=lambda r:r['image_component_rmse_px']);v=np.r_[best['translat
 report=dict(candidate_only=True,optimizer_success=bool(fit.success),placements=rows,selected=best,input_sha256={str(path.resolve()):sha(path) for path in [src/'human_parameters.npz',a.sequence,a.assembly,a.camera,a.evidence]},scope='Fixed grounded camera, rectangular tabletop placement and discrete human/tabletop clearance only; support structure, other objects, G1, self/continuous collision and task semantics require separate checks')
 candidate['table_placement_diagnostic']=report
 (a.destination/'parametric_assemblies.json').write_text(json.dumps(candidate,indent=2));(a.destination/'table_placement_diagnostic.json').write_text(json.dumps(report,indent=2))
-image=cv2.imread(str(src/'source_start.png'))
+image=cv2.imread(str(source_image))
 for points,color in [(project(corners),(255,0,255)),(project(placement(v)),(0,255,255)),(observed,(0,255,0))]:cv2.polylines(image,[np.clip(points,-10000,10000).astype(np.int32)],True,color,2,cv2.LINE_AA)
 cv2.imwrite(str(a.destination/'table_placement_overlay.png'),image)
