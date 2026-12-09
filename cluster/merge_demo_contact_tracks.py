@@ -54,7 +54,8 @@ dst.mkdir(parents=True,exist_ok=False)
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','object_motion.npz','hand_model.json','manual_path_edits.json','human_surface_settings.json']:
     if (src/name).exists():shutil.copy2(src/name,dst/name)
 for name in ['environment','human_surface_model.npz']:(dst/name).symlink_to((src/name).resolve(),target_is_directory=(src/name).is_dir())
-shutil.copy2(src.parent/'shared_scene.json',dst.parent/'shared_scene.json')
+if (src.parent/'shared_scene.json').exists():
+    shutil.copy2(src.parent/'shared_scene.json',dst.parent/'shared_scene.json')
 np.savez(dst/'human_parameters.npz',**h);np.savez(dst/'contact_parameters_progress.npz',**h)
 meta=json.loads((src/'retarget_receipt.json').read_text());motion=dict(np.load(src/'g1_motion.npz'))
 motion['target_joints_zup']=h['incam_joints_smpl24']@np.array(meta['camera_to_robotworld_rotation']).T*meta['human_to_robot_scale']+meta['camera_position']
