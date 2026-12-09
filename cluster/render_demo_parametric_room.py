@@ -85,7 +85,7 @@ for clip in range(1, 7):
     for part in room.get('enclosure',{}).get('parts',[]):
         m=part['material']
         finish=material(part['name']+'_finish',m['basecolor_srgb'],m['roughness'],.0002*scale,sampled_srgb=True)
-        box(part['name'],part['center'],part['dimensions'],finish)
+        box(part['name'],part['center'],part['dimensions'],finish,part.get('yaw',0.))
         if part['name'].startswith('light_diffuser_'):
             shader=finish.node_tree.nodes.get('Principled BSDF')
             shader.inputs['Emission Color'].default_value=(1.,.97,.9,1.)
