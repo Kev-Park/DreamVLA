@@ -129,7 +129,8 @@ for clip in range(1, 7):
     scale = assembly['table']['width']/1.525
     steel = material('painted_steel', (.035, .04, .045), .45)
     rubber = material('rubber', (.025, .025, .025), .95, .0002*scale)
-    blue = material('blue_table', (.035, .13, .27), .45, .0001*scale)
+    tabletop_material=assembly['table'].get('material',{})
+    blue = material('blue_table', tabletop_material.get('basecolor_linear',(.035,.13,.27)), tabletop_material.get('roughness',.45), .0001*scale)
     white = material('table_border', (.85, .85, .8), .5)
     floor = room['floor']
     lo, hi = np.array(floor['xy_bounds'])
