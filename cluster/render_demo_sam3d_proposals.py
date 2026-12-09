@@ -4,11 +4,14 @@ from pathlib import Path
 import bpy
 from mathutils import Vector
 
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);a=p.parse_args();a.destination.mkdir(parents=True,exist_ok=False)
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('destination',type=Path);p.add_argument('--bottle-obj',type=Path);a=p.parse_args();a.destination.mkdir(parents=True,exist_ok=False)
 reports=[]
 for name in ['bottle','rear_storage_crate','mobile_stand']:
+    if a.bottle_obj and name!='bottle':continue
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    source=a.source/name/'proposal.glb';bpy.ops.import_scene.gltf(filepath=str(source))
+    source=a.bottle_obj if a.bottle_obj else a.source/name/'proposal.glb'
+    if a.bottle_obj:bpy.ops.wm.obj_import(filepath=str(source),forward_axis='NEGATIVE_Y',up_axis='Z')
+    else:bpy.ops.import_scene.gltf(filepath=str(source))
     objects=[o for o in bpy.context.scene.objects if o.type=='MESH']
     # SAM3D exports COLOR_0 without a glTF material. Blender's importer retains
     # the colors but otherwise renders white; wire them into a display material.
