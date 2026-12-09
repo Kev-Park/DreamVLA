@@ -171,6 +171,14 @@ def run(folder, surface_correction=None, surface_sequence=None, surface_playback
             next_progress_sample=(len(support_contacts)//40+1)*40
     report=dict(source_folder=str(folder),input_sha256={name:hashlib.sha256((folder/name).read_bytes()).hexdigest() for name in ['scene.xml','object_motion.npz','human_parameters.npz']},worst=worst,frames_with_intersections_by_geom=counts,unsupported_collision_geoms=skipped,
                 scope='SMPL-X skin vertices versus analytic solids and convex mesh collision hulls; self-intersection and triangle-only crossings are not tested',audit_modified_parameters=False)
+    # A parametric surface can change while pose/scene files remain identical.
+    # Bind the audit to the actual geometry and world transform as well.
+    for name in ['retarget_receipt.json', 'human_surface_model.npz', 'human_surface_settings.json']:
+        path = folder / name
+        if path.exists():
+            report['input_sha256'][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    report['correction_sha256'] = {str(path): hashlib.sha256(path.read_bytes()).hexdigest()
+                                 for path in [surface_correction, surface_sequence] if path is not None}
     report.update(frames_checked=len(support_contacts),full_source_sequence_checked=playback is None and len(support_contacts)==len(h['incam_body_pose']),surface_correction=str(surface_correction or surface_sequence) if surface_correction or surface_sequence else None,penetration_tolerance_m=1e-8,playback_nodes_checked=playback is not None,playback_source=str(surface_playback) if surface_playback else None)
     report['triangle_box_interior_overlaps']=triangle_box_hits
     report['triangle_cylinder_interior_overlaps']=triangle_cylinder_hits
