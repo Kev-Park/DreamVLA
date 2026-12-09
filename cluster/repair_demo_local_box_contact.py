@@ -19,7 +19,11 @@ for name in sorted(names):
     g=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_GEOM,name)
     if g<0 or model.geom_type[g]!=mujoco.mjtGeom.mjGEOM_BOX:raise ValueError('Not a box')
     # Static-only repair; articulated or moved collision geometry is excluded.
-    if model.geom_bodyid[g]!=0:raise ValueError('Only world-body static boxes supported')
+    body=int(model.geom_bodyid[g])
+    while body:
+        if model.body_jntnum[body] or model.body_mocapid[body]>=0:
+            raise ValueError('Only fixed static boxes supported')
+        body=int(model.body_parentid[body])
     rotation=state.geom_xmat[g].reshape(3,3);center=state.geom_xpos[g];size=model.geom_size[g]
     for iteration in range(12):
         local=(v@R.T*scale+C-center)@rotation
