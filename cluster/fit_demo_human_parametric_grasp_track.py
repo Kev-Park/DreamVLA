@@ -95,6 +95,23 @@ for frames,seed in blocks:
   sdf=torch.stack(distances).amin(0);pred=torch.stack([l[:,ids].mean(1) for ids in groups],dim=1);image_points=torch.stack([vertices[:,ids].mean(1) for ids in image_groups],dim=1);image_points=image_points[...,:2]/image_points[...,2:].clamp_min(.1)
   scene_checks=[scene_violation(vertices[k],offset[k],R,scale,origin,arm_ids,arm_faces,scene_boxes) for k in range(len(frames))]
   return pose,pred,sdf,image_points,torch.cat([v[0] for v in scene_checks]),torch.stack([v[1] for v in scene_checks])
+ # A source-root jump can put the propagated hand through the vessel before
+ # fitting starts. Solve the bounded anchor geometry first, then apply the
+ # unchanged image, scene, contact and smoothness objective and acceptance gates.
+ # This is initialization only; it cannot qualify an output as collision-free.
+ from scipy.optimize import least_squares
+ initial_delta=delta.detach().clone()
+ def seed_residual(flat):
+  with torch.no_grad():
+   trial=t(flat.reshape(len(frames),12));pose=params['body_pose'].clone();pose[:,indices]+=trial
+   vertices=model(**dict(params,body_pose=pose));w=(vertices+offset)@R.T*scale+origin;l=torch.bmm(w-opos[:,None],orot)
+   pred=torch.stack([l[:,ids].mean(1) for ids in groups],dim=1)
+   return ((pred-anchors)*1000).cpu().numpy().astype(np.float64).ravel()
+ bounds=np.tile(np.repeat([.6,.7,1.,1.5],3),len(frames))
+ seed_result=least_squares(seed_residual,initial_delta.cpu().numpy().ravel().astype(np.float64),bounds=(-bounds,bounds),diff_step=.001,max_nfev=80)
+ if np.linalg.norm(seed_result.fun)<np.linalg.norm(seed_residual(initial_delta.cpu().numpy().ravel())):
+  with torch.no_grad():delta.copy_(t(seed_result.x.reshape(len(frames),12)))
+ print('CONTACT_GEOMETRIC_SEED',dict(first=int(frames[0]),last=int(frames[-1]),evaluations=int(seed_result.nfev),anchor_residual_norm_mm=float(np.linalg.norm(seed_result.fun))),flush=True)
  for step in range(1800):
   if step==500:
    with torch.no_grad():delta.copy_(best[1])
