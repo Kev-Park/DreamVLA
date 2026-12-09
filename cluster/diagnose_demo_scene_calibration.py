@@ -75,7 +75,7 @@ stand_before = project(landmarks)
 stand_observed = np.array(ann['mobile_stand']['base_corners']+
                           [ann['mobile_stand']['mast_foot'],ann['mobile_stand']['mast_center_at_height']])
 results = []
-for mode in ['rigid_table','camera_and_rigid_table']:
+for mode in ['rigid_table','camera_and_rigid_table','camera_and_shared_table']:
     # Dimensions and tabletop height remain fixed. Camera corrections are bounded.
     initial = np.zeros(10)
     bound = np.r_[[1.,1.,np.pi/3],[.12,.12,.12],[.25,.25,.25],.25]
@@ -86,6 +86,10 @@ for mode in ['rigid_table','camera_and_rigid_table']:
     def unpack(values):
         v = initial.copy(); v[active] = values
         x = x0.copy();x[:3] += v[:3]
+        if mode == 'camera_and_shared_table':
+            # Category-size hypothesis, not a recovered metric measurement.
+            # Preserve the existing human/world conversion for this diagnostic.
+            x[3:] = np.array([2.74,1.525])*.5*meta['human_to_robot_scale']
         rot = rotation0@Rotation.from_rotvec(v[3:6]).as_matrix()
         cam = camera0+v[6:9]
         K = K0.copy();K[0,0] *= np.exp(v[9]);K[1,1] *= np.exp(v[9])
@@ -106,6 +110,10 @@ for mode in ['rigid_table','camera_and_rigid_table']:
                stand_change_rmse_px=float(np.sqrt(np.mean((sp-stand_before)**2))),
                stand_annotation_rmse_px=float(np.sqrt(np.mean((sp-stand_observed)**2))) if src.name=='clip01' else None,
                correction=v.tolist(),projected_table_corners=projected.tolist())
+    if mode == 'camera_and_shared_table':
+        row['dimension_prior'] = dict(unscaled_length_m=2.74,unscaled_width_m=1.525,
+            source='https://joola.com/blogs/blog/how-to-play-table-tennis-basic-rules',
+            status='Regulation table category hypothesis; exact model/metric scale not independently measured')
     results.append(row)
     image = cv2.imread(str(src/'source_start.png'))
     for poly,color in [(q0,(255,0,255)),(projected,(0,255,255)),(np.array(t['visible_polygon']),(0,255,0))]:
