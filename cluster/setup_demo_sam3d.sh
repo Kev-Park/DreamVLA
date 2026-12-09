@@ -6,7 +6,7 @@ set -euo pipefail
 if [[ ${SAM3D_INSTALL_SANDBOX:-0} != 1 ]]; then
     owned_root="$(realpath "$HOME/kevin")"
     mkdir -p "$owned_root/cache/sam3d_tmp" "$owned_root/cache/sam3d_xdg"
-    exec bwrap --ro-bind / / --bind "$owned_root" "$owned_root" \
+    exec bwrap --ro-bind / / --dev /dev --bind "$owned_root" "$owned_root" \
         --bind "$owned_root/cache/sam3d_tmp" /tmp \
         --setenv SAM3D_INSTALL_SANDBOX 1 \
         --setenv XDG_CONFIG_HOME "$owned_root/envs/sam3d_objects/.config" \
