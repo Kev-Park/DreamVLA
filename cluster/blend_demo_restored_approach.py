@@ -45,6 +45,9 @@ for coordinate in ['incam','global']:
         blended=Rotation.from_rotvec(delta.reshape(-1,3))*after
         h[k][frames]=blended.as_rotvec().reshape(shape)
         h[k][end:]=target[k][end:]
+        if field=='body_pose':
+            h[k].reshape(len(h[k]),21,3)[:,preserved]=old[k].reshape(len(old[k]),21,3)[:,preserved]
+            assert np.array_equal(h[k].reshape(len(h[k]),21,3)[:,preserved],old[k].reshape(len(old[k]),21,3)[:,preserved])
         assert np.array_equal(h[k][:start+1],old[k][:start+1])
 dst.mkdir(parents=True,exist_ok=False)
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','object_motion.npz',
