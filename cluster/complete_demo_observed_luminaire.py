@@ -59,6 +59,10 @@ for i,(room,assembly) in enumerate(zip(rooms,assemblies),1):
     c=center*scale
     add('observed_light_housing',c+[0,0,.025*scale],[(length+.04)*scale,.09*scale,.05*scale],[.6,.6,.57],'observed_light_support_0',yaw)
     add('light_diffuser_observed',c, [length*scale,.06*scale,.008*scale],[.96,.96,.9],'observed_light_housing',yaw)
+    # This observed diffuser already emits through its material. Avoid adding
+    # an uncalibrated area-light proxy on top of the existing room light rig.
+    parts[-1]['emitter_power_w']=0.
+    parts[-1]['lighting_provenance']='Emissive diffuser only; no additional area-light proxy power'
     for j,point in enumerate(points):
         z=point[2]*scale+.05*scale
         if z>=h:raise ValueError('Fixture support does not fit below ceiling')

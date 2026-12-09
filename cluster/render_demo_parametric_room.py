@@ -149,7 +149,7 @@ for clip in range(1, 7):
             fixture=bpy.data.lights.new(part['name']+'_emitter','AREA')
             fixture.shape='RECTANGLE'
             fixture.size,fixture.size_y=part['dimensions'][:2]
-            fixture.energy=200*scale*scale
+            fixture.energy=part.get('emitter_power_w',200*scale*scale)
             fixture.color=(1.,.97,.9)
             emitter=bpy.data.objects.new(fixture.name,fixture)
             bpy.context.scene.collection.objects.link(emitter)
