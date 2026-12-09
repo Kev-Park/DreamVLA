@@ -273,8 +273,16 @@ for clip in range(1, 7):
     # reconstructed background, rather than silently re-aiming at the table.
     scene.render.filepath = str(target/'shifted_view.png')
     bpy.ops.render.render(write_still=True)
-    camera.lens = 30
-    camera_obj.location = (-.1*scale,-4.5*scale,2.3*scale)
+    camera.lens = 24
+    enclosure={part['name']:part for part in room.get('enclosure',{}).get('parts',[])}
+    if all(key in enclosure for key in ['side_right','front_wall','ceiling']):
+        # A closed room occludes the old external overview camera. Keep the
+        # inspection camera inside the walls/ceiling without hiding geometry.
+        camera_obj.location = (enclosure['side_right']['center'][0]-.4*scale,
+                               enclosure['front_wall']['center'][1]+.4*scale,
+                               enclosure['ceiling']['center'][2]-.4*scale)
+    else:
+        camera_obj.location = (-.1*scale,-4.5*scale,2.3*scale)
     camera_obj.rotation_euler = (Vector((-1.5*scale,0,1.*scale))-camera_obj.location).to_track_quat('-Z','Y').to_euler()
     scene.render.filepath = str(target/'room_overview.png')
     bpy.ops.render.render(write_still=True)
