@@ -12,6 +12,7 @@ p = argparse.ArgumentParser()
 p.add_argument('source', type=Path)
 p.add_argument('destination', type=Path)
 p.add_argument('--table-evidence', type=Path)
+p.add_argument('--background-evidence', type=Path)
 a = p.parse_args()
 src, dst = a.source.resolve(), a.destination.resolve()
 dst.mkdir(parents=True, exist_ok=False)
@@ -74,6 +75,23 @@ landmarks = np.array([parts['base_rear']['start'],parts['base_left']['end'],
 stand_before = project(landmarks)
 stand_observed = np.array(ann['mobile_stand']['base_corners']+
                           [ann['mobile_stand']['mast_foot'],ann['mobile_stand']['mast_center_at_height']])
+stand_has_observation = src.name=='clip01'
+stand_valid = np.ones(len(landmarks),dtype=bool)
+if a.background_evidence:
+    import hashlib
+    background = json.loads(a.background_evidence.read_text())
+    if background['source_images'][src.name] != hashlib.sha256((src/'source_start.png').read_bytes()).hexdigest():
+        raise ValueError('Background evidence belongs to another image')
+    if src.name != 'clip01':
+        row = next(x for x in background['clips'] if x['clip']==int(src.name.removeprefix('clip')))
+        stand_observed = np.array(row['transferred_stand_landmarks_px'])
+        stand_valid = (np.array(row['nearby_inlier_counts'])>=3)&(np.array(row['nearest_inlier_distance_px'])<40)
+    shape = cv2.imread(str(src/'source_start.png')).shape
+    stand_valid &= (stand_observed[:,0]>=0)&(stand_observed[:,0]<shape[1])&(stand_observed[:,1]>=0)&(stand_observed[:,1]<shape[0])
+    if stand_valid.sum()<3:
+        raise ValueError('Insufficient locally supported stand landmarks')
+    stand_has_observation = True
+stand_target = stand_observed if a.background_evidence else stand_before
 results = []
 for mode in ['rigid_table','camera_and_rigid_table','camera_and_shared_table']:
     # Dimensions and tabletop height remain fixed. Camera corrections are bounded.
@@ -97,7 +115,7 @@ for mode in ['rigid_table','camera_and_rigid_table','camera_and_shared_table']:
     def residual(values):
         v,x,rot,cam,K = unpack(values)
         return np.r_[table_residual(project(corners(x),rot,cam,K)),
-                     (project(landmarks,rot,cam,K)-stand_before).ravel(),
+                     (project(landmarks,rot,cam,K)-stand_target)[stand_valid].ravel(),
                      v[:3]*[2,2,2],v[3:6]*30,v[6:9]*10,v[9]*10]
     fit = least_squares(residual,initial[active],bounds=(-bound[active],bound[active]),max_nfev=500)
     v,x,rot,cam,K = unpack(fit.x)
@@ -108,7 +126,7 @@ for mode in ['rigid_table','camera_and_rigid_table','camera_and_shared_table']:
                table_residual_px=table_residual(projected).tolist(),
                table_component_rmse_px=float(np.sqrt(np.mean(table_residual(projected)**2))),
                stand_change_rmse_px=float(np.sqrt(np.mean((sp-stand_before)**2))),
-               stand_annotation_rmse_px=float(np.sqrt(np.mean((sp-stand_observed)**2))) if src.name=='clip01' else None,
+               stand_annotation_rmse_px=float(np.sqrt(np.mean((sp-stand_observed)[stand_valid]**2))) if stand_has_observation else None,
                correction=v.tolist(),projected_table_corners=projected.tolist())
     if mode == 'camera_and_shared_table':
         row['dimension_prior'] = dict(unscaled_length_m=2.74,unscaled_width_m=1.525,
@@ -122,12 +140,14 @@ for mode in ['rigid_table','camera_and_rigid_table','camera_and_shared_table']:
     cv2.imwrite(str(dst/(mode+'.png')),image)
 report = dict(source=str(src),scene_modified=False,motion_modified=False,
               current_table_component_rmse_px=float(np.sqrt(np.mean(table_residual(q0)**2))),
-              current_stand_annotation_rmse_px=float(np.sqrt(np.mean((stand_before-stand_observed)**2))) if src.name=='clip01' else None,
+              current_stand_annotation_rmse_px=float(np.sqrt(np.mean((stand_before-stand_observed)[stand_valid]**2))) if stand_has_observation else None,
               table_evidence=str(a.table_evidence) if a.table_evidence else 'clip01 manual annotations',
+              background_evidence=str(a.background_evidence) if a.background_evidence else None,
+              stand_landmark_indices_used=np.where(stand_valid)[0].tolist(),
               residual_definition='Visible corner coordinate differences plus observed image-edge exit distances to projected table edge lines; no off-screen endpoint weighting',
               candidates=results,limitations=['Single-view camera/shape ambiguity remains.',
               'Approximate image edge evidence only; no whole-scene fidelity or metric-scale certificate.',
-              'Stand shift is relative to the existing reconstruction; observed stand annotations are available only for clip01.',
+              'Stand shift is relative to the existing reconstruction. Transferred image landmarks remain approximate and may contain parallax bias.',
               'Any adopted camera or table change requires all scene, human and robot projections/contact audits again.'])
 (dst/'calibration_diagnostic.json').write_text(json.dumps(report,indent=2))
 print(json.dumps(report),flush=True)
