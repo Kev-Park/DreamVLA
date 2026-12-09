@@ -47,8 +47,8 @@ model=SmplxLiteSmplN24().eval()
 for coord in ['incam','global']:
     result=[]
     for f in range(len(h['incam_body_pose'])):
-        model.other_default_pose=torch.tensor(h[coord+'_other_pose'][f:f+1])
-        with torch.no_grad():result.append(model(**{k:torch.tensor(h[coord+'_'+k][f:f+1]) for k in ['body_pose','betas','global_orient','transl']}).numpy())
+        model.other_default_pose=torch.tensor(h[coord+'_other_pose'][f:f+1],dtype=torch.float32)
+        with torch.no_grad():result.append(model(**{k:torch.tensor(h[coord+'_'+k][f:f+1],dtype=torch.float32) for k in ['body_pose','betas','global_orient','transl']}).numpy())
     h[coord+'_joints_smpl24']=np.concatenate(result)
 dst.mkdir(parents=True,exist_ok=False)
 for name in ['scene.xml','scene_parameters.json','retarget_receipt.json','object_motion.npz','hand_model.json','manual_path_edits.json','human_surface_settings.json']:
