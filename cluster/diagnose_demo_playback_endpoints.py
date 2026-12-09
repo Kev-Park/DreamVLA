@@ -38,6 +38,18 @@ for row in receipt['transitions']:
             joined=np.vstack([v,verts]);joined_faces=np.vstack([faces,bf+n]);m=mesh(joined,joined_faces)
             m.can_collide=lambda u,w:(u<n)!=(w<n)
             boxes[name]=bool(ipctk.has_intersections(m,joined))
-        result=dict(frame=frame-1+index,self_intersection=self_bad,self_regions_involved=regions,static_box_intersections=boxes)
+        features=[];candidate_count=0;hit_count=0
+        if self_bad:
+            edges=np.unique(np.sort(np.concatenate([faces[:,[0,1]],faces[:,[1,2]],faces[:,[2,0]]]),axis=1),axis=0).astype(np.int32)
+            broad=ipctk.HashGrid();broad.build(v,edges,faces.astype(np.int32));candidates=broad.detect_edge_face_candidates();candidate_count=len(candidates)
+            for candidate in candidates:
+                edge=edges[candidate.edge_id];face=faces[candidate.face_id]
+                if np.intersect1d(edge,face).size:continue
+                hit,u,w,t=ipctk.edge_triangle_intersection(*v[edge],*v[face])
+                if not hit:continue
+                hit_count+=1
+                if len(features)<50:
+                    ids=np.concatenate([edge,face]);features.append(dict(edge_id=int(candidate.edge_id),face_id=int(candidate.face_id),vertex_ids=ids.tolist(),joint_labels=labels[ids].tolist(),positions=v[ids].tolist(),barycentric=[float(x) if np.isfinite(x) else None for x in [u,w,t]],triangle_area=float(np.linalg.norm(np.cross(v[face[1]]-v[face[0]],v[face[2]]-v[face[0]]))/2)))
+        result=dict(frame=frame-1+index,self_intersection=self_bad,self_regions_involved=regions,static_box_intersections=boxes,edge_face_candidates=candidate_count,edge_face_intersections=hit_count,blocking_features=features)
         rows.append(result);print(json.dumps(result),flush=True)
 (folder/'endpoint_localization.json').write_text(json.dumps(dict(endpoints=rows,diagnostic_only=True,acceptance_gates_changed=False),indent=2))
