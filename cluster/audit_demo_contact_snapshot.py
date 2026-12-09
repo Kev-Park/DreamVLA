@@ -26,6 +26,8 @@ blobs = [x.read_bytes() for x in paths]
 after = [(x.stat().st_size, x.stat().st_mtime_ns) for x in paths]
 if before != after:
     raise RuntimeError('Progress changed during snapshot; retry after the current write')
+if after[1][1] < after[0][1]:
+    raise RuntimeError('Parameter write is newer than its completion receipt; wait for the receipt')
 rows = {r['frame']: r for r in json.loads(blobs[1])['frames']}
 for frame in a.frames:
     r = rows[frame]
