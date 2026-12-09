@@ -7,6 +7,53 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+def refine_white_edges(image, hsv, polygon):
+    """Fit three visible painted borders near the color-hull initialization."""
+    h,w = image.shape[:2]
+    near = polygon[np.argmin(polygon[:,0])].astype(float)
+    far = polygon[np.argmin(polygon[:,1])].astype(float)
+    right = polygon[polygon[:,0]>w-8]
+    if len(right)<2:
+        return dict(complete=False,reason='No pair of crop-edge intersections')
+    front_exit = right[np.argmax(right[:,1])].astype(float)
+    back_exit = right[np.argmin(right[:,1])].astype(float)
+    white = cv2.inRange(hsv,np.array([0,0,150]),np.array([179,65,255]))
+    edges = cv2.Canny(image,60,160)
+    edges = cv2.bitwise_and(edges,cv2.dilate(white,np.ones((3,3),np.uint8)))
+    segments = cv2.HoughLinesP(edges,1,np.pi/1800,45,minLineLength=80,maxLineGap=25)
+    if segments is None:
+        return dict(complete=False,reason='No supported white-border lines')
+    fitted = []
+    for name,a,b in [('front',near,front_exit),('left',near,far),('back',far,back_exit)]:
+        v = b-a;v /= np.linalg.norm(v)
+        n = np.array([-v[1],v[0]])
+        candidates = []
+        for raw in segments[:,0]:
+            s,e = raw.reshape(2,2).astype(float)
+            length = np.linalg.norm(e-s)
+            angle = np.arccos(np.clip(abs(np.dot((e-s)/length,v)),0,1))
+            distance = abs(np.dot((s+e)/2-a,n))
+            along = np.dot((s+e)/2-a,v)
+            if angle<np.deg2rad(12) and distance<25 and -40<along<np.linalg.norm(b-a)+40:
+                candidates.append((length-2*distance-80*angle,s,e,length,distance))
+        if not candidates:
+            return dict(complete=False,reason='No supported '+name+' border')
+        _,s,e,length,distance = max(candidates,key=lambda x:x[0])
+        direction = e-s
+        normal = np.array([-direction[1],direction[0]])/np.linalg.norm(direction)
+        fitted.append(dict(name=name,segment=[s.tolist(),e.tolist()],normal=normal.tolist(),
+                           offset=float(np.dot(normal,s)),support_length_px=float(length),
+                           distance_from_color_initialization_px=float(distance)))
+    def intersection(a,b):
+        return np.linalg.solve(np.array([a['normal'],b['normal']]),[a['offset'],b['offset']])
+    front,left,back = fitted
+    crop = dict(normal=[1,0],offset=w-1)
+    refined = np.array([intersection(front,left),intersection(left,back),intersection(back,crop),intersection(front,crop)])
+    if not np.isfinite(refined).all() or np.any(refined[:,1]<0) or np.any(refined[:,1]>=h):
+        return dict(complete=False,reason='Invalid border intersection',lines=fitted)
+    return dict(complete=True,polygon_px=refined.tolist(),lines=fitted,
+                provenance='White-border Canny/Hough segments near provisional color hull; intersections extrapolate corners')
+
 p = argparse.ArgumentParser()
 p.add_argument('source', type=Path)
 p.add_argument('destination', type=Path)
@@ -44,10 +91,13 @@ for clip in range(1,7):
     cv2.imwrite(str(target/'provisional_tabletop_mask.png'),filled)
     overlay = image.copy()
     cv2.polylines(overlay,[polygon],True,(0,255,255),2,cv2.LINE_AA)
-    cv2.putText(overlay,f'clip{clip:02d}: provisional color hull',(20,35),cv2.FONT_HERSHEY_SIMPLEX,.7,(0,255,255),2)
+    refined = refine_white_edges(image,hsv,polygon)
+    if refined['complete']:
+        cv2.polylines(overlay,[np.round(refined['polygon_px']).astype(np.int32)],True,(255,255,0),2,cv2.LINE_AA)
+    cv2.putText(overlay,f'clip{clip:02d}: yellow=color; cyan=border fit',(20,35),cv2.FONT_HERSHEY_SIMPLEX,.6,(0,255,255),2)
     cv2.imwrite(str(target/'overlay.png'),overlay)
     rows.append(dict(clip=clip,source=str(src),source_sha256=hashlib.sha256(src.read_bytes()).hexdigest(),
-                     polygon_px=polygon.tolist(),image_fraction=fraction,component_pixels=int(stats[selected,cv2.CC_STAT_AREA]),
+                     polygon_px=polygon.tolist(),border_refinement=refined,image_fraction=fraction,component_pixels=int(stats[selected,cv2.CC_STAT_AREA]),
                      filled_pixels=int((filled>0).sum()),provenance='HSV right-border connected component plus convex hull',
                      limitations='Approximate tabletop only; excludes apron/legs. Hull fills occluders and is not a visibility mask or ground truth.'))
     panels.append(cv2.resize(overlay,(610,480)))
