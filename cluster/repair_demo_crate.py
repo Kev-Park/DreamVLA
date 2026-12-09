@@ -36,6 +36,11 @@ def run(source, destination, only_frame=None, frame_range=None, fixed_start=Fals
     shutil.copy2(__file__, destination/'repair_source.py')
     m = mujoco.MjModel.from_xml_path(str(destination/'scene.xml'))
     m.opt.disableflags = 0
+    # The enlarged detection margins below amplify convex-query error at the
+    # default 1e-6 tolerance: a 0.49um penetration was reported as 0.0005um.
+    # Resolve contacts more accurately than the unchanged 1e-8 clearance gate.
+    m.opt.ccd_tolerance = 1e-10
+    m.opt.ccd_iterations = max(m.opt.ccd_iterations, 200)
     m.geom_margin[:] = .008
     m.pair_margin[:] = .008
     d = mujoco.MjData(m)
