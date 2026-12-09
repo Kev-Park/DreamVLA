@@ -42,10 +42,11 @@ def main():
     model=MoGeModel.from_pretrained(r['path']).to('cuda').eval()
     rows=[]
     for clip in range(1,7):
-        source=ROOT/f'incoming/demo_vid/clip{clip:02d}.mov'
-        capture=cv2.VideoCapture(str(source));count=int(capture.get(cv2.CAP_PROP_FRAME_COUNT));frame=int(count*.1)
-        capture.set(cv2.CAP_PROP_POS_FRAMES,frame);ok,bgr=capture.read();capture.release()
-        if not ok:raise RuntimeError(f'Cannot decode {source} frame {frame}')
+        # Use the identical source image as tabletop and background evidence,
+        # so projected outlines and depth refer to the same pixels/occlusions.
+        source=ROOT/f'eval_videos/demo_reconstruction_v12/clip{clip:02d}/source_start.png'
+        bgr=cv2.imread(str(source))
+        if bgr is None:raise RuntimeError(f'Cannot decode {source}')
         target=dst/f'clip{clip:02d}';target.mkdir();cv2.imwrite(str(target/'source.png'),bgr)
         image=torch.from_numpy(cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB)).permute(2,0,1).float().to('cuda')/255
         start=time.monotonic()
@@ -59,7 +60,7 @@ def main():
         preview[valid]=np.clip((arrays['depth'][valid]-lo)/max(hi-lo,1e-6)*255,0,255).astype(np.uint8)
         colored=cv2.applyColorMap(preview,cv2.COLORMAP_TURBO);colored[~valid]=0
         cv2.imwrite(str(target/'depth_preview.png'),colored)
-        row=dict(clip=clip,source=str(source),source_sha256=sha(source),frame=frame,
+        row=dict(clip=clip,source=str(source),source_sha256=sha(source),
                  intrinsics_normalized=arrays['intrinsics'].tolist(),intrinsics_pixels=K.tolist(),
                  valid_fraction=float(valid.mean()),seconds=time.monotonic()-start,
                  limitation='Learned relative depth and focal estimate, not measured metric geometry; no scene or motion altered')
