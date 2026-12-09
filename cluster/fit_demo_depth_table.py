@@ -50,6 +50,35 @@ for row in json.loads(a.evidence.read_text())['clips']:
                 depth_inlier_fraction=float(inliers.mean()),depth_plane_median_abs_error_relative=float(np.median(np.abs(points@n-offset))),
                 inferred_hidden_extent='2.74/1.525 category aspect prior; exact table model and physical scale unmeasured',
                 adopted_into_scene=False)
+    # Separate floor check: use low-saturation visible lower-left pixels and a
+    # plane constrained near the independently fitted tabletop normal. This is
+    # imperfect evidence, not a semantic segmentation or a floor guarantee.
+    hsv=cv2.cvtColor(image,cv2.COLOR_BGR2HSV);yy,xx=np.indices(mask.shape)
+    floor_mask=(yy>image.shape[0]*.72)&(xx<image.shape[1]*.55)&(hsv[...,1]<60)&(hsv[...,2]>35)&(hsv[...,2]<190)&d['mask']&np.isfinite(d['points']).all(-1)
+    floor_points=d['points'][floor_mask].astype(float)
+    if len(floor_points)>12000:floor_points=floor_points[rng.choice(len(floor_points),12000,replace=False)]
+    best_floor=None
+    if len(floor_points)>=100:
+        for _ in range(300):
+            sample=floor_points[rng.choice(len(floor_points),3,replace=False)];fn=np.cross(sample[1]-sample[0],sample[2]-sample[0]);norm=np.linalg.norm(fn)
+            if norm<1e-10:continue
+            fn/=norm
+            if fn@n<0:fn=-fn
+            if fn@n<np.cos(np.deg2rad(15)):continue
+            fd=fn@sample[0];fi=np.abs(floor_points@fn-fd)<threshold
+            if best_floor is None or fi.sum()>best_floor.sum():best_floor=fi
+        if best_floor is not None and best_floor.sum()>=100:
+            center=floor_points[best_floor].mean(0);q=floor_points[best_floor]-center;_,vectors=np.linalg.eigh(q.T@q);fn=vectors[:,0]
+            if fn@n<0:fn=-fn
+            # Compare offsets along the common table normal, avoiding a fake
+            # constant separation between two nonparallel fitted planes.
+            projected_floor_offset=float(np.median(floor_points[best_floor]@n))
+            result['floor_evidence']=dict(normal_camera=fn.tolist(),normal_difference_degrees=float(np.rad2deg(np.arccos(np.clip(fn@n,-1,1)))),
+                projected_floor_offset_relative=projected_floor_offset,
+                table_to_floor_height_relative=float(offset-projected_floor_offset),
+                estimated_table_height_at_regulation_width_m=float((offset-projected_floor_offset)*1.525/width),
+                inlier_fraction=float(best_floor.mean()),sample_count=len(floor_points),
+                provenance='Lower-left low-saturation pixels; RANSAC within 15 degrees of table normal; not a semantic ground-truth mask')
     target=a.destination/f'clip{clip:02d}';target.mkdir()
     (target/'parametric_table_evidence.json').write_text(json.dumps(result,indent=2))
     for start,end in zip(pixels,np.roll(pixels,-1,axis=0)):
