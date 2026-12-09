@@ -56,6 +56,22 @@ for row in receipt['transitions']:
     if not np.allclose(offsets,target['offsets'][f-1:f+1],atol=1e-12,rtol=0):raise ValueError('Changed endpoint correction')
     proof.append(dict(frame=f,selected_pose_arrays_bitwise_equal=True,endpoint_tolerance_m=1e-12))
 if not frames:raise ValueError('Empty playback')
+parametric=old/'parametric_transition.npz'
+if parametric.exists():
+    poses=np.load(parametric)
+    if len(frames)!=1:raise ValueError('A single parametric archive requires one transition')
+    f=next(iter(frames));path=old/f'transition_{f:04d}.npz'
+    if not path.exists():raise ValueError('Parametric archive requires its surface playback cache')
+    cache=np.load(path)
+    if not np.array_equal(poses['source_frames'],[f-1,f]) or not np.array_equal(poses['fractions'],cache['fractions']):
+        raise ValueError('Parametric archive timeline mismatch')
+    keys={coord+'_'+field for coord in ['incam','global'] for field in ['body_pose','other_pose','global_orient','transl','betas']}
+    if set(poses.files)!=keys|{'source_frames','fractions'}:raise ValueError('Unknown parametric archive schema')
+    for key in keys:
+        values=poses[key]
+        if len(values)!=len(poses['fractions']) or not np.isfinite(values).all():raise ValueError('Invalid parametric samples')
+        if not np.array_equal(values[[0,-1]],after[key][f-1:f+1]):raise ValueError('Parametric archive endpoint mismatch: '+key)
+    files[parametric.name]=sha(parametric);tracked.append(parametric)
 snapshot={str(path):sha(path) for path in tracked}
 a.destination.mkdir(parents=True,exist_ok=False)
 for name in files:(a.destination/name).symlink_to(old/name)
