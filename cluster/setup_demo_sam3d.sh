@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Approved isolated runtime; follow pinned upstream installation, no source edits.
+set -euo pipefail
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 MAX_JOBS=1
+export CMAKE_BUILD_PARALLEL_LEVEL=1 XLA_PYTHON_CLIENT_PREALLOCATE=false
+export CUDA_VISIBLE_DEVICES= TORCH_CUDA_ARCH_LIST=8.9 FORCE_CUDA=1
+export CONDA_PKGS_DIRS="$HOME/kevin/cache/sam3d_conda"
+export PIP_CACHE_DIR="$HOME/kevin/cache/sam3d_pip"
+repo="$HOME/kevin/sam-3d-objects"
+prefix="$HOME/kevin/envs/sam3d_objects"
+revision=f91db411c50efee93d8db7aeb323885650f6f722
+conda="$HOME/miniconda3/bin/conda"
+if [[ ! -d "$repo" ]]; then
+    git clone https://github.com/facebookresearch/sam-3d-objects.git "$repo"
+    git -C "$repo" checkout --detach "$revision"
+fi
+test "$(git -C "$repo" rev-parse HEAD)" = "$revision"
+test -z "$(git -C "$repo" status --porcelain)"
+if [[ ! -x "$prefix/bin/python" ]]; then
+    "$conda" env create --prefix "$prefix" --file "$repo/environments/default.yml" --yes
+fi
+eval "$("$conda" shell.bash hook)"
+conda activate "$prefix"
+cd "$repo"
+export PIP_EXTRA_INDEX_URL="https://pypi.ngc.nvidia.com https://download.pytorch.org/whl/cu121"
+python -m pip install -e '.[dev]'
+python -m pip install -e '.[p3d]'
+export PIP_FIND_LINKS="https://nvidia-kaolin.s3.us-east-2.amazonaws.com/torch-2.5.1_cu121.html"
+python -m pip install -e '.[inference]'
+./patching/hydra
+python -m pip check
+python -c 'import torch, pytorch3d, kaolin, sam3d_objects; print("SAM3D_IMPORTS_OK", torch.__version__, torch.version.cuda)'
+python -m pip freeze > "$prefix/sam3d_pip_freeze.txt"
+printf 'SAM3D_SETUP_COMPLETE\n'
