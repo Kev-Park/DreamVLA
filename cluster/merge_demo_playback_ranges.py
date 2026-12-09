@@ -5,7 +5,11 @@ import numpy as np
 p=argparse.ArgumentParser();p.add_argument('destination',type=Path);p.add_argument('--segment',nargs=3,action='append',required=True);a=p.parse_args()
 out=a.destination.resolve();rows={};sources=[];common=None
 for folder,first,last in a.segment:
- src=Path(folder).resolve();first,last=int(first),int(last);audit_path=src/'human_scene_mesh_audit.json'
+ src=Path(folder).resolve();first,last=int(first),int(last)
+ # Independent scene audits may live in a dedicated subdirectory so they
+ # cannot overwrite the playback solver's receipts.
+ audit_candidates=[src/'scene/human_scene_mesh_audit.json',src/'human_scene_mesh_audit.json']
+ audit_path=next((q for q in audit_candidates if q.exists()),audit_candidates[0])
  while not audit_path.exists():
   active=False
   for proc in Path('/proc').glob('[0-9]*'):
@@ -15,6 +19,7 @@ for folder,first,last in a.segment:
    except OSError:pass
   if not active:raise RuntimeError('Missing audit and no active auditor: '+str(src))
   print('WAITING_FOR_SCENE_AUDIT',src,flush=True);time.sleep(30)
+  audit_path=next((q for q in audit_candidates if q.exists()),audit_candidates[0])
  audit=json.loads(audit_path.read_text());receipt=json.loads((src/'playback_progress.json').read_text())
  if 'triangle_cylinder_interior_overlaps' not in audit:raise ValueError('Scene audit predates triangle-cylinder checks; re-audit: '+str(src))
  if audit['worst'] or audit['triangle_box_interior_overlaps'] or audit['triangle_cylinder_interior_overlaps'] or audit['unsupported_collision_geoms']:raise ValueError('Scene audit did not pass: '+str(src))
