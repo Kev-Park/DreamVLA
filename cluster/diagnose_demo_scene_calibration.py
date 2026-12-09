@@ -11,6 +11,7 @@ from scipy.spatial.transform import Rotation
 p = argparse.ArgumentParser()
 p.add_argument('source', type=Path)
 p.add_argument('destination', type=Path)
+p.add_argument('--table-evidence', type=Path)
 a = p.parse_args()
 src, dst = a.source.resolve(), a.destination.resolve()
 dst.mkdir(parents=True, exist_ok=False)
@@ -18,11 +19,13 @@ meta = json.loads((src/'retarget_receipt.json').read_text())
 table = json.loads((src/'table_outline_fit.json').read_text())
 stand = json.loads((src/'semantic_assembly.json').read_text())
 ann = json.loads(Path(__file__).with_name('demo_v12_annotations.json').read_text())
-x0 = np.array(table['fitted'])
+scene = json.loads((src/'scene_parameters.json').read_text())
+spec = scene['table']
+x0 = np.array([*spec['center_xy'],spec['yaw_radians'],spec['length']/2,spec['width']/2])
 camera0 = np.array(meta['camera_position'])
 rotation0 = np.array(meta['camera_to_robotworld_rotation'])
 K0 = np.array(meta['camera_intrinsics'])
-z = table['height_preserved']
+z = spec['height']+.001
 
 def corners(x):
     xy = np.array([[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0]])*np.array([x[3],x[4],1])
@@ -34,6 +37,18 @@ def project(points, rotation=rotation0, camera=camera0, K=K0):
     return q[:,:2]/q[:,2:]
 
 t = ann['table']
+if a.table_evidence:
+    clip = int(src.name.removeprefix('clip'))
+    evidence = next(row for row in json.loads(a.table_evidence.read_text())['clips'] if row['clip']==clip)
+    import hashlib
+    if evidence['source_sha256'] != hashlib.sha256((src/'source_start.png').read_bytes()).hexdigest():
+        raise ValueError('Table evidence belongs to another source image')
+    refined = evidence['border_refinement']
+    if not refined['complete']:
+        raise ValueError('Table border extraction did not complete')
+    near_px,far_px,back_exit,front_exit = refined['polygon_px']
+    t = dict(near_left=near_px,far_left=far_px,near_edge_exit=front_exit,
+             far_edge_exit=back_exit,visible_polygon=refined['polygon_px'])
 q0 = project(corners(x0))
 near = np.argmin(np.linalg.norm(q0-t['near_left'],axis=1))
 far = np.argmin(np.linalg.norm(q0-t['far_left'],axis=1))
@@ -89,7 +104,7 @@ for mode in ['rigid_table','camera_and_rigid_table']:
                table_residual_px=table_residual(projected).tolist(),
                table_component_rmse_px=float(np.sqrt(np.mean(table_residual(projected)**2))),
                stand_change_rmse_px=float(np.sqrt(np.mean((sp-stand_before)**2))),
-               stand_annotation_rmse_px=float(np.sqrt(np.mean((sp-stand_observed)**2))),
+               stand_annotation_rmse_px=float(np.sqrt(np.mean((sp-stand_observed)**2))) if src.name=='clip01' else None,
                correction=v.tolist(),projected_table_corners=projected.tolist())
     results.append(row)
     image = cv2.imread(str(src/'source_start.png'))
@@ -99,9 +114,11 @@ for mode in ['rigid_table','camera_and_rigid_table']:
     cv2.imwrite(str(dst/(mode+'.png')),image)
 report = dict(source=str(src),scene_modified=False,motion_modified=False,
               current_table_component_rmse_px=float(np.sqrt(np.mean(table_residual(q0)**2))),
-              current_stand_annotation_rmse_px=float(np.sqrt(np.mean((stand_before-stand_observed)**2))),
+              current_stand_annotation_rmse_px=float(np.sqrt(np.mean((stand_before-stand_observed)**2))) if src.name=='clip01' else None,
+              table_evidence=str(a.table_evidence) if a.table_evidence else 'clip01 manual annotations',
               candidates=results,limitations=['Single-view camera/shape ambiguity remains.',
-              'Approximate clip01 annotations only; no whole-scene fidelity or metric-scale certificate.',
+              'Approximate image edge evidence only; no whole-scene fidelity or metric-scale certificate.',
+              'Stand shift is relative to the existing reconstruction; observed stand annotations are available only for clip01.',
               'Any adopted camera or table change requires all scene, human and robot projections/contact audits again.'])
 (dst/'calibration_diagnostic.json').write_text(json.dumps(report,indent=2))
 print(json.dumps(report),flush=True)
