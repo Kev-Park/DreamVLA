@@ -58,13 +58,15 @@ export UV_INDEX_URL=https://pypi.org/simple UV_EXTRA_INDEX_URL="$PIP_EXTRA_INDEX
 export UV_INDEX_STRATEGY=unsafe-best-match
 export UV_CONCURRENT_DOWNLOADS=2 UV_CONCURRENT_BUILDS=1 UV_CONCURRENT_INSTALLS=1
 export RAYON_NUM_THREADS=1
-uv --config-file "$setup_dir/sam3d_uv.toml" pip install --python "$prefix/bin/python" -e '.[dev]'
-uv --config-file "$setup_dir/sam3d_uv.toml" pip install --python "$prefix/bin/python" -e '.[p3d]'
 export PIP_FIND_LINKS="https://nvidia-kaolin.s3.us-east-2.amazonaws.com/torch-2.5.1_cu121.html"
 export UV_FIND_LINKS="$PIP_FIND_LINKS"
-uv --config-file "$setup_dir/sam3d_uv.toml" pip install --python "$prefix/bin/python" -e '.[inference]'
+# Resolve all upstream extras together, avoiding orphan UI dependencies from
+# a newer temporary Gradio install followed by the pinned inference downgrade.
+uv --config-file "$setup_dir/sam3d_uv.toml" pip install --python "$prefix/bin/python" -e '.[dev,p3d,inference]'
 ./patching/hydra
+# Keep the strict metadata audit visible. Current pinned upstream wheels have
+# malformed internal tags; functional verification is a separate explicit step.
 python -m pip check
-python -c 'import torch, pytorch3d, kaolin, sam3d_objects; print("SAM3D_IMPORTS_OK", torch.__version__, torch.version.cuda)'
+LIDRA_SKIP_INIT=true WARP_CACHE_PATH="$HOME/kevin/cache/demo_warp" python -c 'import torch, pytorch3d, kaolin, sam3d_objects; print("SAM3D_IMPORTS_OK", torch.__version__, torch.version.cuda)'
 python -m pip freeze > "$prefix/sam3d_pip_freeze.txt"
 printf 'SAM3D_SETUP_COMPLETE\n'
