@@ -68,4 +68,12 @@ for frame in a.frames:
         ('audit_demo_human_grasp.py', [str(correction)]),
     ]:
         subprocess.run([sys.executable, str(scripts/script), str(dst), *args], check=True)
+    self_report = json.loads((target/'human_self_intersection_audit.json').read_text())
+    scene_report = json.loads((target/'human_scene_mesh_audit.json').read_text())
+    contact_report = json.loads((target/'human_grasp_contact_audit.json').read_text())
+    if (self_report['frames_with_intersections'] or scene_report['worst']
+            or scene_report['triangle_box_interior_overlaps']
+            or scene_report['triangle_cylinder_interior_overlaps']
+            or not contact_report['contact_geometry_pass']):
+        raise RuntimeError(f'Independent frame {frame} audit failed; reports preserved')
     print('CONTACT_FRAME_AUDITED', frame, flush=True)
