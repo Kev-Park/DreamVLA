@@ -51,7 +51,7 @@ def run(script, folder, *args):
 assert run('audit_demo_trajectory_collisions.py', seed, '--frame-range',frame,frame) == 0
 assert run('audit_demo_grasp_wrench.py', seed, '--frame',frame) == 0
 candidate = out/'candidate'/src.name
-code = run('repair_demo_crate.py', seed, candidate, '--frame',frame)
+code = run('repair_demo_crate.py', seed, candidate, '--only-frame',frame)
 (out/'retry_result.json').write_text(json.dumps(dict(frame=frame, exit_code=code, candidate=str(candidate)), indent=2))
 if code:
     raise RuntimeError('Same-recipe single-frame retry failed; sources preserved, no merge')
