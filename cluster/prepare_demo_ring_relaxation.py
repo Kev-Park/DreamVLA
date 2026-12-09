@@ -15,7 +15,10 @@ from demo_human_surface import load_surface
 
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('source',type=Path);p.add_argument('destination',type=Path)
+p.add_argument('--degrees',type=int,nargs='+',default=[2,5,10])
 a=p.parse_args();src=a.source.resolve();out=a.destination.resolve()
+if len(set(a.degrees))!=len(a.degrees) or any(not 0<d<=60 for d in a.degrees):
+    raise ValueError('Specify unique relaxation angles in (0,60] degrees')
 h=dict(np.load(src/'human_parameters.npz'));count=len(h['incam_body_pose'])
 if count<=224:raise ValueError('This candidate targets the diagnosed clip03 interval')
 frames=np.arange(208,225);gain=np.minimum(np.clip((frames-208)/7,0,1),np.clip((224-frames)/7,0,1))
@@ -29,7 +32,7 @@ def vertices(data):
     with torch.no_grad():return surface(**{k:torch.tensor(data['incam_'+k][critical]) for k in ['body_pose','betas','global_orient','transl']}).numpy()
 baseline=vertices(h);meta=json.loads((src/'retarget_receipt.json').read_text());out.mkdir(parents=True,exist_ok=False)
 summary=[]
-for degrees in [2,5,10]:
+for degrees in a.degrees:
     candidate={k:v.copy() for k,v in h.items()};changed=[]
     for coord in ['incam','global']:
         key=coord+'_other_pose';pose=h[key][frames,channels];angle=np.linalg.norm(pose,axis=1)
