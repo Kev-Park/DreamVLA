@@ -64,7 +64,7 @@ for clip in range(1,7):
     # cut-outs in the mat. Complete a rectangular mat in the ground plane.
     mat_corners=[];mat_parameters=None
     if len(polygon)>=3:
-        rect=cv2.minAreaRect(np.array(polygon,dtype=np.float32)[:,:2])
+        rect=cv2.minAreaRect(np.ascontiguousarray(np.array(polygon,dtype=np.float32)[:,:2]))
         mat_corners=np.column_stack([cv2.boxPoints(rect),np.full(4,.003*scale)]).tolist()
         mat_parameters=dict(center_xy=list(rect[0]),size_xy=list(rect[1]),yaw_degrees=rect[2])
     report=dict(candidate_only=True,source_sha256=evidence['source_sha256'],camera=camera,
