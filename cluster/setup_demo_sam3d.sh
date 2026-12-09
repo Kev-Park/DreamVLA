@@ -19,8 +19,11 @@ test -z "$(git -C "$repo" status --porcelain)"
 if [[ ! -x "$prefix/bin/python" ]]; then
     "$conda" env create --prefix "$prefix" --file "$repo/environments/default.yml" --yes
 fi
+# Conda's compiler activation scripts intentionally inspect unset tool variables.
+set +u
 eval "$("$conda" shell.bash hook)"
 conda activate "$prefix"
+set -u
 cd "$repo"
 export PIP_EXTRA_INDEX_URL="https://pypi.ngc.nvidia.com https://download.pytorch.org/whl/cu121"
 python -m pip install -e '.[dev]'
