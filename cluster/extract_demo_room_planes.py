@@ -31,13 +31,15 @@ for clip in range(1,7):
         contour=max(contours,key=cv2.contourArea);outline=cv2.approxPolyDP(contour,5,True)[:,0]
         for pixel in outline:
             ray=R@np.linalg.solve(K,np.r_[pixel,1.]);point=C+ray*(-C[2]/ray[2]);polygon.append(point.tolist())
-    far_depth=np.quantile(d['depth'][valid],.6)
+    # Include the nearer side curtain as well as the rear curtain. A very far
+    # quantile previously excluded the right-hand return of the room.
+    far_depth=np.quantile(d['depth'][valid],.45)
     cloth=valid&(hsv[...,2]<130)&(hsv[...,1]<110)&(yy<h*.72)&(world[...,2]>.15*scale)&(d['depth']>far_depth)
     pixels=np.column_stack(np.where(cloth));points=world[cloth]
     if len(points)>16000:
         chosen=rng.choice(len(points),16000,replace=False);pixels=pixels[chosen];points=points[chosen]
     remaining=np.ones(len(points),bool);planes=[];overlay=image.copy()
-    for index in range(2):
+    for index in range(3):
         available=np.where(remaining)[0]
         if len(available)<250:break
         best=None
@@ -56,13 +58,20 @@ for clip in range(1,7):
             support=dict(type='top_rail_with_posts',foot_z=0.,top_z=top),
             evidence_pixels=int(best.sum()),plane_median_abs_error_m=float(np.median(abs((points[best,:2]-center)@n))),
             hidden_completion='Extend cloth to floor and support it from a top rail/posts; rail/post dimensions inferred'))
-        color_bgr=[(30,180,240),(240,180,30)][index];overlay[pixels[best,0],pixels[best,1]]=color_bgr
+        color_bgr=[(30,180,240),(240,180,30),(180,30,240)][index];overlay[pixels[best,0],pixels[best,1]]=color_bgr
         remaining[best]=False
+    # People and equipment occlude the floor; their outlines must not become
+    # cut-outs in the mat. Complete a rectangular mat in the ground plane.
+    mat_corners=[];mat_parameters=None
+    if len(polygon)>=3:
+        rect=cv2.minAreaRect(np.array(polygon,dtype=np.float32)[:,:2])
+        mat_corners=np.column_stack([cv2.boxPoints(rect),np.full(4,.003*scale)]).tolist()
+        mat_parameters=dict(center_xy=list(rect[0]),size_xy=list(rect[1]),yaw_degrees=rect[2])
     report=dict(candidate_only=True,source_sha256=evidence['source_sha256'],camera=camera,
         floor=dict(shape='rectangle',xy_bounds=floor_bounds.tolist(),z=0.,extent_provenance='Visible floor bounds extended 2 scaled metres for unseen space',material=dict(basecolor_rgb=[.65,.63,.57],roughness=.9)),
-        rubber_mat=dict(shape='editable_planar_polygon',vertices=polygon,thickness_m=.003*scale,
+        rubber_mat=dict(shape='rectangle',parameters=mat_parameters,corners=mat_corners,observed_contour=polygon,thickness_m=.003*scale,
             material=dict(basecolor_rgb=(np.median(image[mats],axis=0)[::-1]/255).tolist() if mats.any() else [.2,.2,.2],roughness=.97),
-            provenance='Approximate dark floor contour; occluded outline not yet completed'),
+            provenance='Rectangular completion of dark floor support; observed contour retained as uncertain evidence, no body-shaped cutouts'),
         curtains=planes,limitations=['Color/depth masks can misclassify objects','Hidden extents and supports are inferred','Walls, ceiling, lighting, equipment and motion alignment remain incomplete'])
     (target/'room_planes.json').write_text(json.dumps(report,indent=2));cv2.imwrite(str(target/'depth_support_overlay.png'),overlay)
     rows.append(dict(clip=clip,curtain_planes=len(planes),floor_pixels=int(floor.sum()),mat_vertices=len(polygon)));print('ROOM_PLANES',rows[-1],flush=True)
