@@ -130,6 +130,7 @@ for clip in range(1, 7):
     steel = material('painted_steel', (.035, .04, .045), .45)
     rubber = material('rubber', (.025, .025, .025), .95, .0002*scale)
     tabletop_material=assembly['table'].get('material',{})
+    if not isinstance(tabletop_material,dict):tabletop_material={}
     blue = material('blue_table', tabletop_material.get('basecolor_linear',(.035,.13,.27)), tabletop_material.get('roughness',.45), .0001*scale)
     white = material('table_border', (.85, .85, .8), .5)
     floor = room['floor']

@@ -42,7 +42,8 @@ multiplier=np.clip(np.median([r['linear_multiplier'] for r in rows],axis=0),.1,3
 a.destination.mkdir(parents=True,exist_ok=False)
 for clip in range(1,7):
     name=f'clip{clip:02d}';assembly=json.loads((a.assemblies/name/'parametric_assemblies.json').read_text())
-    old=np.array(assembly['table'].get('material',{}).get('basecolor_linear',[.035,.13,.27]))
+    previous=assembly['table'].get('material',{})
+    old=np.array(previous.get('basecolor_linear',[.035,.13,.27]) if isinstance(previous,dict) else [.035,.13,.27])
     assembly['table']['material']=dict(basecolor_linear=np.clip(old*multiplier,0,1).tolist(),roughness=.45,
         provenance='Shared stable tabletop appearance fit on clips1-4, heldout5-6; not measured physical albedo')
     dst=a.destination/name;dst.mkdir();(dst/'parametric_assemblies.json').write_text(json.dumps(assembly,indent=2))
