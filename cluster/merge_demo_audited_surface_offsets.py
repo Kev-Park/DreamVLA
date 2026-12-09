@@ -44,6 +44,7 @@ for correction in a.corrections:
     if sc['correction_sha256'].get(str(cpath))!=sha(cpath):raise ValueError('Correction hash mismatch')
     if not 0<=frame<len(z['frames']) or not np.array_equal(c['faces'],z['faces']):raise ValueError('Frame/topology mismatch')
     if c['offset'].shape!=z['offsets'][frame].shape or not np.isfinite(c['offset']).all():raise ValueError('Invalid offsets')
+    if np.linalg.norm(c['offset'],axis=-1).max()>.02:raise ValueError('Unchanged 2 cm surface displacement limit exceeded')
     z['offsets'][frame]=c['offset']
     rows.append(dict(frame=frame,correction=str(cpath),sha256=sha(cpath)))
 frames=sorted(r['frame'] for r in rows)
