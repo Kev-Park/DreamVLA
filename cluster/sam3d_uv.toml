@@ -1,0 +1,4 @@
+# Build-time dependency omitted by nvidia-pyindex 1.0.9's upstream packaging.
+# Runtime requirements and source code remain unchanged.
+[extra-build-dependencies]
+nvidia-pyindex = ["pip==25.0.1"]
