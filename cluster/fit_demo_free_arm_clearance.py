@@ -1,5 +1,5 @@
 """Small non-grasping-arm pose correction; all-surface audits remain mandatory."""
-import argparse,json,os,sys
+import argparse,json,os,sys,hashlib
 from pathlib import Path
 import numpy as np
 import torch
@@ -37,11 +37,16 @@ indices=torch.tensor([3*(j-1)+k for j in [13,16,18,20] for k in range(3)])
 delta=torch.zeros(12,requires_grad=True);seed_receipt=None
 if a.seed_candidate:
     seed=a.seed_candidate.resolve()
-    for name in ['object_motion.npz','retarget_receipt.json']:
-        if (seed/name).read_bytes()!=(src/name).read_bytes():raise ValueError('Seed object route or calibration differs')
     self_a=json.loads((seed/'human_self_intersection_audit.json').read_text());scene_a=json.loads((seed/'human_scene_mesh_audit.json').read_text());contact_a=json.loads((seed/'human_grasp_contact_audit.json').read_text())
+    seed_scene=Path(scene_a['source_folder'])
+    for name in ['object_motion.npz','retarget_receipt.json']:
+        if (seed_scene/name).read_bytes()!=(src/name).read_bytes():raise ValueError('Seed object route or calibration differs')
+    for name,expected in scene_a['input_sha256'].items():
+        if hashlib.sha256((seed_scene/name).read_bytes()).hexdigest()!=expected:raise ValueError('Audited seed files changed')
     if self_a['frames_with_intersections'] or scene_a['worst'] or scene_a['triangle_box_interior_overlaps'] or scene_a['triangle_cylinder_interior_overlaps'] or not contact_a['contact_geometry_pass']:raise ValueError('Seed is not independently cleared')
-    seed_frame=int(contact_a['frame']);seed_h=np.load(seed/'human_parameters.npz')
+    seed_frame=int(contact_a['frame'])
+    if scene_a['frames_checked']!=1 or len(self_a['samples'])!=1 or self_a['samples'][0]['frame']!=seed_frame:raise ValueError('Seed audit frame mismatch')
+    seed_h=np.load(seed_scene/'human_parameters.npz')
     with torch.no_grad():delta.copy_((t(seed_h['incam_body_pose'][seed_frame,indices.numpy()])-params['body_pose'][0,indices]).clamp(-.08,.08))
     seed_receipt=dict(candidate=str(seed),frame=seed_frame,initial_maximum_component_change_rad=float(delta.detach().abs().max()))
 optim=torch.optim.Adam([delta],lr=.001);best=None
