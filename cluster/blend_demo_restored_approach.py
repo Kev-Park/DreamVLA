@@ -17,6 +17,16 @@ receipt=json.loads((restored/'contact_transition.json').read_text())
 end,contact=receipt['transition_frames'];start=end-(contact-end)
 if not 0<=start<end<contact:raise ValueError('Invalid existing transition window')
 old=dict(np.load(src/'human_parameters.npz'));target=dict(np.load(restored/'human_parameters.npz'))
+# The diagnosed discontinuity is in the collar/arm/wrist chain. Preserve the
+# existing stance and torso instead of reintroducing the extracted leg poses
+# that penetrated the floor in the full-body restoration candidates.
+upper_limb_joints=[13,14,16,17,18,19,20,21]
+preserved=[j-1 for j in range(1,22) if j not in upper_limb_joints]
+for coordinate in ['incam','global']:
+    k=coordinate+'_body_pose';shape=target[k].shape
+    value=target[k].reshape(len(target[k]),21,3).copy()
+    value[:,preserved]=old[k].reshape(len(old[k]),21,3)[:,preserved]
+    target[k]=value.reshape(shape)
 h={k:v.copy() for k,v in old.items()}
 for k in ['K_fullimg','incam_transl','incam_global_orient','incam_betas','global_transl','global_global_orient','global_betas']:
     if not np.array_equal(old[k],target[k]):raise ValueError('Changed non-articulation input: '+k)
@@ -62,6 +72,7 @@ for label,data in [('original',old),('candidate',h)]:
 (dst/'approach_blend_receipt.json').write_text(json.dumps(dict(candidate_only=True,
     source=str(src),restored=str(restored),blend_frames=[start,end],contact_start=contact,
     unchanged_prefix_end=start,contact_poses_unchanged=True,robot_qpos_unchanged=True,
+    restored_body_joints=upper_limb_joints,lower_body_and_torso_preserved=True,
     maximum_body_joint_step_degrees=angles,source_sha256={str(q):hashlib.sha256(q.read_bytes()).hexdigest() for q in [src/'human_parameters.npz',restored/'human_parameters.npz']},
     image_self_scene_temporal_audits_required=True),indent=2))
 print('RESTORED_APPROACH_BLEND',json.dumps(angles),flush=True)
