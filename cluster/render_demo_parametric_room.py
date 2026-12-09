@@ -147,6 +147,10 @@ for clip in range(1, 7):
         bpy.ops.wm.obj_import(filepath=link['file'], forward_axis='NEGATIVE_Y', up_axis='Z')
         for obj in bpy.context.selected_objects:
             if obj.type=='MESH':
+                # These caches already contain world-space Z-up coordinates.
+                # OBJ's forward-axis conversion otherwise adds a 180-degree
+                # yaw, moving the robot across the room and out of frame.
+                obj.matrix_world = Matrix.Identity(4)
                 obj.data.materials.clear()
                 obj.data.materials.append(material(obj.name+'_finish',link['rgba'][:3],.45))
     scene = bpy.context.scene
