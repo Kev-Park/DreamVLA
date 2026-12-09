@@ -18,7 +18,8 @@ p.add_argument('--joint',type=int,choices=[16,17],default=16)
 p.add_argument('--axis',type=int,choices=[0,1,2])
 p.add_argument('--degrees',type=int,nargs='+',default=[2,5,10])
 a=p.parse_args();src=a.source.resolve();out=a.destination.resolve()
-if len(set(a.degrees))!=len(a.degrees) or any(not 0<d<=10 for d in a.degrees):raise ValueError('Specify unique angles in (0,10]')
+if len(set(a.degrees))!=len(a.degrees) or any(not 0<abs(d)<=10 or (d<0 and a.axis is None) for d in a.degrees):
+    raise ValueError('Specify unique nonzero angles up to 10 degrees; signed rotations require an explicit axis')
 h=dict(np.load(src/'human_parameters.npz'));n=len(h['incam_body_pose'])
 lo,hi=a.window;first,last=a.plateau
 if not 0<=lo<first<=last<hi<n:raise ValueError('Invalid blend window')
