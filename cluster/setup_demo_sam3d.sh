@@ -25,7 +25,9 @@ eval "$("$conda" shell.bash hook)"
 conda activate "$prefix"
 set -u
 cd "$repo"
-export PIP_EXTRA_INDEX_URL="https://pypi.ngc.nvidia.com https://download.pytorch.org/whl/cu121"
+# The legacy pypi.ngc.nvidia.com hostname no longer resolves. NVIDIA's current
+# index retains package selection; all upstream version pins remain unchanged.
+export PIP_EXTRA_INDEX_URL="https://pypi.nvidia.com https://download.pytorch.org/whl/cu121"
 python -m pip install -e '.[dev]'
 python -m pip install -e '.[p3d]'
 export PIP_FIND_LINKS="https://nvidia-kaolin.s3.us-east-2.amazonaws.com/torch-2.5.1_cu121.html"
