@@ -11,7 +11,8 @@ p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('c
 src=a.source.resolve();out=a.destination.resolve();correction=dict(np.load(a.correction));frame=int(correction['source_frame'])
 out.mkdir(parents=True,exist_ok=False)
 for item in src.iterdir():
-    if item.name!='human_parameters.npz':(out/item.name).symlink_to(item.resolve(),target_is_directory=item.is_dir())
+    if item.name in {'human_parameters.npz','surface_corrective.npz','free_arm_clearance_receipt.json'} or item.name.endswith('_audit.json'):continue
+    (out/item.name).symlink_to(item.resolve(),target_is_directory=item.is_dir())
 h=dict(np.load(src/'human_parameters.npz'));meta=json.loads((src/'retarget_receipt.json').read_text())
 torch.set_num_threads(1);root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
 from hmr4d.utils.body_model.smplx_lite import SmplxLite
