@@ -232,6 +232,8 @@ for clip in range(1, 7):
                 obj.data.materials.append(material(obj.name+'_finish',link['rgba'][:3],.45))
     if 'reference_frame_task_object' in assembly:
         task_asset(assembly['reference_frame_task_object'])
+    if 'background_storage' in assembly:
+        table_accessories(assembly['background_storage'])
     scene = bpy.context.scene
     scene.render.engine = 'CYCLES'
     scene.cycles.device = 'CPU'
