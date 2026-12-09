@@ -4,3 +4,4 @@
 nvidia-pyindex = ["pip==25.0.1"]
 pytorch3d = ["torch==2.5.1+cu121"]
 flash-attn = ["torch==2.5.1+cu121", "packaging", "wheel", "psutil", "ninja"]
+gsplat = ["torch==2.5.1+cu121", "ninja"]
