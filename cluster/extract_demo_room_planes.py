@@ -10,11 +10,28 @@ import numpy as np
 
 p=argparse.ArgumentParser();p.add_argument('depth',type=Path);p.add_argument('tables',type=Path);p.add_argument('assemblies',type=Path);p.add_argument('destination',type=Path);a=p.parse_args()
 a.destination.mkdir(parents=True,exist_ok=False);rng=np.random.default_rng(12);rows=[]
+annotations=json.loads(Path(__file__).with_name('demo_v12_annotations.json').read_text())
+background=json.loads((Path.home()/'kevin/eval_videos/demo_reconstruction_v12_scene_background355/static_background_evidence.json').read_text())
 for clip in range(1,7):
     name=f'clip{clip:02d}';target=a.destination/name;target.mkdir()
     evidence=json.loads((a.depth/name/'receipt.json').read_text());assembly=json.loads((a.assemblies/name/'parametric_assemblies.json').read_text());table=json.loads((a.tables/name/'parametric_table_evidence.json').read_text())
     if evidence['source_sha256']!=assembly['source_sha256']:raise ValueError('Source mismatch')
     image=cv2.imread(str(a.depth/name/'source.png'));h,w=image.shape[:2];d=np.load(a.depth/name/'depth_evidence.npz')
+    if background['source_images'][name]!=evidence['source_sha256']:raise ValueError('Foreground transfer source mismatch')
+    # A dark robot/mast is not curtain fabric. The third old depth plane was
+    # supported mainly by these foreground objects. Exclude their conservative
+    # source-image outlines before fitting background planes.
+    foreground=np.zeros((h,w),np.uint8)
+    cv2.fillPoly(foreground,[np.array([[185,245],[355,245],[375,745],[185,745]],np.int32)],255)
+    for stroke in annotations['mobile_stand']['mask_strokes']:
+        cv2.polylines(foreground,[np.array(stroke['points'],np.int32)],False,255,stroke['width']+16)
+    for proposal in annotations['sam3d_objects']:
+        if proposal['name']=='rear_storage_crate':
+            for polygon in proposal['polygons']:cv2.fillPoly(foreground,[np.array(polygon,np.int32)],255)
+    if clip!=1:
+        row=next(r for r in background['clips'] if r['clip']==clip)
+        foreground=cv2.warpPerspective(foreground,np.array(row['homography']),(w,h),flags=cv2.INTER_NEAREST)
+    foreground=cv2.dilate(foreground,np.ones((9,9),np.uint8))
     camera=assembly['camera'];R=np.array(camera['camera_to_world_rotation']);C=np.array(camera['position']);K=np.array(camera['intrinsics'])
     scale=assembly['table']['width']/1.525;depth_scale=assembly['table']['width']/table['width_relative']
     world=d['points']@R.T*depth_scale+C;valid=d['mask']&np.isfinite(world).all(-1);hsv=cv2.cvtColor(image,cv2.COLOR_BGR2HSV);yy,xx=np.indices((h,w))
@@ -35,6 +52,8 @@ for clip in range(1,7):
     # quantile previously excluded the right-hand return of the room.
     far_depth=np.quantile(d['depth'][valid],.45)
     cloth=valid&(hsv[...,2]<130)&(hsv[...,1]<110)&(yy<h*.72)&(world[...,2]>.15*scale)&(d['depth']>far_depth)
+    excluded_cloth_pixels=int((cloth&(foreground>0)).sum())
+    cloth&=foreground==0
     pixels=np.column_stack(np.where(cloth));points=world[cloth]
     if len(points)>16000:
         chosen=rng.choice(len(points),16000,replace=False);pixels=pixels[chosen];points=points[chosen]
@@ -72,7 +91,11 @@ for clip in range(1,7):
         rubber_mat=dict(shape='rectangle',parameters=mat_parameters,corners=mat_corners,observed_contour=polygon,thickness_m=.003*scale,
             material=dict(basecolor_rgb=(np.median(image[mats],axis=0)[::-1]/255).tolist() if mats.any() else [.2,.2,.2],roughness=.97),
             provenance='Rectangular completion of dark floor support; observed contour retained as uncertain evidence, no body-shaped cutouts'),
-        curtains=planes,limitations=['Color/depth masks can misclassify objects','Hidden extents and supports are inferred','Walls, ceiling, lighting, equipment and motion alignment remain incomplete'])
+        curtains=planes,foreground_exclusion=dict(pixels=excluded_cloth_pixels,
+            provenance='Conservative clip01 background G1 polygon, hoist strokes and crate outline, transferred by static-background homography',
+            limitation='Approximate annotations; does not guarantee all foreground pixels removed'),
+        limitations=['Color/depth masks can misclassify objects','Hidden extents and supports are inferred','Walls, ceiling, lighting, equipment and motion alignment remain incomplete'])
     (target/'room_planes.json').write_text(json.dumps(report,indent=2));cv2.imwrite(str(target/'depth_support_overlay.png'),overlay)
+    cv2.imwrite(str(target/'foreground_exclusion.png'),foreground)
     rows.append(dict(clip=clip,curtain_planes=len(planes),floor_pixels=int(floor.sum()),mat_vertices=len(polygon)));print('ROOM_PLANES',rows[-1],flush=True)
 (a.destination/'room_planes_summary.json').write_text(json.dumps(dict(clips=rows,candidate_only=True),indent=2))
