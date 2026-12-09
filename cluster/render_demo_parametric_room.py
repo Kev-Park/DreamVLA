@@ -21,11 +21,15 @@ a = p.parse_args()
 a.destination.mkdir(parents=True, exist_ok=False)
 
 
-def material(name, rgb, roughness=.7, grain=0.):
+def material(name, rgb, roughness=.7, grain=0., sampled_srgb=False):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nodes, links = m.node_tree.nodes, m.node_tree.links
     shader = nodes.get('Principled BSDF')
+    # Image medians are encoded sRGB; shader values are linear reflectance.
+    # This corrects encoding only, not unknown illumination in source images.
+    if sampled_srgb:
+        rgb = [v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4 for v in rgb]
     shader.inputs['Base Color'].default_value = (*rgb, 1)
     shader.inputs['Roughness'].default_value = roughness
     if grain:
@@ -83,7 +87,7 @@ for clip in range(1, 7):
         x = mat['parameters']
         box('rubber_mat', [*x['center_xy'], mat['thickness_m']/2],
             [*x['size_xy'], mat['thickness_m']],
-            material('mat_finish', mat['material']['basecolor_rgb'], .97, .0004*scale),
+            material('mat_finish', mat['material']['basecolor_rgb'], .97, .0004*scale, sampled_srgb=True),
             math.radians(x['yaw_degrees']))
     table = assembly['table']
     length, width, height = [table[k] for k in ('length', 'width', 'height')]
@@ -125,7 +129,7 @@ for clip in range(1, 7):
         mesh.from_pydata(verts, [], faces)
         obj = bpy.data.objects.new(curtain['name'], mesh)
         bpy.context.scene.collection.objects.link(obj)
-        obj.data.materials.append(material(curtain['name']+'_cloth', curtain['material']['basecolor_rgb'], .95, .0006*scale))
+        obj.data.materials.append(material(curtain['name']+'_cloth', curtain['material']['basecolor_rgb'], .95, .0006*scale, sampled_srgb=True))
         for poly in mesh.polygons:
             poly.use_smooth = True
         top = corners[2,2]
