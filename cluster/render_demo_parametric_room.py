@@ -190,14 +190,16 @@ for clip in range(1, 7):
             bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=part['radius'], depth=part['depth'], location=part['center'])
             bpy.context.object.name = part['name']
             bpy.context.object.rotation_euler = Vector(part['axis']).to_track_quat('Z','Y').to_euler()
-            bpy.context.object.data.materials.append(material(part['material'], (.75,.28,.025), .45))
+            bpy.context.object.data.materials.append(material(part['material'], part.get('color_srgb',(.75,.28,.025)), .45, sampled_srgb='color_srgb' in part))
         else:
             r = part['radius']
             pos = np.array(part['floor_contact'])+[0,0,r]
             bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=r, depth=r*.7,
                 location=pos, rotation=(math.pi/2,0,0))
+            if 'axis' in part:
+                bpy.context.object.rotation_euler=Vector(part['axis']).to_track_quat('Z','Y').to_euler()
             bpy.context.object.name = part['name']
-            bpy.context.object.data.materials.append(rubber)
+            bpy.context.object.data.materials.append(material(part['name']+'_tire',part['color_srgb'],.85,sampled_srgb=True) if 'color_srgb' in part else rubber)
     for curtain in room['curtains']:
         corners = np.array(curtain['corners'])
         start, end = corners[:2]
