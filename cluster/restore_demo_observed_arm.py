@@ -32,11 +32,11 @@ for coord in ['incam','global']:
     assert np.array_equal(value[:,np.setdiff1d(np.arange(21),joints)],before[:,np.setdiff1d(np.arange(21),joints)])
 torch.set_num_threads(1);root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
 from hmr4d.utils.body_model.smplx_lite import SmplxLiteSmplN24
-model=SmplxLiteSmplN24().eval()
+model=SmplxLiteSmplN24().float().eval()
 for coord in ['incam','global']:
     for start in range(0,len(frames),4):
-        ids=frames[start:start+4];model.other_default_pose=torch.tensor(data[coord+'_other_pose'][ids])
-        with torch.no_grad():v=model(**{k:torch.tensor(data[coord+'_'+k][ids]) for k in ['body_pose','betas','global_orient','transl']}).numpy()
+        ids=frames[start:start+4];model.other_default_pose=torch.tensor(data[coord+'_other_pose'][ids],dtype=torch.float32)
+        with torch.no_grad():v=model(**{k:torch.tensor(data[coord+'_'+k][ids],dtype=torch.float32) for k in ['body_pose','betas','global_orient','transl']}).numpy()
         data[coord+'_joints_smpl24'][ids]=v
 dst.mkdir(parents=True,exist_ok=False)
 for name in ['scene.xml','scene_parameters.json','object_motion.npz','retarget_receipt.json','human_surface_model.npz','human_surface_settings.json','hand_model.json','environment']:
