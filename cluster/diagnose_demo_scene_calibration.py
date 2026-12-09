@@ -1,0 +1,107 @@
+"""CPU-only camera/table sensitivity diagnostic; never modifies a scene or motion."""
+import argparse
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
+
+p = argparse.ArgumentParser()
+p.add_argument('source', type=Path)
+p.add_argument('destination', type=Path)
+a = p.parse_args()
+src, dst = a.source.resolve(), a.destination.resolve()
+dst.mkdir(parents=True, exist_ok=False)
+meta = json.loads((src/'retarget_receipt.json').read_text())
+table = json.loads((src/'table_outline_fit.json').read_text())
+stand = json.loads((src/'semantic_assembly.json').read_text())
+ann = json.loads(Path(__file__).with_name('demo_v12_annotations.json').read_text())
+x0 = np.array(table['fitted'])
+camera0 = np.array(meta['camera_position'])
+rotation0 = np.array(meta['camera_to_robotworld_rotation'])
+K0 = np.array(meta['camera_intrinsics'])
+z = table['height_preserved']
+
+def corners(x):
+    xy = np.array([[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0]])*np.array([x[3],x[4],1])
+    return xy@Rotation.from_euler('z',x[2]).as_matrix().T+[x[0],x[1],z]
+
+def project(points, rotation=rotation0, camera=camera0, K=K0):
+    c = (points-camera)@rotation
+    q = c@K.T
+    return q[:,:2]/q[:,2:]
+
+t = ann['table']
+q0 = project(corners(x0))
+near = np.argmin(np.linalg.norm(q0-t['near_left'],axis=1))
+far = np.argmin(np.linalg.norm(q0-t['far_left'],axis=1))
+assert (near-far)%4 in (1,3)
+near_other = next(i for i in [(near-1)%4,(near+1)%4] if i != far)
+far_other = next(i for i in [(far-1)%4,(far+1)%4] if i != near)
+
+def line_distance(q, start, end):
+    v = np.array(end)-start
+    return np.dot(q-start,[-v[1],v[0]])/np.linalg.norm(v)
+
+def table_residual(q):
+    return np.r_[q[near]-t['near_left'],q[far]-t['far_left'],
+                 line_distance(q[near_other],t['near_left'],t['near_edge_exit']),
+                 line_distance(q[far_other],t['far_left'],t['far_edge_exit'])]
+
+# Pin the existing stand's projected landmarks as a cross-object stability check.
+# They are not measured 3-D truth; source annotation residuals are reported too.
+parts = {v['name']:v for v in stand['parts']}
+landmarks = np.array([parts['base_rear']['start'],parts['base_left']['end'],
+                      parts['base_front']['end'],parts['base_rear']['end'],
+                      parts['mast']['start'],parts['mast']['end']])
+stand_before = project(landmarks)
+stand_observed = np.array(ann['mobile_stand']['base_corners']+
+                          [ann['mobile_stand']['mast_foot'],ann['mobile_stand']['mast_center_at_height']])
+results = []
+for mode in ['rigid_table','camera_and_rigid_table']:
+    # Dimensions and tabletop height remain fixed. Camera corrections are bounded.
+    initial = np.zeros(10)
+    bound = np.r_[[1.,1.,np.pi/3],[.12,.12,.12],[.25,.25,.25],.25]
+    if mode == 'rigid_table':
+        active = np.arange(3)
+    else:
+        active = np.arange(10)
+    def unpack(values):
+        v = initial.copy(); v[active] = values
+        x = x0.copy();x[:3] += v[:3]
+        rot = rotation0@Rotation.from_rotvec(v[3:6]).as_matrix()
+        cam = camera0+v[6:9]
+        K = K0.copy();K[0,0] *= np.exp(v[9]);K[1,1] *= np.exp(v[9])
+        return v,x,rot,cam,K
+    def residual(values):
+        v,x,rot,cam,K = unpack(values)
+        return np.r_[table_residual(project(corners(x),rot,cam,K)),
+                     (project(landmarks,rot,cam,K)-stand_before).ravel(),
+                     v[:3]*[2,2,2],v[3:6]*30,v[6:9]*10,v[9]*10]
+    fit = least_squares(residual,initial[active],bounds=(-bound[active],bound[active]),max_nfev=500)
+    v,x,rot,cam,K = unpack(fit.x)
+    projected = project(corners(x),rot,cam,K)
+    sp = project(landmarks,rot,cam,K)
+    row = dict(mode=mode,optimizer_success=bool(fit.success),table_parameters=x.tolist(),
+               camera_position=cam.tolist(),camera_to_robotworld_rotation=rot.tolist(),camera_intrinsics=K.tolist(),
+               table_residual_px=table_residual(projected).tolist(),
+               table_component_rmse_px=float(np.sqrt(np.mean(table_residual(projected)**2))),
+               stand_change_rmse_px=float(np.sqrt(np.mean((sp-stand_before)**2))),
+               stand_annotation_rmse_px=float(np.sqrt(np.mean((sp-stand_observed)**2))),
+               correction=v.tolist(),projected_table_corners=projected.tolist())
+    results.append(row)
+    image = cv2.imread(str(src/'source_start.png'))
+    for poly,color in [(q0,(255,0,255)),(projected,(0,255,255)),(np.array(t['visible_polygon']),(0,255,0))]:
+        cv2.polylines(image,[np.clip(poly,-10000,10000).astype(np.int32)],True,color,2,cv2.LINE_AA)
+    cv2.putText(image,'magenta: current | yellow: candidate | green: approximate annotation',(10,940),cv2.FONT_HERSHEY_SIMPLEX,.55,(255,255,255),1)
+    cv2.imwrite(str(dst/(mode+'.png')),image)
+report = dict(source=str(src),scene_modified=False,motion_modified=False,
+              current_table_component_rmse_px=float(np.sqrt(np.mean(table_residual(q0)**2))),
+              current_stand_annotation_rmse_px=float(np.sqrt(np.mean((stand_before-stand_observed)**2))),
+              candidates=results,limitations=['Single-view camera/shape ambiguity remains.',
+              'Approximate clip01 annotations only; no whole-scene fidelity or metric-scale certificate.',
+              'Any adopted camera or table change requires all scene, human and robot projections/contact audits again.'])
+(dst/'calibration_diagnostic.json').write_text(json.dumps(report,indent=2))
+print(json.dumps(report),flush=True)
