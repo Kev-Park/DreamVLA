@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np,torch,mujoco,ipctk
 from demo_human_surface import load_surface
 from demo_static_scene_mesh import held_object_surface
+from demo_playback_deformation import validate_deformation
 
 p=argparse.ArgumentParser();p.add_argument('playback',type=Path);a=p.parse_args()
 folder=a.playback.resolve();report=json.loads((folder/'playback_progress.json').read_text())
@@ -37,7 +38,10 @@ for entry in report['transitions']:
         if entry['nodes']!=2:raise ValueError('Missing saved transition')
         times=np.array([0.,1.]);offsets=sequence['offsets'][frame-1:frame+1]
     if times[0]!=0 or times[-1]!=1 or np.any(np.diff(times)<=0):raise ValueError('Invalid playback time')
-    if len(times)!=entry['nodes'] or not np.isfinite(offsets).all() or np.linalg.norm(offsets,axis=-1).max()>.02:raise ValueError('Invalid playback displacement')
+    if len(times)!=entry['nodes']:raise ValueError('Invalid playback node count')
+    deformation=validate_deformation(src,folder,frame,times,offsets,base,model)
+    for extra in [folder/'parametric_transition.npz',Path(__file__).with_name('demo_playback_deformation.py')]:
+        if extra.exists():input_sha256[str(extra)]=hashlib.sha256(extra.read_bytes()).hexdigest()
     if not np.allclose(offsets[[0,-1]],sequence['offsets'][frame-1:frame+1],atol=1e-7,rtol=0):raise ValueError('Changed endpoints')
     if saved.exists():input_sha256[str(saved)]=hashlib.sha256(saved.read_bytes()).hexdigest()
     path=base[0][None]*(1-times[:,None,None])+base[1][None]*times[:,None,None]+offsets
@@ -58,7 +62,7 @@ for entry in report['transitions']:
             fraction=float(ipctk.compute_collision_free_stepsize(mesh,u,v,narrow_phase_ccd=ccd));worst=min(worst,fraction)
             if fraction<1-1e-12:failed_segment=i;break
     row=dict(frame=frame,passed=not endpoint_bad and failed_segment is None,endpoint_intersection=endpoint_bad,minimum_ccd_fraction=worst,first_failed_segment=failed_segment,object_geoms=names,nodes=len(path))
-    rows.append(row)
+    row['deformation']=deformation;rows.append(row)
     result=dict(complete=False,source=str(src),scope='Self and conservative object box/cylinder solids under linear translation; object rotation unsupported; room excluded',input_sha256=input_sha256,cylinder_envelope='128-sided circumscribed with 1 micrometer padding',transitions=rows)
     (folder/'object_translation_ccd_audit.json').write_text(json.dumps(result,indent=2));print(json.dumps(row),flush=True)
 result.update(complete=True,passed=all(r['passed'] for r in rows),failed_frames=[r['frame'] for r in rows if not r['passed']])

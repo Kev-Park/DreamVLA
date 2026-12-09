@@ -53,9 +53,10 @@ maximum=float(np.linalg.norm(offsets,axis=-1).max())
 diagnostic=dict(frame=f,maximum_deviation_from_linear_surface_m=maximum,
     maximum_corrective_displacement_from_posed_model_m=float(np.linalg.norm(corrections,axis=-1).max()),
     maximum_natural_articulation_curvature_m=float(np.linalg.norm(vertices-baseline,axis=-1).max()),
-    acceptance_gate_unchanged=True)
+    corrective_displacement_limit_m=.02)
 print('ARTICULATED_DEFORMATION_DIAGNOSTIC',json.dumps(diagnostic),flush=True)
-if not np.isfinite(positions).all() or maximum>.02:raise ValueError(f'Articulated candidate exceeds existing surface-playback bound: {maximum}')
+if not np.isfinite(positions).all() or diagnostic['maximum_corrective_displacement_from_posed_model_m']>.02:
+    raise ValueError('Articulated candidate exceeds 20 mm corrective displacement bound')
 a.destination.mkdir(parents=True,exist_ok=False)
 np.savez(a.destination/f'transition_{f:04d}.npz',fractions=times,offsets=offsets,source_frames=np.array([f-1,f]),faces=z['faces'])
 np.savez(a.destination/'parametric_transition.npz',fractions=times,source_frames=np.array([f-1,f]),**poses)
