@@ -15,11 +15,12 @@ import numpy as np
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('destination', type=Path)
+p.add_argument('--clips', type=int, nargs='+', choices=range(1, 7), default=[1, 2, 3, 4, 5, 6])
 a = p.parse_args()
 a.destination.mkdir(parents=True, exist_ok=False)
 root = Path.home() / 'kevin/eval_videos'
 scripts = Path(__file__).resolve().parent
-for clip in [1, 2, 3]:
+for clip in dict.fromkeys(a.clips):
     name = f'clip{clip:02d}'
     scene = root / 'demo_reconstruction_v12' / name
     original = root / 'demo_reconstruction_v3' / name / 'human_parameters.npz'
