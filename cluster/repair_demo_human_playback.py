@@ -88,7 +88,11 @@ for frame in selected:
     raise RuntimeError('Playback line search stalled')
    change=float(np.linalg.norm(trial-x,axis=1).max());x=trial;path.append(x.copy())
    if iteration%10==0:print('PATH',frame,target_fraction,iteration,'remaining',float(np.linalg.norm(x-goal,axis=1).max()),'direct',direct,flush=True)
-   if change<1e-6:
+   # A sub-micron step can still make useful progress near a tight contact.
+   # Keep reducing the barrier at that scale, but do not declare the final
+   # solve stalled until progress falls below the CCD spatial tolerance.
+   # Exact endpoint connection and all independent acceptance gates remain.
+   if change<1e-6 and (target_fraction<1 or strength>1e-6 or change<1e-8):
     if target_fraction<1:break
     # The fixed barrier has a nonzero equilibrium offset even when the exact
     # endpoint is collision-free. Reduce only its optimization weight; CCD
