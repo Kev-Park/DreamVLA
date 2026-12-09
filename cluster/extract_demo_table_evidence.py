@@ -21,7 +21,9 @@ for clip in range(1,7):
     if image is None:
         raise FileNotFoundError(src)
     hsv = cv2.cvtColor(image,cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(hsv,np.array([85,20,70]),np.array([125,180,255]))
+    # Bright, moderately saturated tabletop blue. The broader first diagnostic
+    # included the dark curtains and saturated bottle; retain it as rejected evidence.
+    mask = cv2.inRange(hsv,np.array([90,40,130]),np.array([125,140,255]))
     count,labels,stats,_ = cv2.connectedComponentsWithStats(mask)
     h,w = mask.shape
     candidates = [i for i in range(1,count) if stats[i,cv2.CC_STAT_LEFT]+stats[i,cv2.CC_STAT_WIDTH]>=w-2]
