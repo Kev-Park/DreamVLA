@@ -53,6 +53,7 @@ model = load_surface(SmplxLite().eval(), dst)
 if not np.array_equal(seq['faces'], model.faces):
     raise ValueError('Surface topology mismatch')
 scripts = Path(__file__).resolve().parent
+audit_rows = []
 for frame in a.frames:
     target = dst/f'frame{frame:04d}'
     target.mkdir()
@@ -78,9 +79,18 @@ for frame in a.frames:
     self_report = json.loads((correction.parent/'human_self_intersection_audit.json').read_text())
     scene_report = json.loads((correction.parent/'human_scene_mesh_audit.json').read_text())
     contact_report = json.loads((correction.parent/'human_grasp_contact_audit.json').read_text())
-    if (self_report['frames_with_intersections'] or scene_report['worst']
+    failed = bool(self_report['frames_with_intersections'] or scene_report['worst']
             or scene_report['triangle_box_interior_overlaps']
             or scene_report['triangle_cylinder_interior_overlaps']
-            or not contact_report['contact_geometry_pass']):
-        raise RuntimeError(f'Independent frame {frame} audit failed; reports preserved')
-    print('CONTACT_FRAME_AUDITED', frame, flush=True)
+            or not contact_report['contact_geometry_pass'])
+    audit_rows.append(dict(frame=frame,passed=not failed,correction=str(correction),
+        self_intersections=self_report['frames_with_intersections'],scene_worst=scene_report['worst'],
+        triangle_boxes=scene_report['triangle_box_interior_overlaps'],triangle_cylinders=scene_report['triangle_cylinder_interior_overlaps'],
+        contact_geometry_pass=contact_report['contact_geometry_pass']))
+    (dst/'independent_snapshot_audit.json').write_text(json.dumps(dict(
+        complete=False,frames=audit_rows,scope='Discrete requested frames only; not continuous-time certification'),indent=2))
+    print('CONTACT_FRAME_AUDITED', frame, 'FAILED' if failed else 'PASSED', flush=True)
+(dst/'independent_snapshot_audit.json').write_text(json.dumps(dict(
+    complete=True,frames=audit_rows,scope='Discrete requested frames only; not continuous-time certification'),indent=2))
+if any(not row['passed'] for row in audit_rows):
+    raise RuntimeError('Independent audit failures recorded; all requested frames inspected, no promotion')
