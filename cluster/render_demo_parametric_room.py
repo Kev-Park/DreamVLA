@@ -155,6 +155,19 @@ for clip in range(1, 7):
             bpy.context.scene.collection.objects.link(emitter)
             emitter.location=Vector(part['center'])-Vector((0,0,part['dimensions'][2]/2+.001*scale))
             emitter.rotation_euler.z=part.get('yaw',0.)
+    for sensor in room.get('tracking_cameras',[]):
+        name=sensor['name'];center=Vector(sensor['center']);axis=Vector(sensor['axis']).normalized()
+        finish=material(name+'_housing',(.10,.11,.13),.5,sampled_srgb=True)
+        housing=box(name,center,[sensor['width'],sensor['height'],sensor['depth']],finish)
+        housing.rotation_euler=axis.to_track_quat('Z','Y').to_euler()
+        beam(name+'_ceiling_mount',sensor['mount_start'],sensor['mount_end'],[sensor['mount_width']]*2,finish)
+        front=center+axis*(sensor['depth']/2+.001*scale)
+        bpy.ops.mesh.primitive_cylinder_add(vertices=48,radius=sensor['width']*.31,depth=.005*scale,location=front)
+        lens=bpy.context.object;lens.name=name+'_lens';lens.rotation_euler=axis.to_track_quat('Z','Y').to_euler()
+        lens.data.materials.append(material(name+'_lens_glass',(.035,.04,.065),.16,sampled_srgb=True))
+        bpy.ops.mesh.primitive_torus_add(major_segments=48,minor_segments=12,major_radius=sensor['width']*.34,minor_radius=sensor['width']*.035,location=front+axis*.003*scale)
+        ring=bpy.context.object;ring.name=name+'_lens_ring';ring.rotation_euler=axis.to_track_quat('Z','Y').to_euler()
+        ring.data.materials.append(material(name+'_blue_ring',(.25,.31,.65),.35,sampled_srgb=True))
     mat = room['rubber_mat']
     if mat['parameters']:
         x = mat['parameters']
