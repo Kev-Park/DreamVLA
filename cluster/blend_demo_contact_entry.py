@@ -12,6 +12,7 @@ p = argparse.ArgumentParser()
 p.add_argument('original', type=Path)
 p.add_argument('corrected', type=Path)
 p.add_argument('destination', type=Path)
+p.add_argument('--approach-poses', type=Path, help='Original articulation for an isolated approach-restoration candidate; roots and timing stay fixed')
 a = p.parse_args()
 src, fixed, dst = a.original.resolve(), a.corrected.resolve(), a.destination.resolve()
 if (fixed/'contact_track_audit.json').exists():
@@ -36,6 +37,21 @@ if any(row['maximum_hand_object_penetration_m'] > 1e-8 or
     raise ValueError('Contact fitting failed; do not propagate it')
 original = dict(np.load(src/'human_parameters.npz'))
 h = dict(np.load(fixed/'human_parameters.npz'))
+approach_receipt = None
+if a.approach_poses:
+    pose_path = a.approach_poses.resolve()
+    observed = np.load(pose_path)
+    if not np.array_equal(observed['K_fullimg'], original['K_fullimg']):
+        raise ValueError('Approach camera/frame identity mismatch')
+    for coordinate in ['incam', 'global']:
+        for field in ['body_pose', 'other_pose']:
+            key = coordinate+'_'+field
+            if observed[key].shape != original[key].shape:
+                raise ValueError('Approach articulation schema mismatch')
+            original[key] = observed[key].copy()
+            h[key][:first] = observed[key][:first]
+    approach_receipt = dict(source=str(pose_path), sha256=hashlib.sha256(pose_path.read_bytes()).hexdigest(),
+        restored_frames=[0, first-1], roots_and_timing_unchanged=True)
 start = max(0, first-12)  # 0.4 seconds at the source's 30-Hz sampling.
 if start == first:
     raise ValueError('No approach interval is available')
@@ -91,6 +107,7 @@ for label, data in [('original', original), ('blended', h)]:
     angles[label] = float(np.degrees(step[start:first+1].max()))
 (dst/'contact_transition.json').write_text(json.dumps(dict(
     original=str(src), corrected=str(fixed), unchanged_prefix_end=start,
+    approach_articulation_restoration=approach_receipt,
     transition_frames=[start, first], held_frames_unchanged=[first, last],
     maximum_body_joint_step_degrees_in_transition=angles,
     candidate_only=True, self_scene_temporal_audits_required=True), indent=2))
