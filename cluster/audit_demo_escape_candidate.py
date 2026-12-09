@@ -10,8 +10,10 @@ for key in ['source','correction','probe','destination']:p.add_argument(key,type
 a=p.parse_args();src=a.source.resolve();out=a.destination.resolve()
 report=json.loads(a.probe.read_text());frame=report['frame']
 candidates=[x for direction in report['sequential_refinements'] for x in direction['iterations'] if x['table_crossings']==0]
-if len(candidates)!=1:raise ValueError('Expected exactly one table-clear diagnostic candidate')
-delta=np.array(candidates[0]['delta']);indices=np.array([3*(j-1)+k for j in [13,16,18,20] for k in range(3)])
+if not candidates:raise ValueError('No table-clear diagnostic candidate')
+# Match the probe's minimum-L1 objective when several directions clear the table.
+candidate=min(candidates,key=lambda row:sum(abs(x) for x in row['delta']))
+delta=np.array(candidate['delta']);indices=np.array([3*(j-1)+k for j in [13,16,18,20] for k in range(3)])
 if delta.shape!=(12,) or not np.isfinite(delta).all() or abs(delta).max()>.08000001:raise ValueError('Invalid bounded correction')
 h=dict(np.load(src/'human_parameters.npz'));correction=dict(np.load(a.correction))
 if int(correction['source_frame'])!=frame:raise ValueError('Frame mismatch')
@@ -29,7 +31,7 @@ for item in src.iterdir():
     if item.name in {'human_parameters.npz','surface_corrective.npz'} or item.name.endswith('_audit.json'):continue
     (out/item.name).symlink_to(item.resolve(),target_is_directory=item.is_dir())
 np.savez(out/'human_parameters.npz',**h);np.savez(out/'surface_corrective.npz',**correction)
-receipt=dict(candidate_only=True,frame=frame,delta=delta.tolist(),modified_joints=[13,16,18,20],
+receipt=dict(candidate_only=True,frame=frame,delta=delta.tolist(),modified_joints=[13,16,18,20],selection='Minimum L1 joint delta among table-clear diagnostic candidates',candidate_count=len(candidates),
     input_sha256={str(path):hashlib.sha256(path.read_bytes()).hexdigest() for path in [src/'human_parameters.npz',a.correction,a.probe]},
     object_track_unchanged=True,temporal_audit_complete=False)
 (out/'escape_candidate_receipt.json').write_text(json.dumps(receipt,indent=2))
