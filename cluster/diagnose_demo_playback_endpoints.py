@@ -6,7 +6,7 @@ import torch,mujoco,ipctk
 from demo_human_surface import load_surface
 from demo_static_scene_mesh import static_box_surface
 
-p=argparse.ArgumentParser(description=__doc__);p.add_argument('playback',type=Path);a=p.parse_args()
+p=argparse.ArgumentParser(description=__doc__);p.add_argument('playback',type=Path);p.add_argument('--segment',type=int);a=p.parse_args()
 folder=a.playback.resolve();receipt=json.loads((folder/'playback_progress.json').read_text());src=Path(receipt['source'])
 torch.set_num_threads(1);ipctk.set_num_threads(1)
 root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
@@ -20,7 +20,15 @@ def mesh(v,f):
 for row in receipt['transitions']:
     frame=row['frame'];z=np.load(folder/f'transition_{frame:04d}.npz');faces=z['faces'];model.other_default_pose=torch.tensor(h['incam_other_pose'][frame-1:frame+1])
     with torch.no_grad():base=model(**{k:torch.tensor(h['incam_'+k][frame-1:frame+1]) for k in ['body_pose','betas','global_orient','transl']}).numpy().astype(float)
-    ends=base+z['offsets'][[0,-1]];n=len(base[0]);sv,sf,names=static_box_surface(scene,state,meta,ends)
+    if a.segment is None:
+        ends=base+z['offsets'][[0,-1]];locations=np.array([frame-1.,frame])
+    else:
+        i=a.segment
+        if not 0<=i<len(z['fractions'])-1:raise ValueError('Invalid segment')
+        times=z['fractions'][i:i+2];nodes=(1-times[:,None,None])*base[0]+times[:,None,None]*base[1]+z['offsets'][i:i+2]
+        fractions=np.array([0.,.82,.85,.9,.95,1.]);ends=(1-fractions[:,None,None])*nodes[0]+fractions[:,None,None]*nodes[1]
+        locations=frame-1+(1-fractions)*times[0]+fractions*times[1]
+    n=len(base[0]);sv,sf,names=static_box_surface(scene,state,meta,ends)
     for index,v in enumerate(ends):
         self_mesh=mesh(v,faces);self_bad=bool(ipctk.has_intersections(self_mesh,v));boxes={};regions={}
         if self_bad:
@@ -50,6 +58,7 @@ for row in receipt['transitions']:
                 hit_count+=1
                 if len(features)<50:
                     ids=np.concatenate([edge,face]);features.append(dict(edge_id=int(candidate.edge_id),face_id=int(candidate.face_id),vertex_ids=ids.tolist(),joint_labels=labels[ids].tolist(),positions=v[ids].tolist(),barycentric=[float(x) if np.isfinite(x) else None for x in [u,w,t]],triangle_area=float(np.linalg.norm(np.cross(v[face[1]]-v[face[0]],v[face[2]]-v[face[0]]))/2)))
-        result=dict(frame=frame-1+index,self_intersection=self_bad,self_regions_involved=regions,static_box_intersections=boxes,edge_face_candidates=candidate_count,edge_face_intersections=hit_count,blocking_features=features)
+        result=dict(frame=float(locations[index]),self_intersection=self_bad,self_regions_involved=regions,static_box_intersections=boxes,edge_face_candidates=candidate_count,edge_face_intersections=hit_count,blocking_features=features)
         rows.append(result);print(json.dumps(result),flush=True)
-(folder/'endpoint_localization.json').write_text(json.dumps(dict(endpoints=rows,diagnostic_only=True,acceptance_gates_changed=False),indent=2))
+name='endpoint_localization.json' if a.segment is None else f'segment_{a.segment:04d}_sample_localization.json'
+(folder/name).write_text(json.dumps(dict(endpoints=rows,diagnostic_only=True,acceptance_gates_changed=False),indent=2))
