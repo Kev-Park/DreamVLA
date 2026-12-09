@@ -157,7 +157,7 @@ for clip in range(1, 7):
             emitter.rotation_euler.z=part.get('yaw',0.)
     for sensor in room.get('tracking_cameras',[]):
         name=sensor['name'];center=Vector(sensor['center']);axis=Vector(sensor['axis']).normalized()
-        finish=material(name+'_housing',(.10,.11,.13),.5,sampled_srgb=True)
+        finish=material(name+'_housing',sensor.get('housing_color_srgb',(.10,.11,.13)),.5,sampled_srgb=True)
         housing=box(name,center,[sensor['width'],sensor['height'],sensor['depth']],finish)
         housing.rotation_euler=axis.to_track_quat('Z','Y').to_euler()
         beam(name+'_ceiling_mount',sensor['mount_start'],sensor['mount_end'],[sensor['mount_width']]*2,finish)
@@ -167,7 +167,12 @@ for clip in range(1, 7):
         lens.data.materials.append(material(name+'_lens_glass',(.035,.04,.065),.16,sampled_srgb=True))
         bpy.ops.mesh.primitive_torus_add(major_segments=48,minor_segments=12,major_radius=sensor['width']*.34,minor_radius=sensor['width']*.035,location=front+axis*.003*scale)
         ring=bpy.context.object;ring.name=name+'_lens_ring';ring.rotation_euler=axis.to_track_quat('Z','Y').to_euler()
-        ring.data.materials.append(material(name+'_blue_ring',(.25,.31,.65),.35,sampled_srgb=True))
+        ring_finish=material(name+'_blue_ring',(.25,.31,.65),.35,sampled_srgb=True)
+        if sensor.get('ring_emission_strength',0)>0:
+            shader=ring_finish.node_tree.nodes.get('Principled BSDF')
+            shader.inputs['Emission Color'].default_value=(*sensor['ring_emission_linear'],1.)
+            shader.inputs['Emission Strength'].default_value=sensor['ring_emission_strength']
+        ring.data.materials.append(ring_finish)
     mat = room['rubber_mat']
     if mat['parameters']:
         x = mat['parameters']

@@ -7,7 +7,7 @@ for key in ['rooms','assemblies','destination']:p.add_argument(key,type=Path)
 a=p.parse_args();room=json.loads((a.rooms/'clip01/room_planes.json').read_text());assembly=json.loads((a.assemblies/'clip01/parametric_assemblies.json').read_text())
 scale=assembly['table']['width']/1.525;c=room['camera'];C=np.array(c['position']);R=np.array(c['camera_to_world_rotation']);K=np.array(c['intrinsics'])
 specs=[]
-for index,(pixel,width) in enumerate([([108.,18.],36.),([747.,7.],42.)]):
+for index,(pixel,width) in enumerate([([108.,11.],36.),([747.,0.],42.)]):
     ray=R@np.linalg.solve(K,[*pixel,1.]);height=room['enclosure']['height']-.28*scale
     # Keep the inferred body in front of the first enclosure surface.
     bounds=[]
@@ -36,6 +36,10 @@ for clip in range(1,7):
         x['mount_end']=[x['center'][0],x['center'][1],r['enclosure']['height']]
         x['mount_start']=[x['center'][0],x['center'][1],x['center'][2]+x['height']*.3]
         x['mount_width']=.012*scale
+        x['housing_color_srgb']=[.30,.31,.35]
+        x['ring_emission_linear']=[.08,.12,.45]
+        x['ring_emission_strength']=1.
+        x['appearance_provenance']='Source-visible gray camera casing and blue illuminated ring; approximate intrinsic reflectance/emission, not radiometrically calibrated'
         x['provenance']='Clip01 manual camera outline; depth, rear casing and ceiling stem inferred. Shared table-normalized geometry. Intrinsic materials, no image projection.'
         r['tracking_cameras'].append(x)
     dst=a.destination/f'clip{clip:02d}';dst.mkdir();(dst/'room_planes.json').write_text(json.dumps(r,indent=2))
