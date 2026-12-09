@@ -1412,8 +1412,8 @@ def _collect_with_cleanup(cleanup) -> None:
     parser.add_argument("--dagger-selftest-restore", type=int, nargs=2, default=None,
                         metavar=("N_PRE", "N_POST"),
                         help="Run the snapshot/restore self-test (N_PRE steps, snapshot, then N_POST steps\n"
-                             "replayed twice with identical actions) and exit. The failure-rescue mode stitches\n"
-                             "a student segment to an expert segment across a restore, so this must PASS first.")
+                             "replayed twice with identical actions) and exit. This must PASS before "
+                             "using snapshot stitching; the current independent-sibling rescue does not use restore.")
     parser.add_argument("--dagger-trigger", choices=("stochastic", "disagree"), default="stochastic",
                         help="Who drives: 'stochastic' = the original beta coin-flip per chunk; 'disagree' = the\n"
                              "expert drives whenever its token differs from the VLA's by more than\n"

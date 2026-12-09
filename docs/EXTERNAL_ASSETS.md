@@ -63,6 +63,11 @@ Current runtime versions are in [the environment guide](ENVIRONMENTS.md).
 Tracked robot/elevator assets are acquired using Git LFS, not separate browser
 downloads. Robot USD and the derived button panel are built by the preparation
 commands. The stock drawer cabinet is resolved by Isaac's asset service/cache.
+The pick/walk HDF5 converter also builds SONIC's Pinocchio robot model. Materialize
+`gear_sonic/data/robot_model/model_data/g1/**` with Git LFS in the pinned SONIC
+checkout, as shown in the README. Downloading SONIC policy weights does not fetch
+these meshes. A remaining LFS pointer can otherwise reach the mesh loader and
+fail with an STL storage-representation error.
 Licenses or gated access for third-party motion/body models cannot be replaced
 by a download command; document those prerequisites for the selected generator.
 
@@ -80,13 +85,20 @@ rate-limit warning. GitHub access used the host's existing Git configuration.
 | `Training/assets` | 252,409,019 | Combined Git LFS: 25.09 s |
 | `Sim2Real/resources` | 58,600,945 | Included above |
 | Legacy G1 robot assets under `Training/HumanoidVerse` | 234,355,673 | Included above |
+| SONIC G1 robot-model LFS files (additional check, 2026-12-09) | 52,642,960 | 8.01 s |
 
-The whole rehearsal took 63.4 seconds including source acquisition and hashes:
+The original 2026-12-06 rehearsal took 63.4 seconds including source acquisition and hashes:
 367 files / 1,410,322,163 bytes. All 60 acquired LFS files matched their pointer
 SHA-256 IDs, no unresolved pointers remained, and all six robot/button source
 files required by preparation were present. Transfer times depend on network
 and cache state. Payload sizes exclude Git metadata and duplicate download/LFS
 caches, so allow additional disk space.
+
+The additional 2026-12-09 check fetched 65 SONIC robot-model LFS files and
+verified every payload against its committed pointer's SHA-256 and size. It
+followed a real pick/walk converter failure caused by unresolved STL pointers;
+the README now includes that dependency checkout's LFS acquisition command.
+This download is additional to the original rehearsal's 367 files.
 
 Use the commands in the [README](../README.md#get-assets-and-create-training-data).
 They use the pinned SONIC downloader, which creates the `policy/release` and

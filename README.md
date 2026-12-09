@@ -95,6 +95,10 @@ export PATH="$CUDA_HOME/bin:$PATH"
 git lfs install --local
 git lfs pull --include="Training/assets/**,Sim2Real/resources/**,Training/HumanoidVerse/humanoidverse/data/robots/**"
 
+# The pick/walk converter builds SONIC's robot model, whose meshes also use LFS.
+git -C "$DREAMVLA_SONIC_REPO" lfs pull \
+  --include="gear_sonic/data/robot_model/model_data/g1/**"
+
 # Download the default matched SONIC ONNX pair and planner.
 "$DREAMVLA_WORKSPACE/envs/simulation/bin/python" \
   "$DREAMVLA_SONIC_REPO/download_from_hf.py" \

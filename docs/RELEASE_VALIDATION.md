@@ -1,6 +1,6 @@
 # Public workflow validation
 
-Validation date: 2026-12-06. This is a technical qualification record, not a
+Validation dates: 2026-12-06 and 2026-12-09. This is a technical qualification record, not a
 reproduction of paper success rates. Public release is **not yet cleared**.
 
 The audit used isolated Linux checkouts and new simulation, GR00T and conversion
@@ -39,6 +39,52 @@ snapshot; model tensors were unchanged. The public loader was unchanged.
 This proves cache-assisted runtime operation, not a fresh authenticated Cosmos
 download. An earlier anonymous acquisition attempt returned HTTP 401.
 
+## Collected-data extension (2026-12-09)
+
+At `2c115bed`, the fresh environments were reused to connect actual simulation
+recordings to the public GR00T training path. The residual checkpoint had only
+three smoke updates; the input student had one. A marked synthetic calibration
+fixture supplied the closed-finger pose. This tests interfaces and label
+preservation, not physical grasp quality or scientific performance.
+
+* The real DAgger collector completed two 64-frame episodes: student-driven
+  (zero expert-driver frames) and expert-driven (64 expert-driver frames).
+  Expert token labels were finite and on the FSQ grid; finger labels matched
+  the requested open/closed command. Four student-driven frames carried close
+  labels. Both recordings were retained by DAgger, which does not require task
+  success in this mode.
+* The production pick/walk HDF5 converter initially failed because SONIC's G1
+  meshes were unresolved LFS pointers. The missing acquisition command was added
+  to the README. All 65 required LFS payloads (52,642,960 bytes) were fetched and
+  SHA-256/size verified against their committed pointers. The converter then
+  passed in the fresh conversion environment.
+* Both converted episodes preserved expert tokens and finger targets exactly,
+  including the canonical finger-joint permutation. All 128 video frames decoded
+  at 50 Hz. No token re-encoding was used. The converter's historical metadata
+  text calls recorded tokens "executed"; for DAgger these are the counterfactual
+  expert labels, including when the student drives.
+* A real GR00T update on this collected dataset saved a full step-one checkpoint.
+  Global step and optimizer step were both 1; loss was 1.49144149 and maximum
+  sampled trainable-parameter change was 0.0001000166. This used the pick/walk
+  relative-action convention and a bounded validation budget.
+* That new checkpoint loaded in a fresh model process. Local and loopback-service
+  inference matched exactly for the 40-step motion-token and both hand chunks;
+  backbone features and RNG advancement also matched exactly. This reused
+  Cosmos through a temporary generated configuration, with the public loader
+  unchanged, as described above.
+
+The first label attempt timed out during cold shader compilation/scene cooking
+at its 450-second bound. Its logs were preserved. After the worker exited and
+its orphaned telemetry process was verified and cleared, the same test passed
+using the earlier qualified Kit cache. This is not a collector-logic failure.
+
+The current index weight scan and 23 package/setup checks passed again. The
+reachable-history scan still found the same 13 historical weight objects.
+After preserving receipts and weight identities, the disposable step-one
+checkpoint and its hardlinked inference fixture were removed: 25.55 GB
+(23.80 GiB) of unique allocated storage. Reports, dataset statistics and the
+small collected-data fixtures remain available for audit.
+
 ## Findings and remaining gates
 
 * The auxiliary snapshot/restore diagnostic failed trajectory equivalence despite
@@ -51,14 +97,19 @@ download. An earlier anonymous acquisition attempt returned HTTP 401.
   was obtained from this smoke-trained checkpoint. Its QA wrapper also incorrectly
   compared the global motion-library size with the requested attempt budget; that
   accounting check was corrected without changing collector behavior.
-* Full public-default student rollout, expert intervention, retained correction,
-  conversion, fine-tuning and evaluation have not yet been qualified together.
-  Prior private-checkpoint migration evidence does not close this gate.
+* The bounded collected-data path above adds student/expert-driven recordings,
+  conversion and a real training update. A complete failure-conditioned rescue
+  round with a qualified public-default expert, physically successful base
+  demonstrations and held-out task evaluation remains unqualified. Prior
+  private-checkpoint migration evidence does not close this gate.
 * Legacy original-motion generation and retargeting remain outside the three
   qualified installation profiles. Existing retargeted examples do not establish
   that a new user can recreate those upstream assets.
 * Kitchen dependency inspection found six unresolved filesystem references,
   including floor/wall texture paths; rendering also reported material errors.
+  Three corresponding EXR payloads (3,198,763 bytes) were subsequently found in
+  the local asset tree but excluded by the `*.exr` ignore rule. A concrete
+  restoration plan is prepared; adding them is held for camera-input review.
   Additional MDL names from standalone USD inspection require Kit resolver context
   before calling them missing. Nonblack camera output does not establish scene
   fidelity. No replacement textures/materials were silently introduced.
