@@ -7,7 +7,7 @@ import argparse,hashlib,json,subprocess,sys
 from pathlib import Path
 import numpy as np
 
-p=argparse.ArgumentParser()
+p=argparse.ArgumentParser(fromfile_prefix_chars='@')
 for key in ['source','sequence','destination']:p.add_argument(key,type=Path)
 p.add_argument('--corrections',type=Path,nargs='+',required=True);a=p.parse_args()
 src=a.source.resolve();dst=a.destination.resolve();h=dict(np.load(src/'human_parameters.npz'));seq=dict(np.load(a.sequence));records=[];pending=[]
