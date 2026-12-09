@@ -252,7 +252,10 @@ for clip in range(1, 7):
                 # yaw, moving the robot across the room and out of frame.
                 obj.matrix_world = Matrix.Identity(4)
                 obj.data.materials.clear()
-                obj.data.materials.append(material(obj.name+'_finish',link['rgba'][:3],.45))
+                finish=link.get('intrinsic_finish',{})
+                obj.data.materials.append(material(obj.name+'_finish',
+                    finish.get('basecolor_srgb',link['rgba'][:3]),
+                    finish.get('roughness',.45), sampled_srgb='basecolor_srgb' in finish))
     if 'reference_frame_task_object' in assembly:
         task_asset(assembly['reference_frame_task_object'])
     if 'background_storage' in assembly:
