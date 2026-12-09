@@ -2,11 +2,21 @@
 # Approved isolated runtime; follow pinned upstream installation, no source edits.
 set -euo pipefail
 # nvidia-pyindex's upstream installer attempts to rewrite account-wide pip
-# configuration. Keep the original HOME, but make paths outside kevin read-only.
+# configuration. Keep the HOME pathname but give the build private home/etc views.
+# Only kevin persists writes; account/system configuration is never writable.
 if [[ ${SAM3D_INSTALL_SANDBOX:-0} != 1 ]]; then
     owned_root="$(realpath "$HOME/kevin")"
     mkdir -p "$owned_root/cache/sam3d_tmp" "$owned_root/cache/sam3d_xdg"
-    exec bwrap --ro-bind / / --dev /dev --bind "$owned_root" "$owned_root" \
+    system_files=()
+    for entry in passwd group nsswitch.conf hosts resolv.conf ld.so.cache localtime; do
+        if [[ -e /etc/$entry ]]; then system_files+=(--ro-bind "/etc/$entry" "/etc/$entry"); fi
+    done
+    for entry in ssl pki; do
+        if [[ -d /etc/$entry ]]; then system_files+=(--ro-bind "/etc/$entry" "/etc/$entry"); fi
+    done
+    exec bwrap --ro-bind / / --dev /dev --tmpfs /etc "${system_files[@]}" \
+        --tmpfs "$HOME" --ro-bind "$HOME/miniconda3" "$HOME/miniconda3" \
+        --bind "$owned_root" "$owned_root" \
         --bind "$owned_root/cache/sam3d_tmp" /tmp \
         --setenv SAM3D_INSTALL_SANDBOX 1 \
         --setenv XDG_CONFIG_HOME "$owned_root/envs/sam3d_objects/.config" \
