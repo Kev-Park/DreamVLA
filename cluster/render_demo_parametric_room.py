@@ -84,8 +84,20 @@ for clip in range(1, 7):
         material('floor_finish', floor['material']['basecolor_rgb'], .9, .0007*scale))
     for part in room.get('enclosure',{}).get('parts',[]):
         m=part['material']
-        box(part['name'],part['center'],part['dimensions'],
-            material(part['name']+'_finish',m['basecolor_srgb'],m['roughness'],.0002*scale,sampled_srgb=True))
+        finish=material(part['name']+'_finish',m['basecolor_srgb'],m['roughness'],.0002*scale,sampled_srgb=True)
+        box(part['name'],part['center'],part['dimensions'],finish)
+        if part['name'].startswith('light_diffuser_'):
+            shader=finish.node_tree.nodes.get('Principled BSDF')
+            shader.inputs['Emission Color'].default_value=(1.,.97,.9,1.)
+            shader.inputs['Emission Strength'].default_value=2.
+            fixture=bpy.data.lights.new(part['name']+'_emitter','AREA')
+            fixture.shape='RECTANGLE'
+            fixture.size,fixture.size_y=part['dimensions'][:2]
+            fixture.energy=200*scale*scale
+            fixture.color=(1.,.97,.9)
+            emitter=bpy.data.objects.new(fixture.name,fixture)
+            bpy.context.scene.collection.objects.link(emitter)
+            emitter.location=Vector(part['center'])-Vector((0,0,part['dimensions'][2]/2+.001*scale))
     mat = room['rubber_mat']
     if mat['parameters']:
         x = mat['parameters']
@@ -170,7 +182,7 @@ for clip in range(1, 7):
     scene.world.node_tree.nodes['Background'].inputs[0].default_value = (.65,.65,.65,1)
     scene.world.node_tree.nodes['Background'].inputs[1].default_value = .7
     light = bpy.data.lights.new('inferred_ceiling_light', 'AREA')
-    light.energy, light.size = 200*scale*scale, 4*scale
+    light.energy, light.size = (0 if room.get('enclosure') else 200*scale*scale), 4*scale
     light_obj = bpy.data.objects.new(light.name, light)
     scene.collection.objects.link(light_obj)
     light_obj.location = (0,0,room.get('enclosure',{}).get('height',3.6*scale)-.3*scale)
