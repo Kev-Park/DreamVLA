@@ -277,7 +277,7 @@ for clip in range(1, 7):
     receipt = dict(clip=clip, candidate_only=True, source_sha256=assembly['source_sha256'],
         inputs={str(x):hashlib.sha256(x.read_bytes()).hexdigest() for x in (assembly_path,room_path)},
         geometry_source='Editable JSON parameters and procedural primitives; no learned fixed meshes',
-        limitations=['Background robot/equipment and wall/ceiling completion remain missing',
+        limitations=['Hidden geometry, equipment details and background robot pose remain estimates',
             'Table support, lighting and material values are priors', 'Motion tracks are not integrated',
             'Static geometry intersections are not yet audited'])
     (target/'render_receipt.json').write_text(json.dumps(receipt, indent=2))
