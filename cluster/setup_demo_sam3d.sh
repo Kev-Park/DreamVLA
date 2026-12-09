@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 # Approved isolated runtime; follow pinned upstream installation, no source edits.
 set -euo pipefail
+# nvidia-pyindex's upstream installer attempts to rewrite account-wide pip
+# configuration. Keep the original HOME, but make paths outside kevin read-only.
+if [[ ${SAM3D_INSTALL_SANDBOX:-0} != 1 ]]; then
+    owned_root="$(realpath "$HOME/kevin")"
+    mkdir -p "$owned_root/cache/sam3d_tmp" "$owned_root/cache/sam3d_xdg"
+    exec bwrap --ro-bind / / --bind "$owned_root" "$owned_root" \
+        --bind "$owned_root/cache/sam3d_tmp" /tmp \
+        --setenv SAM3D_INSTALL_SANDBOX 1 \
+        --setenv XDG_CONFIG_HOME "$owned_root/envs/sam3d_objects/.config" \
+        --setenv XDG_CACHE_HOME "$owned_root/cache/sam3d_xdg" \
+        -- bash "$0"
+fi
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 MAX_JOBS=1
 export CMAKE_BUILD_PARALLEL_LEVEL=1 XLA_PYTHON_CLIENT_PREALLOCATE=false
 export CUDA_VISIBLE_DEVICES= TORCH_CUDA_ARCH_LIST=8.9 FORCE_CUDA=1
