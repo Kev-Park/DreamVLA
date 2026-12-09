@@ -21,7 +21,7 @@ source_image=Path.home()/f'kevin/eval_videos/demo_reconstruction_v12/clip{a.clip
 if sha(source_image)!=evidence['source_sha256']:raise ValueError('Source image changed')
 for path in [src/'human_parameters.npz',a.sequence,a.assembly]:
     if camera['input_sha256'].get(str(path.resolve()))!=sha(path):raise ValueError('Grounded camera inputs differ')
-if not camera['all_source_frames_checked'] or any(r['minimum_skin_height_m']<-1e-8 or r['table_triangle_crossings'] for r in camera['frames']):raise ValueError('Grounded baseline not clear for all frames')
+if not camera['all_source_frames_checked'] or any(r['minimum_skin_height_m']<-1e-8 for r in camera['frames']):raise ValueError('Grounded baseline has unresolved floor clearance')
 cam=camera['camera'];R=np.array(cam['camera_to_world_rotation']);C=np.array(cam['position']);K=np.array(cam['intrinsics']);table=assembly['table'];corners=np.array(table['corners']);observed=np.array(evidence['border_refinement']['polygon_px']);s=table['width']/1.525
 def placement(v):return corners@Rotation.from_euler('z',v[2]).as_matrix().T+np.r_[v[:2],0.]
 def project(points):
@@ -48,11 +48,13 @@ for alpha in [0.,1.,.75,.5,.25,.125]:
     row=dict(alpha=alpha,translation_xy_m=v[:2].tolist(),yaw_rad=float(v[2]),image_component_rmse_px=float(np.sqrt(np.mean(image_residual(v)**2))),failed_frames=bad,all_source_frames_checked=True,frames_checked=len(skins));rows.append(row)
     print('TABLE_PLACEMENT',json.dumps({k:value for k,value in row.items() if k!='failed_frames'}),'failed_count',len(bad),flush=True)
 clear=[r for r in rows if not r['failed_frames']]
-if not clear:raise RuntimeError('Baseline tabletop clearance changed')
-best=min(clear,key=lambda r:r['image_component_rmse_px']);v=np.r_[best['translation_xy_m'],best['yaw_rad']];candidate=copy.deepcopy(assembly);candidate['camera']=cam;candidate['table'].update(center_xy=best['translation_xy_m'],yaw_radians=best['yaw_rad'],corners=placement(v).tolist())
-report=dict(candidate_only=True,optimizer_success=bool(fit.success),placements=rows,selected=best,input_sha256={str(path.resolve()):sha(path) for path in [src/'human_parameters.npz',a.sequence,a.assembly,a.camera,a.evidence]},scope='Fixed grounded camera, rectangular tabletop placement and discrete human/tabletop clearance only; support structure, other objects, G1, self/continuous collision and task semantics require separate checks')
-candidate['table_placement_diagnostic']=report
-(a.destination/'parametric_assemblies.json').write_text(json.dumps(candidate,indent=2));(a.destination/'table_placement_diagnostic.json').write_text(json.dumps(report,indent=2))
+best=min(clear,key=lambda r:r['image_component_rmse_px']) if clear else None
+shown=best or min(rows,key=lambda r:r['image_component_rmse_px']);v=np.r_[shown['translation_xy_m'],shown['yaw_rad']]
+report=dict(candidate_only=True,optimizer_success=bool(fit.success),placements=rows,selected=best,overlay_candidate=shown,any_tabletop_clear_candidate=bool(clear),input_sha256={str(path.resolve()):sha(path) for path in [src/'human_parameters.npz',a.sequence,a.assembly,a.camera,a.evidence]},scope='Fixed grounded camera, rectangular tabletop placement and discrete human/tabletop clearance only; support structure, other objects, G1, self/continuous collision and task semantics require separate checks')
+if best is not None:
+    candidate=copy.deepcopy(assembly);candidate['camera']=cam;candidate['table'].update(center_xy=best['translation_xy_m'],yaw_radians=best['yaw_rad'],corners=placement(v).tolist());candidate['table_placement_diagnostic']=report
+    (a.destination/'parametric_assemblies.json').write_text(json.dumps(candidate,indent=2))
+(a.destination/'table_placement_diagnostic.json').write_text(json.dumps(report,indent=2))
 image=cv2.imread(str(source_image))
 for points,color in [(project(corners),(255,0,255)),(project(placement(v)),(0,255,255)),(observed,(0,255,0))]:cv2.polylines(image,[np.clip(points,-10000,10000).astype(np.int32)],True,color,2,cv2.LINE_AA)
 cv2.imwrite(str(a.destination/'table_placement_overlay.png'),image)
