@@ -21,18 +21,37 @@ if not 0<=lo<first<=last<hi<n or len(o['incam_body_pose'])!=n:raise ValueError('
 frames=np.arange(lo,hi+1);gain=np.minimum(np.clip((frames-lo)/(first-lo),0,1),np.clip((hi-frames)/(hi-last),0,1));gain=gain*gain*(3-2*gain)
 joints=np.array([13,16,18,20])-1
 data={k:v.copy() for k,v in h.items()}
-for coord in ['incam','global']:
-    key=coord+'_body_pose';before=h[key].reshape(n,21,3);observed=o[key].reshape(n,21,3);value=data[key].reshape(n,21,3)
-    old=Rotation.from_rotvec(before[frames[:,None],joints].reshape(-1,3))
-    target=Rotation.from_rotvec(observed[frames[:,None],joints].reshape(-1,3))
-    delta=(target*old.inv()).as_rotvec().reshape(len(frames),len(joints),3)
-    value[frames[:,None],joints]=(Rotation.from_rotvec((delta*gain[:,None,None]).reshape(-1,3))*old).as_rotvec().reshape(len(frames),len(joints),3)
-    value[[lo,hi]]=before[[lo,hi]]
-    value[first:last+1,joints]=observed[first:last+1,joints]
-    assert np.array_equal(value[:,np.setdiff1d(np.arange(21),joints)],before[:,np.setdiff1d(np.arange(21),joints)])
 torch.set_num_threads(1);root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
 from hmr4d.utils.body_model.smplx_lite import SmplxLiteSmplN24
-model=SmplxLiteSmplN24().float().eval()
+model=SmplxLiteSmplN24().float().eval();parents=model.parents.tolist()[:22]
+orientation_errors={}
+for coord in ['incam','global']:
+    key=coord+'_body_pose';before=h[key].reshape(n,21,3);observed=o[key].reshape(n,21,3);value=data[key].reshape(n,21,3)
+    # Joint angles are relative to their parents. Restore observed absolute
+    # orientations after accounting for the already-edited parent chain.
+    obs_local=Rotation.from_rotvec(observed[frames].reshape(-1,3)).as_matrix().reshape(len(frames),21,3,3)
+    current_local=Rotation.from_rotvec(before[frames].reshape(-1,3)).as_matrix().reshape(len(frames),21,3,3)
+    obs_world=[Rotation.from_rotvec(o[coord+'_global_orient'][frames].reshape(-1,3)).as_matrix()]
+    new_world=[Rotation.from_rotvec(h[coord+'_global_orient'][frames].reshape(-1,3)).as_matrix()]
+    errors=[]
+    for joint in range(1,22):
+        parent=int(parents[joint]);obs_world.append(obs_world[parent]@obs_local[:,joint-1])
+        local=current_local[:,joint-1]
+        if joint-1 in joints:
+            target=new_world[parent].swapaxes(-1,-2)@obs_world[joint]
+            old=Rotation.from_matrix(local);desired=Rotation.from_matrix(target)
+            delta=(desired*old.inv()).as_rotvec()*gain[:,None]
+            blend=Rotation.from_rotvec(delta)*old
+            value[frames,joint-1]=blend.as_rotvec()
+            local=blend.as_matrix()
+        new_world.append(new_world[parent]@local)
+        if joint-1 in joints:
+            select=(frames>=first)&(frames<=last)
+            errors.append(float(Rotation.from_matrix((new_world[joint]@obs_world[joint].swapaxes(-1,-2))[select]).magnitude().max()))
+    orientation_errors[coord]=max(errors)
+    if orientation_errors[coord]>1e-6:raise ValueError('Observed world orientation was not restored')
+    value[[lo,hi]]=before[[lo,hi]]
+    assert np.array_equal(value[:,np.setdiff1d(np.arange(21),joints)],before[:,np.setdiff1d(np.arange(21),joints)])
 for coord in ['incam','global']:
     for start in range(0,len(frames),4):
         ids=frames[start:start+4];model.other_default_pose=torch.tensor(data[coord+'_other_pose'][ids],dtype=torch.float32)
@@ -52,6 +71,7 @@ for label,d in [('source',h),('candidate',data),('observed',o)]:
     angles=Rotation.from_matrix((r[1:]@r[:-1].swapaxes(-1,-2)).reshape(-1,3,3)).magnitude().reshape(len(v)-1,len(joints))*180/np.pi
     steps[label]=dict(maximum_degrees=float(angles.max()),frame=int(lo+1+np.unravel_index(angles.argmax(),angles.shape)[0]),joint=int(joints[np.unravel_index(angles.argmax(),angles.shape)[1]]+1))
 receipt=dict(candidate_only=True,source=str(src),observed=str(obs),window=a.window,plateau=a.plateau,modified_joints=(joints+1).tolist(),maximum_joint_steps=steps,
+    restoration='Observed scene-coordinate orientations converted through current parent chain',plateau_orientation_error_radians=orientation_errors,
     roots_timing_fingers_right_arm_object_and_robot_qpos_unchanged=True,all_image_collision_contact_audits_pending=True,
     input_sha256={str(q):hashlib.sha256(q.read_bytes()).hexdigest() for q in [src/'human_parameters.npz',obs/'human_parameters.npz']})
 (dst/'observed_arm_restoration.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt),flush=True)
