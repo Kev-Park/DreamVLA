@@ -45,4 +45,10 @@ for f in a.frames:
     source_sha256={str(q): hashlib.sha256(q.read_bytes()).hexdigest()
                    for q in [src/'human_parameters.npz', seq]},
     scope='Unchanged linear interpolation input; no collision pass implied'), indent=2))
+(a.destination/'playback_progress.json').write_text(json.dumps(dict(
+    source=str(src), sequence=str(seq), candidate_only=True,
+    collision_validation_complete=False,
+    transitions=[dict(frame=f, nodes=2, endpoints_unchanged=True,
+                      scene_checked=False) for f in a.frames],
+    scope='Audit input only; no collision pass implied'), indent=2))
 print('LINEAR_TRANSITIONS_SAVED', a.frames, flush=True)
