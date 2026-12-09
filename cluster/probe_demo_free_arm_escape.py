@@ -28,6 +28,8 @@ def surface(delta):
     with torch.no_grad():v=model(**dict(params,body_pose=pose))[0].numpy()
     return (v+d['offset'])@R.T*scale+C
 initial=surface(np.zeros(12));local=(initial-center)@rotation;hit=triangle_box_overlap(local[faces],size);selected=np.unique(faces[hit])
+with torch.no_grad():reference=model(**params)[0].numpy()
+if not np.allclose(reference,d['reference_vertices'],atol=1e-6,rtol=0):raise ValueError('Correction belongs to a different source pose')
 labels=model.lbs_weights.argmax(1).numpy()
 if not np.isin(labels[selected],[13,16,18,20,*range(25,40)]).all():raise ValueError('Affected vertices extend beyond free left arm')
 J=[];epsilon=.0005
@@ -60,4 +62,36 @@ for axis in range(3):
         rows.append(row);print('ESCAPE_DIRECTION',json.dumps(row),flush=True)
 report=dict(frame=frame,affected_vertices=len(selected),joint_component_bound_rad=.08,directions=rows,
     scope='Linearized pose feasibility and exact nonlinear triangle/box check only; self/contact/temporal checks not performed',source_parameters_unchanged=True)
+(out/'escape_probe.json').write_text(json.dumps(report,indent=2))
+
+# Re-linearize only feasible directions, retaining the original absolute joint
+# bounds and accumulating newly crossing vertices. This is a diagnostic search,
+# not a proof of feasibility/infeasibility or a trajectory promotion.
+refinements=[]
+for row in rows:
+    if not row['linear_feasible']:continue
+    axis,sign=row['axis'],row['sign'];delta=np.array(row['delta']);active=selected.copy();history=[]
+    for iteration in range(8):
+        world=surface(delta);q=(world-center)@rotation
+        crossing=triangle_box_overlap(q[faces],size)
+        history.append(dict(iteration=iteration,table_crossings=int(crossing.sum()),delta=delta.tolist()))
+        if not crossing.any():break
+        active=np.union1d(active,np.unique(faces[crossing]))
+        if not np.isin(labels[active],[13,16,18,20,*range(25,40)]).all():
+            history[-1]['stopped']='Crossing expanded beyond free arm';break
+        derivatives=[]
+        for j in range(12):
+            step=np.zeros(12);step[j]=epsilon
+            derivatives.append(((surface(delta+step)-surface(delta-step))/(2*epsilon)@rotation)[active,axis])
+        jac=np.stack(derivatives,-1);n=len(active);A=np.zeros((n+24,24));b=np.zeros(n+24)
+        A[:n,:12]=-sign*jac;b[:n]=sign*q[active,axis]-size[axis]-.0002-sign*(jac@delta)
+        A[n:n+12,:12]=np.eye(12);A[n:n+12,12:]=-np.eye(12)
+        A[n+12:,:12]=-np.eye(12);A[n+12:,12:]=-np.eye(12)
+        result=linprog(np.r_[np.zeros(12),np.ones(12)],A_ub=A,b_ub=b,bounds=[(-.08,.08)]*12+[(0,.08)]*12,method='highs')
+        history[-1]['linear_status']=result.message
+        if not result.success:break
+        delta=result.x[:12]
+    refinements.append(dict(axis=axis,sign=sign,iterations=history))
+    print('ESCAPE_REFINEMENT',json.dumps(refinements[-1]),flush=True)
+report['sequential_refinements']=refinements
 (out/'escape_probe.json').write_text(json.dumps(report,indent=2))
