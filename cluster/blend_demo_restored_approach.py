@@ -26,10 +26,13 @@ for coordinate in ['incam','global']:
         k=coordinate+'_'+field
         if not np.array_equal(old[k][contact:],target[k][contact:]):raise ValueError('Contact poses differ')
         shape=old[k][frames].shape
-        before=Rotation.from_rotvec(old[k][frames].reshape(-1,3))
         after=Rotation.from_rotvec(target[k][frames].reshape(-1,3))
-        delta=(after*before.inv()).as_rotvec().reshape(len(frames),-1,3)
-        blended=Rotation.from_rotvec((delta*gain[:,None,None]).reshape(-1,3))*before
+        # Decay the fixed start-frame offset onto the observed trajectory.
+        # Mixing each old frame would carry old repair discontinuities into
+        # the blend, even though its end-to-end interpolation is smooth.
+        initial=Rotation.from_rotvec(old[k][start].reshape(-1,3))*Rotation.from_rotvec(target[k][start].reshape(-1,3)).inv()
+        delta=initial.as_rotvec()[None]*(1-gain[:,None,None])
+        blended=Rotation.from_rotvec(delta.reshape(-1,3))*after
         h[k][frames]=blended.as_rotvec().reshape(shape)
         h[k][end:]=target[k][end:]
         assert np.array_equal(h[k][:start+1],old[k][:start+1])
