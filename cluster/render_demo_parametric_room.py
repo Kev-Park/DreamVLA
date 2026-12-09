@@ -98,6 +98,20 @@ def task_asset(spec):
                     box(f'crate_vertical_{axis}_{sign}_{column}',center,[rib,rib,height],finish)
 
 
+def table_accessories(spec):
+    for part in spec.get('parts',[]):
+        finish=material(part['name']+'_finish',part['color_srgb'],part['roughness'],sampled_srgb=True)
+        if part['kind']=='box':
+            box(part['name'],part['center'],part['dimensions'],finish,part.get('yaw',0.));continue
+        if part['kind']=='sphere':
+            bpy.ops.mesh.primitive_uv_sphere_add(segments=32,ring_count=16,radius=part['radius'],location=part['center'])
+        elif part['kind']=='elliptic_cylinder':
+            bpy.ops.mesh.primitive_cylinder_add(vertices=64,radius=1,depth=part['height'],location=part['center'])
+            bpy.context.object.scale.x,bpy.context.object.scale.y=part['radii'];bpy.context.object.rotation_euler.z=part['yaw']
+        else:raise ValueError('Unknown accessory primitive')
+        bpy.context.object.name=part['name'];bpy.context.object.data.materials.append(finish)
+
+
 receipts = []
 for clip in range(1, 7):
     name = f'clip{clip:02d}'
@@ -111,6 +125,7 @@ for clip in range(1, 7):
     target = a.destination/name
     target.mkdir()
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    table_accessories(assembly.get('table_accessories',{}))
     scale = assembly['table']['width']/1.525
     steel = material('painted_steel', (.035, .04, .045), .45)
     rubber = material('rubber', (.025, .025, .025), .95, .0002*scale)
