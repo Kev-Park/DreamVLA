@@ -82,6 +82,10 @@ for clip in range(1, 7):
     lo, hi = np.array(floor['xy_bounds'])
     box('floor', [*(lo+hi)/2, -.015*scale], [*(hi-lo), .03*scale],
         material('floor_finish', floor['material']['basecolor_rgb'], .9, .0007*scale))
+    for part in room.get('enclosure',{}).get('parts',[]):
+        m=part['material']
+        box(part['name'],part['center'],part['dimensions'],
+            material(part['name']+'_finish',m['basecolor_srgb'],m['roughness'],.0002*scale,sampled_srgb=True))
     mat = room['rubber_mat']
     if mat['parameters']:
         x = mat['parameters']
@@ -169,7 +173,7 @@ for clip in range(1, 7):
     light.energy, light.size = 200*scale*scale, 4*scale
     light_obj = bpy.data.objects.new(light.name, light)
     scene.collection.objects.link(light_obj)
-    light_obj.location = (0,0,3.5*scale)
+    light_obj.location = (0,0,room.get('enclosure',{}).get('height',3.6*scale)-.3*scale)
     camera = bpy.data.cameras.new('evidence_camera')
     camera_obj = bpy.data.objects.new(camera.name, camera)
     scene.collection.objects.link(camera_obj)
