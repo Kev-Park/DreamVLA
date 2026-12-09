@@ -35,10 +35,12 @@ for folder in a.segments:
     for name in ['static_box_ccd_audit.json','object_translation_ccd_audit.json']:
         ap=folder/name;j=json.loads(ap.read_text())
         if not j.get('complete') or not j.get('passed') or [x['frame'] for x in j['transitions']]!=[f]:raise ValueError('Uncleared continuous audit')
+        if str(Path(j['source']).resolve())!=current[0] or j['transitions'][0]['nodes']!=len(t):raise ValueError('Continuous audit source or coverage mismatch')
         for k,v in j.get('input_sha256',{}).items():
             if sha(k)!=v:raise ValueError('Stale continuous audit: '+k)
         audits[name]=sha(ap)
     ap=folder/'scene/human_scene_mesh_audit.json';s=json.loads(ap.read_text())
+    if str(Path(s['source_folder']).resolve())!=current[0]:raise ValueError('Scene source mismatch')
     if Path(s['playback_source']).resolve()!=folder or s['frames_checked']!=len(t):raise ValueError('Scene audit coverage mismatch')
     if s['worst'] or s['triangle_box_interior_overlaps'] or s['triangle_cylinder_interior_overlaps'] or s['unsupported_collision_geoms']:raise ValueError('Uncleared scene')
     for k,v in s['input_sha256'].items():
