@@ -17,6 +17,7 @@ p = argparse.ArgumentParser()
 p.add_argument('assemblies', type=Path)
 p.add_argument('rooms', type=Path)
 p.add_argument('destination', type=Path)
+p.add_argument('--export-only', action='store_true', help='Publish a GLB display cache without rendering or changing geometry')
 a = p.parse_args()
 a.destination.mkdir(parents=True, exist_ok=False)
 renderer_sha256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
@@ -279,6 +280,11 @@ for clip in range(1, 7):
     if 'background_storage' in assembly:
         table_accessories(assembly['background_storage'])
     scene = bpy.context.scene
+    if a.export_only:
+        bpy.ops.export_scene.gltf(filepath=str(target/'scene.glb'), export_format='GLB', export_yup=False)
+        (target/'provenance.json').write_text(json.dumps(dict(assembly=str(assembly_path), room=str(room_path), candidate_only=True, procedural_bump_not_baked=True), indent=2))
+        print('EXPORTED', name, flush=True)
+        continue
     scene.render.engine = 'CYCLES'
     scene.cycles.device = 'CPU'
     scene.cycles.samples = 16

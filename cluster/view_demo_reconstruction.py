@@ -95,6 +95,8 @@ def main():
         return
 
     server = viser.ViserServer(host='127.0.0.1', port=args.port, label='EMBER articulated reconstruction')
+    publication=args.root/'publication.json'
+    if publication.exists():server.gui.add_markdown(json.loads(publication.read_text())['notice'])
     server.scene.set_up_direction('+z')
     server.gui.add_markdown('**v12 scene candidate:** connected mobile stand, constrained table-outline fit, and surface-local material textures. Source photographs are not projected onto surfaces. Agent-annotated masks are approximate; remaining calibration error is explicit. SAM 3D input/proposal status is recorded separately in the v12 artifacts. Motion is inherited from v10; scene edits require contact/collision review. Use the source and alternate camera views to assess appearance.')
     server.gui.add_markdown('**Kinematic reconstruction candidate**\n\nDimensions and hidden geometry are estimated. v6/v7/v8 use a shared room with observed/partly observed/inferred assembly labels in scene_inventory.json and shared_scene.json. v7 adds matched CC0 PBR materials in surface coordinates; these are appearance approximations, not measured room reflectance. Hidden layout is a plausible completion, not recovered ground truth. v6?v8 preserve the v5 motion. v9 was rejected for distorted motions and is excluded from this viewer. v10 restores v8 human motion and accepts only bounded, temporally smooth robot/object corrections; unresolved v8 contacts remain. v11 fits observed surface appearance to source frames while preserving v10 geometry and motion. Its source-image scores use MuJoCo rendering; Viser PBR and novel-view fidelity still require review. v8 adds inferred storage supports and ceiling mounts; compiled_support_checks.json records storage contact gaps. Consult the selected revision collision_review reports: support connectivity alone does not imply collision-free motion. Skin clearance, grasp fidelity, dynamic validity and sim-to-real transfer are not established.')
@@ -110,6 +112,7 @@ def main():
     review_camera = server.gui.add_dropdown('Room review camera',options=['source','left','right','raised','reverse','room_overview'],initial_value='source')
     room_shell = server.gui.add_checkbox('Show enclosing walls and ceiling',initial_value=True)
     human_visible = server.gui.add_checkbox('Human skeleton', initial_value=True)
+    scene_only = server.gui.add_checkbox('Latest static scene (motion alignment unverified)', initial_value=(args.root/'publication.json').exists())
     @review_camera.on_update
     def review_view(_):
         receipt=selected_root()/selector.value/'room_views_receipt.json'
@@ -141,6 +144,9 @@ def main():
     current_root=None
     last_frame=None
     skeleton=None
+    latest_scene=None
+    human_mesh=None
+    human_vertices=None
     while True:
         started = time.monotonic()
         if selector.value != current or current_root != selected_root():
@@ -150,6 +156,9 @@ def main():
             static_handles=[]
             room_material_handles=[]
             if skeleton is not None: skeleton.remove()
+            if latest_scene is not None:latest_scene.remove();latest_scene=None
+            if human_mesh is not None:human_mesh.remove();human_mesh=None
+            human_vertices=None
             current = selector.value
             last_frame=None
             current_root=selected_root()
@@ -206,13 +215,23 @@ def main():
             parents=[-1,0,0,0,1,2,3,4,5,6,7,8,9,9,9,12,13,14,16,17,18,19,20,21]
             pairs=np.array([[i,p] for i,p in enumerate(parents) if p>=0])
             skeleton=server.scene.add_line_segments('/human',points=human[0,pairs],colors=(70,255,100),line_width=3)
+            cache=current_root/current
+            if (cache/'latest_scene.glb').exists():latest_scene=server.scene.add_glb('/latest_scene',(cache/'latest_scene.glb').read_bytes())
+            if (cache/'human_vertices.npy').exists():
+                human_vertices=np.load(cache/'human_vertices.npy',mmap_mode='r')
+                human_mesh=server.scene.add_mesh_simple('/human_surface',human_vertices[0],np.load(cache/'human_faces.npy'),color=(180,190,205))
             print('Loaded', current, len(qpos), 'frames', flush=True)
         frame = min(int(frame_ui.value), len(qpos) - 1)
         skeleton.visible=human_visible.value
-        for handle in room_material_handles:handle.visible=room_shell.value
+        if latest_scene is not None:latest_scene.visible=scene_only.value
+        for handle in static_handles:handle.visible=not scene_only.value
+        for handle in handles.values():handle.visible=not scene_only.value
+        skeleton.visible=human_visible.value and not scene_only.value
+        if human_mesh is not None:human_mesh.visible=human_visible.value and not scene_only.value
+        for handle in room_material_handles:handle.visible=room_shell.value and not scene_only.value
         for i,handle in handles.items():
             name=mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,i) or ''
-            if name.startswith('v6_room_'):handle.visible=room_shell.value
+            if name.startswith('v6_room_'):handle.visible=room_shell.value and not scene_only.value
         if frame==last_frame and not play.value:
             time.sleep(.03)
             continue
@@ -221,7 +240,8 @@ def main():
         mujoco.mj_forward(model, data)
         with server.atomic():
             skeleton.points=human[frame,pairs]
-            skeleton.visible=human_visible.value
+            skeleton.visible=human_visible.value and not scene_only.value
+            if human_mesh is not None:human_mesh.vertices=human_vertices[frame]
             for i, handle in handles.items():
                 handle.position = data.geom_xpos[i]
                 handle.wxyz = Rotation.from_matrix(data.geom_xmat[i].reshape(3, 3)).as_quat()[[3, 0, 1, 2]]
