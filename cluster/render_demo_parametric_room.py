@@ -60,6 +60,44 @@ def beam(name, start, end, cross, mat):
     return obj
 
 
+def task_asset(spec):
+    base=np.array(spec['base_position'])
+    if spec['type']=='bottle':
+        vertices=[];uv=[];faces=[];segments=64
+        for row in spec['profile']:
+            for j in range(segments+1):
+                angle=2*math.pi*j/segments
+                vertices.append((base+spec['height']*np.array([row['radius_fraction']*math.cos(angle),row['radius_fraction']*math.sin(angle),row['height_fraction']])).tolist())
+                uv.append((j/segments,row['height_fraction']))
+        for i in range(len(spec['profile'])-1):
+            for j in range(segments):
+                first=i*(segments+1)+j;faces.append((first,first+1,first+segments+2,first+segments+1))
+        faces.extend([tuple(reversed(range(segments))),tuple((len(spec['profile'])-1)*(segments+1)+j for j in range(segments))])
+        mesh=bpy.data.meshes.new('task_bottle_lathe');mesh.from_pydata(vertices,[],faces);mesh.update()
+        obj=bpy.data.objects.new('task_bottle',mesh);bpy.context.scene.collection.objects.link(obj)
+        texture=spec['material']['basecolor_texture']
+        if hashlib.sha256(Path(texture).read_bytes()).hexdigest()!=spec['material']['texture_sha256']:raise ValueError('Bottle texture changed')
+        mat=material('bottle_finish',(1,1,1),spec['material']['roughness']);nodes=mat.node_tree.nodes;tex=nodes.new('ShaderNodeTexImage');tex.image=bpy.data.images.load(texture)
+        mat.node_tree.links.new(tex.outputs['Color'],nodes.get('Principled BSDF').inputs['Base Color']);mesh.materials.append(mat)
+        layer=mesh.uv_layers.new(name='intrinsic_surface_uv')
+        for polygon in mesh.polygons:
+            polygon.use_smooth=polygon.index<len(faces)-2
+            for index in polygon.loop_indices:layer.data[index].uv=uv[mesh.loops[index].vertex_index]
+    else:
+        sx,sy,height=spec['dimensions'];rib=spec['rib_width'];rail=spec['rail_width'];finish=material('crate_finish',spec['material']['basecolor_srgb'],.7,sampled_srgb=True)
+        box('crate_base',base+[0,0,rail/2],[sx,sy,rail],finish)
+        for axis in (0,1):
+            span=[sx,sy][axis];other=1-axis
+            for sign in (-1,1):
+                for row in range(spec['rows']+1):
+                    z=rail+(height-rail)*row/spec['rows'];center=base.copy();center[other]+=sign*[sx,sy][other]/2;center[2]+=z
+                    dims=[rib,rib,rail if row in (0,spec['rows']) else rib];dims[axis]=span
+                    box(f'crate_horizontal_{axis}_{sign}_{row}',center,dims,finish)
+                for column in range(spec['columns']+1):
+                    center=base.copy();center[axis]+=span*(column/spec['columns']-.5);center[other]+=sign*[sx,sy][other]/2;center[2]+=height/2
+                    box(f'crate_vertical_{axis}_{sign}_{column}',center,[rib,rib,height],finish)
+
+
 receipts = []
 for clip in range(1, 7):
     name = f'clip{clip:02d}'
@@ -169,6 +207,8 @@ for clip in range(1, 7):
                 obj.matrix_world = Matrix.Identity(4)
                 obj.data.materials.clear()
                 obj.data.materials.append(material(obj.name+'_finish',link['rgba'][:3],.45))
+    if 'reference_frame_task_object' in assembly:
+        task_asset(assembly['reference_frame_task_object'])
     scene = bpy.context.scene
     scene.render.engine = 'CYCLES'
     scene.cycles.device = 'CPU'
