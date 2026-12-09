@@ -141,6 +141,14 @@ for clip in range(1, 7):
         beam(curtain['name']+'_rail', [*start[:2],top], [*end[:2],top], [.025*scale]*2, steel)
         for index, point in enumerate((start,end)):
             beam(curtain['name']+f'_post{index}', [*point[:2],0], [*point[:2],top], [.025*scale]*2, steel)
+    for link in assembly.get('background_robot',{}).get('render_cache',[]):
+        if hashlib.sha256(Path(link['file']).read_bytes()).hexdigest()!=link['sha256']:
+            raise ValueError('Background robot render cache changed')
+        bpy.ops.wm.obj_import(filepath=link['file'], forward_axis='NEGATIVE_Y', up_axis='Z')
+        for obj in bpy.context.selected_objects:
+            if obj.type=='MESH':
+                obj.data.materials.clear()
+                obj.data.materials.append(material(obj.name+'_finish',link['rgba'][:3],.45))
     scene = bpy.context.scene
     scene.render.engine = 'CYCLES'
     scene.cycles.device = 'CPU'
@@ -174,8 +182,14 @@ for clip in range(1, 7):
     scene.render.filepath = str(target/'source_view.png')
     bpy.ops.render.render(write_still=True)
     camera_obj.location = np.array(assembly['camera']['position'])+np.array([.7,-.2,.35])*scale
-    camera_obj.rotation_euler = (Vector((0,0,height))-camera_obj.location).to_track_quat('-Z','Y').to_euler()
+    # Preserve the source viewing direction so the shift actually tests the
+    # reconstructed background, rather than silently re-aiming at the table.
     scene.render.filepath = str(target/'shifted_view.png')
+    bpy.ops.render.render(write_still=True)
+    camera.lens = 30
+    camera_obj.location = (-.1*scale,-4.5*scale,2.3*scale)
+    camera_obj.rotation_euler = (Vector((-1.5*scale,0,1.*scale))-camera_obj.location).to_track_quat('-Z','Y').to_euler()
+    scene.render.filepath = str(target/'room_overview.png')
     bpy.ops.render.render(write_still=True)
     receipt = dict(clip=clip, candidate_only=True, source_sha256=assembly['source_sha256'],
         inputs={str(x):hashlib.sha256(x.read_bytes()).hexdigest() for x in (assembly_path,room_path)},
