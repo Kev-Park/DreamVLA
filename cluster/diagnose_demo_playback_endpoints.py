@@ -26,7 +26,11 @@ for row in receipt['transitions']:
         if self_bad:
             labels=model.lbs_weights.argmax(1).numpy()
             left=(labels==20)|((labels>=25)&(labels<40));right=(labels==21)|(labels>=40)
-            for label,mask in [('left_hand',left),('right_hand',right),('other_body',~(left|right))]:
+            groups=[('left_hand',left),('right_hand',right),('torso',np.isin(labels,[0,3,6,9])),
+                    ('left_shoulder',np.isin(labels,[13,16])),('right_shoulder',np.isin(labels,[14,17])),
+                    ('left_elbow',labels==18),('right_elbow',labels==19),
+                    ('legs',np.isin(labels,[1,2,4,5,7,8,10,11])),('head_neck',np.isin(labels,[12,15,22,23,24]))]
+            for label,mask in groups:
                 self_mesh.can_collide=lambda u,w:bool(mask[u] or mask[w])
                 regions[label]=bool(ipctk.has_intersections(self_mesh,v))
         for i,name in enumerate(names):
