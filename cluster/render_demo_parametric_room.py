@@ -206,10 +206,23 @@ for clip in range(1, 7):
         normal = np.cross(edge/length_c, [0,0,1])
         count = max(12, math.ceil(length_c/curtain['fold_pitch_m']*16))
         verts = []
-        for i in range(count+1):
-            point = start+edge*i/count+normal*curtain['fold_amplitude_m']*math.sin(2*math.pi*length_c*i/count/curtain['fold_pitch_m'])
-            verts.extend([[*point[:2],0], [*point[:2],corners[2,2]]])
-        faces = [(2*i,2*i+2,2*i+3,2*i+1) for i in range(count)]
+        drape = curtain.get('drape')
+        if drape:
+            rows = 48
+            for i in range(count+1):
+                u = i/count
+                for j in range(rows+1):
+                    v = j/rows
+                    fine = curtain['fold_amplitude_m']*math.sin(2*math.pi*length_c*u/curtain['fold_pitch_m'])*(.15+.85*v**3)
+                    broad = drape['amplitude_m']*math.sin(math.pi*u)*math.sin(math.pi*v)*math.sin(2*math.pi*(drape['cycles']*u+drape['diagonal_shift']*(1-v)**2))
+                    point = start+edge*u+normal*(fine+broad)
+                    verts.append([*point[:2],v*corners[2,2]])
+            faces = [(i*(rows+1)+j,(i+1)*(rows+1)+j,(i+1)*(rows+1)+j+1,i*(rows+1)+j+1) for i in range(count) for j in range(rows)]
+        else:
+            for i in range(count+1):
+                point = start+edge*i/count+normal*curtain['fold_amplitude_m']*math.sin(2*math.pi*length_c*i/count/curtain['fold_pitch_m'])
+                verts.extend([[*point[:2],0], [*point[:2],corners[2,2]]])
+            faces = [(2*i,2*i+2,2*i+3,2*i+1) for i in range(count)]
         mesh = bpy.data.meshes.new(curtain['name'])
         mesh.from_pydata(verts, [], faces)
         obj = bpy.data.objects.new(curtain['name'], mesh)
