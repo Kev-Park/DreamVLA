@@ -19,6 +19,7 @@ p.add_argument('rooms', type=Path)
 p.add_argument('destination', type=Path)
 a = p.parse_args()
 a.destination.mkdir(parents=True, exist_ok=False)
+renderer_sha256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
 def material(name, rgb, roughness=.7, grain=0., sampled_srgb=False):
@@ -287,6 +288,7 @@ for clip in range(1, 7):
     scene.render.filepath = str(target/'room_overview.png')
     bpy.ops.render.render(write_still=True)
     receipt = dict(clip=clip, candidate_only=True, source_sha256=assembly['source_sha256'],
+        renderer_sha256=renderer_sha256,
         inputs={str(x):hashlib.sha256(x.read_bytes()).hexdigest() for x in (assembly_path,room_path)},
         geometry_source='Editable JSON parameters and procedural primitives; no learned fixed meshes',
         limitations=['Hidden geometry, equipment details and background robot pose remain estimates',
