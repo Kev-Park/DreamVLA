@@ -19,12 +19,19 @@ annotations = json.loads(Path(__file__).with_name('demo_v12_annotations.json').r
 outline = np.array(next(x for x in annotations['sam3d_objects'] if x['name']=='rear_storage_crate')['polygons'][0])
 scale = base['table']['width']/1.525
 cam = base['camera']; C = np.array(cam['position']); R = np.array(cam['camera_to_world_rotation']); K = np.array(cam['intrinsics'])
-corners = np.array(room['curtains'][0]['corners'])
-u = corners[1]-corners[0]; u[2]=0; u/=np.linalg.norm(u)
-n = np.cross(u, [0,0,1.])
-if (C-corners[0])@n > 0: n=-n
+center_ray=R@np.linalg.solve(K, [*outline.mean(axis=0),1.])
+intersections=[]
+for curtain in room['curtains']:
+    corners=np.array(curtain['corners']); edge=corners[1]-corners[0]
+    u=edge/np.linalg.norm(edge); n=np.cross(u,[0,0,1.])
+    if (C-corners[0])@n>0:n=-n
+    t=float((corners[0]-C)@n/(center_ray@n))
+    fraction=float((C+t*center_ray-corners[0])@u/np.linalg.norm(edge))
+    if t>0 and 0<=fraction<=1:intersections.append((t,curtain,corners,u,n))
+if not intersections:raise ValueError('Source outline has no bounded curtain-plane support')
+_,curtain,corners,u,n=min(intersections,key=lambda item:item[0])
 # Behind the curtain, with clearance for cloth folds. All supports are behind it.
-clearance = room['curtains'][0]['fold_amplitude_m'] + .06*scale
+clearance = curtain['fold_amplitude_m'] + .06*scale
 plane = corners[0]+n*clearance
 ray = np.column_stack((outline, np.ones(len(outline))))@np.linalg.inv(K).T@R.T
 t = ((plane-C)@n)/(ray@n)
@@ -58,12 +65,14 @@ for x in [-1,1]:
         add(f'rear_storage_support_leg_{x}_{y}',[x*(width-support)/2,y*(depth-support)/2,-support-legheight/2],[support,support,legheight],steel)
 # The assembly must fit between the cloth and the rear wall, including its depth.
 wall=next(x for x in room['enclosure']['parts'] if x['name']=='rear_wall')
+side=next(x for x in room['enclosure']['parts'] if x['name']=='side_left')
 for part in parts:
     c=np.array(part['center']); d=np.array(part['dimensions'])
     for x in [-.5,.5]:
         for y in [-.5,.5]:
             q=c+u*d[0]*x+n*d[1]*y
             assert q[1]<wall['center'][1]-wall['dimensions'][1]/2, 'Storage overlaps rear wall'
+            assert q[0]>side['center'][0]+side['dimensions'][1]/2, 'Storage overlaps side wall'
             assert (q-corners[0])@n >= clearance-1e-8, 'Storage intersects curtain envelope'
 a.destination.mkdir(parents=True,exist_ok=False)
 for clip in range(1,7):
@@ -74,6 +83,6 @@ for clip in range(1,7):
     assembly['background_storage']=dict(parts=items,source_outline_px=outline.tolist(),source_clip=1,
         source_sha256=base['source_sha256'],proposal_receipt_sha256=hashlib.sha256(a.proposal_receipt.read_bytes()).hexdigest(),
         inferred=['Hidden depth 0.55 times visible width','Floor-supported rack concealed by curtain','Rib counts and intrinsic dark-plastic finish'],
-        candidate_only=True,curtain_clearance_m=clearance*ratio,task_motion_unchanged=True)
+        candidate_only=True,curtain_plane=curtain['name'],curtain_clearance_m=clearance*ratio,task_motion_unchanged=True)
     dst=a.destination/name; dst.mkdir(); (dst/'parametric_assemblies.json').write_text(json.dumps(assembly,indent=2))
 print('BACKGROUND_STORAGE_REGISTERED',json.dumps(dict(width=width,depth=depth,height=height,bottom=bottom,parts=len(parts))),flush=True)
