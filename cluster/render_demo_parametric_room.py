@@ -218,6 +218,10 @@ for clip in range(1, 7):
                     v = j/rows
                     fine = curtain['fold_amplitude_m']*math.sin(2*math.pi*length_c*u/curtain['fold_pitch_m'])*(.15+.85*v**3)
                     broad = drape['amplitude_m']*math.sin(math.pi*u)*math.sin(math.pi*v)*math.sin(2*math.pi*(drape['cycles']*u+drape['diagonal_shift']*(1-v)**2))
+                    for ridge in drape.get('ridges', []):
+                        center = ridge['bottom_u']*(1-v)+ridge['top_u']*v
+                        distance = (u-center)/ridge['width_u']
+                        broad += ridge['amplitude_m']*math.exp(-.5*distance*distance)*math.sin(math.pi*v)
                     point = start+edge*u+normal*(fine+broad)
                     verts.append([*point[:2],v*corners[2,2]])
             faces = [(i*(rows+1)+j,(i+1)*(rows+1)+j,(i+1)*(rows+1)+j+1,i*(rows+1)+j+1) for i in range(count) for j in range(rows)]
