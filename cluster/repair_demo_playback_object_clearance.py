@@ -3,7 +3,7 @@
 Every corrected node and every adjacent segment must pass self CCD. A separate
 scene audit remains mandatory; no viewer promotion happens here.
 """
-import argparse,json,os,sys
+import argparse,json,os,sys,hashlib
 from pathlib import Path
 import numpy as np,torch,mujoco,ipctk
 from demo_human_surface import load_surface
@@ -57,3 +57,16 @@ for row in receipt['transitions']:
  if len(times)>2:np.savez(dst/f'transition_{frame:04d}.npz',fractions=times,offsets=offsets,source_frames=np.array([start,frame]),faces=faces)
  rows.append(dict(row,corrected_object_nodes=changed,max_offset_m=maximum,minimum_ccd_fraction=min(checks),scene_checked=False))
  (dst/'playback_progress.json').write_text(json.dumps(dict(source=str(src),sequence=receipt['sequence'],transitions=rows,candidate_only=True,corrected_from=str(old)),indent=2));print('PLAYBACK_OBJECT',frame,changed,flush=True)
+
+parametric=old/'parametric_transition.npz'
+if parametric.exists():
+ poses=np.load(parametric)
+ if len(rows)!=1:raise ValueError('Single parametric archive requires one transition')
+ frame=int(rows[0]['frame']);saved=np.load(dst/f'transition_{frame:04d}.npz')
+ if not np.array_equal(poses['source_frames'],[frame-1,frame]) or not np.array_equal(poses['fractions'],saved['fractions']):raise ValueError('Parametric timeline mismatch')
+ keys={coord+'_'+field for coord in ['incam','global'] for field in ['body_pose','other_pose','global_orient','transl','betas']}
+ if set(poses.files)!=keys|{'source_frames','fractions'}:raise ValueError('Unknown parametric schema')
+ for key in keys:
+  if not np.isfinite(poses[key]).all() or not np.array_equal(poses[key][[0,-1]],h[key][frame-1:frame+1]):raise ValueError('Parametric endpoint mismatch')
+ (dst/parametric.name).symlink_to(parametric.resolve())
+ (dst/'parametric_preservation.json').write_text(json.dumps(dict(source=str(parametric),sha256=hashlib.sha256(parametric.read_bytes()).hexdigest(),parametric_poses_unchanged=True,intermediate_surface_offsets_modified=True,independent_collision_and_contact_audits_required=True),indent=2))
