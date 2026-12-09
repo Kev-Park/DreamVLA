@@ -2,7 +2,7 @@
 
 Candidate only: this does not certify self, scene, or temporal clearance.
 """
-import argparse, json, os, shutil, sys
+import argparse, hashlib, json, os, shutil, sys
 from pathlib import Path
 import numpy as np
 import torch
@@ -14,7 +14,17 @@ p.add_argument('corrected', type=Path)
 p.add_argument('destination', type=Path)
 a = p.parse_args()
 src, fixed, dst = a.original.resolve(), a.corrected.resolve(), a.destination.resolve()
-report = json.loads((fixed/'contact_track_audit.json').read_text())
+if (fixed/'contact_track_audit.json').exists():
+    report = json.loads((fixed/'contact_track_audit.json').read_text())
+else:
+    # Merged contact tracks retain their fitting rows and source identity in
+    # separate receipts. They remain candidates, not independent certificates.
+    merge = json.loads((fixed/'merge_receipt.json').read_text())
+    if Path(merge['source']).resolve() != src or hashlib.sha256((src/'human_parameters.npz').read_bytes()).hexdigest() != merge['source_sha256']:
+        raise ValueError('Merged track source identity mismatch')
+    rows = json.loads((fixed/'contact_track_progress.json').read_text())['frames']
+    report = dict(source=str(src), frames=rows,
+                  frame_range=[min(r['frame'] for r in rows), max(r['frame'] for r in rows)])
 first, last = report['frame_range']
 if sorted(row['frame'] for row in report['frames']) != list(range(first, last+1)):
     raise ValueError('Contact report is incomplete or has duplicate frames')
@@ -49,6 +59,10 @@ for name in ['scene.xml', 'scene_parameters.json', 'retarget_receipt.json',
 for name in ['environment', 'human_surface_model.npz']:
     if (fixed/name).exists():
         (dst/name).symlink_to((fixed/name).resolve(), target_is_directory=(fixed/name).is_dir())
+if (fixed/'assembled_surface_sequence.npz').exists():
+    # Offsets are only an initialization for independent candidate audits.
+    # Changed approach poses invalidate any prior clearance certificate.
+    (dst/'assembled_surface_sequence.npz').symlink_to((fixed/'assembled_surface_sequence.npz').resolve())
 torch.set_num_threads(1)
 root = Path.home()/'kevin/GVHMR'
 os.chdir(root)
