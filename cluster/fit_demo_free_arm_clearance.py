@@ -7,7 +7,7 @@ import mujoco
 from demo_human_surface import load_surface
 from demo_human_scene_clearance import scene_violation
 
-p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('correction',type=Path);p.add_argument('destination',type=Path);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('correction',type=Path);p.add_argument('destination',type=Path);p.add_argument('--seed-candidate',type=Path);a=p.parse_args()
 src=a.source.resolve();out=a.destination.resolve();correction=dict(np.load(a.correction));frame=int(correction['source_frame'])
 out.mkdir(parents=True,exist_ok=False)
 for item in src.iterdir():
@@ -34,7 +34,17 @@ for g in range(m.ngeom):
         body=int(m.body_parentid[body])
     if fixed:boxes.append((t(state.geom_xpos[g]),t(state.geom_xmat[g].reshape(3,3)),t(m.geom_size[g])))
 indices=torch.tensor([3*(j-1)+k for j in [13,16,18,20] for k in range(3)])
-delta=torch.zeros(12,requires_grad=True);optim=torch.optim.Adam([delta],lr=.001);best=None
+delta=torch.zeros(12,requires_grad=True);seed_receipt=None
+if a.seed_candidate:
+    seed=a.seed_candidate.resolve()
+    for name in ['object_motion.npz','retarget_receipt.json']:
+        if (seed/name).read_bytes()!=(src/name).read_bytes():raise ValueError('Seed object route or calibration differs')
+    self_a=json.loads((seed/'human_self_intersection_audit.json').read_text());scene_a=json.loads((seed/'human_scene_mesh_audit.json').read_text());contact_a=json.loads((seed/'human_grasp_contact_audit.json').read_text())
+    if self_a['frames_with_intersections'] or scene_a['worst'] or scene_a['triangle_box_interior_overlaps'] or scene_a['triangle_cylinder_interior_overlaps'] or not contact_a['contact_geometry_pass']:raise ValueError('Seed is not independently cleared')
+    seed_frame=int(contact_a['frame']);seed_h=np.load(seed/'human_parameters.npz')
+    with torch.no_grad():delta.copy_((t(seed_h['incam_body_pose'][seed_frame,indices.numpy()])-params['body_pose'][0,indices]).clamp(-.08,.08))
+    seed_receipt=dict(candidate=str(seed),frame=seed_frame,initial_maximum_component_change_rad=float(delta.detach().abs().max()))
+optim=torch.optim.Adam([delta],lr=.001);best=None
 reference=initial[ids];image_ref=reference[:,:2]/reference[:,2:]
 for step in range(400):
     optim.zero_grad();pose=params['body_pose'].clone();pose[:,indices]+=delta
@@ -43,7 +53,11 @@ for step in range(400):
     image=vertices[ids,:2]/vertices[ids,2:]
     displacement=(vertices[ids]-reference).square().mean()
     loss=1e8*(gaps.square().mean()+gaps.square().max())+displacement*100+100*(image-image_ref).square().mean()+.01*delta.square().mean()
-    rank=(float(depth.detach()>1e-8),float(loss.detach()))
+    failed=bool(depth.detach()>1e-8)
+    # Among rejected iterates preserve the smallest actual penetration, not a
+    # lower composite loss with worse clearance. Passed iterates retain the
+    # original objective for selection.
+    rank=(float(failed),float(depth.detach()) if failed else float(loss.detach()))
     if best is None or rank<best[0]:best=(rank,delta.detach().clone())
     if step%50==0:print('FREE_ARM_CLEARANCE',step,float(depth.detach()),float(delta.detach().abs().max()),flush=True)
     loss.backward();optim.step()
@@ -54,7 +68,7 @@ with torch.no_grad():
 for prefix in ['incam','global']:h[prefix+'_body_pose'][frame,indices.numpy()]+=delta.detach().numpy()
 np.savez(out/'human_parameters.npz',**h)
 correction['reference_vertices']=vertices.numpy();np.savez(out/'surface_corrective.npz',**correction)
-report=dict(candidate_only=True,frame=frame,modified_joints=[13,16,18,20],maximum_joint_component_change_rad=float(delta.abs().max()),
+report=dict(candidate_only=True,frame=frame,modified_joints=[13,16,18,20],seed=seed_receipt,maximum_joint_component_change_rad=float(delta.abs().max()),
     maximum_static_scene_penetration_m=float(depth),right_grasp_arm_and_object_track_unchanged=True,independent_self_scene_contact_temporal_audits_required=True)
 (out/'free_arm_clearance_receipt.json').write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True)
 if depth>1e-8:raise RuntimeError('Clearance candidate did not pass fit gate')
