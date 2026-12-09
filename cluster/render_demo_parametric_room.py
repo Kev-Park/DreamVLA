@@ -154,6 +154,7 @@ for clip in range(1, 7):
             emitter=bpy.data.objects.new(fixture.name,fixture)
             bpy.context.scene.collection.objects.link(emitter)
             emitter.location=Vector(part['center'])-Vector((0,0,part['dimensions'][2]/2+.001*scale))
+            emitter.rotation_euler.z=part.get('yaw',0.)
     mat = room['rubber_mat']
     if mat['parameters']:
         x = mat['parameters']
