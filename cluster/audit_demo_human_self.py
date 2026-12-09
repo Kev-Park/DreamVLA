@@ -1,5 +1,5 @@
 """Non-adjacent SMPL-X surface triangle intersection audit, not a dynamics test."""
-import argparse,json,os,sys
+import argparse,hashlib,json,os,sys
 from pathlib import Path
 import numpy as np
 import torch
@@ -19,7 +19,7 @@ def crossing(a,b):
             hit|=valid&(u>1e-6)&(v>1e-6)&(u+v<1-1e-6)&(t>1e-6)&(t<1-1e-6)
     return hit
 
-def run(folder,stride,neutral=False,surface_correction=None):
+def run(folder,stride,neutral=False,surface_correction=None,output_folder=None):
     torch.set_num_threads(1);g=Path.home()/'kevin/GVHMR';os.chdir(g);sys.path.insert(0,str(g))
     from hmr4d.utils.body_model.smplx_lite import SmplxLite
     from demo_human_surface import load_surface
@@ -44,8 +44,16 @@ def run(folder,stride,neutral=False,surface_correction=None):
         row=dict(frame=f,intersecting_nonadjacent_triangle_pairs=len(i),joint_regions=regions,example_faces=np.column_stack([i,j])[:12].tolist());rows.append(row)
         if f%(stride*10)==0 or len(i):print(json.dumps(row),flush=True)
     output=surface_correction.parent if surface_correction else folder
+    if output_folder is not None:
+        output=output_folder.resolve();output.mkdir(parents=True,exist_ok=True)
     write(output/('human_neutral_self_audit.json' if neutral else 'human_self_intersection_audit.json'),dict(stride=stride,frames_checked=len(rows),surface_correction=str(surface_correction) if surface_correction else None,frames_with_intersections=sum(r['intersecting_nonadjacent_triangle_pairs']>0 for r in rows),samples=rows,scope='Non-coplanar triangle crossings between non-adjacent SMPL-X faces. Shared-vertex pairs excluded. All anatomy, including eyes and mouth, reported; no continuous-time guarantee.'))
+    inputs=[folder/'human_parameters.npz',Path(__file__).resolve()]
+    inputs += [folder/name for name in ['human_surface_model.npz','human_surface_settings.json'] if (folder/name).exists()]
+    if surface_correction is not None:inputs.append(surface_correction)
+    write(output/'human_self_audit_provenance.json',dict(source=str(folder),
+        input_sha256={str(q):hashlib.sha256(q.read_bytes()).hexdigest() for q in inputs},
+        source_modified=False,stride=stride,frames_checked=len(rows)))
     print('HUMAN_SELF_AUDIT_COMPLETE',flush=True)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--stride',type=int,default=1);p.add_argument('--neutral',action='store_true');p.add_argument('--surface-correction',type=Path);a=p.parse_args();run(a.folder.resolve(),a.stride,a.neutral,a.surface_correction.resolve() if a.surface_correction else None)
+    p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--stride',type=int,default=1);p.add_argument('--neutral',action='store_true');p.add_argument('--surface-correction',type=Path);p.add_argument('--output-folder',type=Path);a=p.parse_args();run(a.folder.resolve(),a.stride,a.neutral,a.surface_correction.resolve() if a.surface_correction else None,a.output_folder)
