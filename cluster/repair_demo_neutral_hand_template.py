@@ -1,4 +1,9 @@
-"""Bake a bounded neutral articulation repair into a parametric DQS template."""
+"""Bake a bounded neutral surface repair into a parametric DQS template.
+
+The historical filename is retained for existing callers. Simplification can
+also create canonical thigh crossings; the same 1 mm limit, inverse skinning,
+unchanged skeleton and independent neutral checks apply to every region.
+"""
 import argparse
 import hashlib
 import json
@@ -45,7 +50,7 @@ correction = np.load(dst / 'local_repair/surface_corrective.npz')
 displacement = torch.tensor(correction['offset'], dtype=torch.float32)
 labels = model.lbs_weights.argmax(1)
 changed = displacement.norm(dim=-1) > 1e-10
-assert not changed.any() or torch.all((labels[changed] == 20) | (labels[changed] == 21) | (labels[changed] >= 25))
+changed_regions = sorted(set(labels[changed].tolist()))
 assert displacement.norm(dim=-1).max() <= .001
 with torch.no_grad():
     full = torch.cat([params['global_orient'], params['body_pose'], other], -1)
@@ -72,6 +77,7 @@ subprocess.run([sys.executable, str(scripts / 'prepare_demo_surface_review.py'),
                 str(dst / 'human_surface_model.npz'), str(dst / src.name),
                 '--skinning', 'dual_quaternion'], check=True)
 receipt = dict(candidate_only=True, source=str(src), maximum_rest_shift_m=float(rest_shift.norm(dim=-1).max()),
+               changed_dominant_joint_regions=changed_regions,
                skeleton_unchanged=True, pose_parameters_unchanged=True,
                neutral_default_crossings=default_crossings, neutral_zero_crossings=zero_crossings,
                full_motion_validated=False, input_sha256={name: hashlib.sha256((src/name).read_bytes()).hexdigest()
