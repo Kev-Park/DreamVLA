@@ -35,5 +35,7 @@ for clip in range(1,7):
         for key in ['height','radius']:
             if key in item:item[key]*=ratio
     assembly['table_accessories']=dict(parts=items,source_clip=1,source_sha256=base['source_sha256'],landmarks_px=dict(paddle_center=[980,543],paddle_tip=[1027,545],paddle_neck=[936,538],handle_end=[907,531],paddle_side=[982,553],ball_center=[1057,528]),inferred=['Thicknesses, ball radius, unseen surfaces and intrinsic colors','Stationary relative to shared tabletop; visibility in other clips unverified'],candidate_only=True)
+    local_scale=scale*ratio
+    assembly['table']['underframe']=dict(apron_height=.065*local_scale,apron_thickness=.018*local_scale,leg_width=.055*local_scale,crossbar_width=.04*local_scale,brace_width=.025*local_scale,brace_color_srgb=[.55,.08,.09],provenance='Black edge apron and red diagonal folding braces visible in clip01; section sizes and unseen symmetric supports are inferred category priors',candidate_only=True)
     target=a.destination/name;target.mkdir();(target/'parametric_assemblies.json').write_text(json.dumps(assembly,indent=2))
 print('TABLE_ACCESSORIES_REGISTERED',json.dumps(parts),flush=True)

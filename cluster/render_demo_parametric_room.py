@@ -160,18 +160,26 @@ for clip in range(1, 7):
             math.radians(x['yaw_degrees']))
     table = assembly['table']
     length, width, height = [table[k] for k in ('length', 'width', 'height')]
+    structure=table.get('underframe',{})
     box('tabletop', [0, 0, height-.012*scale], [length, width, .024*scale], blue)
     # Border and support dimensions are explicit category priors, not measured.
     for sign in (-1, 1):
+        if structure:
+            ah,at=structure['apron_height'],structure['apron_thickness']
+            box(f'table_apron_long_{sign}',[0,sign*(width/2-at/2),height-.024*scale-ah/2],[length,at,ah],steel)
+            box(f'table_apron_short_{sign}',[sign*(length/2-at/2),0,height-.024*scale-ah/2],[at,width-2*at,ah],steel)
         box(f'border_long_{sign}', [0, sign*(width/2-.012*scale), height+.0002*scale],
             [length, .024*scale, .0004*scale], white)
         box(f'border_short_{sign}', [sign*(length/2-.012*scale), 0, height+.0002*scale],
             [.024*scale, width, .0004*scale], white)
         for side in (-1, 1):
             x, y = sign*length*.32, side*width*.36
-            beam(f'table_leg_{sign}_{side}', [x,y,0], [x,y,height-.024*scale], [.035*scale]*2, steel)
+            beam(f'table_leg_{sign}_{side}', [x,y,0], [x,y,height-.024*scale], [structure.get('leg_width',.035*scale)]*2, steel)
+            if structure:
+                brace_finish=material(f'table_brace_finish_{sign}_{side}',structure['brace_color_srgb'],.5,sampled_srgb=True)
+                beam(f'table_folding_brace_{sign}_{side}',[x,y,height*.22],[x,side*width*.10,height-.024*scale],[structure['brace_width']]*2,brace_finish)
         beam(f'table_crossbar_{sign}', [sign*length*.32,-width*.36,height*.22],
-            [sign*length*.32,width*.36,height*.22], [.025*scale]*2, steel)
+            [sign*length*.32,width*.36,height*.22], [structure.get('crossbar_width',.025*scale)]*2, steel)
     for part in assembly['mobile_stand']['parts']:
         if part['shape'] == 'box_beam':
             beam(part['name'], part['start'], part['end'], part['cross_section'], steel)
