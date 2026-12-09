@@ -20,7 +20,7 @@ for name in ['environment','human_surface_model.npz']:
 if (src.parent/'shared_scene.json').exists():shutil.copy2(src.parent/'shared_scene.json',out.parent/'shared_scene.json')
 torch.set_num_threads(1);root=Path.home()/'kevin/GVHMR';os.chdir(root);sys.path.insert(0,str(root))
 from hmr4d.utils.body_model.smplx_lite import SmplxLite,SmplxLiteSmplN24
-device='cuda';t=lambda x:torch.tensor(np.array(x),dtype=torch.float32,device=device)
+device='cuda' if torch.cuda.is_available() else 'cpu';t=lambda x:torch.tensor(np.array(x),dtype=torch.float32,device=device)
 model=load_surface(SmplxLite().to(device).eval(),src);h=dict(np.load(src/'human_parameters.npz'));original={k:v.copy() for k,v in h.items()};template=np.load(a.template/'human_parameters.npz');correction=np.load(a.correction);seq=np.load(a.sequence);f=int(correction['source_frame'])
 meta=json.loads((src/'retarget_receipt.json').read_text());tm=json.loads((a.template/'retarget_receipt.json').read_text())
 for k in ['camera_to_robotworld_rotation','human_to_robot_scale','camera_position']:
