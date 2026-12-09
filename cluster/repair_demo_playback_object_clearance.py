@@ -37,9 +37,9 @@ for row in receipt['transitions']:
      # Clear the same conservative boundary used by the independent CCD audit.
      # This tightens the repair target; no acceptance tolerance is relaxed.
      size=size.copy();size[0]=(float(size[0])+1e-6)/np.cos(np.pi/128);size[1]=float(size[1])+1e-6
-     radial=np.linalg.norm(v[:,:2],axis=1);dr=radial-size[0];dz=np.abs(v[:,2])-size[1];inside=(dr<0)&(dz<0);depth=max(depth,float(np.maximum(0,-np.maximum(dr,dz)).max()));side=inside&(dr>=dz);cap=inside&~side
+     radial=np.linalg.norm(v[:,:2],axis=1);dr=radial-(size[0]+.0002);dz=np.abs(v[:,2])-(size[1]+.0002);inside=(dr<0)&(dz<0);depth=max(depth,float(np.maximum(0,-np.maximum(dr,dz)).max()));side=inside&(dr>=dz);cap=inside&~side
      v[side,:2]*=((size[0]+.0002)/np.maximum(radial[side],1e-12))[:,None];v[cap,2]=np.where(v[cap,2]>=0,1.,-1.)*(size[1]+.0002)
-     triangle_step,triangle_hits=cylinder_triangle_step(v,faces,size[0],size[1])
+     triangle_step,triangle_hits=cylinder_triangle_step(v,faces,size[0]+.0002,size[1]+.0002)
      if triangle_hits:
       depth=max(depth,2e-8);v+=triangle_step;inside|=np.linalg.norm(triangle_step,axis=1)>0
     elif m.geom_type[g]==mujoco.mjtGeom.mjGEOM_BOX:
