@@ -20,6 +20,10 @@ def crossing(a,b):
     return hit
 
 def run(folder,stride,neutral=False,surface_correction=None,output_folder=None):
+    inputs=[folder/'human_parameters.npz',Path(__file__).resolve()]
+    inputs += [folder/name for name in ['human_surface_model.npz','human_surface_settings.json'] if (folder/name).exists()]
+    if surface_correction is not None:inputs.append(surface_correction)
+    input_hashes={str(q):hashlib.sha256(q.read_bytes()).hexdigest() for q in inputs}
     torch.set_num_threads(1);g=Path.home()/'kevin/GVHMR';os.chdir(g);sys.path.insert(0,str(g))
     from hmr4d.utils.body_model.smplx_lite import SmplxLite
     from demo_human_surface import load_surface
@@ -46,12 +50,12 @@ def run(folder,stride,neutral=False,surface_correction=None,output_folder=None):
     output=surface_correction.parent if surface_correction else folder
     if output_folder is not None:
         output=output_folder.resolve();output.mkdir(parents=True,exist_ok=True)
+    for q in inputs:
+        if q != Path(__file__).resolve() and hashlib.sha256(q.read_bytes()).hexdigest()!=input_hashes[str(q)]:
+            raise RuntimeError('Audit input changed during execution; no result accepted')
     write(output/('human_neutral_self_audit.json' if neutral else 'human_self_intersection_audit.json'),dict(stride=stride,frames_checked=len(rows),surface_correction=str(surface_correction) if surface_correction else None,frames_with_intersections=sum(r['intersecting_nonadjacent_triangle_pairs']>0 for r in rows),samples=rows,scope='Non-coplanar triangle crossings between non-adjacent SMPL-X faces. Shared-vertex pairs excluded. All anatomy, including eyes and mouth, reported; no continuous-time guarantee.'))
-    inputs=[folder/'human_parameters.npz',Path(__file__).resolve()]
-    inputs += [folder/name for name in ['human_surface_model.npz','human_surface_settings.json'] if (folder/name).exists()]
-    if surface_correction is not None:inputs.append(surface_correction)
     write(output/'human_self_audit_provenance.json',dict(source=str(folder),
-        input_sha256={str(q):hashlib.sha256(q.read_bytes()).hexdigest() for q in inputs},
+        input_sha256=input_hashes,
         source_modified=False,stride=stride,frames_checked=len(rows)))
     print('HUMAN_SELF_AUDIT_COMPLETE',flush=True)
 
