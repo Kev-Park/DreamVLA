@@ -6,7 +6,7 @@ cost plus independent floor/table checks over exactly the requested frames.
 import argparse,hashlib,json,os,sys
 from pathlib import Path
 import numpy as np,torch
-from scipy.optimize import least_squares
+from scipy.optimize import least_squares,minimize
 from scipy.spatial.transform import Rotation
 from demo_human_surface import load_surface
 from demo_triangle_box import triangle_box_overlap
@@ -38,9 +38,17 @@ def residual(v):
     return np.r_[(project(points,R,C)-observed).ravel(),(minimum_heights(R,C)-.0002)*1000/np.sqrt(len(skins)),v*2]
 fit=least_squares(residual,np.zeros(6),bounds=([-0.15]*3+[-.3]*3,[.15]*3+[.3]*3),max_nfev=200)
 R,C=unpack(fit.x);guard=max(0.,.0002-float(minimum_heights(R,C).min()));C[2]+=guard
+warm=fit.x.copy();warm[5]+=guard
+def objective(v):
+    R,C=unpack(v);error=project(points,R,C)-observed
+    return float(np.sum(error**2)+4*np.sum(v**2))
+constrained=minimize(objective,warm,method='SLSQP',bounds=[(-.15,.15)]*3+[(-.3,.3)]*3,
+    constraints=[dict(type='ineq',fun=lambda v:minimum_heights(*unpack(v))-.0002)],
+    options=dict(maxiter=200,ftol=1e-8))
+R,C=unpack(constrained.x)
 rows=[];s=assembly['table']['width']/1.525;center=np.array([0,0,assembly['table']['height']-.012*s]);half=np.array([assembly['table']['length']/2,assembly['table']['width']/2,.012*s])
 for frame,skin in zip(range(first,last+1),skins):
     world=skin@R.T+C;q=world-center;inside=np.minimum(half-q,q+half).min(-1)
     rows.append(dict(frame=frame,minimum_skin_height_m=float(world[:,2].min()),table_interior_vertices=int((inside>1e-8).sum()),maximum_table_vertex_depth_m=float(max(0.,inside.max())),table_triangle_crossings=int(triangle_box_overlap(q[faces],half).sum())))
-report=dict(candidate_only=True,optimizer_success=bool(fit.success),camera=dict(intrinsics=K.tolist(),camera_to_world_rotation=R.tolist(),position=C.tolist()),calibration_basis='Corrected skin minimum heights over explicitly listed frames; source poses and intrinsics unchanged',frame_range=[first,last],all_source_frames_checked=first==0 and last+1==len(h['incam_body_pose']),scene_landmark_rmse_px=float(np.sqrt(np.mean((project(points,R,C)-observed)**2))),maximum_skin_height_spread_m=float(np.ptp(minimum_heights(R,C))),postfit_clearance_guard_m=guard,frames=rows,input_sha256={str(path):hashlib.sha256(path.read_bytes()).hexdigest() for path in [src/'human_parameters.npz',a.sequence,a.assembly]},scope='Camera diagnostic only, not full scene or motion certification; other static assets, object contacts, robot, continuity and physical stability not checked')
+report=dict(candidate_only=True,optimizer_success=bool(constrained.success),optimizer_message=constrained.message,hard_floor_constraint_pass=bool(minimum_heights(R,C).min()>=.0002-1e-8),camera=dict(intrinsics=K.tolist(),camera_to_world_rotation=R.tolist(),position=C.tolist()),calibration_basis='Corrected skin minimum heights as hard inequalities over explicitly listed frames; source poses and intrinsics unchanged',frame_range=[first,last],all_source_frames_checked=first==0 and last+1==len(h['incam_body_pose']),scene_landmark_rmse_px=float(np.sqrt(np.mean((project(points,R,C)-observed)**2))),maximum_skin_height_spread_m=float(np.ptp(minimum_heights(R,C))),warm_start_clearance_guard_m=guard,postfit_clearance_guard_m=0.,frames=rows,input_sha256={str(path):hashlib.sha256(path.read_bytes()).hexdigest() for path in [src/'human_parameters.npz',a.sequence,a.assembly]},scope='Camera diagnostic only, not full scene or motion certification; other static assets, object contacts, robot, continuity and physical stability not checked')
 (a.destination/'skin_grounded_camera_diagnostic.json').write_text(json.dumps(report,indent=2));print('SKIN_GROUNDED_CAMERA',json.dumps(report),flush=True)
