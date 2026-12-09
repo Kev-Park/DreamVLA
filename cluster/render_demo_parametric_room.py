@@ -106,6 +106,11 @@ for clip in range(1, 7):
     for part in assembly['mobile_stand']['parts']:
         if part['shape'] == 'box_beam':
             beam(part['name'], part['start'], part['end'], part['cross_section'], steel)
+        elif part['shape'] == 'cylinder':
+            bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=part['radius'], depth=part['depth'], location=part['center'])
+            bpy.context.object.name = part['name']
+            bpy.context.object.rotation_euler = Vector(part['axis']).to_track_quat('Z','Y').to_euler()
+            bpy.context.object.data.materials.append(material(part['material'], (.75,.28,.025), .45))
         else:
             r = part['radius']
             pos = np.array(part['floor_contact'])+[0,0,r]
@@ -175,7 +180,7 @@ for clip in range(1, 7):
     receipt = dict(clip=clip, candidate_only=True, source_sha256=assembly['source_sha256'],
         inputs={str(x):hashlib.sha256(x.read_bytes()).hexdigest() for x in (assembly_path,room_path)},
         geometry_source='Editable JSON parameters and procedural primitives; no learned fixed meshes',
-        limitations=['Equipment, hoist boom/rigging and wall/ceiling completion remain missing',
+        limitations=['Background robot/equipment and wall/ceiling completion remain missing',
             'Table support, lighting and material values are priors', 'Motion tracks are not integrated',
             'Static geometry intersections are not yet audited'])
     (target/'render_receipt.json').write_text(json.dumps(receipt, indent=2))
