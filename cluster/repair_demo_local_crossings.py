@@ -27,8 +27,17 @@ for iteration in range(100):
         count[faces[first]]+=1;count[faces[second]]+=1
     v=v+shift/np.maximum(count,1)[:,None]
     if np.linalg.norm(v-original,axis=1).max()>.001:
+        (a.destination/'repair_failure.json').write_text(json.dumps(dict(
+            source=str(a.source.resolve()),frame=int(d['source_frame']),
+            reason='Local repair exceeds unchanged 1 mm bound',history=history,
+            attempted_maximum_change_m=float(np.linalg.norm(v-original,axis=1).max()),
+            accepted=False,candidate_saved=False),indent=2))
         raise RuntimeError('Local repair exceeds 1 mm bound; no candidate saved')
 else:
+    (a.destination/'repair_failure.json').write_text(json.dumps(dict(
+        source=str(a.source.resolve()),frame=int(d['source_frame']),
+        reason='Local repair did not converge',history=history,
+        accepted=False,candidate_saved=False),indent=2))
     raise RuntimeError('Local repair did not converge; no candidate saved')
 d['offset']=v-d['reference_vertices']
 np.savez(a.destination/'surface_corrective.npz',**d)

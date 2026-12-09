@@ -69,8 +69,21 @@ for frame in a.frames:
     if a.repair_local_crossings:
         # Keep the original correction and an independently auditable, bounded
         # repair in separate files. This never edits the running fit or source.
-        subprocess.run([sys.executable,str(scripts/'repair_demo_local_crossings.py'),
-                        str(correction),str(target/'local_repair')],check=True)
+        try:
+            subprocess.run([sys.executable,str(scripts/'repair_demo_local_crossings.py'),
+                            str(correction),str(target/'local_repair')],check=True)
+        except subprocess.CalledProcessError as error:
+            # A bounded single-frame repair can fail without invalidating the
+            # immutable inputs for later frames. Record it; never promote it.
+            audit_rows.append(dict(frame=frame,passed=False,
+                repair_failed=True,repair_exit_code=error.returncode,
+                diagnostic=str(target/'local_repair/repair_failure.json'),
+                independent_checks_complete=False))
+            (dst/'independent_snapshot_audit.json').write_text(json.dumps(dict(
+                complete=False,frames=audit_rows,
+                scope='Discrete requested frames only; not continuous-time certification'),indent=2))
+            print('CONTACT_FRAME_REPAIR_FAILED',frame,error.returncode,flush=True)
+            continue
         correction=target/'local_repair/surface_corrective.npz'
     for script, args in [
         ('audit_demo_human_self.py', ['--surface-correction', str(correction)]),
