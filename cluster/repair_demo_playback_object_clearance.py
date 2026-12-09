@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np,torch,mujoco,ipctk
 from demo_human_surface import load_surface
 from demo_cylinder_triangle_projection import cylinder_triangle_step
+from demo_static_scene_mesh import conservative_cylinder_dimensions
 p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('playback',type=Path);p.add_argument('destination',type=Path);a=p.parse_args()
 src=a.source.resolve();old=a.playback.resolve();dst=a.destination.resolve();dst.mkdir(parents=True,exist_ok=False)
 receipt=json.loads((old/'playback_progress.json').read_text());seq=np.load(receipt['sequence']);h=np.load(src/'human_parameters.npz');objects=np.load(src/'object_motion.npz');meta=json.loads((src/'retarget_receipt.json').read_text());R=np.array(meta['camera_to_robotworld_rotation']);scale=meta['human_to_robot_scale'];origin=np.array(meta['camera_position'])
@@ -34,6 +35,9 @@ for row in receipt['transitions']:
    for g in geoms:
     rotation=d.geom_xmat[g].reshape(3,3);v=(fixed-d.geom_xpos[g])@rotation;size=m.geom_size[g]
     if m.geom_type[g]==mujoco.mjtGeom.mjGEOM_CYLINDER:
+     # Clear the same conservative boundary used by the independent CCD audit.
+     # This tightens the repair target; no acceptance tolerance is relaxed.
+     size=size.copy();size[:2]=conservative_cylinder_dimensions(size)
      radial=np.linalg.norm(v[:,:2],axis=1);dr=radial-size[0];dz=np.abs(v[:,2])-size[1];inside=(dr<0)&(dz<0);depth=max(depth,float(np.maximum(0,-np.maximum(dr,dz)).max()));side=inside&(dr>=dz);cap=inside&~side
      v[side,:2]*=((size[0]+.0002)/np.maximum(radial[side],1e-12))[:,None];v[cap,2]=np.where(v[cap,2]>=0,1.,-1.)*(size[1]+.0002)
      triangle_step,triangle_hits=cylinder_triangle_step(v,faces,size[0],size[1])

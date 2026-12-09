@@ -42,11 +42,15 @@ def held_object_surface(model,data,metadata):
             # A circumscribed 128-gon contains the analytic cylinder, so a
             # mesh-clear candidate cannot hide an analytic surface penetration.
             theta=np.arange(128)*2*np.pi/128
-            radius=(float(model.geom_size[g,0])+1e-6)/np.cos(np.pi/128)
-            height=float(model.geom_size[g,1])+1e-6
+            radius,height=conservative_cylinder_dimensions(model.geom_size[g])
             points=np.array([[radius*np.cos(t),radius*np.sin(t),z] for z in [-height,height] for t in theta])
         else:raise ValueError('Unsupported object collider in isolated contact surface solve')
         faces.append(ConvexHull(points).simplices+count);count+=len(points)
         world=points@data.geom_xmat[g].reshape(3,3).T+data.geom_xpos[g]
         vertices.append((world-origin)@rotation/scale);names.append(mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,g))
     return np.concatenate(vertices),np.concatenate(faces),names
+
+
+def conservative_cylinder_dimensions(size):
+    """Outer radius/half-height of the existing 128-gon CCD envelope."""
+    return (float(size[0])+1e-6)/np.cos(np.pi/128), float(size[1])+1e-6
