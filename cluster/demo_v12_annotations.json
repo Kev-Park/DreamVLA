@@ -1,6 +1,9 @@
 {
   "source": "clip01.mov frame 0, 1220x960",
   "provenance": "Source-image annotations made by the reconstruction agent; approximate evidence requiring user review, not ground-truth segmentation",
+  "foreground_objects": [
+    {"name":"elevated_dark_equipment", "polygon":[[620,95],[785,95],[785,180],[620,180]], "role":"Foreground equipment above curtain; exclude from cloth fitting. Exact object identity and hidden support remain uncertain."}
+  ],
   "table": {
     "near_left": [500, 604],
     "far_left": [1007, 514],

@@ -22,6 +22,8 @@ for clip in range(1,7):
     # supported mainly by these foreground objects. Exclude their conservative
     # source-image outlines before fitting background planes.
     foreground=np.zeros((h,w),np.uint8)
+    for item in annotations.get('foreground_objects',[]):
+        cv2.fillPoly(foreground,[np.array(item['polygon'],np.int32)],255)
     cv2.fillPoly(foreground,[np.array([[185,245],[355,245],[375,745],[185,745]],np.int32)],255)
     for stroke in annotations['mobile_stand']['mask_strokes']:
         cv2.polylines(foreground,[np.array(stroke['points'],np.int32)],False,255,stroke['width']+16)
@@ -92,7 +94,7 @@ for clip in range(1,7):
             material=dict(basecolor_rgb=(np.median(image[mats],axis=0)[::-1]/255).tolist() if mats.any() else [.2,.2,.2],roughness=.97),
             provenance='Rectangular completion of dark floor support; observed contour retained as uncertain evidence, no body-shaped cutouts'),
         curtains=planes,foreground_exclusion=dict(pixels=excluded_cloth_pixels,
-            provenance='Conservative clip01 background G1 polygon, hoist strokes and crate outline, transferred by static-background homography',
+            provenance='Conservative clip01 background G1 polygon, hoist strokes, crate and elevated-equipment outlines, transferred by static-background homography',
             limitation='Approximate annotations; does not guarantee all foreground pixels removed'),
         limitations=['Color/depth masks can misclassify objects','Hidden extents and supports are inferred','Walls, ceiling, lighting, equipment and motion alignment remain incomplete'])
     (target/'room_planes.json').write_text(json.dumps(report,indent=2));cv2.imwrite(str(target/'depth_support_overlay.png'),overlay)
