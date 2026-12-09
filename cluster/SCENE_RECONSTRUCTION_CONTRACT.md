@@ -34,8 +34,12 @@ views for user review.
 SAM 3D produces geometry/appearance proposals. Retain model revision, seed, input
 image/mask, predicted transform, and raw output. Register a proposal to the source
 mask and semantic assembly; validate scale/connectivity before integration. Use
-parametric collision and articulation geometry where practical, with generated
-mesh detail as visual geometry. A Gaussian cloud is not a physics asset.
+parametric collision, articulation, and visual geometry in the delivered scene.
+The user's current goal explicitly excludes fixed meshes as the final scene
+representation. Learned meshes and Gaussian clouds are intermediate evidence
+for fitting editable dimensions, assemblies, surfaces, and materials; they are
+not substitutes for those parametric assets. Parametric surfaces may still be
+tessellated for rendering, provided the generating parameters are preserved.
 
 Keep scene edits and motion edits separately attributable. Re-audit contacts and
 collisions whenever geometry changes. Kinematic playback and geometric checks
