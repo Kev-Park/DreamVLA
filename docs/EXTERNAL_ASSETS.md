@@ -71,6 +71,32 @@ fail with an STL storage-representation error.
 Licenses or gated access for third-party motion/body models cannot be replaced
 by a download command; document those prerequisites for the selected generator.
 
+## Original kitchen texture acquisition
+
+The kitchen's committed `.collect.mapping.json` records these maps as inputs
+from the Omniverse `SFG_ProjectScully_Phase2_HQ'sKitchen_V02` bundle, later
+collected into the flattened scene. That establishes the recorded bundle path;
+it does not identify who originally downloaded the textures or when.
+
+The current payloads match the original 1K EXR files published by Poly Haven:
+[Beige Wall 001](https://polyhaven.com/a/beige_wall_001) and
+[Laminate Floor 03](https://polyhaven.com/a/laminate_floor_03).
+Poly Haven lists these assets under [CC0](https://polyhaven.com/license).
+The wall asset credits Dimitrios Savva and Rico Cilliers; the floor asset
+credits Charlotte Baglioni and Dario Barresi.
+
+```bash
+python tools/acquire_kitchen_textures.py
+```
+
+The standard-library helper downloads the three maps into the flattened scene's
+existing authored texture paths. It verifies their pinned SHA-256 and size,
+reuses matching files and refuses to overwrite differing files. No account or
+API key is needed. The EXR payloads remain external downloads rather than Git
+assets. On 2026-12-09, an empty-directory download produced all three files
+(3,198,763 bytes), byte-identical to the existing local copies. This restores
+these three maps only; other material/dependency findings remain separate.
+
 ## Tested download rehearsal
 
 On 2026-12-06, acquisition was rerun on a Linux GPU host using the existing

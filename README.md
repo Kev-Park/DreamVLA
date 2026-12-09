@@ -99,6 +99,9 @@ git lfs pull --include="Training/assets/**,Sim2Real/resources/**,Training/Humano
 git -C "$DREAMVLA_SONIC_REPO" lfs pull \
   --include="gear_sonic/data/robot_model/model_data/g1/**"
 
+# Restore the original kitchen maps from Poly Haven (3.20 MB, SHA-256 checked).
+python tools/acquire_kitchen_textures.py
+
 # Download the default matched SONIC ONNX pair and planner.
 "$DREAMVLA_WORKSPACE/envs/simulation/bin/python" \
   "$DREAMVLA_SONIC_REPO/download_from_hf.py" \

@@ -108,8 +108,11 @@ small collected-data fixtures remain available for audit.
 * Kitchen dependency inspection found six unresolved filesystem references,
   including floor/wall texture paths; rendering also reported material errors.
   Three corresponding EXR payloads (3,198,763 bytes) were subsequently found in
-  the local asset tree but excluded by the `*.exr` ignore rule. A concrete
-  restoration plan is prepared; adding them is held for camera-input review.
+  the local asset tree but excluded by the `*.exr` ignore rule. Exact upstream
+  Poly Haven downloads were then verified against those copies; the README now
+  provides `tools/acquire_kitchen_textures.py` to acquire them with pinned hashes.
+  The three payloads are not bundled in Git. Rendering with the newly acquired
+  maps has not yet been requalified.
   Additional MDL names from standalone USD inspection require Kit resolver context
   before calling them missing. Nonblack camera output does not establish scene
   fidelity. No replacement textures/materials were silently introduced.
