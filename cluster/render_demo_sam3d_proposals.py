@@ -10,6 +10,14 @@ for name in ['bottle','rear_storage_crate','mobile_stand']:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     source=a.source/name/'proposal.glb';bpy.ops.import_scene.gltf(filepath=str(source))
     objects=[o for o in bpy.context.scene.objects if o.type=='MESH']
+    # SAM3D exports COLOR_0 without a glTF material. Blender's importer retains
+    # the colors but otherwise renders white; wire them into a display material.
+    for obj in objects:
+        if not obj.data.materials and obj.data.color_attributes:
+            material=bpy.data.materials.new(obj.name+'_proposal_colors');material.use_nodes=True
+            color=material.node_tree.nodes.new('ShaderNodeVertexColor');color.layer_name=obj.data.color_attributes[0].name
+            shader=material.node_tree.nodes.get('Principled BSDF');material.node_tree.links.new(color.outputs['Color'],shader.inputs['Base Color']);shader.inputs['Roughness'].default_value=.65
+            obj.data.materials.append(material)
     points=[o.matrix_world@Vector(corner) for o in objects for corner in o.bound_box]
     if not points:raise ValueError('No mesh in proposal')
     lo=Vector([min(p[i] for p in points) for i in range(3)]);hi=Vector([max(p[i] for p in points) for i in range(3)]);center=(lo+hi)/2;extent=max(hi-lo)
