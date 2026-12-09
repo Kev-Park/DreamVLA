@@ -26,15 +26,25 @@ def main():
                         help='Bounded schema gate or actual two-pass failure-conditioned rescue')
     parser.add_argument('--rescue-box', type=Path,
                         help='Existing expert-specific calibration; required for a rescue case')
-    for key in ('checkpoint', 'model-python', 'sonic-pt', 'ref-motions-path', 'asset-cwd', 'output', 'expert-checkpoint', 'demo-root'):
+    for key in ('checkpoint', 'model-python', 'ref-motions-path', 'asset-cwd', 'output', 'expert-checkpoint', 'demo-root'):
         parser.add_argument('--'+key, type=Path, required=True)
+    models = parser.add_mutually_exclusive_group(required=True)
+    models.add_argument('--sonic-pt', type=Path)
+    models.add_argument('--sonic-release', type=Path)
     args = parser.parse_args()
     if args.case != 'labels' and args.rescue_box is None:
         parser.error('Rescue cases require an existing --rescue-box calibration')
     if args.rescue_box is not None:
         args.rescue_box = args.rescue_box.expanduser().resolve(strict=True)
-    for key in ('checkpoint', 'sonic_pt', 'ref_motions_path', 'asset_cwd', 'expert_checkpoint', 'demo_root'):
+    for key in ('checkpoint', 'ref_motions_path', 'asset_cwd', 'expert_checkpoint', 'demo_root'):
         setattr(args, key, getattr(args, key).expanduser().resolve(strict=True))
+    if args.sonic_pt:
+        model_args = ['--sonic-pt', str(args.sonic_pt.expanduser().resolve(strict=True))]
+    else:
+        model_args = []
+        for flag, name in [('--sonic-encoder-onnx', 'model_encoder.onnx'),
+                           ('--sonic-decoder-onnx', 'model_decoder.onnx')]:
+            model_args += [flag, str((args.sonic_release/name).expanduser().resolve(strict=True))]
     # A venv launcher is commonly a symlink to its base Python. Resolving that
     # symlink discards pyvenv.cfg discovery and launches the wrong environment.
     args.model_python = args.model_python.expanduser().absolute()
@@ -63,7 +73,7 @@ def main():
                                    sha256=hashlib.sha256(args.rescue_box.read_bytes()).hexdigest())
     try:
         r = subprocess.run([*slots, 'reserve', '--owner', owner, '--count', '1',
-                            '--mb', '24000', '--gpu', '0'], capture_output=True,
+                            '--mb', '45000', '--gpu', '0'], capture_output=True,
                            text=True, check=True, timeout=20)
         if r.stdout.strip() != '0':
             raise RuntimeError('Reviewed GPU reservation unavailable')
@@ -91,13 +101,15 @@ def main():
                        '--headless', '--device', 'cuda:0', '--num_envs', '1',
                        '--task', 'Isaac-Motion-Tracking-Pick-Cam-HOI-v0',
                        '--waist-dof', '29', '--skip-start-frames', '0', '--seed', '17',
-                       '--checkpoint-path', str(args.expert_checkpoint), '--sonic-pt', str(args.sonic_pt),
+                       '--checkpoint-path', str(args.expert_checkpoint), *model_args,
                        '--ref-motions-path', str(args.ref_motions_path), '--residual-transform', 'additive_free',
                        '--dagger-vla-checkpoint', str(args.checkpoint), '--gr00t-service', str(model_output/'ready.json'),
                        '--dagger-demo-root', str(args.demo_root), '--dagger-motion-ids', str(motion_ids),
                        '--dagger-beta', beta, '--dagger-chunk', '8', '--dagger-rollouts', '1',
                        '--num-samples', '1', '--rollout-length', str(maximum_steps), '--dagger-min-steps', '50',
-                       '--output-directory', str(phase_output)]
+                       '--output-directory', str(phase_output),
+                       '--kit_args', '--portable-root '+str(output.parent/'kit')+
+                       ' --/plugins/carb.tasking.plugin/threadCount=4']
             if args.case != 'labels':
                 command += ['--dagger-rescue', '--dagger-rescue-box', 'file:'+str(args.rescue_box)]
                 if args.case == 'rescue-late':

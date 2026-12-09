@@ -30,7 +30,13 @@ def worker(args):
     torch.cuda.set_device('cuda:0')
     policy = Gr00tPolicy(embodiment_tag='unitree_g1_sonic',
                          model_path=str(args.checkpoint), device='cuda:0')
-    stats = json.loads((args.checkpoint/'statistics.json').read_text())['unitree_g1_sonic']['state']
+    # Match Gr00tPolicy's native-export lookup; preserve support for historical
+    # checkpoints whose companions were written at the root.
+    processor_dir = (args.checkpoint/'processor'
+                     if (args.checkpoint/'processor').is_dir()
+                     and not (args.checkpoint/'processor_config.json').exists()
+                     else args.checkpoint)
+    stats = json.loads((processor_dir/'statistics.json').read_text())['unitree_g1_sonic']['state']
     config = policy.modality_configs
     image = np.arange(256*256*3, dtype=np.int64).reshape(256, 256, 3).astype(np.uint8)
     observation = {
