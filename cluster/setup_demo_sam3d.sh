@@ -40,10 +40,18 @@ cd "$repo"
 # The legacy pypi.ngc.nvidia.com hostname no longer resolves. NVIDIA's current
 # index retains package selection; all upstream version pins remain unchanged.
 export PIP_EXTRA_INDEX_URL="https://pypi.nvidia.com https://download.pytorch.org/whl/cu121"
-python -m pip install -e '.[dev]'
-python -m pip install -e '.[p3d]'
+PIP_EXTRA_INDEX_URL= python -m pip install --index-url https://pypi.org/simple uv==0.13.13
+export UV_CACHE_DIR="$HOME/kevin/cache/sam3d_uv"
+export UV_INDEX_URL=https://pypi.org/simple UV_EXTRA_INDEX_URL="$PIP_EXTRA_INDEX_URL"
+# Match upstream pip's candidate selection across the same public indexes.
+export UV_INDEX_STRATEGY=unsafe-best-match
+export UV_CONCURRENT_DOWNLOADS=2 UV_CONCURRENT_BUILDS=1 UV_CONCURRENT_INSTALLS=1
+export RAYON_NUM_THREADS=1
+uv pip install --python "$prefix/bin/python" -e '.[dev]'
+uv pip install --python "$prefix/bin/python" -e '.[p3d]'
 export PIP_FIND_LINKS="https://nvidia-kaolin.s3.us-east-2.amazonaws.com/torch-2.5.1_cu121.html"
-python -m pip install -e '.[inference]'
+export UV_FIND_LINKS="$PIP_FIND_LINKS"
+uv pip install --python "$prefix/bin/python" -e '.[inference]'
 ./patching/hydra
 python -m pip check
 python -c 'import torch, pytorch3d, kaolin, sam3d_objects; print("SAM3D_IMPORTS_OK", torch.__version__, torch.version.cuda)'
