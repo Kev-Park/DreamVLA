@@ -43,15 +43,19 @@ if a.approach_poses:
     observed = np.load(pose_path)
     if not np.array_equal(observed['K_fullimg'], original['K_fullimg']):
         raise ValueError('Approach camera/frame identity mismatch')
+    restored_fields = []
     for coordinate in ['incam', 'global']:
         for field in ['body_pose', 'other_pose']:
             key = coordinate+'_'+field
+            if field == 'other_pose' and key not in observed:
+                continue  # Original GVHMR exports may contain no hand articulation.
             if observed[key].shape != original[key].shape:
                 raise ValueError('Approach articulation schema mismatch')
             original[key] = observed[key].copy()
             h[key][:first] = observed[key][:first]
+            restored_fields.append(key)
     approach_receipt = dict(source=str(pose_path), sha256=hashlib.sha256(pose_path.read_bytes()).hexdigest(),
-        restored_frames=[0, first-1], roots_and_timing_unchanged=True)
+        restored_frames=[0, first-1], restored_fields=restored_fields, roots_and_timing_unchanged=True)
 start = max(0, first-12)  # 0.4 seconds at the source's 30-Hz sampling.
 if start == first:
     raise ValueError('No approach interval is available')
