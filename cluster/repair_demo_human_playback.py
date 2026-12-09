@@ -46,6 +46,16 @@ for frame in selected:
  def energy(v,c):
   delta=(v-goal).ravel();return .5*delta@(Q@delta)+barrier(c,mesh,full(v))
  path=[x.copy()]
+ def save_stall(reason):
+  # Preserve a compact numerical diagnostic even when no validated playback
+  # path exists. These arrays are never exposed as an accepted transition.
+  np.savez(dst/f'stalled_transition_{frame:04d}.npz',positions=x,
+           target=goal,endpoints=endpoints,faces=faces,source_frames=np.array([frame-1,frame]))
+  (dst/'failure.json').write_text(json.dumps(dict(frame=frame,reason=reason,
+      target_fraction=float(target_fraction),iteration=iteration,
+      remaining_m=float(np.linalg.norm(x-goal,axis=1).max()),
+      source=str(src),sequence=str(a.sequence.resolve()),reverse_solve=a.reverse_solve,
+      partial_path_not_validated=True),indent=2))
  # Short continuation targets keep avoidance localized instead of allowing
  # different limbs to race toward the final endpoint at different rates.
  initial_fraction=float(ipctk.compute_collision_free_stepsize(mesh,full(x),full(goal),narrow_phase_ccd=ccd))
@@ -74,6 +84,7 @@ for frame in selected:
      strength/=10;barrier=ipctk.BarrierPotential(.001,strength)
      print('BARRIER_CONTINUATION',frame,target_fraction,strength,flush=True)
      continue
+    save_stall('Playback line search stalled')
     raise RuntimeError('Playback line search stalled')
    change=float(np.linalg.norm(trial-x,axis=1).max());x=trial;path.append(x.copy())
    if iteration%10==0:print('PATH',frame,target_fraction,iteration,'remaining',float(np.linalg.norm(x-goal,axis=1).max()),'direct',direct,flush=True)
@@ -86,9 +97,12 @@ for frame in selected:
      strength/=10;barrier=ipctk.BarrierPotential(.001,strength)
      print('BARRIER_CONTINUATION',frame,target_fraction,strength,flush=True)
      continue
+    save_stall('Playback path stalled before final endpoint')
     raise RuntimeError('Playback path stalled before final endpoint')
   else:
-   if target_fraction==1:raise RuntimeError('Playback connection budget exhausted')
+   if target_fraction==1:
+    save_stall('Playback connection budget exhausted')
+    raise RuntimeError('Playback connection budget exhausted')
  path=np.array(path)
  if a.reverse_solve:
   path=path[::-1].copy();endpoints=endpoints[::-1].copy()
