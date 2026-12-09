@@ -62,8 +62,8 @@ def line_distance(q, start, end):
 
 def table_residual(q):
     return np.r_[q[near]-t['near_left'],q[far]-t['far_left'],
-                 line_distance(q[near_other],t['near_left'],t['near_edge_exit']),
-                 line_distance(q[far_other],t['far_left'],t['far_edge_exit'])]
+                 line_distance(np.array(t['near_edge_exit']),q[near],q[near_other]),
+                 line_distance(np.array(t['far_edge_exit']),q[far],q[far_other])]
 
 # Pin the existing stand's projected landmarks as a cross-object stability check.
 # They are not measured 3-D truth; source annotation residuals are reported too.
@@ -116,6 +116,7 @@ report = dict(source=str(src),scene_modified=False,motion_modified=False,
               current_table_component_rmse_px=float(np.sqrt(np.mean(table_residual(q0)**2))),
               current_stand_annotation_rmse_px=float(np.sqrt(np.mean((stand_before-stand_observed)**2))) if src.name=='clip01' else None,
               table_evidence=str(a.table_evidence) if a.table_evidence else 'clip01 manual annotations',
+              residual_definition='Visible corner coordinate differences plus observed image-edge exit distances to projected table edge lines; no off-screen endpoint weighting',
               candidates=results,limitations=['Single-view camera/shape ambiguity remains.',
               'Approximate image edge evidence only; no whole-scene fidelity or metric-scale certificate.',
               'Stand shift is relative to the existing reconstruction; observed stand annotations are available only for clip01.',
