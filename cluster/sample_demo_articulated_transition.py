@@ -48,6 +48,13 @@ positions=vertices+corrections
 baseline=(1-times[:,None,None])*base[0]+times[:,None,None]*base[1]
 offsets=positions-baseline;offsets[0]=z['offsets'][f-1];offsets[-1]=z['offsets'][f]
 maximum=float(np.linalg.norm(offsets,axis=-1).max())
+# Record the distinct quantities before applying the existing acceptance gate.
+# Articulation curvature is not a corrective displacement from the posed model.
+diagnostic=dict(frame=f,maximum_deviation_from_linear_surface_m=maximum,
+    maximum_corrective_displacement_from_posed_model_m=float(np.linalg.norm(corrections,axis=-1).max()),
+    maximum_natural_articulation_curvature_m=float(np.linalg.norm(vertices-baseline,axis=-1).max()),
+    acceptance_gate_unchanged=True)
+print('ARTICULATED_DEFORMATION_DIAGNOSTIC',json.dumps(diagnostic),flush=True)
 if not np.isfinite(positions).all() or maximum>.02:raise ValueError(f'Articulated candidate exceeds existing surface-playback bound: {maximum}')
 a.destination.mkdir(parents=True,exist_ok=False)
 np.savez(a.destination/f'transition_{f:04d}.npz',fractions=times,offsets=offsets,source_frames=np.array([f-1,f]),faces=z['faces'])
