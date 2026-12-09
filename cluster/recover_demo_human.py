@@ -70,7 +70,8 @@ def main():
     np.savez(folder/'human_parameters.npz', **export)
     (folder/'human_receipt.json').write_text(json.dumps(dict(
         complete=True, frames=count, fps=30, source=str(original),
-        camera_assumption='stationary camera; intrinsics estimated by GVHMR',
+        camera_assumption='stationary camera; GVHMR image-diagonal focal-length heuristic, not measured calibration',
+        camera_intrinsics_provenance='Default estimate_K: f=sqrt(width**2+height**2), principal point at image center; no f_mm override supplied',
         global_axes='GVHMR Y-up', source_revision='ee960bb6e2ea2d381aa97f08e9b71ef320b624b1',
         hand_pose='not recovered; GVHMR body-only prediction',
         metric_scale='model-estimated; no measured calibration supplied'),indent=2))
