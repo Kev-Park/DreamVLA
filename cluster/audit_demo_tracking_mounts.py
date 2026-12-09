@@ -5,6 +5,7 @@ This does not certify structural strength or all assembly intersections.
 import argparse,hashlib,json
 from pathlib import Path
 import numpy as np
+import bpy  # Initializes Blender's bundled mathutils module in this runtime.
 from mathutils import Vector
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('rooms',type=Path);p.add_argument('destination',type=Path);a=p.parse_args()
 rows=[]
