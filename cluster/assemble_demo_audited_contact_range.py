@@ -35,7 +35,9 @@ frames=sorted(r['frame'] for r in records)
 if len(set(frames))!=len(frames) or frames!=list(range(frames[0],frames[-1]+1)):raise ValueError('Expected contiguous unique audited frames')
 dst.mkdir(parents=True,exist_ok=False)
 for item in src.iterdir():
-    if item.name=='human_parameters.npz' or item.name.endswith('_audit.json') or item.name.startswith('frame'):continue
+    # Both files below are newly materialized outputs. Linking an existing
+    # sequence here would make np.savez follow it and overwrite the source.
+    if item.name in {'human_parameters.npz','assembled_surface_sequence.npz'} or item.name.endswith('_audit.json') or item.name.startswith('frame'):continue
     (dst/item.name).symlink_to(item.resolve(),target_is_directory=item.is_dir())
 np.savez(dst/'human_parameters.npz',**h);np.savez(dst/'assembled_surface_sequence.npz',**seq)
 receipt=dict(candidate_only=True,frame_range=[frames[0],frames[-1]],inputs=records,source=str(src),sequence_sha256=sha(a.sequence),timing_and_object_track_unchanged=True,continuous_audit_complete=False)
