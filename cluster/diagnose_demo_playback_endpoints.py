@@ -22,12 +22,18 @@ for row in receipt['transitions']:
     with torch.no_grad():base=model(**{k:torch.tensor(h['incam_'+k][frame-1:frame+1]) for k in ['body_pose','betas','global_orient','transl']}).numpy().astype(float)
     ends=base+z['offsets'][[0,-1]];n=len(base[0]);sv,sf,names=static_box_surface(scene,state,meta,ends)
     for index,v in enumerate(ends):
-        self_bad=bool(ipctk.has_intersections(mesh(v,faces),v));boxes={}
+        self_mesh=mesh(v,faces);self_bad=bool(ipctk.has_intersections(self_mesh,v));boxes={};regions={}
+        if self_bad:
+            labels=model.lbs_weights.argmax(1).numpy()
+            left=(labels==20)|((labels>=25)&(labels<40));right=(labels==21)|(labels>=40)
+            for label,mask in [('left_hand',left),('right_hand',right),('other_body',~(left|right))]:
+                self_mesh.can_collide=lambda u,w:bool(mask[u] or mask[w])
+                regions[label]=bool(ipctk.has_intersections(self_mesh,v))
         for i,name in enumerate(names):
             verts=sv[i*8:(i+1)*8];select=np.all((sf>=i*8)&(sf<(i+1)*8),axis=1);bf=sf[select]-i*8
             joined=np.vstack([v,verts]);joined_faces=np.vstack([faces,bf+n]);m=mesh(joined,joined_faces)
             m.can_collide=lambda u,w:(u<n)!=(w<n)
             boxes[name]=bool(ipctk.has_intersections(m,joined))
-        result=dict(frame=frame-1+index,self_intersection=self_bad,static_box_intersections=boxes)
+        result=dict(frame=frame-1+index,self_intersection=self_bad,self_regions_involved=regions,static_box_intersections=boxes)
         rows.append(result);print(json.dumps(result),flush=True)
 (folder/'endpoint_localization.json').write_text(json.dumps(dict(endpoints=rows,diagnostic_only=True,acceptance_gates_changed=False),indent=2))
