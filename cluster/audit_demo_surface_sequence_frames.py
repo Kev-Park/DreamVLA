@@ -17,6 +17,7 @@ p = argparse.ArgumentParser()
 for name in ['source', 'sequence', 'destination']:
     p.add_argument(name, type=Path)
 p.add_argument('--frames', type=int, nargs='+', required=True)
+p.add_argument('--repair-local-crossings', action='store_true')
 a = p.parse_args()
 src, seq, dst = (x.resolve() for x in [a.source, a.sequence, a.destination])
 paths = [src/'human_parameters.npz', seq, src/'scene.xml', src/'object_motion.npz', src/'retarget_receipt.json']
@@ -46,11 +47,21 @@ for frame in a.frames:
             for k in ['body_pose', 'betas', 'global_orient', 'transl']})[0].numpy()
     correction = folder/'surface_corrective.npz'
     np.savez(correction, source_frame=frame, faces=z['faces'], reference_vertices=vertices, offset=z['offsets'][frame])
+    if a.repair_local_crossings:
+        result = subprocess.run([sys.executable, str(scripts/'repair_demo_local_crossings.py'),
+                                 str(correction), str(folder/'local_repair')])
+        if result.returncode:
+            rows.append(dict(frame=frame, repair_failed=True, repair_exit_code=result.returncode))
+            (dst/'sequence_frame_audit.json').write_text(json.dumps(dict(
+                complete=False, frames=rows, input_sha256=before,
+                scope='Selected discrete geometry only; failed repairs are not accepted'), indent=2))
+            continue
+        correction = folder/'local_repair/surface_corrective.npz'
     for script in ['audit_demo_human_self.py', 'audit_demo_human_scene_mesh.py']:
         subprocess.run([sys.executable, str(scripts/script), str(src), '--surface-correction', str(correction)], check=True)
-    sa = json.loads((folder/'human_self_intersection_audit.json').read_text())
-    sc = json.loads((folder/'human_scene_mesh_audit.json').read_text())
-    rows.append(dict(frame=frame, self_intersections=sa['frames_with_intersections'],
+    sa = json.loads((correction.parent/'human_self_intersection_audit.json').read_text())
+    sc = json.loads((correction.parent/'human_scene_mesh_audit.json').read_text())
+    rows.append(dict(frame=frame, correction=str(correction), self_intersections=sa['frames_with_intersections'],
         scene_worst=sc['worst'], boxes=sc['triangle_box_interior_overlaps'], cylinders=sc['triangle_cylinder_interior_overlaps']))
     if before != {str(f): sha(f) for f in paths}:
         raise RuntimeError('Source changed during audit')
