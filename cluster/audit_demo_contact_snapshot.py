@@ -17,6 +17,7 @@ p.add_argument('progress', type=Path)
 p.add_argument('sequence', type=Path)
 p.add_argument('destination', type=Path)
 p.add_argument('--frames', type=int, nargs='+', required=True)
+p.add_argument('--repair-local-crossings', action='store_true')
 a = p.parse_args()
 src, progress, sequence, dst = [x.resolve() for x in (a.source, a.progress, a.sequence, a.destination)]
 paths = [progress/'contact_parameters_progress.npz', progress/'contact_track_progress.json']
@@ -62,15 +63,21 @@ for frame in a.frames:
     correction = target/'surface_corrective.npz'
     np.savez(correction, source_frame=frame, faces=model.faces,
              reference_vertices=vertices, offset=seq['offsets'][frame])
+    if a.repair_local_crossings:
+        # Keep the original correction and an independently auditable, bounded
+        # repair in separate files. This never edits the running fit or source.
+        subprocess.run([sys.executable,str(scripts/'repair_demo_local_crossings.py'),
+                        str(correction),str(target/'local_repair')],check=True)
+        correction=target/'local_repair/surface_corrective.npz'
     for script, args in [
         ('audit_demo_human_self.py', ['--surface-correction', str(correction)]),
         ('audit_demo_human_scene_mesh.py', ['--surface-correction', str(correction)]),
         ('audit_demo_human_grasp.py', [str(correction)]),
     ]:
         subprocess.run([sys.executable, str(scripts/script), str(dst), *args], check=True)
-    self_report = json.loads((target/'human_self_intersection_audit.json').read_text())
-    scene_report = json.loads((target/'human_scene_mesh_audit.json').read_text())
-    contact_report = json.loads((target/'human_grasp_contact_audit.json').read_text())
+    self_report = json.loads((correction.parent/'human_self_intersection_audit.json').read_text())
+    scene_report = json.loads((correction.parent/'human_scene_mesh_audit.json').read_text())
+    contact_report = json.loads((correction.parent/'human_grasp_contact_audit.json').read_text())
     if (self_report['frames_with_intersections'] or scene_report['worst']
             or scene_report['triangle_box_interior_overlaps']
             or scene_report['triangle_cylinder_interior_overlaps']
