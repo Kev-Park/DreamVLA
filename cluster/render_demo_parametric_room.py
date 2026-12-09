@@ -1,0 +1,180 @@
+"""Render evidence-derived editable assemblies; generated meshes are caches only.
+
+This static candidate deliberately does not move existing human/object tracks.
+JSON inputs remain the authoritative geometry, material and camera parameters.
+"""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+
+p = argparse.ArgumentParser()
+p.add_argument('assemblies', type=Path)
+p.add_argument('rooms', type=Path)
+p.add_argument('destination', type=Path)
+a = p.parse_args()
+a.destination.mkdir(parents=True, exist_ok=False)
+
+
+def material(name, rgb, roughness=.7, grain=0.):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nodes, links = m.node_tree.nodes, m.node_tree.links
+    shader = nodes.get('Principled BSDF')
+    shader.inputs['Base Color'].default_value = (*rgb, 1)
+    shader.inputs['Roughness'].default_value = roughness
+    if grain:
+        noise = nodes.new('ShaderNodeTexNoise')
+        noise.inputs['Scale'].default_value = 150
+        bump = nodes.new('ShaderNodeBump')
+        bump.inputs['Strength'].default_value = .2
+        bump.inputs['Distance'].default_value = grain
+        links.new(noise.outputs['Fac'], bump.inputs['Height'])
+        links.new(bump.outputs['Normal'], shader.inputs['Normal'])
+    return m
+
+
+def box(name, center, dimensions, mat, yaw=0.):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=center)
+    obj = bpy.context.object
+    obj.name = name
+    obj.dimensions = dimensions
+    obj.rotation_euler.z = yaw
+    obj.data.materials.append(mat)
+    return obj
+
+
+def beam(name, start, end, cross, mat):
+    start, end = Vector(start), Vector(end)
+    obj = box(name, (start + end)/2, (*cross, (end-start).length), mat)
+    obj.rotation_euler = (end-start).to_track_quat('Z', 'Y').to_euler()
+    return obj
+
+
+receipts = []
+for clip in range(1, 7):
+    name = f'clip{clip:02d}'
+    assembly_path = a.assemblies/name/'parametric_assemblies.json'
+    room_path = a.rooms/name/'room_planes.json'
+    assembly, room = [json.loads(x.read_text()) for x in (assembly_path, room_path)]
+    if assembly['source_sha256'] != room['source_sha256']:
+        raise ValueError('Source image mismatch')
+    if assembly['camera'] != room['camera']:
+        raise ValueError('Camera mismatch')
+    target = a.destination/name
+    target.mkdir()
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scale = assembly['table']['width']/1.525
+    steel = material('painted_steel', (.035, .04, .045), .45)
+    rubber = material('rubber', (.025, .025, .025), .95, .0002*scale)
+    blue = material('blue_table', (.035, .13, .27), .45, .0001*scale)
+    white = material('table_border', (.85, .85, .8), .5)
+    floor = room['floor']
+    lo, hi = np.array(floor['xy_bounds'])
+    box('floor', [*(lo+hi)/2, -.015*scale], [*(hi-lo), .03*scale],
+        material('floor_finish', floor['material']['basecolor_rgb'], .9, .0007*scale))
+    mat = room['rubber_mat']
+    if mat['parameters']:
+        x = mat['parameters']
+        box('rubber_mat', [*x['center_xy'], mat['thickness_m']/2],
+            [*x['size_xy'], mat['thickness_m']],
+            material('mat_finish', mat['material']['basecolor_rgb'], .97, .0004*scale),
+            math.radians(x['yaw_degrees']))
+    table = assembly['table']
+    length, width, height = [table[k] for k in ('length', 'width', 'height')]
+    box('tabletop', [0, 0, height-.012*scale], [length, width, .024*scale], blue)
+    # Border and support dimensions are explicit category priors, not measured.
+    for sign in (-1, 1):
+        box(f'border_long_{sign}', [0, sign*(width/2-.012*scale), height+.0002*scale],
+            [length, .024*scale, .0004*scale], white)
+        box(f'border_short_{sign}', [sign*(length/2-.012*scale), 0, height+.0002*scale],
+            [.024*scale, width, .0004*scale], white)
+        for side in (-1, 1):
+            x, y = sign*length*.32, side*width*.36
+            beam(f'table_leg_{sign}_{side}', [x,y,0], [x,y,height-.024*scale], [.035*scale]*2, steel)
+        beam(f'table_crossbar_{sign}', [sign*length*.32,-width*.36,height*.22],
+            [sign*length*.32,width*.36,height*.22], [.025*scale]*2, steel)
+    for part in assembly['mobile_stand']['parts']:
+        if part['shape'] == 'box_beam':
+            beam(part['name'], part['start'], part['end'], part['cross_section'], steel)
+        else:
+            r = part['radius']
+            pos = np.array(part['floor_contact'])+[0,0,r]
+            bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=r, depth=r*.7,
+                location=pos, rotation=(math.pi/2,0,0))
+            bpy.context.object.name = part['name']
+            bpy.context.object.data.materials.append(rubber)
+    for curtain in room['curtains']:
+        corners = np.array(curtain['corners'])
+        start, end = corners[:2]
+        edge = end-start
+        length_c = np.linalg.norm(edge)
+        normal = np.cross(edge/length_c, [0,0,1])
+        count = max(12, math.ceil(length_c/curtain['fold_pitch_m']*16))
+        verts = []
+        for i in range(count+1):
+            point = start+edge*i/count+normal*curtain['fold_amplitude_m']*math.sin(2*math.pi*length_c*i/count/curtain['fold_pitch_m'])
+            verts.extend([[*point[:2],0], [*point[:2],corners[2,2]]])
+        faces = [(2*i,2*i+2,2*i+3,2*i+1) for i in range(count)]
+        mesh = bpy.data.meshes.new(curtain['name'])
+        mesh.from_pydata(verts, [], faces)
+        obj = bpy.data.objects.new(curtain['name'], mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        obj.data.materials.append(material(curtain['name']+'_cloth', curtain['material']['basecolor_rgb'], .95, .0006*scale))
+        for poly in mesh.polygons:
+            poly.use_smooth = True
+        top = corners[2,2]
+        beam(curtain['name']+'_rail', [*start[:2],top], [*end[:2],top], [.025*scale]*2, steel)
+        for index, point in enumerate((start,end)):
+            beam(curtain['name']+f'_post{index}', [*point[:2],0], [*point[:2],top], [.025*scale]*2, steel)
+    scene = bpy.context.scene
+    scene.render.engine = 'CYCLES'
+    scene.cycles.device = 'CPU'
+    scene.cycles.samples = 16
+    scene.render.threads_mode = 'FIXED'
+    scene.render.threads = 1
+    scene.render.resolution_x, scene.render.resolution_y = 1220, 960
+    scene.render.resolution_percentage = 50
+    scene.world = bpy.data.worlds.new('room_ambient')
+    scene.world.use_nodes = True
+    scene.world.node_tree.nodes['Background'].inputs[0].default_value = (.65,.65,.65,1)
+    scene.world.node_tree.nodes['Background'].inputs[1].default_value = .7
+    light = bpy.data.lights.new('inferred_ceiling_light', 'AREA')
+    light.energy, light.size = 200*scale*scale, 4*scale
+    light_obj = bpy.data.objects.new(light.name, light)
+    scene.collection.objects.link(light_obj)
+    light_obj.location = (0,0,3.5*scale)
+    camera = bpy.data.cameras.new('evidence_camera')
+    camera_obj = bpy.data.objects.new(camera.name, camera)
+    scene.collection.objects.link(camera_obj)
+    scene.camera = camera_obj
+    K = np.array(assembly['camera']['intrinsics'])
+    camera.sensor_fit = 'HORIZONTAL'
+    camera.sensor_width = 36
+    camera.lens = K[0,0]*36/1220
+    camera.shift_x = (610-K[0,2])/1220
+    camera.shift_y = (K[1,2]-480)/1220
+    scene.render.pixel_aspect_y = K[0,0]/K[1,1]
+    camera_obj.location = assembly['camera']['position']
+    camera_obj.rotation_euler = Matrix(np.array(assembly['camera']['camera_to_world_rotation'])@np.diag([1,-1,-1])).to_euler()
+    scene.render.filepath = str(target/'source_view.png')
+    bpy.ops.render.render(write_still=True)
+    camera_obj.location = np.array(assembly['camera']['position'])+np.array([.7,-.2,.35])*scale
+    camera_obj.rotation_euler = (Vector((0,0,height))-camera_obj.location).to_track_quat('-Z','Y').to_euler()
+    scene.render.filepath = str(target/'shifted_view.png')
+    bpy.ops.render.render(write_still=True)
+    receipt = dict(clip=clip, candidate_only=True, source_sha256=assembly['source_sha256'],
+        inputs={str(x):hashlib.sha256(x.read_bytes()).hexdigest() for x in (assembly_path,room_path)},
+        geometry_source='Editable JSON parameters and procedural primitives; no learned fixed meshes',
+        limitations=['Equipment, hoist boom/rigging and wall/ceiling completion remain missing',
+            'Table support, lighting and material values are priors', 'Motion tracks are not integrated',
+            'Static geometry intersections are not yet audited'])
+    (target/'render_receipt.json').write_text(json.dumps(receipt, indent=2))
+    receipts.append(receipt)
+    print('PARAMETRIC_ROOM_RENDERED', name, flush=True)
+(a.destination/'render_summary.json').write_text(json.dumps(receipts, indent=2))
