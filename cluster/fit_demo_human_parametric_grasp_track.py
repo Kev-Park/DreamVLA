@@ -108,7 +108,8 @@ for frames,seed in blocks:
    pred=torch.stack([l[:,ids].mean(1) for ids in groups],dim=1)
    return ((pred-anchors)*1000).cpu().numpy().astype(np.float64).ravel()
  bounds=np.tile(np.repeat([.6,.7,1.,1.5],3),len(frames))
- seed_result=least_squares(seed_residual,initial_delta.cpu().numpy().ravel().astype(np.float64),bounds=(-bounds,bounds),diff_step=.001,max_nfev=80)
+ seed_start=np.clip(initial_delta.cpu().numpy().ravel().astype(np.float64),-bounds,bounds)
+ seed_result=least_squares(seed_residual,seed_start,bounds=(-bounds,bounds),diff_step=.001,max_nfev=80)
  if np.linalg.norm(seed_result.fun)<np.linalg.norm(seed_residual(initial_delta.cpu().numpy().ravel())):
   with torch.no_grad():delta.copy_(t(seed_result.x.reshape(len(frames),12)))
  print('CONTACT_GEOMETRIC_SEED',dict(first=int(frames[0]),last=int(frames[-1]),evaluations=int(seed_result.nfev),anchor_residual_norm_mm=float(np.linalg.norm(seed_result.fun))),flush=True)
