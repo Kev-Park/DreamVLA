@@ -112,6 +112,7 @@ def main():
     review_camera = server.gui.add_dropdown('Room review camera',options=['source','left','right','raised','reverse','room_overview'],initial_value='source')
     room_shell = server.gui.add_checkbox('Show enclosing walls and ceiling',initial_value=True)
     human_visible = server.gui.add_checkbox('Human skeleton', initial_value=True)
+    full_textures = server.gui.add_checkbox('Full motion-scene textures (large download)', initial_value=False)
     scene_only = server.gui.add_checkbox('Latest static scene (motion alignment unverified)', initial_value=False)
     viewer_status = server.gui.add_markdown('Loading robot playback…')
     def camera_parameters():
@@ -162,9 +163,10 @@ def main():
     human_mesh=None
     human_vertices=None
     visibility_state=None
+    current_textures=None
     while True:
         started = time.monotonic()
-        if selector.value != current or current_root != selected_root():
+        if selector.value != current or current_root != selected_root() or current_textures!=full_textures.value:
             for handle in handles.values():
                 handle.remove()
             for handle in static_handles: handle.remove()
@@ -179,6 +181,7 @@ def main():
             viewer_status.content=f'Loading {current} robot playback…'
             last_frame=None
             current_root=selected_root()
+            current_textures=full_textures.value
             model, data, qpos, fps, pos, quat, geometries = load(current_root / current)
             frame_ui.value = 0
             frame_ui.max = len(qpos) - 1
@@ -186,7 +189,7 @@ def main():
             environment=current_root/current/'environment'
             textured=set()
             material_geometries={}
-            if (environment/'parameters.json').exists():
+            if full_textures.value and (environment/'parameters.json').exists():
                 parameters=json.loads((environment/'parameters.json').read_text())
                 material_geometries=parameters.get('material_geometries',{})
                 for surface in parameters['surfaces']:
