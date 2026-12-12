@@ -112,7 +112,19 @@ def main():
     review_camera = server.gui.add_dropdown('Room review camera',options=['source','left','right','raised','reverse','room_overview'],initial_value='source')
     room_shell = server.gui.add_checkbox('Show enclosing walls and ceiling',initial_value=True)
     human_visible = server.gui.add_checkbox('Human skeleton', initial_value=True)
-    scene_only = server.gui.add_checkbox('Latest static scene (motion alignment unverified)', initial_value=(args.root/'publication.json').exists())
+    scene_only = server.gui.add_checkbox('Latest static scene (motion alignment unverified)', initial_value=False)
+    viewer_status = server.gui.add_markdown('Loading robot playback…')
+    def camera_parameters():
+        folder=selected_root()/selector.value
+        glb=folder/'latest_scene.glb'
+        if scene_only.value and glb.exists():
+            provenance=glb.resolve().parent/'provenance.json'
+            if provenance.exists():
+                assembly=Path(json.loads(provenance.read_text())['assembly'])
+                camera=json.loads(assembly.read_text())['camera']
+                return np.array(camera['camera_to_world_rotation']),np.array(camera['position']),np.array(camera['intrinsics'])
+        meta=json.loads((folder/'retarget_receipt.json').read_text())
+        return np.array(meta['camera_to_robotworld_rotation']),np.array(meta['camera_position']),np.array(meta['camera_intrinsics'])
     @review_camera.on_update
     def review_view(_):
         receipt=selected_root()/selector.value/'room_views_receipt.json'
@@ -122,22 +134,24 @@ def main():
             client.camera.position=np.array(item['position']);client.camera.look_at=np.array(item['target']);client.camera.up_direction=np.array([0,0,1.])
     @source_camera.on_click
     def source_view(_):
-        meta=json.loads((selected_root()/selector.value/'retarget_receipt.json').read_text())
-        R=np.array(meta['camera_to_robotworld_rotation']); C=np.array(meta['camera_position'])
+        R,C,K=camera_parameters()
         for client in server.get_clients().values():
             client.camera.position=C
             client.camera.look_at=C+R[:,2]*3
             client.camera.up_direction=-R[:,1]
-            client.camera.fov=2*np.arctan(960/(2*meta['camera_intrinsics'][1][1]))
+            client.camera.fov=2*np.arctan(960/(2*K[1][1]))
+
+    @scene_only.on_update
+    def scene_view_changed(_):
+        source_view(None)
 
     @server.on_client_connect
     def camera(client):
-        meta=json.loads((selected_root()/selector.value/'retarget_receipt.json').read_text())
-        R=np.array(meta['camera_to_robotworld_rotation']); C=np.array(meta['camera_position'])
+        R,C,K=camera_parameters()
         client.camera.position=C
         client.camera.look_at=C+R[:,2]*3
         client.camera.up_direction=-R[:,1]
-        client.camera.fov=2*np.arctan(960/(2*meta['camera_intrinsics'][1][1]))
+        client.camera.fov=2*np.arctan(960/(2*K[1][1]))
 
     current, handles, static_handles = None, {}, []
     room_material_handles=[]
@@ -147,6 +161,7 @@ def main():
     latest_scene=None
     human_mesh=None
     human_vertices=None
+    visibility_state=None
     while True:
         started = time.monotonic()
         if selector.value != current or current_root != selected_root():
@@ -160,6 +175,8 @@ def main():
             if human_mesh is not None:human_mesh.remove();human_mesh=None
             human_vertices=None
             current = selector.value
+            visibility_state=None
+            viewer_status.content=f'Loading {current} robot playback…'
             last_frame=None
             current_root=selected_root()
             model, data, qpos, fps, pos, quat, geometries = load(current_root / current)
@@ -216,22 +233,30 @@ def main():
             pairs=np.array([[i,p] for i,p in enumerate(parents) if p>=0])
             skeleton=server.scene.add_line_segments('/human',points=human[0,pairs],colors=(70,255,100),line_width=3)
             cache=current_root/current
-            if (cache/'latest_scene.glb').exists():latest_scene=server.scene.add_glb('/latest_scene',(cache/'latest_scene.glb').read_bytes())
             if (cache/'human_vertices.npy').exists():
                 human_vertices=np.load(cache/'human_vertices.npy',mmap_mode='r')
                 human_mesh=server.scene.add_mesh_simple('/human_surface',human_vertices[0],np.load(cache/'human_faces.npy'),color=(180,190,205))
             print('Loaded', current, len(qpos), 'frames', flush=True)
+            source_view(None)
         frame = min(int(frame_ui.value), len(qpos) - 1)
-        skeleton.visible=human_visible.value
-        if latest_scene is not None:latest_scene.visible=scene_only.value
-        for handle in static_handles:handle.visible=not scene_only.value
-        for handle in handles.values():handle.visible=not scene_only.value
-        skeleton.visible=human_visible.value and not scene_only.value
-        if human_mesh is not None:human_mesh.visible=human_visible.value and not scene_only.value
-        for handle in room_material_handles:handle.visible=room_shell.value and not scene_only.value
-        for i,handle in handles.items():
-            name=mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,i) or ''
-            if name.startswith('v6_room_'):handle.visible=room_shell.value and not scene_only.value
+        state=(scene_only.value,human_visible.value,room_shell.value)
+        if state!=visibility_state:
+            glb=current_root/current/'latest_scene.glb'
+            if scene_only.value and latest_scene is None and glb.exists():
+                viewer_status.content='Sending static scene to browser; this asset is approximately 32 MB…'
+                latest_scene=server.scene.add_glb('/latest_scene',glb.read_bytes())
+            static_mode=scene_only.value and latest_scene is not None
+            if latest_scene is not None:latest_scene.visible=static_mode
+            for handle in static_handles:handle.visible=not static_mode
+            for handle in handles.values():handle.visible=not static_mode
+            skeleton.visible=human_visible.value and not static_mode
+            if human_mesh is not None:human_mesh.visible=human_visible.value and not static_mode
+            for handle in room_material_handles:handle.visible=room_shell.value and not static_mode
+            for i,handle in handles.items():
+                name=mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,i) or ''
+                if name.startswith('v6_room_'):handle.visible=room_shell.value and not static_mode
+            viewer_status.content=f'**{current}:** '+('Static scene sent. Browser may still be loading the asset.' if static_mode else 'Robot playback ready. Press Play to animate.')
+            visibility_state=state
         if frame==last_frame and not play.value:
             time.sleep(.03)
             continue
