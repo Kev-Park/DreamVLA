@@ -74,6 +74,12 @@ def main():
         with np.load(folder / 'object_motion.npz') as archive:
             pos, quat = archive['position'].copy(), archive['quaternion_wxyz'].copy()
         assert qpos.shape[1] == model.nq and len(qpos) == len(pos) == len(quat)
+        # Send correct world transforms with each mesh's creation message.
+        # Otherwise slow clients first render every local mesh at the origin
+        # until the later animation-update messages arrive.
+        data.qpos[:] = qpos[0]
+        data.mocap_pos[0], data.mocap_quat[0] = pos[0], quat[0]
+        mujoco.mj_forward(model, data)
         # Render visual meshes once, excluding their duplicate collision geoms.
         visual_bodies = set(model.geom_bodyid[model.geom_group == 1])
         geometries = {}
@@ -206,6 +212,8 @@ def main():
             material_groups={}
             for i, (vertices, faces) in geometries.items():
                 name=mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_GEOM,i)
+                placement=dict(position=data.geom_xpos[i].copy(),
+                    wxyz=Rotation.from_matrix(data.geom_xmat[i].reshape(3,3)).as_quat()[[3,0,1,2]])
                 if name in textured: continue
                 if name in material_geometries:
                     spec=material_geometries[name];mesh,uv=metric_uv_mesh(vertices,faces,spec['meters_per_tile'])
@@ -216,11 +224,11 @@ def main():
                         material_groups.setdefault(key,[]).append((mesh,uv,spec))
                         continue
                     mesh.visual=trimesh.visual.texture.TextureVisuals(uv=uv,material=pbr_material(environment,spec))
-                    handles[i]=server.scene.add_mesh_trimesh(f'/reconstruction/geom_{i}',mesh)
+                    handles[i]=server.scene.add_mesh_trimesh(f'/reconstruction/geom_{i}',mesh,**placement)
                     continue
                 color = tuple(int(v * 255) for v in np.clip(model.geom_rgba[i, :3], 0, 1))
                 handles[i] = server.scene.add_mesh_simple(f'/reconstruction/geom_{i}', vertices, faces,
-                    color=color, opacity=float(model.geom_rgba[i, 3]))
+                    color=color, opacity=float(model.geom_rgba[i, 3]),**placement)
             for (name,is_shell),entries in material_groups.items():
                 vertices=[];faces=[];uvs=[];offset=0
                 for mesh,uv,spec in entries:
