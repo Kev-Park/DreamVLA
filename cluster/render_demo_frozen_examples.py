@@ -76,6 +76,8 @@ try:
         for n,digest in inputs.items():
             if hashlib.sha256((folder/n).read_bytes()).hexdigest()!=digest:raise RuntimeError('Input changed while rendering')
         row=dict(clip=name,frames=count,fps=fps,dimensions=[1830,480],input_sha256=inputs,source=str(folder),motion_modified=False,scope='Original paired MuJoCo scene and robot/object tracks; latest separate static room not substituted; no human mesh fitting; no physics rollout',alternate_camera_position=alt.tolist())
+        row.update(source_motion_modified=adaptation is not None, source_motion_change=adaptation,
+                   render_modified_motion=False)
         (out/'render_receipt.json').write_text(json.dumps(row,indent=2));state['clips'].append(row);receipt();print('COMPLETE',name,flush=True)
     state['complete']=True
 except Exception as e:
