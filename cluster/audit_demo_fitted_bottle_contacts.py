@@ -65,7 +65,15 @@ def main():
     tree = ET.parse(files[0]); root = tree.getroot()
     body = root.find(".//body[@name='demo_object']")
     if body is None or body.findall('body'): raise ValueError('Unsupported nested object')
+    removed_names = {geom.get('name') for geom in body.findall('geom')}
     for geom in list(body.findall('geom')): body.remove(geom)
+    # Explicit pairs refer to the removed cylinders. This read-only diagnostic
+    # queries every nearby robot/frustum pair directly, independent of filters.
+    contact = root.find('contact'); removed_pairs = 0
+    if contact is not None:
+        for pair in list(contact.findall('pair')):
+            if pair.get('geom1') in removed_names or pair.get('geom2') in removed_names:
+                contact.remove(pair); removed_pairs += 1
     asset = root.find('asset')
     if asset is None: asset = ET.SubElement(root, 'asset')
     for i in range(len(rings) - 1):
@@ -119,6 +127,8 @@ def main():
                   samples=len(samples), frustums=len(bottle), radial_segments=128,
                   object_track_unchanged=True, robot_motion_unchanged=True,
                   fixed_geometry_registration_frame=0,
+                  removed_obsolete_explicit_pairs=removed_pairs,
+                  collision_query_method='Direct mj_geomDistance, independent of contact exclusions and explicit pair filters',
                   maximum_robot_bottle_penetration_m=max(0., -min(s['minimum_robot_bottle_gap_m'] for s in samples)),
                   samples_penetration_over_1mm=sum(s['minimum_robot_bottle_gap_m'] < -.001 for s in samples),
                   worst_pairs=worst,
