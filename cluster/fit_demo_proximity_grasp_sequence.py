@@ -50,15 +50,15 @@ def main():
         radial=Rotation.from_rotvec(axis*angle*w).apply(r0/max(n0,1e-9))*((1-w)*n0+w*n1)
         targets.append(center+radial+axis*((1-w)*z0+w*z1))
         rotations.append(Slerp([0,1],Rotation.from_matrix([old_R,goal_R]))([w]).as_matrix()[0])
-    proposed=original.copy();rows=[];previous_delta=np.zeros(14)
+    proposed=original.copy();rows=[];previous_delta=held[qa]-original[-1,qa]
     a.destination.mkdir(parents=True,exist_ok=False)
-    for f,w in enumerate(weights):
+    for iteration,f in enumerate(range(len(weights)-1,-1,-1)):
+        w=weights[f]
         d.mocap_pos[mc]=objects['position'][f];d.mocap_quat[mc]=objects['quaternion_wxyz'][f]
         finger_target=(1-w)*original[f,qa[fingers]]+w*held[qa[fingers]]
-        # Continue the preceding IK solution instead of reinitializing from
-        # independent sparse poses, which can select a different wrist branch.
-        # Carry the correction to the current source pose so source motion is
-        # still represented. Targets, objectives and joint limits are unchanged.
+        # Continue backward from the independently validated terminal grasp.
+        # This keeps the endpoint's IK branch as the continuation boundary;
+        # targets, objectives and joint limits remain unchanged.
         start=original[f,qa]+previous_delta
         def state(x):
             d.qpos[:]=original[f];d.qpos[qa]=x;kin(m,d)
@@ -82,7 +82,7 @@ def main():
         row=dict(frame=f,proximity_weight=w,source_gap_m=gaps[f],position_error_m=float(np.linalg.norm(pos)),rotation_error_rad=float(np.linalg.norm(rot)),maximum_penetration_m=worst,solver_success=success)
         rows.append(row)
         if f%10==0 or f==len(original)-1:
-            (a.destination/'progress.json').write_text(json.dumps(dict(complete=False,frames_done=f+1,rows=rows),indent=2));print('PROXIMITY_SEQUENCE',json.dumps(row),flush=True)
+            (a.destination/'progress.json').write_text(json.dumps(dict(complete=False,frames_done=iteration+1,continuation_direction='backward',rows=sorted(rows,key=lambda r:r['frame'])),indent=2));print('PROXIMITY_SEQUENCE',json.dumps(row),flush=True)
     unchanged=np.ones(m.nq,bool);unchanged[qa]=False;assert np.array_equal(proposed[:,unchanged],original[:,unchanged])
     for p,h in hashes.items():assert hashlib.sha256(Path(p).read_bytes()).hexdigest()==h
     for name in ('scene.xml','object_motion.npz','human_parameters.npz','scene_parameters.json','retarget_receipt.json','hand_model.json','manual_path_edits.json','environment','bottle_parameters.json'):
@@ -94,9 +94,9 @@ def main():
     (a.destination/'motion_adaptation_receipt.json').write_text(json.dumps(dict(candidate_only=True,accepted=False,input_sha256=hashes,
         output_motion_sha256=hashlib.sha256((a.destination/'g1_motion.npz').read_bytes()).hexdigest(),
         frames=len(proposed),changed_joint_names=[m.joint(j).name for j in joints],root_object_left_arm_legs_torso_unchanged=True,
-        proximity_reach_m=reach,frame_fits=rows,max_joint_step_rad=float(abs(np.diff(proposed[:,qa],axis=0)).max()),
+        proximity_reach_m=reach,frame_fits=sorted(rows,key=lambda r:r['frame']),max_joint_step_rad=float(abs(np.diff(proposed[:,qa],axis=0)).max()),
         objective='Continuous source hand/object gap smoothstep; cylindrical approach; wrist, finger and delta-continuity targets plus collision penalties; no phase labels',
-        initialization='Previous-frame joint correction applied to current source; no independent sparse-pose restart',
+        initialization='Backward continuation from validated terminal grasp; next-frame joint correction applied to current source',
         pending=['Dense source/detailed-room collision audit','Static support along contact','Source-image alignment','Start-middle-end source/alternate render review']),indent=2))
 
 
