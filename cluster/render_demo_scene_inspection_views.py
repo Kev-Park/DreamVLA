@@ -26,7 +26,7 @@ def main():
             assembly=json.loads((a.assemblies/name/'parametric_assemblies.json').read_text());room=json.loads((a.rooms/name/'room_planes.json').read_text())
             previous=sys.argv
             try:
-                sys.argv=[str(builder),str(a.assemblies),str(a.rooms),str(a.destination/'cache'), '--clips',str(clip),'--export-only']
+                sys.argv=[str(builder),str(a.assemblies),str(a.rooms),str(out/'cache'), '--clips',str(clip),'--export-only']
                 runpy.run_path(str(builder),run_name='__main__')
             finally:sys.argv=previous
             scene=bpy.context.scene;scene.render.engine='CYCLES';prefs=bpy.context.preferences.addons['cycles'].preferences
