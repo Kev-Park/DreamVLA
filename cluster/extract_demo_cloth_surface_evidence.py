@@ -27,6 +27,11 @@ def main():
                  a.pixel_audit/name/'predicted_object_ids.png', a.pixel_audit/name/'object_pixel_error.json']
         inputs.update({str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths})
         room = json.loads(paths[0].read_text()); audit = json.loads(paths[5].read_text())
+        for path, expected in audit['input_sha256'].items():
+            assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == expected
+        audited_room_path = next(Path(p) for p in audit['input_sha256'] if Path(p).name == 'room_planes.json')
+        audited_room = json.loads(audited_room_path.read_text())
+        assert room['camera'] == audited_room['camera'] and room['curtains'] == audited_room['curtains'], 'Visibility labels require unchanged cloth and camera'
         source = cv2.imread(str(paths[1])); valid = cv2.imread(str(paths[2]), 0)
         render = cv2.imread(str(paths[3])); ids = cv2.imread(str(paths[4]), cv2.IMREAD_UNCHANGED)
         assert all(x is not None for x in (source, valid, render, ids))
@@ -73,7 +78,11 @@ def main():
             gradients.append(np.hypot(gx,gy))
         # Sparse line proposals are evidence for a later parametric fit, not
         # automatically accepted folds or fabricated unseen geometry.
-        edges=cv2.Canny(np.uint8(np.clip(observed*255,0,255)),15,40)
+        # Dark cloth has low absolute contrast. Derive thresholds from supported
+        # interior gradients instead of suppressing it with a bright-scene pair.
+        raw=gradients[0][edge_support]*255*8
+        low,high=np.maximum(np.percentile(raw,[70,90]),[1.,2.]) if len(raw) else (1.,2.)
+        edges=cv2.Canny(np.uint8(np.clip(observed*255,0,255)),float(low),float(high),L2gradient=True)
         edges[~edge_support]=0
         lines=cv2.HoughLinesP(edges,1,np.pi/180,threshold=20,minLineLength=25,maxLineGap=5)
         proposals=[] if lines is None else [dict(uv_endpoints=[[float(x1/width),float(1-y1/(height-1))],[float(x2/width),float(1-y2/(height-1))]]) for x1,y1,x2,y2 in lines[:,0]]
@@ -83,6 +92,7 @@ def main():
         cv2.imwrite(str(target/'observed_edges.png'),edges)
         np.savez(target/'surface_evidence.npz',observed=observed,rendered=rendered,support=support,count=count)
         row=dict(cloth=cloth,split=split,observed_fraction=float(support.mean()),
+                 canny_thresholds=[float(low),float(high)],
                  observed_gradient=float(gradients[0][edge_support].mean()) if edge_support.any() else None,
                  rendered_gradient=float(gradients[1][edge_support].mean()) if edge_support.any() else None,
                  line_proposals=proposals)
