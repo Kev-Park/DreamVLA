@@ -54,11 +54,12 @@ def main():
     body_position = data.xpos[obj].copy()
     # Fix geometry-to-mocap registration once at frame zero; no per-frame fitting.
     theta = np.arange(128) * (2 * np.pi / 128)
-    rings = []
+    rings = []; centered_rings = []
     for row in spec['profile']:
         world = np.column_stack((np.cos(theta) * row['radius_fraction'],
                                  np.sin(theta) * row['radius_fraction'],
                                  np.full(128, row['height_fraction'])))
+        centered_rings.append(world * spec['height'] - [0., 0., spec['height']/2])
         world = world * spec['height'] + spec['base_position']
         old_world = (world - translation) @ rotation
         rings.append((old_world - body_position) @ body_rotation)
@@ -82,11 +83,17 @@ def main():
         ET.SubElement(asset, 'mesh', name=name, vertex=' '.join(format(float(x), '.17g') for x in vertices.ravel()))
         ET.SubElement(body, 'geom', name=name, type='mesh', mesh=name,
                       rgba='.025 .13 .30 1', contype='1', conaffinity='1')
+        centered_name = f'centered_bottle_frustum_{i}'
+        ET.SubElement(asset, 'mesh', name=centered_name,
+                      vertex=' '.join(format(float(x), '.17g') for x in np.concatenate(centered_rings[i:i+2]).ravel()))
+        ET.SubElement(body, 'geom', name=centered_name, type='mesh', mesh=centered_name,
+                      rgba='.025 .13 .30 1', contype='1', conaffinity='1')
     model = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding='unicode'))
     d = mujoco.MjData(model)
     if model.nq != original.nq or model.nbody != original.nbody:
         raise ValueError('Unexpected robot model change')
-    bottle = [g for g in range(model.ngeom) if model.geom_bodyid[g] == obj]
+    bottle = [g for g in range(model.ngeom) if model.geom(g).name.startswith('fitted_bottle_frustum_')]
+    centered_bottle = [g for g in range(model.ngeom) if model.geom(g).name.startswith('centered_bottle_frustum_')]
     pelvis = model.body('pelvis').id
     robot = [g for g in range(model.ngeom)
              if belongs(model, int(model.geom_bodyid[g]), pelvis)
@@ -117,6 +124,14 @@ def main():
                     gap = float(mujoco.mj_geomDistance(original, data, g, original_bottle[index], .1, None))
                     if not np.isfinite(gap): raise ValueError('Nonfinite baseline gap')
                     baseline_minimum = min(baseline_minimum, gap)
+            centered_minimum = .1
+            for g in robot:
+                distances = np.linalg.norm(d.geom_xpos[centered_bottle]-d.geom_xpos[g], axis=1)
+                nearby = np.flatnonzero(distances <= model.geom_rbound[centered_bottle]+model.geom_rbound[g]+.1)
+                for index in nearby:
+                    gap = float(mujoco.mj_geomDistance(model, d, g, centered_bottle[index], .1, None))
+                    if not np.isfinite(gap): raise ValueError('Nonfinite centered gap')
+                    centered_minimum = min(centered_minimum, gap)
             minimum = .1
             for g in robot:
                 distances = np.linalg.norm(d.geom_xpos[bottle]-d.geom_xpos[g], axis=1)
@@ -131,6 +146,7 @@ def main():
                             worst[name] = dict(depth_m=-gap, frame=frame, fraction=fraction,
                                                body=model.body(int(model.geom_bodyid[g])).name)
             samples.append(dict(frame=frame, fraction=fraction, minimum_robot_bottle_gap_m=minimum,
+                                centered_minimum_robot_bottle_gap_m=centered_minimum,
                                 original_minimum_robot_bottle_gap_m=baseline_minimum))
     for path in files:
         if hashlib.sha256(path.read_bytes()).hexdigest() != hashes[str(path.resolve())]:
@@ -146,6 +162,11 @@ def main():
                   samples_penetration_over_1mm=sum(s['minimum_robot_bottle_gap_m'] < -.001 for s in samples),
                   original_maximum_robot_bottle_penetration_m=max(0., -min(s['original_minimum_robot_bottle_gap_m'] for s in samples)),
                   original_samples_penetration_over_1mm=sum(s['original_minimum_robot_bottle_gap_m'] < -.001 for s in samples),
+                  centered_maximum_robot_bottle_penetration_m=max(0., -min(s['centered_minimum_robot_bottle_gap_m'] for s in samples)),
+                  centered_samples_penetration_over_1mm=sum(s['centered_minimum_robot_bottle_gap_m'] < -.001 for s in samples),
+                  centered_variant='Same fitted dimensions/profile; axis along original mocap local Z, profile midpoint at original mocap origin. Diagnostic only, not source-outline fit.',
+                  fitted_profile_midpoint_in_mocap_frame_m=((np.asarray(spec['base_position']) + [0,0,spec['height']/2] - translation) @ rotation - body_position).dot(body_rotation).tolist(),
+                  fitted_profile_axis_in_mocap_frame=(np.array([0.,0.,1.]) @ rotation @ body_rotation).tolist(),
                   worst_pairs=worst,
                   limitations=['Geometry is registered to an approximate manual mask at one frame.',
                                'No force, grasp validity, task semantics or continuous-time certification.',
