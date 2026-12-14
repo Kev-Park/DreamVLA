@@ -71,7 +71,16 @@ def main():
         hashes = {str(path.resolve()): hashlib.sha256(path.read_bytes()).hexdigest() for path in inputs}
         assembly = json.loads(inputs[0].read_text()); room = json.loads(inputs[1].read_text())
         if replay_meta['camera'] != assembly['camera']:
-            raise ValueError('Replay/room camera mismatch')
+            calibration = assembly.get('anchor_camera_candidate', {})
+            if (not calibration.get('candidate_only') or calibration.get('accepted') is not False
+                    or calibration.get('previous_camera') != replay_meta['camera']
+                    or room['camera'] != assembly['camera']):
+                raise ValueError('Replay/room camera mismatch without explicit diagnostic provenance')
+            receipt['camera_only_diagnostic'] = dict(previous_camera=replay_meta['camera'],
+                rendered_camera=assembly['camera'], world_motion_changed=False,
+                geometry_changed=False, accepted=False,
+                limitation='Rendering a camera candidate does not validate retargeting or contacts')
+            save()
         # Reuse the procedural builder; export-only leaves its Blender scene live.
         saved_argv = sys.argv
         sys.argv = [str(scripts / 'render_demo_parametric_room.py'), str(a.assemblies),
