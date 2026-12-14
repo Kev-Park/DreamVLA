@@ -25,6 +25,12 @@ def main():
     inputs = [source / name for name in ('scene.xml', 'g1_motion.npz',
                                         'object_motion.npz', 'retarget_receipt.json')]
     inputs.append(a.assembly.resolve())
+    source_change_path = source / 'root_clearance_receipt.json'
+    source_change = json.loads(source_change_path.read_text()) if source_change_path.exists() else None
+    if source_change is not None:
+        if source_change['output_motion_sha256'] != hashlib.sha256(inputs[1].read_bytes()).hexdigest():
+            raise ValueError('Source candidate receipt does not match the motion')
+        inputs.append(source_change_path)
     hashes = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}
     meta = json.loads(inputs[3].read_text())
     assembly = json.loads(a.assembly.read_text())
@@ -105,6 +111,8 @@ def main():
                    rigid_transform=dict(rotation=transform.tolist(), translation=offset.tolist()),
                    maximum_geometry_center_projection_drift_px=max_projection_error,
                    renderer_groups=[0, 1, 2], motion_modified=False, physics_stepped=False,
+                   export_modified_motion=False, source_motion_modified=source_change is not None,
+                   source_motion_change=source_change,
                    accepted_integration=False, textures_exported=False,
                    limitations=['View-only registration; known floor/object-table penetrations require correction.',
                                 'Compiled visual geometry is a cache; original articulated model and motion remain authoritative.',
