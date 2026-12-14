@@ -201,6 +201,12 @@ def main():
                                    '-threads', '1', '-movflags', '+faststart', str(a.destination / 'comparison.mp4')], stdin=subprocess.PIPE)
         try:
             frame_indices = sorted(set((0, frames // 2, frames - 1))) if a.evidence_only else range(frames)
+            changed_interval = (replay_meta.get('source_motion_change') or {}).get('frame_range')
+            if a.evidence_only and changed_interval is not None:
+                first, last = map(int, changed_interval)
+                if not 0 <= first <= last < frames:
+                    raise ValueError('Invalid edited interval in replay provenance')
+                frame_indices = sorted(set(frame_indices) | {first, (first + last) // 2, last})
             for frame in frame_indices:
                 for index, root in enumerate(roots):
                     pose = np.eye(4); pose[:3, :3] = rotations[frame, index]; pose[:3, 3] = positions[frame, index]
@@ -241,7 +247,8 @@ def main():
                 raise ValueError('Input changed while rendering')
         receipt.update(complete=True, frames=len(frame_indices), source_frames=frames,
                        rendered_frame_indices=list(frame_indices),
-                       output_type='three_stills' if a.evidence_only else 'video',
+                       output_type='evidence_stills' if a.evidence_only else 'video',
+                       edited_interval=changed_interval,
                        fps=fps, dimensions=[1830, 480],
                        input_sha256=hashes, cuda_devices=devices, physical_gpu=a.gpu,
                        source_camera_matrix=source_pose.tolist(), alternate_camera_matrix=alt_pose.tolist(),
