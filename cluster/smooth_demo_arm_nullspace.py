@@ -23,7 +23,7 @@ def main():
     paths=[a.source/n for n in ('scene.xml','g1_motion.npz','object_motion.npz')]
     hashes={str(p.resolve()):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     m=mujoco.MjModel.from_xml_path(str(paths[0]));d=mujoco.MjData(m)
-    values=dict(np.load(paths[1]));original=values['qpos'];assert 0<=start<end-2<len(original)
+    values=dict(np.load(paths[1]));original=values['qpos'];assert 0<=start and start+2<end<len(original)
     joints=[j for j in range(m.njnt) if m.joint(j).name.startswith(('right_shoulder_','right_elbow_','right_wrist_'))]
     assert len(joints)==7 and all(m.jnt_type[j]==mujoco.mjtJoint.mjJNT_HINGE for j in joints)
     adr=m.jnt_qposadr[joints];wrist=m.body('right_wrist_yaw_link').id
