@@ -46,8 +46,9 @@ def main():
         if not replay_meta['complete'] or replay_meta['motion_modified']:
             raise ValueError('Expected complete unmodified replay export')
         source_changed = bool(replay_meta.get('source_motion_modified', False))
-        if (Path(replay_meta['source']) / 'root_clearance_receipt.json').exists() and not source_changed:
-            raise ValueError('Root candidate requires explicit source-change provenance')
+        if any((Path(replay_meta['source']) / n).exists() for n in
+               ('root_clearance_receipt.json','motion_adaptation_receipt.json')) and not source_changed:
+            raise ValueError('Adapted candidate requires explicit source-change provenance')
         receipt.update(motion_modified=source_changed, render_modified_motion=False,
                        source_motion_change=replay_meta.get('source_motion_change'))
         save()
@@ -59,6 +60,12 @@ def main():
                   a.rooms / name / 'room_planes.json', a.replay / 'replay.npz',
                   a.replay / 'replay_receipt.json', a.source_video,
                   scripts / 'render_demo_parametric_room.py', Path(__file__)]
+        textured_geometry = [g for g in replay_meta['geometry'] if 'surface_material' in g]
+        for g in textured_geometry:
+            material_spec = g['surface_material']; texture_path = Path(material_spec['basecolor_texture'])
+            if hashlib.sha256(texture_path.read_bytes()).hexdigest() != material_spec['texture_sha256']:
+                raise ValueError('Surface texture hash mismatch')
+            if texture_path not in inputs: inputs.append(texture_path)
         hashes = {str(path.resolve()): hashlib.sha256(path.read_bytes()).hexdigest() for path in inputs}
         assembly = json.loads(inputs[0].read_text()); room = json.loads(inputs[1].read_text())
         if replay_meta['camera'] != assembly['camera']:
@@ -93,7 +100,7 @@ def main():
         scene.cycles.device = 'GPU'; scene.cycles.samples = 16
         scene.cycles.use_denoising = True
         scene.render.use_persistent_data = True
-        scene.render.threads_mode = 'FIXED'; scene.render.threads = 1
+        scene.render.threads_mode = 'FIXED'; scene.render.threads = 4
         scene.render.resolution_x, scene.render.resolution_y = 610, 480
         scene.render.resolution_percentage = 100
         scene.render.image_settings.file_format = 'PNG'
@@ -114,11 +121,24 @@ def main():
             bsdf = material.node_tree.nodes.get('Principled BSDF')
             bsdf.inputs['Base Color'].default_value = g['rgba']
             bsdf.inputs['Roughness'].default_value = .5
+            surface = g.get('surface_material')
+            if surface is not None:
+                texture_node = material.node_tree.nodes.new('ShaderNodeTexImage')
+                texture_node.image = bpy.data.images.load(surface['basecolor_texture'],check_existing=True)
+                texture_node.extension = 'REPEAT'
+                material.node_tree.links.new(texture_node.outputs['Color'],bsdf.inputs['Base Color'])
+                bsdf.inputs['Roughness'].default_value = surface['roughness']
+                bsdf.inputs['Metallic'].default_value = surface['metallic']
             kind = g['type']; size = g['size']; parts = []
             if kind == 7:
                 mesh = bpy.data.meshes.new(root.name + '_mesh')
                 mesh.from_pydata(replay[f"geom_{g['id']}_vertices"].tolist(), [], replay[f"geom_{g['id']}_faces"].tolist())
                 mesh.update(); obj = bpy.data.objects.new(mesh.name, mesh)
+                if surface is not None:
+                    uv = replay[f"geom_{g['id']}_corner_uv"]
+                    if uv.shape != (len(mesh.polygons),3,2) or len(mesh.loops) != uv.size//2 or not np.isfinite(uv).all():
+                        raise ValueError('Surface UV topology mismatch')
+                    mesh.uv_layers.new(name='IntrinsicSurfaceUV').data.foreach_set('uv',uv.astype(np.float32).ravel())
                 scene.collection.objects.link(obj); parts.append(obj)
             elif kind == 6:
                 bpy.ops.mesh.primitive_cube_add(size=2); obj = bpy.context.object
@@ -180,7 +200,8 @@ def main():
                     cv2.rectangle(panel, (0, 0), (610, 32), (0, 0, 0), -1)
                     cv2.putText(panel, title, (8, 22), cv2.FONT_HERSHEY_SIMPLEX, .45, (255, 255, 255), 1)
                 combined = np.concatenate(panels, axis=1)
-                status = 'root-placement candidate; contacts unresolved' if source_changed else 'diagnostic: known intersections; motion unchanged'
+                status = ('arm/object candidate; contacts unresolved' if 'changed_joint_names' in (replay_meta.get('source_motion_change') or {})
+                          else 'root-placement candidate; contacts unresolved') if source_changed else 'diagnostic: known intersections; motion unchanged'
                 cv2.putText(combined, f'{name} frame {frame}/{frames - 1} | {status}',
                             (8, 468), cv2.FONT_HERSHEY_SIMPLEX, .5, (255, 255, 0), 1)
                 writer.stdin.write(combined.tobytes())
@@ -202,10 +223,12 @@ def main():
                        source_camera_matrix=source_pose.tolist(), alternate_camera_matrix=alt_pose.tolist(),
                        replaced_static_object_names=removed,
                        persistent_render_data=True, samples_per_pixel=16,
+                       cpu_render_threads=4,
+                       textured_geometry_count=len(textured_geometry),
                        scope='Detailed procedural room plus articulated source replay; rendering makes no motion edits',
-                       limitations=['Known floor/table penetrations; no acceptance or physics rollout.',
-                                    'Robot/object base RGBA materials only; static-room materials preserved.',
-                                    'Collision checks so far cover rebuilt floor/tabletop, not entire room.'])
+                       limitations=['Unresolved contacts; no acceptance or physics rollout.',
+                                    'Intrinsic bottle materials consumed when exported; other robot materials use base RGBA. Static-room materials preserved.',
+                                    'Collision checks are separate reports; video completion does not certify clearance or task success.'])
     except Exception as error:
         receipt['error'] = repr(error); raise
     finally:
