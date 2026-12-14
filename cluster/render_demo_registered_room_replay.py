@@ -31,7 +31,7 @@ def main():
     save()
     try:
         result = subprocess.run([sys.executable, str(scripts / 'gpu_slots.py'), 'reserve',
-                                 '--owner', str(owner), '--count', '1', '--mb', '4000',
+                                 '--owner', str(owner), '--count', '1', '--mb', '8000',
                                  '--gpu', str(a.gpu)], capture_output=True, text=True, check=True)
         selected = [int(v) for v in result.stdout.split()]
         if selected != [a.gpu]:
@@ -45,6 +45,12 @@ def main():
         replay_meta = json.loads((a.replay / 'replay_receipt.json').read_text())
         if not replay_meta['complete'] or replay_meta['motion_modified']:
             raise ValueError('Expected complete unmodified replay export')
+        source_changed = bool(replay_meta.get('source_motion_modified', False))
+        if (Path(replay_meta['source']) / 'root_clearance_receipt.json').exists() and not source_changed:
+            raise ValueError('Root candidate requires explicit source-change provenance')
+        receipt.update(motion_modified=source_changed, render_modified_motion=False,
+                       source_motion_change=replay_meta.get('source_motion_change'))
+        save()
         replay = np.load(a.replay / 'replay.npz')
         positions, rotations = replay['positions'], replay['rotations']
         fps = float(replay['fps']); frames = len(positions)
@@ -86,6 +92,7 @@ def main():
             raise RuntimeError(f'Expected one visible CUDA device, got {devices}')
         scene.cycles.device = 'GPU'; scene.cycles.samples = 16
         scene.cycles.use_denoising = True
+        scene.render.use_persistent_data = True
         scene.render.threads_mode = 'FIXED'; scene.render.threads = 1
         scene.render.resolution_x, scene.render.resolution_y = 610, 480
         scene.render.resolution_percentage = 100
@@ -173,7 +180,8 @@ def main():
                     cv2.rectangle(panel, (0, 0), (610, 32), (0, 0, 0), -1)
                     cv2.putText(panel, title, (8, 22), cv2.FONT_HERSHEY_SIMPLEX, .45, (255, 255, 255), 1)
                 combined = np.concatenate(panels, axis=1)
-                cv2.putText(combined, f'{name} frame {frame}/{frames - 1} | diagnostic: known intersections; motion unchanged',
+                status = 'root-placement candidate; contacts unresolved' if source_changed else 'diagnostic: known intersections; motion unchanged'
+                cv2.putText(combined, f'{name} frame {frame}/{frames - 1} | {status}',
                             (8, 468), cv2.FONT_HERSHEY_SIMPLEX, .5, (255, 255, 0), 1)
                 writer.stdin.write(combined.tobytes())
                 if frame in (0, frames // 2, frames - 1):
@@ -193,7 +201,8 @@ def main():
                        input_sha256=hashes, cuda_devices=devices, physical_gpu=a.gpu,
                        source_camera_matrix=source_pose.tolist(), alternate_camera_matrix=alt_pose.tolist(),
                        replaced_static_object_names=removed,
-                       scope='Detailed procedural room plus unmodified articulated replay under camera registration',
+                       persistent_render_data=True, samples_per_pixel=16,
+                       scope='Detailed procedural room plus articulated source replay; rendering makes no motion edits',
                        limitations=['Known floor/table penetrations; no acceptance or physics rollout.',
                                     'Robot/object base RGBA materials only; static-room materials preserved.',
                                     'Collision checks so far cover rebuilt floor/tabletop, not entire room.'])
