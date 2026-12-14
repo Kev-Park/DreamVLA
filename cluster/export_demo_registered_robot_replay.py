@@ -41,6 +41,23 @@ def main():
         if hashlib.sha256(texture.read_bytes()).hexdigest() != bottle['material']['texture_sha256']:
             raise ValueError('Bottle surface texture hash mismatch')
         inputs.append(texture)
+    geometry_change = source_change
+    seen_receipts = set()
+    # Motion-only descendants retain geometry from a verified ancestor.
+    while bottle is not None and geometry_change is not None and 'bottle_center_local_m' not in geometry_change:
+        parent_motion = next((Path(p) for p in geometry_change['input_sha256'] if p.endswith('/g1_motion.npz')), None)
+        if parent_motion is None: raise ValueError('Missing geometry ancestry')
+        expected = geometry_change['input_sha256'][str(parent_motion)]
+        if hashlib.sha256(parent_motion.read_bytes()).hexdigest() != expected: raise ValueError('Parent motion changed')
+        parent_receipt = parent_motion.parent / 'motion_adaptation_receipt.json'
+        if parent_receipt in seen_receipts or len(seen_receipts) >= 16: raise ValueError('Invalid geometry ancestry')
+        seen_receipts.add(parent_receipt)
+        parent = json.loads(parent_receipt.read_text())
+        if parent['output_motion_sha256'] != expected: raise ValueError('Parent receipt mismatch')
+        if hashlib.sha256((parent_motion.parent/'scene.xml').read_bytes()).hexdigest() != hashlib.sha256(inputs[0].read_bytes()).hexdigest():
+            raise ValueError('Geometry changed along motion ancestry')
+        inputs.extend([parent_motion, parent_receipt, parent_motion.parent/'scene.xml'])
+        geometry_change = parent
     hashes = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}
     meta = json.loads(inputs[3].read_text())
     assembly = json.loads(a.assembly.read_text())
@@ -82,16 +99,16 @@ def main():
             arrays[f'geom_{g}_vertices'] = model.mesh_vert[va:va + vn].copy()
             arrays[f'geom_{g}_faces'] = model.mesh_face[fa:fa + fn].copy()
             if bottle is not None and row['object_geometry'] and row['name'].startswith('fitted_bottle_frustum_'):
-                if source_change is None or 'bottle_center_local_m' not in source_change:
+                if geometry_change is None or 'bottle_center_local_m' not in geometry_change:
                     raise ValueError('Missing fitted-bottle geometry registration')
                 # Compiled vertices are expressed in the geom frame. Recover
                 # object-local coordinates, then intrinsic lathe coordinates.
                 geom_rotation = Rotation.from_quat(model.geom_quat[g][[1,2,3,0]]).as_matrix()
                 local = arrays[f'geom_{g}_vertices'] @ geom_rotation.T + model.geom_pos[g]
-                center_local = np.asarray(source_change['bottle_center_local_m'])
-                contact_path = next((Path(p) for p in source_change['input_sha256'] if p.endswith('/contact_audit.json')), None)
+                center_local = np.asarray(geometry_change['bottle_center_local_m'])
+                contact_path = next((Path(p) for p in geometry_change['input_sha256'] if p.endswith('/contact_audit.json')), None)
                 if contact_path is None: raise ValueError('Missing bottle axis provenance')
-                if hashlib.sha256(contact_path.read_bytes()).hexdigest() != source_change['input_sha256'][str(contact_path)]:
+                if hashlib.sha256(contact_path.read_bytes()).hexdigest() != geometry_change['input_sha256'][str(contact_path)]:
                     raise ValueError('Bottle axis provenance changed')
                 contact = json.loads(contact_path.read_text())
                 axis = np.asarray(contact['fitted_profile_axis_in_mocap_frame']); axis /= np.linalg.norm(axis)
