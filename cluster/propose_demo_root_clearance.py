@@ -77,6 +77,30 @@ def main():
     if not np.allclose(actual_delta, room_delta, atol=1e-6, rtol=0):
         raise ValueError('Nonuniform root displacement')
     values['qpos'] = proposed
+    values['root_translation'] = proposed[:, :3].copy()
+    values['root_quaternion_wxyz'] = proposed[:, 3:7].copy()
+    values['joint_positions'] = proposed[:, 7:].copy()
+    objects = np.load(source / 'object_motion.npz')
+    object_body = model.body('demo_object').id
+    mocap = int(model.body_mocapid[object_body])
+    if mocap < 0 or len(objects['position']) != len(proposed):
+        raise ValueError('Unsupported object track for body-cache reconstruction')
+    body_positions = []
+    for frame, pose in enumerate(proposed):
+        data.qpos[:] = pose
+        data.mocap_pos[mocap] = objects['position'][frame]
+        data.mocap_quat[mocap] = objects['quaternion_wxyz'][frame]
+        mujoco.mj_kinematics(model, data)
+        body_positions.append(data.xpos.copy())
+    values['body_positions'] = np.asarray(body_positions)
+    values['body_names'] = np.asarray([model.body(i).name or 'world' for i in range(model.nbody)])
+    inherited_diagnostics = []
+    for key in ('foot_contact', 'orientation_errors_radians', 'fit_errors_m'):
+        if key in values:
+            if 'inherited_' + key in values:
+                raise ValueError('Ambiguous inherited diagnostic history')
+            values['inherited_' + key] = values.pop(key)
+            inherited_diagnostics.append(key)
     a.destination.mkdir(parents=True, exist_ok=False)
     # Link input-only assets. Never link an audit output that a later check writes.
     linked = []
@@ -92,6 +116,9 @@ def main():
                   root_translation_room_world_m=room_delta.tolist(),
                   root_translation_original_world_m=original_delta.tolist(),
                   root_orientation_and_joints_unchanged=True, object_track_unchanged=True,
+                  root_joint_aliases_synchronized=True, body_positions_recomputed=True,
+                  inherited_diagnostics_renamed=inherited_diagnostics,
+                  inherited_diagnostic_scope='Historical values retained with inherited_ prefix; not current candidate validation',
                   scene_parameters_unchanged=True, trajectory_offset_constant=True,
                   arm_only_test=dict(perturbation_rad=.05, joint_names=[model.joint(j).name for j in arms], trials=trials,
                                      scope='Kinematic trial with root/legs fixed, not an optimization or physics execution'),
