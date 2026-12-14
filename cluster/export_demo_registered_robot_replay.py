@@ -26,11 +26,21 @@ def main():
                                         'object_motion.npz', 'retarget_receipt.json')]
     inputs.append(a.assembly.resolve())
     source_change_path = source / 'root_clearance_receipt.json'
+    if not source_change_path.exists():
+        source_change_path = source / 'motion_adaptation_receipt.json'
     source_change = json.loads(source_change_path.read_text()) if source_change_path.exists() else None
     if source_change is not None:
         if source_change['output_motion_sha256'] != hashlib.sha256(inputs[1].read_bytes()).hexdigest():
             raise ValueError('Source candidate receipt does not match the motion')
         inputs.append(source_change_path)
+    bottle_path = source / 'bottle_parameters.json'
+    bottle = json.loads(bottle_path.read_text()) if bottle_path.exists() else None
+    if bottle is not None:
+        inputs.append(bottle_path)
+        texture = Path(bottle['material']['basecolor_texture'])
+        if hashlib.sha256(texture.read_bytes()).hexdigest() != bottle['material']['texture_sha256']:
+            raise ValueError('Bottle surface texture hash mismatch')
+        inputs.append(texture)
     hashes = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}
     meta = json.loads(inputs[3].read_text())
     assembly = json.loads(a.assembly.read_text())
@@ -71,6 +81,34 @@ def main():
             fa = int(model.mesh_faceadr[mesh]); fn = int(model.mesh_facenum[mesh])
             arrays[f'geom_{g}_vertices'] = model.mesh_vert[va:va + vn].copy()
             arrays[f'geom_{g}_faces'] = model.mesh_face[fa:fa + fn].copy()
+            if bottle is not None and row['object_geometry'] and row['name'].startswith('fitted_bottle_frustum_'):
+                if source_change is None or 'bottle_center_local_m' not in source_change:
+                    raise ValueError('Missing fitted-bottle geometry registration')
+                # Compiled vertices are expressed in the geom frame. Recover
+                # object-local coordinates, then intrinsic lathe coordinates.
+                geom_rotation = Rotation.from_quat(model.geom_quat[g][[1,2,3,0]]).as_matrix()
+                local = arrays[f'geom_{g}_vertices'] @ geom_rotation.T + model.geom_pos[g]
+                center_local = np.asarray(source_change['bottle_center_local_m'])
+                contact_path = next((Path(p) for p in source_change['input_sha256'] if p.endswith('/contact_audit.json')), None)
+                if contact_path is None: raise ValueError('Missing bottle axis provenance')
+                if hashlib.sha256(contact_path.read_bytes()).hexdigest() != source_change['input_sha256'][str(contact_path)]:
+                    raise ValueError('Bottle axis provenance changed')
+                contact = json.loads(contact_path.read_text())
+                axis = np.asarray(contact['fitted_profile_axis_in_mocap_frame']); axis /= np.linalg.norm(axis)
+                cross = np.cross([0.,0.,1.],axis)
+                turn = Rotation.from_rotvec(cross/max(np.linalg.norm(cross),1e-12)*np.arccos(np.clip(axis[2],-1,1))).as_matrix()
+                surface = (local-center_local) @ turn
+                uv = np.column_stack((np.mod(np.arctan2(surface[:,1],surface[:,0])/(2*np.pi),1.),
+                                      surface[:,2]/bottle['height']+.5))
+                corner_uv = uv[arrays[f'geom_{g}_faces']].copy()
+                seam = np.ptp(corner_uv[:,:,0],axis=1) > .5
+                corner_uv[seam,:,0] += (corner_uv[seam,:,0] < .5)
+                if not np.isfinite(corner_uv).all() or uv[:,1].min() < -1e-4 or uv[:,1].max() > 1.0001:
+                    raise ValueError('Invalid intrinsic bottle UV coordinates')
+                arrays[f'geom_{g}_corner_uv'] = corner_uv
+                row['surface_material'] = dict(bottle['material'], uv_method='Object-local lathe, per-corner seam unwrap; repeat U')
+                if contact_path not in inputs:
+                    inputs.append(contact_path); hashes[str(contact_path)] = hashlib.sha256(contact_path.read_bytes()).hexdigest()
         elif model.geom_type[g] not in (mujoco.mjtGeom.mjGEOM_SPHERE, mujoco.mjtGeom.mjGEOM_CAPSULE,
                                       mujoco.mjtGeom.mjGEOM_ELLIPSOID, mujoco.mjtGeom.mjGEOM_CYLINDER,
                                       mujoco.mjtGeom.mjGEOM_BOX):
@@ -113,10 +151,11 @@ def main():
                    renderer_groups=[0, 1, 2], motion_modified=False, physics_stepped=False,
                    export_modified_motion=False, source_motion_modified=source_change is not None,
                    source_motion_change=source_change,
-                   accepted_integration=False, textures_exported=False,
+                   accepted_integration=False, textures_exported=any('surface_material' in r for r in descriptions),
                    limitations=['View-only registration; known floor/object-table penetrations require correction.',
                                 'Compiled visual geometry is a cache; original articulated model and motion remain authoritative.',
-                                'Robot/object materials currently export base RGBA only; no texture-fidelity claim.'])
+                                'Intrinsic fitted-bottle UV/material metadata is exported when present; renderer must explicitly consume it.',
+                                'Other robot/object materials export base RGBA only; no full texture-fidelity claim.'])
     (a.destination / 'replay_receipt.json').write_text(json.dumps(receipt, indent=2))
     print(json.dumps({k: receipt[k] for k in ('complete', 'frames', 'maximum_geometry_center_projection_drift_px')}), flush=True)
 
