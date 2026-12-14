@@ -55,8 +55,11 @@ def main():
     for f,w in enumerate(weights):
         d.mocap_pos[mc]=objects['position'][f];d.mocap_quat[mc]=objects['quaternion_wxyz'][f]
         finger_target=(1-w)*original[f,qa[fingers]]+w*held[qa[fingers]]
-        guide=np.array([np.interp(f,frames,sparse['qpos'][order,adr]) for adr in qa])
-        start=(1-w)*original[f,qa]+w*guide
+        # Continue the preceding IK solution instead of reinitializing from
+        # independent sparse poses, which can select a different wrist branch.
+        # Carry the correction to the current source pose so source motion is
+        # still represented. Targets, objectives and joint limits are unchanged.
+        start=original[f,qa]+previous_delta
         def state(x):
             d.qpos[:]=original[f];d.qpos[qa]=x;kin(m,d)
             pos=d.xpos[wrist]-targets[f];rot=Rotation.from_matrix(rotations[f]@d.xmat[wrist].reshape(3,3).T).as_rotvec()
@@ -93,6 +96,7 @@ def main():
         frames=len(proposed),changed_joint_names=[m.joint(j).name for j in joints],root_object_left_arm_legs_torso_unchanged=True,
         proximity_reach_m=reach,frame_fits=rows,max_joint_step_rad=float(abs(np.diff(proposed[:,qa],axis=0)).max()),
         objective='Continuous source hand/object gap smoothstep; cylindrical approach; wrist, finger and delta-continuity targets plus collision penalties; no phase labels',
+        initialization='Previous-frame joint correction applied to current source; no independent sparse-pose restart',
         pending=['Dense source/detailed-room collision audit','Static support along contact','Source-image alignment','Start-middle-end source/alternate render review']),indent=2))
 
 
