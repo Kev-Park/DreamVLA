@@ -130,12 +130,31 @@ def main():
 
     starts = [np.r_[original_local, seed[qa]]]
     rng = np.random.default_rng(20261214)
-    for y in (-.04, .02, .08):
-        for thumb in (-.9, 0., .9):
-            x = np.r_[[.14, y, 0.], seed[qa]]
-            x[3] = thumb
-            x[4:] += rng.uniform(-.2, .2, 6)
-            starts.append(x)
+    # Seed the bottle between distal thumb/index colliders, rather than placing
+    # every initial bottle on a wrist-coordinate grid that may sit outside the
+    # hand. This changes initialization only; constraints/objective stay fixed.
+    tips = {}
+    for digit in groups:
+        candidates = [g for g in hand if '_'+digit+'_' in m.body(int(m.geom_bodyid[g])).name]
+        tips[digit] = max(candidates, key=lambda g: int(m.body(int(m.geom_bodyid[g])).name.split('_')[-2]))
+    ranked = []
+    for _ in range(1200):
+        finger = rng.uniform(m.jnt_range[joints, 0], m.jnt_range[joints, 1])
+        d.qpos[:] = seed; d.qpos[qa] = finger; kin(m, d)
+        thumb, index, middle = [d.geom_xpos[tips[digit]].copy() for digit in ('thumb','index','middle')]
+        midpoint = (thumb+index)/2
+        local = rotation.T@(midpoint-origin)
+        if np.any(local < lo[:3]) or np.any(local > hi[:3]):
+            continue
+        score = abs(np.linalg.norm(thumb-index)-.065)+abs(np.linalg.norm(middle-midpoint)-.035)
+        ranked.append((float(score), np.r_[local, finger]))
+    ranked.sort(key=lambda row: row[0])
+    for _, candidate in ranked:
+        if all(np.linalg.norm(candidate[3:]-previous[3:])>.35 for previous in starts):
+            starts.append(candidate)
+        if len(starts)==10: break
+    if len(starts)<4:
+        raise ValueError('Insufficient distinct hand-centered starts; do not repeat grid search')
     args.destination.mkdir(parents=True, exist_ok=False)
     rows, parameters = [], []
     for k, start in enumerate(starts):
@@ -166,6 +185,8 @@ def main():
         complete=True, accepted=False, candidate_only=True, input_sha256=hashes,
         frame=args.frame, finger_joint_names=[m.joint(j).name for j in joints],
         diagnostic_axis_in_wrist=args.axis,
+        initialization='Fixed seed plus distal-thumb/index-centered random hand configurations; 1200 proposal samples',
+        initialization_candidates=len(ranked),
         diagnostic_object_rotation_world=delta_rotation.as_matrix().tolist(),
         original_gravity=original_gravity.tolist(), diagnostic_gravity=m.opt.gravity.tolist(),
         original_profile_center_in_wrist=original_local.tolist(), trials=rows,
