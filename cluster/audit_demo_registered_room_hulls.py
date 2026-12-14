@@ -30,7 +30,9 @@ def main():
     if not receipt['complete'] or receipt['motion_modified']:
         raise ValueError('Expected unchanged replay registration')
     for f in files[:3]:
-        if receipt['input_sha256'][str(f.resolve())] != hashes[str(f.resolve())]:
+        recorded = receipt['input_sha256']
+        expected = recorded.get(str(f.resolve()), recorded.get(str(f.absolute())))
+        if expected != hashes[str(f.resolve())]:
             raise ValueError('Replay/source mismatch')
     rotation = np.asarray(receipt['rigid_transform']['rotation'])
     translation = np.asarray(receipt['rigid_transform']['translation'])
