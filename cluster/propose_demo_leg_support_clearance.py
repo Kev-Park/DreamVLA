@@ -21,6 +21,14 @@ def main():
     for p in inputs[:3]+[a.replay_receipt]:
         if audit['input_sha256'].get(str(p.resolve()))!=hashes[str(p.resolve())]:raise ValueError('Audit/source mismatch')
     rows=json.loads(inputs[4].read_text());native={r['frame']:r for r in rows if r['fraction']==0}
+    # Clear interval minima as well as recorded endpoints. Joint interpolation
+    # can dip below the support surface even when both endpoint poses are clear.
+    support_gap={side:{f:float(r[side+'_minimum_gap_m']) for f,r in native.items()}
+                 for side in ('left','right')}
+    for row in rows:
+        for f in ([row['frame']] if row['fraction']==0 else [row['frame'],row['frame']+1]):
+            for side in support_gap:
+                support_gap[side][f]=min(support_gap[side][f],float(row[side+'_minimum_gap_m']))
     m=mujoco.MjModel.from_xml_path(str(inputs[0]));d=mujoco.MjData(m)
     values=dict(np.load(inputs[1]));q=values['qpos'];proposed=q.copy();objects=np.load(inputs[2])
     if set(native)!=set(range(len(q))):raise ValueError('Incomplete native support coverage')
@@ -38,7 +46,7 @@ def main():
             tuple(side+'_'+part for part in ('hip_','knee_','ankle_'))) and m.geom_contype[g]]
         clearance_pairs=[(g,h) for g in hand_geoms for h in leg_geoms]
         for f,seed in enumerate(q):
-            gap=float(native[f][side+'_minimum_gap_m']);shift=max(0.,.0001-gap)
+            gap=support_gap[side][f];shift=max(0.,.0001-gap)
             if shift>.03:raise ValueError('Support shift outside small correction hypothesis')
             d.qpos[:]=seed;mujoco.mj_kinematics(m,d)
             target=d.xpos[foot].copy()+up*shift;orientation=d.xmat[foot].reshape(3,3).copy()
@@ -87,7 +95,7 @@ def main():
     report=dict(candidate_only=True,accepted=False,input_sha256=hashes,
                 output_motion_sha256=hashlib.sha256((a.destination/'g1_motion.npz').read_bytes()).hexdigest(),
                 changed_joint_names=[m.joint(j).name for j in changed],root_arms_object_track_unchanged=True,
-                objective='Per-frame leg IK: fixed XY/orientation, vertical shift from support gap; position*1000 orientation*100 hand/leg 100um clearance hinge*1000 joint delta*.1 previous delta*.5; +/-0.75rad within physical limits; continuity and flexed-knee initializations; 0.001rad finite-difference Jacobian',
+                objective='Per-frame leg IK: fixed XY/orientation, vertical shift from minimum native/adjacent interpolated support gap; position*1000 orientation*100 hand/leg 100um clearance hinge*1000 joint delta*.1 previous delta*.5; +/-0.75rad within physical limits; continuity and flexed-knee initializations; 0.001rad finite-difference Jacobian',
                 fits=reports,max_target_error_m=max(r['position_error_m'] for r in reports),
                 limitations=['Support distance translated along room up is an initialization, not guaranteed clearance.',
                              'Requires registered-room audit, continuity checks and three-panel rendering.',
