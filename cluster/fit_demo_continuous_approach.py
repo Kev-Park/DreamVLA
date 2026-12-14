@@ -37,6 +37,7 @@ def main():
     robot={g for g in range(m.ngeom) if m.geom_contype[g] and belongs(m,int(m.geom_bodyid[g]),pelvis)}
     mutable=sorted(g for g in robot if m.body(int(m.geom_bodyid[g])).name.startswith(prefixes+('right_hand_',)))
     m,room=build_room(paths[0],a.room_glb,a.registration,original[:end+1],[m.geom(g).name for g in mutable]);d=mujoco.MjData(m)
+    robot={room['original_geom_ids'][g] for g in robot};mutable=[room['original_geom_ids'][g] for g in mutable]
     def set_frame(frame,q):
         d.qpos[:]=q;d.mocap_pos[mc]=objects['position'][frame];d.mocap_quat[mc]=objects['quaternion_wxyz'][frame];kin(m,d)
     set_frame(end,parent[end]);check=manifold(m,d,oid)

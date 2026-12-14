@@ -46,8 +46,12 @@ def build(scene_xml, room_glb, registration, qposes, mutable_names):
         coverage.append(record)
     model=mujoco.MjModel.from_xml_string(ET.tostring(root,encoding='unicode'))
     assert model.nq==original.nq and model.nv==original.nv
-    assert all(model.geom(original.geom(g).name).id==g for g in range(original.ngeom))
+    # MuJoCo groups world geoms before child-body geoms, so appended world
+    # proxies can renumber originals. Preserve identity through names.
+    mapping={g:model.geom(original.geom(g).name).id for g in range(original.ngeom)}
+    assert all(model.body(original.body(b).name).id==b for b in range(1,original.nbody))
     return model,dict(ids=np.array([model.geom(n).id for n in names]),minimum=np.array(minimum),maximum=np.array(maximum),
+                      original_geom_ids=mapping,
                       coverage=coverage,mutable_reach_radius_m=radius,source_bounds=[lower.tolist(),upper.tolist()],
                       limitations=['Per-part convex proxies may fill concavities','Only valid while root trajectory and kinematic tree remain unchanged'])
 
