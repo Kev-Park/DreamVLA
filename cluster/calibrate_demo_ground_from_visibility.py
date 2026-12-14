@@ -29,6 +29,23 @@ def main():
         report = json.loads(report_path.read_text())
         for path, expected in report['input_sha256'].items():
             assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == expected
+        # A material-only iteration can reuse the exact same visibility labels.
+        # Check that geometry/camera still match, and that the measured render
+        # actually consumed the current room material values.
+        room_path = a.rooms/name/'room_planes.json'
+        old_room_path = next(Path(p) for p in report['input_sha256'] if Path(p).name == 'room_planes.json')
+        old_room = json.loads(old_room_path.read_text())
+        current_room = json.loads(room_path.read_text())
+        for room in (old_room, current_room):
+            room.pop('ground_visibility_calibration', None)
+            for object_name in ('floor', 'rubber_mat'):
+                room[object_name].pop('material')
+        if old_room != current_room:
+            raise ValueError('Visibility labels cannot be reused after geometry/camera changes')
+        render_receipt_path = a.renders/name/'render_receipt.json'
+        render_receipt = json.loads(render_receipt_path.read_text())
+        if render_receipt['inputs'].get(str(room_path.resolve())) != hashlib.sha256(room_path.read_bytes()).hexdigest():
+            raise ValueError('Measured render does not match current room parameters')
         label_path = a.object_audit/name/'predicted_object_ids.png'
         labels = cv2.imread(str(label_path), cv2.IMREAD_UNCHANGED)
         rendered = cv2.imread(str(a.renders/name/'source_view.png'))
@@ -55,6 +72,9 @@ def main():
                              source_median_rgb=np.median(observed[mask], axis=0).tolist(),
                              rendered_median_rgb=np.median(predicted[mask], axis=0).tolist(),
                              audit_sha256=hashlib.sha256(report_path.read_bytes()).hexdigest(),
+                             measurement_render_sha256=hashlib.sha256((a.renders/name/'source_view.png').read_bytes()).hexdigest(),
+                             measurement_receipt_sha256=hashlib.sha256(render_receipt_path.read_bytes()).hexdigest(),
+                             geometry_camera_labels_revalidated=True,
                              labels_sha256=hashlib.sha256(label_path.read_bytes()).hexdigest()))
     multipliers = {name: np.clip(np.median([r['approximate_linear_multiplier'] for r in rows if r['object'] == name], axis=0), .05, 2.)
                    for name in ('floor', 'rubber_mat')}
