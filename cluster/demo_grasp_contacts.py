@@ -38,7 +38,7 @@ def wrench_contacts(m,d,oid):
    planes=hulls[mesh];signed=planes[:,:3]@x+planes[:,3];face=int(np.argmax(signed))
    normal=planes[face,:3];distance=float(signed[face])
   else:raise ValueError('Static grasp diagnostic requires box/cylinder/convex-mesh object geometry')
-  return float(abs(distance)),rotation@normal
+  return float(distance),rotation@normal
  for g in range(m.ngeom):
   name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_BODY,int(m.geom_bodyid[g])) or ''
   if not ('_hand_' in name and m.geom_contype[g]):continue
@@ -55,16 +55,24 @@ def wrench_contacts(m,d,oid):
    # This installed native mesh/primitive collider reverses the documented
    # endpoint order. Identify the object endpoint geometrically, then orient
    # the separation segment toward it; never infer a box face normal.
-   residuals=[surface(point,h)[0] for point in points.reshape(2,3)]
+   residuals=[abs(surface(point,h)[0]) for point in points.reshape(2,3)]
    endpoint=int(np.argmin(residuals));point=points.reshape(2,3)[endpoint].copy()
    segment=point-points.reshape(2,3)[1-endpoint];length=float(np.linalg.norm(segment))
    if not np.isfinite(length) or length<=1e-12 or abs(length-gap)>1e-6:
     raise ValueError('Invalid closest-point segment for grasp diagnostic')
-   normal=segment/length;surface_residual=surface(point,h)[0]
+   normal=segment/length;surface_residual=abs(surface(point,h)[0])
    if surface_residual>1e-6:raise ValueError('Closest-point endpoint is not on object surface')
+   # A fitted object can comprise joined convex sections. A section's cap or
+   # face inside another section is not an exposed contact surface of the
+   # assembled object. Verify the separating direction against the whole union
+   # before admitting a friction cone; individual-hull endpoint checks alone
+   # do not establish this.
+   outward=point-normal*1e-5;inward=point+normal*1e-5
+   if any(surface(outward,int(part))[0]<-1e-8 for part in obj):continue
+   if not any(surface(inward,int(part))[0]<=1e-8 for part in obj):continue
    t=np.cross(normal,[0,0,1] if abs(normal[2])<.9 else [1,0,0]);t/=np.linalg.norm(t);u=np.cross(normal,t)
    mu=min(.5,float(m.geom_friction[g,0]),float(m.geom_friction[h,0]));side=0 if name.startswith('left_') else 1
    for tangent in [t,-t,u,-u]:
     force=normal+mu*tangent;columns.append(np.r_[force,np.cross(point-d.xipos[oid],force)]);sides.append(side)
-   contacts.append(dict(robot_geom=name,object_geom=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,int(h)),gap_m=gap,object_point=point.tolist(),force_normal=normal.tolist(),surface_residual_m=surface_residual,normal_method='surface_verified_closest_point_segment',object_endpoint=endpoint))
+   contacts.append(dict(robot_geom=name,object_geom=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_GEOM,int(h)),gap_m=gap,object_point=point.tolist(),force_normal=normal.tolist(),surface_residual_m=surface_residual,normal_method='union_exterior_verified_closest_point_segment',object_endpoint=endpoint))
  return columns,sides,contacts
