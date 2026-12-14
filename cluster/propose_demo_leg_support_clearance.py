@@ -36,14 +36,23 @@ def main():
             if shift>.03:raise ValueError('Support shift outside small correction hypothesis')
             d.qpos[:]=seed;mujoco.mj_kinematics(m,d)
             target=d.xpos[foot].copy()+up*shift;orientation=d.xmat[foot].reshape(3,3).copy()
-            lo=np.maximum(m.jnt_range[joints,0],seed[qa]-.25);hi=np.minimum(m.jnt_range[joints,1],seed[qa]+.25)
+            lo=np.maximum(m.jnt_range[joints,0],seed[qa]-.5);hi=np.minimum(m.jnt_range[joints,1],seed[qa]+.5)
             def residual(x):
                 d.qpos[:]=seed;d.qpos[qa]=x;mujoco.mj_kinematics(m,d)
                 angle=Rotation.from_matrix(orientation@d.xmat[foot].reshape(3,3).T).as_rotvec()
                 delta=x-seed[qa]
                 return np.r_[(d.xpos[foot]-target)*1000,angle*100,delta*.1,(delta-previous)*.5]
-            fit=least_squares(residual,np.clip(seed[qa]+previous,lo+1e-10,hi-1e-10),bounds=(lo,hi),max_nfev=100,
-                              ftol=1e-9,xtol=1e-9,gtol=1e-9)
+            # Straight/hyperextended knees have a second-order shortening direction.
+            # Include a flexed initialization rather than trusting one local branch.
+            flexed=seed[qa].copy()
+            for k,j in enumerate(joints):
+                name=m.joint(j).name
+                if name==side+'_knee_joint':flexed[k]=max(.2,flexed[k]+.35)
+                elif name in (side+'_hip_pitch_joint',side+'_ankle_pitch_joint'):flexed[k]-=.175
+            fits=[least_squares(residual,np.clip(start,lo+1e-9,hi-1e-9),bounds=(lo,hi),max_nfev=100,
+                                ftol=1e-9,xtol=1e-9,gtol=1e-9)
+                  for start in (seed[qa]+previous,flexed)]
+            fit=min(fits,key=lambda result:float(result.fun@result.fun))
             residual(fit.x);proposed[f,qa]=fit.x;previous=fit.x-seed[qa]
             reports.append(dict(side=side,frame=f,requested_shift_m=shift,position_error_m=float(np.linalg.norm(d.xpos[foot]-target)),success=bool(fit.success)))
     addresses=m.jnt_qposadr[changed];unchanged=np.ones(m.nq,dtype=bool);unchanged[addresses]=False
@@ -63,7 +72,7 @@ def main():
     report=dict(candidate_only=True,accepted=False,input_sha256=hashes,
                 output_motion_sha256=hashlib.sha256((a.destination/'g1_motion.npz').read_bytes()).hexdigest(),
                 changed_joint_names=[m.joint(j).name for j in changed],root_arms_object_track_unchanged=True,
-                objective='Per-frame leg IK: fixed XY/orientation, vertical shift from support gap; position*1000 orientation*100 joint delta*.1 previous delta*.5; +/-0.25rad',
+                objective='Per-frame leg IK: fixed XY/orientation, vertical shift from support gap; position*1000 orientation*100 joint delta*.1 previous delta*.5; +/-0.5rad; continuity and flexed-knee initializations',
                 fits=reports,max_target_error_m=max(r['position_error_m'] for r in reports),
                 limitations=['Support distance translated along room up is an initialization, not guaranteed clearance.',
                              'Requires registered-room audit, continuity checks and three-panel rendering.',
