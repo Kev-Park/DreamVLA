@@ -138,15 +138,37 @@ def main():
         candidates = [g for g in hand if '_'+digit+'_' in m.body(int(m.geom_bodyid[g])).name]
         tips[digit] = max(candidates, key=lambda g: int(m.body(int(m.geom_bodyid[g])).name.split('_')[-2]))
     ranked = []
+    # Derive the required opening from this fitted bottle and collider sizes,
+    # rather than assuming a generic bottle diameter.
+    radial_vertices = []
+    for g in obj:
+        mesh = int(m.geom_dataid[g])
+        if m.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH:
+            raise ValueError('Expected fitted convex bottle sections')
+        start, count = int(m.mesh_vertadr[mesh]), int(m.mesh_vertnum[mesh])
+        vertices = np.asarray(m.mesh_vert[start:start+count]) @ d.geom_xmat[g].reshape(3,3).T + d.geom_xpos[g]
+        radial = vertices-original_center
+        radial -= np.outer(radial@axis, axis)
+        radial_vertices.extend(np.linalg.norm(radial,axis=1))
+    bottle_radius = float(max(radial_vertices))
+    def extent(g, direction):
+        return float(np.abs(d.geom_xmat[g].reshape(3,3).T@direction) @ m.geom_aabb[g,3:])
     for _ in range(1200):
         finger = rng.uniform(m.jnt_range[joints, 0], m.jnt_range[joints, 1])
         d.qpos[:] = seed; d.qpos[qa] = finger; kin(m, d)
         thumb, index, middle = [d.geom_xpos[tips[digit]].copy() for digit in ('thumb','index','middle')]
-        midpoint = (thumb+index)/2
+        separation = np.linalg.norm(index-thumb)
+        if separation < 1e-8: continue
+        direction = (index-thumb)/separation
+        thumb_extent, index_extent = [extent(tips[digit],direction) for digit in ('thumb','index')]
+        midpoint = (thumb+index+direction*(thumb_extent-index_extent))/2
         local = rotation.T@(midpoint-origin)
         if np.any(local < lo[:3]) or np.any(local > hi[:3]):
             continue
-        score = abs(np.linalg.norm(thumb-index)-.065)+abs(np.linalg.norm(middle-midpoint)-.035)
+        middle_vector = middle-midpoint
+        middle_distance = np.linalg.norm(middle_vector)
+        middle_extent = extent(tips['middle'],middle_vector/max(middle_distance,1e-8))
+        score = abs(separation-(2*bottle_radius+thumb_extent+index_extent))+abs(middle_distance-(bottle_radius+middle_extent))
         ranked.append((float(score), np.r_[local, finger]))
     ranked.sort(key=lambda row: row[0])
     for _, candidate in ranked:
@@ -187,6 +209,7 @@ def main():
         diagnostic_axis_in_wrist=args.axis,
         initialization='Fixed seed plus distal-thumb/index-centered random hand configurations; 1200 proposal samples',
         initialization_candidates=len(ranked),
+        initialization_bottle_radius_m=bottle_radius,
         diagnostic_object_rotation_world=delta_rotation.as_matrix().tolist(),
         original_gravity=original_gravity.tolist(), diagnostic_gravity=m.opt.gravity.tolist(),
         original_profile_center_in_wrist=original_local.tolist(), trials=rows,
