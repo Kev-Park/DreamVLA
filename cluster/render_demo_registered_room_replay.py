@@ -200,7 +200,7 @@ def main():
                     cv2.rectangle(panel, (0, 0), (610, 32), (0, 0, 0), -1)
                     cv2.putText(panel, title, (8, 22), cv2.FONT_HERSHEY_SIMPLEX, .45, (255, 255, 255), 1)
                 combined = np.concatenate(panels, axis=1)
-                status = ('arm/object candidate; contacts unresolved' if 'changed_joint_names' in (replay_meta.get('source_motion_change') or {})
+                status = ('articulated motion candidate; contacts unresolved' if 'changed_joint_names' in (replay_meta.get('source_motion_change') or {})
                           else 'root-placement candidate; contacts unresolved') if source_changed else 'diagnostic: known intersections; motion unchanged'
                 cv2.putText(combined, f'{name} frame {frame}/{frames - 1} | {status}',
                             (8, 468), cv2.FONT_HERSHEY_SIMPLEX, .5, (255, 255, 0), 1)

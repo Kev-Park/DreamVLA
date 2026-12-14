@@ -62,7 +62,7 @@ try:
                 for panel,label in zip(panels,['Original video','Existing robot + scene: source camera','Existing robot + scene: alternate camera']):
                     cv2.rectangle(panel,(0,0),(610,32),(0,0,0),-1);cv2.putText(panel,label,(8,22),cv2.FONT_HERSHEY_SIMPLEX,.45,(255,255,255),1)
                 image=np.concatenate(panels,axis=1)
-                status='arm/object candidate; unvalidated contacts' if adaptation is not None else 'kinematic replay, unvalidated contacts'
+                status='articulated motion candidate; unvalidated contacts' if adaptation is not None else 'kinematic replay, unvalidated contacts'
                 cv2.putText(image,f'{name} frame {f} / {count-1} | {f/fps:.2f}s | {status}',(8,468),cv2.FONT_HERSHEY_SIMPLEX,.5,(255,255,0),1)
                 writer.stdin.write(image.tobytes())
                 if f in [0,count//2,count-1]:cv2.imwrite(str(out/f'frame_{f:04d}.jpg'),cv2.cvtColor(image,cv2.COLOR_RGB2BGR))
