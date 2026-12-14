@@ -11,6 +11,8 @@ import torch
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('source',type=Path);p.add_argument('destination',type=Path)
 p.add_argument('--clip',type=int,required=True)
+p.add_argument('--registered-view',nargs=2,type=Path,metavar=('REPLAY_RECEIPT','ASSEMBLY'),
+               help='Measure the exact registered source camera used by room replay renders')
 a=p.parse_args();src=a.source.resolve();root=Path.home()/'kevin'
 torch.set_num_threads(1);cv2.setNumThreads(1)
 mapping={5:'left_shoulder_pitch_link',6:'right_shoulder_pitch_link',7:'left_elbow_link',8:'right_elbow_link',
@@ -25,12 +27,32 @@ detector_path=root/f'eval_videos/demo_reconstruction/clip{a.clip:02d}/preprocess
 detector=torch.load(detector_path,map_location='cpu').numpy()[:,list(mapping)]
 assert len(q)==len(detector)==len(h['K_fullimg'])
 R=np.array(meta['camera_to_robotworld_rotation']);C=np.array(meta['camera_position']);scale=meta['human_to_robot_scale']
+extra_inputs=[];registered=None
+if a.registered_view:
+    replay_path,assembly_path=a.registered_view
+    replay=json.loads(replay_path.read_text());assembly=json.loads(assembly_path.read_text())
+    assert replay['complete'] and not replay['motion_modified']
+    assert Path(replay['source']).resolve()==src
+    for path,expected in replay['input_sha256'].items():
+        assert hashlib.sha256(Path(path).read_bytes()).hexdigest()==expected,f'Replay input changed: {path}'
+    transform=np.asarray(replay['rigid_transform']['rotation']);offset=np.asarray(replay['rigid_transform']['translation'])
+    R=np.asarray(assembly['camera']['camera_to_world_rotation']);C=np.asarray(assembly['camera']['position'])
+    K=np.asarray(assembly['camera']['intrinsics'])
+    assert np.allclose(R.T@R,np.eye(3),atol=1e-7) and np.allclose(transform.T@transform,np.eye(3),atol=1e-7)
+    assert K.shape==(3,3) and K[0,0]>0 and K[1,1]>0
+    registered=dict(camera=assembly['camera'],rigid_transform=replay['rigid_transform'])
+    extra_inputs=[replay_path,assembly_path]
 pixels=[]
 for f,pose in enumerate(q):
     data.qpos[:]=pose;mujoco.mj_kinematics(model,data)
-    camera=(data.xpos[ids]-C)@R/scale
+    if registered:
+        camera=(data.xpos[ids]@transform.T+offset-C)@R
+        intrinsics=K
+    else:
+        camera=(data.xpos[ids]-C)@R/scale
+        intrinsics=h['K_fullimg'][f]
     if (camera[:,2]<=0).any():raise ValueError('Robot landmark behind source camera')
-    image=camera@h['K_fullimg'][f].T;pixels.append(image[:,:2]/image[:,2:])
+    image=camera@intrinsics.T;pixels.append(image[:,:2]/image[:,2:])
 pixels=np.array(pixels);error=np.linalg.norm(pixels-detector[...,:2],axis=-1)
 valid=(detector[...,2]>=.5)&np.isfinite(detector).all(-1)
 def stats(mask):
@@ -54,9 +76,10 @@ np.savez(a.destination/'dense_alignment.npz',pixels=pixels,detector=detector,err
 report=dict(clip=a.clip,frames=len(q),overall=stats(valid),mapping=mapping,
     per_joint={name:stats(valid&(np.arange(len(mapping))[None,:]==j)) for j,name in enumerate(mapping.values())},
     worst_frames=worst.tolist(),overlay_frames=selected,
-    input_sha256={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in [src/'scene.xml',src/'g1_motion.npz',src/'human_parameters.npz',src/'retarget_receipt.json',detector_path]},
+    registered_view=registered,
+    input_sha256={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in [src/'scene.xml',src/'g1_motion.npz',src/'human_parameters.npz',src/'retarget_receipt.json',detector_path]+extra_inputs},
     limitations=['Robot body origins approximate human anatomical landmarks; embodiment differences contribute to error.',
-                'Uses inherited retarget camera/scale; no new scene calibration.',
+                'Uses registered replay source camera.' if registered else 'Uses inherited retarget camera/scale; no new scene calibration.',
                 'Does not certify task semantics, contact feasibility, dynamics or collisions.'])
 (a.destination/'robot_image_alignment.json').write_text(json.dumps(report,indent=2))
 print('ROBOT_IMAGE_ALIGNMENT',a.clip,json.dumps(report['overall']),flush=True)
