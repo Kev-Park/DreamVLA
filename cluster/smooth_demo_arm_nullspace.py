@@ -79,7 +79,7 @@ def main():
         numeric=(residual(x+eps*direction)-residual(x-eps*direction))/(2*eps)
         error=float(np.linalg.norm(analytic@direction-numeric)/max(np.linalg.norm(numeric),1e-12))
         assert error<1e-5,error;checks.append(error)
-    result=least_squares(residual,initial,jac=jacobian,bounds=(lo,hi),max_nfev=100)
+    result=least_squares(residual,initial,jac=jacobian,bounds=(lo,hi),max_nfev=10000)
     candidate=original.copy();candidate[start:end+1]=poses(result.x)
     assert np.array_equal(candidate[:start+1],original[:start+1]) and np.array_equal(candidate[end:],original[end:])
     unchanged=np.ones(m.nq,bool);unchanged[adr]=False
@@ -100,6 +100,7 @@ def main():
         previous_interval_max_step_deg=float(np.degrees(abs(np.diff(fixed[:,adr],axis=0)).max())),
         candidate_interval_max_step_deg=float(np.degrees(abs(np.diff(candidate[start:end+1,adr],axis=0)).max())),
         solver_success=bool(result.success),solver_message=str(result.message),elapsed_seconds=time.time()-began,
+        solver_evaluations=int(result.nfev),solver_cost=float(result.cost),solver_optimality=float(result.optimality),
         analytic_jacobian_directional_relative_errors=checks,
         pending=['Independent source and detailed-room collisions','Static grasp support','Source-camera alignment','Three-frame evidence','Full-clip validation'])
     (a.destination/'motion_adaptation_receipt.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt),flush=True)
