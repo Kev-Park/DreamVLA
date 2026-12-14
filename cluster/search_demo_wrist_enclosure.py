@@ -11,6 +11,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
 
 from fit_demo_dreamcontrol_hands import kin
 from demo_box_separation import stable_contacts
@@ -22,6 +23,8 @@ def main():
     parser.add_argument('source', type=Path)
     parser.add_argument('destination', type=Path)
     parser.add_argument('--frame', type=int, required=True)
+    parser.add_argument('--axis', choices=('x', '-x', 'y', '-y', 'z', '-z'), default='z',
+                        help='Diagnostic bottle-axis direction in the fixed wrist frame')
     args = parser.parse_args()
     paths = [args.source.resolve()/name for name in
              ('scene.xml', 'g1_motion.npz', 'object_motion.npz')]
@@ -47,6 +50,23 @@ def main():
     original_local = rotation.T@(original_center-origin)
     axis = d.geom_xpos[last]-d.geom_xpos[first]
     axis /= np.linalg.norm(axis)
+    local_axis = np.eye(3)['xyz'.index(args.axis[-1])]*( -1 if args.axis.startswith('-') else 1)
+    target_axis = rotation@local_axis
+    delta_rotation = Rotation.align_vectors([target_axis], [axis])[0]
+    original_gravity = m.opt.gravity.copy()
+    # Rotate gravity along with the diagnostic bottle, preserving their
+    # physical relationship while changing the fixed hand's orientation to it.
+    # A future inverse wrist transform must restore the original bottle track.
+    m.opt.gravity[:] = delta_rotation.apply(original_gravity)
+    original_pos = original_center+delta_rotation.apply(original_pos-original_center)
+    object_rotation = delta_rotation*Rotation.from_quat(d.mocap_quat[mc][[1, 2, 3, 0]])
+    d.mocap_quat[mc] = object_rotation.as_quat()[[3, 0, 1, 2]]
+    d.mocap_pos[mc] = original_pos
+    kin(m, d)
+    assert np.allclose((d.geom_xpos[first]+d.geom_xpos[last])/2, original_center, atol=1e-8)
+    axis = d.geom_xpos[last]-d.geom_xpos[first]
+    axis /= np.linalg.norm(axis)
+    assert np.allclose(axis, target_axis, atol=1e-8)
     joints = [j for j in range(m.njnt)
               if m.joint(j).name.startswith('right_hand_')
               and m.jnt_type[j] == mujoco.mjtJoint.mjJNT_HINGE]
@@ -145,8 +165,12 @@ def main():
     (args.destination/'report.json').write_text(json.dumps(dict(
         complete=True, accepted=False, candidate_only=True, input_sha256=hashes,
         frame=args.frame, finger_joint_names=[m.joint(j).name for j in joints],
+        diagnostic_axis_in_wrist=args.axis,
+        diagnostic_object_rotation_world=delta_rotation.as_matrix().tolist(),
+        original_gravity=original_gravity.tolist(), diagnostic_gravity=m.opt.gravity.tolist(),
         original_profile_center_in_wrist=original_local.tolist(), trials=rows,
-        limitations=['Object translated relative to fixed wrist for diagnostic search only.',
+        limitations=['Object translated/reoriented relative to fixed wrist for diagnostic search only.',
+                     'Gravity rotated with the bottle; physical object/gravity relation preserved. No room gravity or trajectory was edited.',
                      'No trajectory output and no object track modification.',
                      'Static friction-cone feasibility is not a dynamic grasp test.',
                      'Inverse wrist fit, full scene clearance, temporal and source/video audits remain required.']), indent=2))
