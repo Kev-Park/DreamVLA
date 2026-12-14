@@ -11,7 +11,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from scipy.optimize import minimize_scalar
+from scipy.optimize import least_squares
 
 
 def project(points, camera):
@@ -22,9 +22,12 @@ def project(points, camera):
     return q[:, :2]/q[:, 2:]/2
 
 
-def rail(room, factor):
+def rail(room, factor, yaw=0.):
     corners = np.asarray(room['curtains'][0]['corners'], float)
     ends = corners[[3, 2]].copy()
+    center = ends[:, :2].mean(0)
+    rotation = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
+    ends[:, :2] = (ends[:, :2]-center) @ rotation.T + center
     ends[:, 2] *= factor
     return project(ends, room['camera'])
 
@@ -70,14 +73,13 @@ def main():
         if not proposals:
             raise ValueError(f'No reliable long-line proposal for {name}; do not move geometry')
         items.append((room, image, proposals, rp, sp))
-    # Robust bounded adjustment of just one physical degree of freedom.
-    def loss(factor):
-        residual = np.concatenate([distance(np.asarray(items[i][2][0]['endpoints']), rail(items[i][0], factor)) for i in (2, 3)])
-        return float(np.mean(2*(np.sqrt(1+(residual/2)**2)-1)))
-    fit = minimize_scalar(loss, bounds=(.95, 1.05), method='bounded', options={'xatol':1e-9})
+    # Fix the center/depth; fit only rail height and a bounded in-plane yaw.
+    def residual(x):
+        return np.concatenate([distance(np.asarray(items[i][2][0]['endpoints']), rail(items[i][0], x[0], x[1])) for i in (2, 3)])
+    fit = least_squares(residual, [1., 0.], bounds=([.95, -.05], [1.05, .05]), loss='soft_l1', f_scale=2.)
     if not fit.success:
         raise ValueError(fit.message)
-    factor = float(fit.x)
+    factor, yaw = map(float, fit.x)
     a.destination.mkdir(parents=True, exist_ok=False)
     rows = []
     for i, (original, image, proposals, rp, sp) in enumerate(items, 1):
@@ -87,20 +89,25 @@ def main():
         for j in (2, 3):
             curtain['corners'][j][2] *= factor
         curtain['support']['top_z'] *= factor
+        corners = np.array(curtain['corners'])
+        center = corners[:, :2].mean(0)
+        rotation = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
+        corners[:, :2] = (corners[:, :2]-center) @ rotation.T + center
+        curtain['corners'] = corners.tolist()
         # Geometry stays editable; posts and cloth derive from these same ends.
-        record = dict(clip=i, fitting_clip=i in (3, 4), factor=factor,
+        record = dict(clip=i, fitting_clip=i in (3, 4), factor=factor, yaw_radians=yaw,
                       old_height_m=before, new_height_m=before*factor,
                       detected_line=proposals[0], other_proposals=proposals[1:],
                       before_mean_distance_px=float(np.abs(distance(np.asarray(proposals[0]['endpoints']), rail(original, 1))).mean()),
-                      after_mean_distance_px=float(np.abs(distance(np.asarray(proposals[0]['endpoints']), rail(original, factor))).mean()),
+                      after_mean_distance_px=float(np.abs(distance(np.asarray(proposals[0]['endpoints']), rail(original, factor, yaw))).mean()),
                       input_sha256={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in (rp, sp)})
         room['curtain_rail_candidate'] = dict(candidate_only=True, approved_geometry=False,
-            height_multiplier=factor, fit_clips=[3,4], method='Long source line proposal; robust shared-height fit',
+            height_multiplier=factor, yaw_radians=yaw, fit_clips=[3,4], method='Long source line proposal; robust shared height/yaw fit',
             contact_revalidation_required=True, provenance=record)
         target = a.destination/f'clip{i:02d}'
         target.mkdir()
         (target/'room_planes.json').write_text(json.dumps(room, indent=2))
-        for points, color in ((np.asarray(proposals[0]['endpoints']), (255,255,0)), (rail(original, 1), (0,0,255)), (rail(original, factor), (0,255,0))):
+        for points, color in ((np.asarray(proposals[0]['endpoints']), (255,255,0)), (rail(original, 1), (0,0,255)), (rail(original, factor, yaw), (0,255,0))):
             cv2.line(image, tuple(np.round(points[0]).astype(int)), tuple(np.round(points[1]).astype(int)), color, 1, cv2.LINE_AA)
         cv2.putText(image, 'cyan detected / red old / green candidate', (8,470), cv2.FONT_HERSHEY_SIMPLEX, .43, (255,255,255), 1)
         assert cv2.imwrite(str(target/'rail_proposal.png'), image)
@@ -108,7 +115,7 @@ def main():
     report = dict(complete=True, candidate_only=True, height_multiplier=factor,
                   fit_clips=[3,4], independent_clips=[1,2,5,6], rows=rows,
                   limitations=['Line associations are automated proposals, not semantic annotations.',
-                               'Only first curtain height changes; camera and all motions untouched.',
+                               'Only first curtain height/yaw changes; camera and all motions untouched.',
                                'Static intersections and motion clearance must be rechecked before integration.'])
     (a.destination/'rail_fit.json').write_text(json.dumps(report, indent=2))
     print(json.dumps(report), flush=True)
