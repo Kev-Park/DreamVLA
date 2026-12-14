@@ -13,6 +13,16 @@ p.add_argument('destination', type=Path)
 p.add_argument('--renders', type=Path, nargs='+', required=True)
 p.add_argument('--clips', type=int, nargs='+', choices=range(1, 7), default=list(range(1, 7)))
 a = p.parse_args()
+# Reject incomplete render sets before writing a partial audit directory.
+for render_root in a.renders:
+    for clip in dict.fromkeys(a.clips):
+        name = f'clip{clip:02d}'
+        for path in [a.sources/name/n for n in ('source_start.png','observed_background.png','background_valid.png')] + [render_root/name/n for n in ('source_view.png','render_receipt.json')]:
+            if not path.is_file(): raise FileNotFoundError(path)
+        receipt = json.loads((render_root/name/'render_receipt.json').read_text())
+        for path, expected in receipt.get('inputs', {}).items():
+            if hashlib.sha256(Path(path).read_bytes()).hexdigest() != expected:
+                raise ValueError(f'Render input changed: {path}')
 a.destination.mkdir(parents=True, exist_ok=False)
 cv2.setNumThreads(1)
 rows = []
