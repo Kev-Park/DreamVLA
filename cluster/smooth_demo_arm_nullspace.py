@@ -53,14 +53,33 @@ def main():
             (a.destination/'progress.json').write_text(json.dumps(r,indent=2));print(json.dumps(r),flush=True)
         return np.r_[pos.ravel()*1e5,rot.ravel()*1e4,np.diff(arm,axis=0).ravel(),
                      np.diff(arm,n=2,axis=0).ravel()*10,(arm-fixed[:,adr]).ravel()*.1]
+    nvar=(len(fixed)-2)*7;basis=np.zeros((len(fixed),7,nvar))
+    for j in range(nvar):basis[1+j//7,j%7,j]=1.
+    regularization=np.r_[np.diff(basis,axis=0).reshape(-1,nvar),
+                         np.diff(basis,n=2,axis=0).reshape(-1,nvar)*10,basis.reshape(-1,nvar)*.1]
     def jacobian(x):
-        base=residual(x);jac=np.empty((len(base),len(x)))
-        for j in range(len(x)):
-            delta=.0001 if x[j]+.0001<=hi[j] else -.0001
-            assert lo[j]<=x[j]+delta<=hi[j]
-            y=x.copy();y[j]+=delta;jac[:,j]=(residual(y)-base)/delta
-        return jac
-    result=least_squares(residual,fixed[1:-1,adr].ravel(),jac=jacobian,bounds=(lo,hi),max_nfev=100)
+        q=poses(x);jp_all=np.zeros((len(fixed),3,nvar));jr_all=jp_all.copy()
+        for f in range(1,len(fixed)-1):
+            d.qpos[:]=q[f];mujoco.mj_kinematics(m,d);mujoco.mj_comPos(m,d)
+            jp=np.zeros((3,m.nv));jr=jp.copy();mujoco.mj_jacBody(m,d,jp,jr,wrist)
+            r=Rotation.from_matrix(d.xmat[wrist].reshape(3,3)@targets[f][1].T).as_rotvec()
+            theta=np.linalg.norm(r);rx=np.array([[0.,-r[2],r[1]],[r[2],0.,-r[0]],[-r[1],r[0],0.]])
+            coefficient=1/12+theta*theta/720 if theta<1e-4 else (1-.5*theta/np.tan(.5*theta))/(theta*theta)
+            log_jac=np.eye(3)-.5*rx+coefficient*(rx@rx)
+            columns=slice((f-1)*7,f*7)
+            jp_all[f,:,columns]=jp[:,m.jnt_dofadr[joints]]*1e5
+            jr_all[f,:,columns]=log_jac@jr[:,m.jnt_dofadr[joints]]*1e4
+        return np.r_[jp_all.reshape(-1,nvar),jr_all.reshape(-1,nvar),regularization]
+    initial=fixed[1:-1,adr].ravel()
+    # Independent central differences validate signs, frame convention and indexing.
+    checks=[]
+    for offset in (0.,.001):
+        x=np.clip(initial+offset,lo+.00001,hi-.00001);analytic=jacobian(x)
+        direction=np.sin(np.arange(nvar)+.37);direction/=np.linalg.norm(direction);eps=1e-6
+        numeric=(residual(x+eps*direction)-residual(x-eps*direction))/(2*eps)
+        error=float(np.linalg.norm(analytic@direction-numeric)/max(np.linalg.norm(numeric),1e-12))
+        assert error<1e-5,error;checks.append(error)
+    result=least_squares(residual,initial,jac=jacobian,bounds=(lo,hi),max_nfev=100)
     candidate=original.copy();candidate[start:end+1]=poses(result.x)
     assert np.array_equal(candidate[:start+1],original[:start+1]) and np.array_equal(candidate[end:],original[end:])
     unchanged=np.ones(m.nq,bool);unchanged[adr]=False
@@ -81,6 +100,7 @@ def main():
         previous_interval_max_step_deg=float(np.degrees(abs(np.diff(fixed[:,adr],axis=0)).max())),
         candidate_interval_max_step_deg=float(np.degrees(abs(np.diff(candidate[start:end+1,adr],axis=0)).max())),
         solver_success=bool(result.success),solver_message=str(result.message),elapsed_seconds=time.time()-began,
+        analytic_jacobian_directional_relative_errors=checks,
         pending=['Independent source and detailed-room collisions','Static grasp support','Source-camera alignment','Three-frame evidence','Full-clip validation'])
     (a.destination/'motion_adaptation_receipt.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt),flush=True)
 
