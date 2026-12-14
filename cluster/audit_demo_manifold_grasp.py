@@ -94,15 +94,20 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('source',type=Path);p.add_argument('destination',type=Path)
     p.add_argument('--frame',type=int,required=True)
+    p.add_argument('--pose-file',type=Path,help='Optional single-qpos candidate; source trajectory remains unchanged')
     a=p.parse_args();checks=controls()
     paths=[a.source/f for f in ('scene.xml','g1_motion.npz','object_motion.npz')]
-    hashes={str(p.resolve()):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+    hashes={str(p.resolve()):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths+([a.pose_file] if a.pose_file else [])}
     m=mujoco.MjModel.from_xml_path(str(paths[0]));d=mujoco.MjData(m)
     motion=np.load(paths[1]);objects=np.load(paths[2]);oid=m.body('demo_object').id;mc=int(m.body_mocapid[oid])
     d.qpos[:]=motion['qpos'][a.frame];d.mocap_pos[mc]=objects['position'][a.frame];d.mocap_quat[mc]=objects['quaternion_wxyz'][a.frame]
+    if a.pose_file:
+        candidate=np.load(a.pose_file)
+        assert candidate['qpos'].shape==(m.nq,) and int(candidate['source_frame'])==a.frame
+        d.qpos[:]=candidate['qpos']
     report=evaluate(m,d,oid)
     for p,h in hashes.items():assert hashlib.sha256(Path(p).read_bytes()).hexdigest()==h
-    report.update(complete=True,frame=a.frame,controls=checks,input_sha256=hashes,motion_modified=False)
+    report.update(complete=True,frame=a.frame,controls=checks,input_sha256=hashes,motion_modified=False,pose_override=bool(a.pose_file))
     a.destination.mkdir(parents=True,exist_ok=False)
     (a.destination/'manifold_grasp.json').write_text(json.dumps(report,indent=2))
     print(json.dumps({k:v for k,v in report.items() if k not in ('contacts','rejected','input_sha256')}),flush=True)

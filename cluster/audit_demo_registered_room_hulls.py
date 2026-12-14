@@ -22,9 +22,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('motion', 'replay_receipt', 'room_glb', 'destination'):
         p.add_argument(name, type=Path)
+    p.add_argument('--pose-file', type=Path, help='Audit one saved qpos and its declared source frame instead of a trajectory')
     a = p.parse_args()
     files = [a.motion / n for n in ('scene.xml', 'g1_motion.npz', 'object_motion.npz')]
     files += [a.replay_receipt, a.room_glb]
+    if a.pose_file: files.append(a.pose_file)
     hashes = {str(f.resolve()): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
     receipt = json.loads(a.replay_receipt.read_text())
     if not receipt['complete'] or receipt['motion_modified']:
@@ -41,6 +43,14 @@ def main():
     fps = float(motion['fps'])
     if len(qpos) != len(objects['position']) or len(qpos) != len(objects['quaternion_wxyz']):
         raise ValueError('Coverage mismatch')
+    source_frame = None
+    if a.pose_file:
+        candidate = np.load(a.pose_file)
+        source_frame = int(candidate['source_frame'])
+        if candidate['qpos'].shape != (original.nq,) or not 0 <= source_frame < len(qpos):
+            raise ValueError('Expected a single pose and valid source frame')
+        qpos = candidate['qpos'][None, :]
+        objects = {key: objects[key][source_frame:source_frame+1] for key in ('position','quaternion_wxyz')}
     pelvis = original.body('pelvis').id; obj = original.body('demo_object').id
     mocap = int(original.body_mocapid[obj])
     if mocap < 0: raise ValueError('Expected tracked mocap object')
@@ -145,6 +155,7 @@ def main():
             raise ValueError('Input changed during audit')
     unsupported = [r for r in coverage if r['status'].startswith('unsupported')]
     report = dict(complete=True, all_static_nodes_accounted_for=not unsupported,
+                  single_pose_only=bool(a.pose_file), source_frame=source_frame,
                   frames=len(qpos), samples=len(samples), sampling_hz=fps * 4, narrow_phase_queries=query_count,
                   maximum_proxy_depth_m=max(r['maximum_proxy_depth_m'] for r in samples),
                   samples_over_1mm=sum(r['maximum_proxy_depth_m'] > .001 for r in samples),
