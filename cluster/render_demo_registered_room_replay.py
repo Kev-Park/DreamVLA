@@ -72,13 +72,20 @@ def main():
         assembly = json.loads(inputs[0].read_text()); room = json.loads(inputs[1].read_text())
         if replay_meta['camera'] != assembly['camera']:
             calibration = assembly.get('anchor_camera_candidate', {})
+            geometry_candidate = False
+            if not calibration:
+                calibration = assembly.get('joint_camera_curtain_candidate', {})
+                geometry_candidate = bool(calibration)
             if (not calibration.get('candidate_only') or calibration.get('accepted') is not False
                     or calibration.get('previous_camera') != replay_meta['camera']
                     or room['camera'] != assembly['camera']):
                 raise ValueError('Replay/room camera mismatch without explicit diagnostic provenance')
-            receipt['camera_only_diagnostic'] = dict(previous_camera=replay_meta['camera'],
+            if geometry_candidate and room.get('joint_camera_curtain_candidate') != calibration:
+                raise ValueError('Joint scene candidate provenance mismatch')
+            diagnostic_key = 'scene_camera_diagnostic' if geometry_candidate else 'camera_only_diagnostic'
+            receipt[diagnostic_key] = dict(previous_camera=replay_meta['camera'],
                 rendered_camera=assembly['camera'], world_motion_changed=False,
-                geometry_changed=False, accepted=False,
+                geometry_changed=geometry_candidate, accepted=False,
                 limitation='Rendering a camera candidate does not validate retargeting or contacts')
             save()
         # Reuse the procedural builder; export-only leaves its Blender scene live.
