@@ -13,6 +13,7 @@ import mujoco
 import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
+from scipy.sparse import lil_matrix
 
 
 def main():
@@ -74,6 +75,7 @@ def main():
     if len(joints) != 7 or mocap < 0 or len(original) != len(objects['position']):
         raise ValueError('Unsupported arm or trajectory coverage')
     qa = model.jnt_qposadr[joints]; errors = []; previous_delta = np.zeros(7)
+    targets = []; target_rotations = []
     for frame, seed in enumerate(original):
         data.qpos[:] = seed; data.mocap_pos[mocap] = objects['position'][frame]
         data.mocap_quat[mocap] = objects['quaternion_wxyz'][frame]
@@ -83,6 +85,7 @@ def main():
         local = object_rotation.T @ (wrist_position-data.xpos[obj])
         target = data.xpos[obj] + object_rotation @ (turn @ local + center)
         target_rotation = object_rotation @ turn @ object_rotation.T @ wrist_rotation
+        targets.append(target.copy()); target_rotations.append(target_rotation.copy())
         lo = np.maximum(model.jnt_range[joints,0], seed[qa]-.5)
         hi = np.minimum(model.jnt_range[joints,1], seed[qa]+.5)
         def residual(x):
@@ -98,6 +101,42 @@ def main():
                            orientation_error_rad=float(np.linalg.norm(Rotation.from_matrix(target_rotation @ data.xmat[wrist].reshape(3,3).T).as_rotvec())),
                            solver_success=bool(fit.success),evaluations=fit.nfev))
         if frame % 30 == 0: print(json.dumps(errors[-1]),flush=True)
+    # The sequential solution is initialization only. Couple the entire sequence
+    # so a redundant IK branch cannot change independently in one frame.
+    n = len(original); fps = float(values['fps']); calls = 0
+    sparsity = lil_matrix((13*n+7*(n-1)+7*(n-2),7*n),dtype=int)
+    for f in range(n): sparsity[13*f:13*(f+1),7*f:7*(f+1)] = 1
+    offset = 13*n
+    for order in (1,2):
+        for f in range(n-order):
+            for j in range(7):
+                for k in range(order+1): sparsity[offset+7*f+j,7*(f+k)+j] = 1
+        offset += 7*(n-order)
+    def sequence_residual(flat):
+        nonlocal calls
+        x = flat.reshape(n,7); delta = x-original[:,qa]; rows = []
+        for f in range(n):
+            data.qpos[:] = original[f]; data.qpos[qa] = x[f]
+            mujoco.mj_kinematics(model,data)
+            err = Rotation.from_matrix(target_rotations[f] @ data.xmat[wrist].reshape(3,3).T).as_rotvec()
+            rows.append(np.r_[(data.xpos[wrist]-targets[f])*1000,err*100,delta[f]])
+        result = np.r_[np.concatenate(rows),
+                       (np.diff(delta,axis=0)*10*fps/30).ravel(),
+                       (np.diff(delta,n=2,axis=0)*20*(fps/30)**2).ravel()]
+        calls += 1
+        if calls % 250 == 0: print('SEQUENCE_RESIDUAL',calls,float(result@result),flush=True)
+        return result
+    lower = np.maximum(model.jnt_range[joints,0],original[:,qa]-.5)
+    upper = np.minimum(model.jnt_range[joints,1],original[:,qa]+.5)
+    sequence_fit = least_squares(sequence_residual,proposed[:,qa].ravel(),
+                                 bounds=(lower.ravel(),upper.ravel()),jac_sparsity=sparsity.tocsr(),
+                                 max_nfev=80,ftol=1e-7,xtol=1e-7,gtol=1e-7)
+    proposed[:,qa] = sequence_fit.x.reshape(n,7); errors = []
+    for f,q in enumerate(proposed):
+        data.qpos[:] = q; mujoco.mj_kinematics(model,data)
+        errors.append(dict(frame=f,position_error_m=float(np.linalg.norm(data.xpos[wrist]-targets[f])),
+                           orientation_error_rad=float(np.linalg.norm(Rotation.from_matrix(target_rotations[f] @ data.xmat[wrist].reshape(3,3).T).as_rotvec()))))
+    print('SEQUENCE_FIT',sequence_fit.success,sequence_fit.nfev,sequence_fit.message,flush=True)
     unchanged = np.ones(model.nq,dtype=bool); unchanged[qa] = False
     if not np.array_equal(proposed[:,unchanged],original[:,unchanged]):
         raise ValueError('Unauthorized joint/root modification')
@@ -126,7 +165,9 @@ def main():
                   changed_joint_names=[model.joint(j).name for j in joints],frames=len(proposed),
                   object_track_unchanged=True,root_legs_fingers_left_arm_unchanged=True,
                   bottle_center_local_m=center.tolist(),bottle_axis_turn_rad=float(angle),
-                  objective='Wrist position*1000, orientation rotvec*100, joint delta, delta change*0.5; no phase labels',
+                  objective='Whole sequence: wrist position*1000, orientation rotvec*100, joint delta; first difference of delta*10*(fps/30), second difference*20*(fps/30)^2; no phase labels',
+                  optimizer_success=bool(sequence_fit.success),optimizer_message=str(sequence_fit.message),
+                  optimizer_evaluations=sequence_fit.nfev,residual_calls=calls,
                   max_joint_change_rad=float(np.abs(proposed-original).max()),
                   max_arm_speed_rad_s=float(np.abs(np.diff(proposed[:,qa],axis=0)*fps).max()),
                   max_target_position_error_m=max(e['position_error_m'] for e in errors),
