@@ -45,7 +45,79 @@ Keep scene edits and motion edits separately attributable. Re-audit contacts and
 collisions whenever geometry changes. Kinematic playback and geometric checks
 do not establish physical tracking or task success. The user reviews behavior.
 
-Current v12 candidate retains the inherited estimated scene scale and v10 motion.
-Its connected stand, table outline fit, and surface-local materials are complete
-as a preliminary scene stage. SAM 3D inference and subsequent proposal integration
-remain separate stages and must not be described as completed by this builder.
+## Robot-first candidate review (user authorization, 2026-12-14)
+
+Prioritize the G1 with DreamControl hands, its object interaction, and its scene.
+The recovered human provides reference evidence; human skin perfection is not
+the objective. Existing extracted human poses can remain unchanged while robot
+motion is corrected. Do not introduce phase-dependent fitting objectives merely
+because reach, grasp, transport, and release are useful review categories.
+
+Every persisted motion or environment candidate change must have the following
+evidence before it is promoted or used as the baseline for the next change.
+This applies to candidate revisions, not every numerical solver step. Failed
+candidates remain attributable and are not silently merged into a later result.
+
+1. Preserve the parent revision and record code version, exact input hashes,
+   changed parameters, affected frames, and the reason for the change. Bind the
+   motion, collision geometry, visual geometry, object trajectory, and camera
+   versions together. Never substitute a standalone room into a motion replay
+   without declaring and checking that integration.
+2. Render synchronized **three-panel videos**, not just three isolated frames:
+   original footage, robot/environment from the source camera, and the same
+   robot/environment from an alternate camera. Produce both parent and candidate
+   versions with identical timestamps, cameras, dimensions, and playback rate.
+   Cover the full affected clip so changes outside the edited window and at its
+   boundaries remain visible. Add close-up frames for reported contact events.
+   `render_demo_frozen_examples.py` supplies the basic frozen three-panel replay;
+   its render receipt alone does not provide collision or semantic validation.
+3. Quantify robot self-collision, robot-scene collision, robot-object penetration,
+   and object-scene penetration. Report affected frames/body pairs, maximum
+   penetration in meters, contact clearances, collision-model representation,
+   tolerances, exclusions, and coverage. Distinguish intended surface contact
+   from penetration. Check transitions as well as endpoints; mark unsupported
+   shapes, unchecked intervals, and failed checks explicitly. A human-surface
+   audit cannot substitute for a robot collision report.
+4. Report joint-limit violations, frame-to-frame root/joint changes, joint
+   velocities/accelerations using the actual timebase, foot penetration and
+   foot displacement during intended support, and hand-object gap/relative
+   motion around grasp events. These are kinematic indicators, not proof of
+   stable grasp forces or dynamically executable motion.
+5. Compare projected robot landmarks, hand/object paths, object orientation,
+   and interaction timing against source evidence where observable. State the
+   annotation/pose-estimator provenance and uncertainty; inferred human joints
+   are not robot ground truth. For environment changes also report per-object
+   mask/boundary residuals and support/attachment checks. Do not hide source-view
+   regressions behind lower collision counts or root-aligned errors.
+6. Save before/after metric deltas plus worst-case frames, not only averages.
+   Record review status as pending/accepted/rejected with reviewer and reasons.
+   Missing visual or quantitative evidence leaves a candidate unreviewed.
+   Basic file/image sanity checks may be automated; under EMBER/AGENTS.md the
+   user reviews robot behavior, task semantics, and the comparative videos.
+   Never infer visual acceptance from a render completing successfully.
+
+## Permitted initial G1 root-position adjustment
+
+The user permits changing the initial G1 root position when arm-motion changes
+have been tried and are insufficient to reenact the task without collisions.
+Document those arm-only candidate IDs and their remaining collision/reach
+failures first. Do not silently claim the root was recovered from the video.
+
+Start with a small, explicitly recorded placement translation relative to the
+fixed scene, preferring the floor plane and preserving supported foot height.
+Preserve the original root trajectory as the baseline; record the initial
+translation delta and any resulting trajectory adaptation separately. A changed
+initial placement must propagate coherently through the sequence, rather than
+introducing a first-frame jump or framewise teleportation. Keep joint limits,
+temporal continuity, foot support, and hand/object reach in the checks above.
+
+Do not move the camera, table, or reference object trajectory to conceal the
+robot displacement, scale the robot, or treat this as approval for arbitrary
+root rotations. Additional object/scene changes require their own attributable
+candidates. Report world-space and source-image deviations alongside any
+root-relative score. Root relocation is embodiment adaptation, not improved
+human-pose estimation. It is accepted only through the same comparative review.
+
+The December 12 frozen examples are a review baseline, not validated collision-
+free trajectories. The newest standalone room candidate and its motion pairing
+remain separate until their joint alignment/contact checks are performed.
