@@ -78,20 +78,25 @@ def main():
             directions.append(radial/max(np.linalg.norm(radial), 1e-9))
             digits.append(gaps[i])
         depths = {g: 0. for g in hand}
+        bottle_depths = {g: 0. for g in hand}
         for c in stable_contacts(m, d):
             # Only hand self-contact here: scene/body contacts of the moved
             # diagnostic bottle are outside this canonical search's scope.
             if int(c.geom1) in depths and int(c.geom2) in depths:
                 for g in (int(c.geom1), int(c.geom2)):
                     depths[g] = max(depths[g], -float(c.dist))
+            for g, h in ((int(c.geom1), int(c.geom2)), (int(c.geom2), int(c.geom1))):
+                if g in bottle_depths and h in obj:
+                    bottle_depths[g] = max(bottle_depths[g], -float(c.dist))
         opposition = [directions[0]@directions[i] for i in (1, 2)]
-        return gaps, np.array(digits), np.array(opposition), np.array(list(depths.values()))
+        return (gaps, np.array(digits), np.array(opposition),
+                np.array(list(depths.values())), np.array(list(bottle_depths.values())))
 
     def residual(x):
-        gaps, digits, opposition, self_depth = evaluate(x)
+        gaps, digits, opposition, self_depth, bottle_depth = evaluate(x)
         collision = np.maximum(.0001-gaps, 0)*1000
         return np.r_[collision, collision.max()*np.sqrt(len(collision)),
-                     self_depth*1000, np.maximum(digits-.00025, 0)*200,
+                     self_depth*1000, bottle_depth*1000, np.maximum(digits-.00025, 0)*200,
                      np.maximum(opposition+.5, 0)*10]
 
     def jacobian(x):
@@ -116,7 +121,7 @@ def main():
     for k, start in enumerate(starts):
         fit = least_squares(residual, np.clip(start, lo+1e-6, hi-1e-6),
                             jac=jacobian, bounds=(lo, hi), max_nfev=100)
-        gaps, digits, opposition, depths = evaluate(fit.x)
+        gaps, digits, opposition, depths, bottle_depth = evaluate(fit.x)
         try:
             supported = gravity_supported(m, d, oid)
             _, _, contacts = wrench_contacts(m, d, oid)
@@ -126,7 +131,7 @@ def main():
         row = dict(trial=k, solver_success=bool(fit.success), evaluations=fit.nfev,
                    object_profile_center_in_wrist=fit.x[:3].tolist(),
                    finger_qpos=fit.x[3:].tolist(),
-                   max_hand_object_penetration_m=float(max(0, -gaps.min())),
+                   max_hand_object_penetration_m=float(max(0, -gaps.min(), bottle_depth.max(initial=0))),
                    max_hand_self_penetration_m=float(depths.max(initial=0)),
                    digit_gaps_m=dict(zip(groups, map(float, digits))),
                    opposition_dots=opposition.tolist(), gravity_feasible=bool(supported),
