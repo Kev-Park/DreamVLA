@@ -40,6 +40,14 @@ def main():
                  a.audit/name/'predicted_object_ids.png']
         source, valid, before, after, labels = [cv2.imread(str(p), cv2.IMREAD_UNCHANGED) for p in paths]
         assert all(x is not None for x in (source, valid, before, after, labels))
+        colors = []
+        for image in (source, before, after):
+            if image.ndim == 3 and image.shape[2] == 4:
+                assert np.all(image[:, :, 3] == 255), 'Transparent pixels require explicit compositing'
+                image = image[:, :, :3]
+            assert image.ndim == 3 and image.shape[2] == 3
+            colors.append(image)
+        source, before, after = colors
         h, w = before.shape[:2]
         source = cv2.resize(source, (w, h), interpolation=cv2.INTER_AREA)
         valid = cv2.resize((valid > 0).astype(float), (w, h), interpolation=cv2.INTER_AREA) >= .99999
