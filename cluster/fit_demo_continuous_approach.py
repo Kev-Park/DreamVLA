@@ -13,14 +13,15 @@ from scipy.optimize import least_squares
 from fit_demo_dreamcontrol_hands import kin, belongs
 from demo_box_separation import stable_contacts
 from audit_demo_manifold_grasp import evaluate as manifold
+from demo_fit_room_proxies import build as build_room, penalties as room_penalties
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for key in ('source','parent','initial','destination'):p.add_argument(key,type=Path)
+    for key in ('source','parent','initial','room_glb','registration','destination'):p.add_argument(key,type=Path)
     p.add_argument('--end-frame',type=int,required=True)
     a=p.parse_args();end=a.end_frame
-    paths=[a.source/n for n in ('scene.xml','g1_motion.npz','object_motion.npz')]+[a.parent/'g1_motion.npz',a.parent/'motion_adaptation_receipt.json',a.initial/'g1_motion.npz']
+    paths=[a.source/n for n in ('scene.xml','g1_motion.npz','object_motion.npz')]+[a.parent/'g1_motion.npz',a.parent/'motion_adaptation_receipt.json',a.initial/'g1_motion.npz',a.room_glb,a.registration]
     hashes={str(p.resolve()):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     m=mujoco.MjModel.from_xml_path(str(paths[0]));m.opt.disableflags=0;d=mujoco.MjData(m)
     original=np.load(paths[1])['qpos'];values=dict(np.load(paths[3]));parent=values['qpos'];objects=np.load(paths[2])
@@ -35,11 +36,13 @@ def main():
     wrist=m.body('right_wrist_yaw_link').id;pelvis=m.body('pelvis').id;oid=m.body('demo_object').id;mc=int(m.body_mocapid[oid])
     robot={g for g in range(m.ngeom) if m.geom_contype[g] and belongs(m,int(m.geom_bodyid[g]),pelvis)}
     mutable=sorted(g for g in robot if m.body(int(m.geom_bodyid[g])).name.startswith(prefixes+('right_hand_',)))
+    m,room=build_room(paths[0],a.room_glb,a.registration,original[:end+1],[m.geom(g).name for g in mutable]);d=mujoco.MjData(m)
     def set_frame(frame,q):
         d.qpos[:]=q;d.mocap_pos[mc]=objects['position'][frame];d.mocap_quat[mc]=objects['quaternion_wxyz'][frame];kin(m,d)
     set_frame(end,parent[end]);check=manifold(m,d,oid)
     assert check['gravity_feasible'],'Endpoint must have independent static support'
     set_frame(end,parent[end]);assert max([0.]+[-float(c.dist) for c in stable_contacts(m,d) if int(c.geom1) in robot or int(c.geom2) in robot])<=1e-8
+    assert max(room_penalties(m,d,mutable,room,margin=0.).values())<=1e-7,'Endpoint intersects detailed room'
     endpoint_wrist=d.xpos[wrist].copy();source_wrist=[]
     for f in range(end+1):set_frame(f,original[f]);source_wrist.append(d.xpos[wrist].copy())
     source_wrist=np.array(source_wrist);t=np.arange(end+1)/end;smooth=t*t*(3-2*t)
@@ -75,6 +78,8 @@ def main():
             for c in stable_contacts(m,d):
                 for g in (int(c.geom1),int(c.geom2)):
                     if g in depths:depths[g]=max(depths[g],.00002-float(c.dist));worst=max(worst,-float(c.dist))
+            for g,value in room_penalties(m,d,mutable,room).items():
+                depths[g]=max(depths[g],value);worst=max(worst,value-.00002)
             parts.extend([error*300,np.array(list(depths.values()))*10000])
         parts.extend([np.diff(q,axis=0).ravel()*2,np.diff(q,n=2,axis=0).ravel()*20,(q-original[:end+1,adr]).ravel()*.2,(q[:,7:]-fixed[:,fa]).ravel()*3])
         calls+=1
@@ -82,7 +87,14 @@ def main():
             progress=dict(complete=False,residual_calls=calls,elapsed_seconds=time.time()-started,max_sample_penetration_m=worst,max_wrist_guide_error_m=wrist_error)
             (a.destination/'progress.json').write_text(json.dumps(progress,indent=2));print('APPROACH',json.dumps(progress),flush=True)
         return np.concatenate(parts)
-    result=least_squares(residual,controls[1:-1].ravel(),bounds=(lo,hi),max_nfev=80,diff_step=1e-4,ftol=1e-6)
+    def jacobian(x):
+        base=residual(x);matrix=np.empty((len(base),len(x)))
+        for j in range(len(x)):
+            step=.0001 if x[j]+.0001<=hi[j] else -.0001
+            assert lo[j]<=x[j]+step<=hi[j]
+            shifted=x.copy();shifted[j]+=step;matrix[:,j]=(residual(shifted)-base)/step
+        return matrix
+    result=least_squares(residual,controls[1:-1].ravel(),jac=jacobian,bounds=(lo,hi),max_nfev=80,ftol=1e-6)
     proposed=parent.copy();proposed[:end+1]=fixed;proposed[:end+1,adr]=curve(result.x)
     assert np.array_equal(proposed[0],original[0]);assert np.allclose(proposed[end],parent[end],atol=1e-12)
     changed=adr;unchanged=np.ones(m.nq,bool);unchanged[changed]=False
@@ -97,6 +109,7 @@ def main():
         changed_joint_names=[m.joint(j).name for j in joints+fingers],root_object_left_arm_legs_torso_unchanged=True,frame_range=[0,end],endpoint_static_support=True,
         initialization='Connected shape-preserving cubic arm/finger path from preceding candidate',objective='Wrist position guide, soft source-proximity finger prior, collision clearance, joint velocity/acceleration regularization; fixed endpoints',
         fitting_samples=len(samples),solver_success=bool(result.success),solver_message=str(result.message),residual_calls=calls,elapsed_seconds=time.time()-started,
+        jacobian_absolute_step_rad=.0001,room_proxy_coverage=room['coverage'],room_reach_bounds=room['source_bounds'],
         max_joint_step_rad=float(abs(np.diff(proposed[:,changed],axis=0)).max()),pending=['Independent dense collisions','Detailed-room clearance','Three-frame source/alternate comparisons','Loaded grasp/semantic assessment'])
     (a.destination/'motion_adaptation_receipt.json').write_text(json.dumps(receipt,indent=2));print('COMPLETE',json.dumps(receipt),flush=True)
 
