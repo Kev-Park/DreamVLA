@@ -31,6 +31,12 @@ def main():
                 and m.jnt_type[j]==mujoco.mjtJoint.mjJNT_HINGE]
         if len(joints)!=6:raise ValueError('Expected six-joint leg')
         qa=m.jnt_qposadr[joints];changed.extend(joints);foot=m.body(side+'_ankle_roll_link').id;previous=np.zeros(6)
+        # The support-only candidate brought the thigh into the resting hand.
+        # Include both hands against this leg without changing either arm.
+        hand_geoms=[g for g in range(m.ngeom) if '_hand_' in m.body(int(m.geom_bodyid[g])).name and m.geom_contype[g]]
+        leg_geoms=[g for g in range(m.ngeom) if m.body(int(m.geom_bodyid[g])).name.startswith(
+            tuple(side+'_'+part for part in ('hip_','knee_','ankle_'))) and m.geom_contype[g]]
+        clearance_pairs=[(g,h) for g in hand_geoms for h in leg_geoms]
         for f,seed in enumerate(q):
             gap=float(native[f][side+'_minimum_gap_m']);shift=max(0.,.0001-gap)
             if shift>.03:raise ValueError('Support shift outside small correction hypothesis')
@@ -43,7 +49,14 @@ def main():
                 d.qpos[:]=seed;d.qpos[qa]=x;mujoco.mj_kinematics(m,d)
                 angle=Rotation.from_matrix(orientation@d.xmat[foot].reshape(3,3).T).as_rotvec()
                 delta=x-seed[qa]
-                return np.r_[(d.xpos[foot]-target)*1000,angle*100,delta*.1,(delta-previous)*.5]
+                clearance=[max(.0001-mujoco.mj_geomDistance(m,d,g,h,.02,None),0.)*1000 for g,h in clearance_pairs]
+                return np.r_[(d.xpos[foot]-target)*1000,angle*100,clearance,delta*.1,(delta-previous)*.5]
+            def jacobian(x):
+                columns=[]
+                for j in range(len(x)):
+                    left=x.copy();right=x.copy();left[j]=max(lo[j],x[j]-.001);right[j]=min(hi[j],x[j]+.001)
+                    columns.append((residual(right)-residual(left))/(right[j]-left[j]))
+                return np.column_stack(columns)
             # Straight/hyperextended knees have a second-order shortening direction.
             # Include a flexed initialization rather than trusting one local branch.
             flexed=seed[qa].copy()
@@ -51,7 +64,7 @@ def main():
                 name=m.joint(j).name
                 if name==side+'_knee_joint':flexed[k]=max(.2,flexed[k]+.35)
                 elif name in (side+'_hip_pitch_joint',side+'_ankle_pitch_joint'):flexed[k]-=.175
-            fits=[least_squares(residual,np.clip(start,lo+1e-9,hi-1e-9),bounds=(lo,hi),max_nfev=100,
+            fits=[least_squares(residual,np.clip(start,lo+1e-9,hi-1e-9),jac=jacobian,bounds=(lo,hi),max_nfev=100,
                                 ftol=1e-9,xtol=1e-9,gtol=1e-9)
                   for start in (seed[qa]+previous,flexed)]
             fit=min(fits,key=lambda result:float(result.fun@result.fun))
@@ -74,7 +87,7 @@ def main():
     report=dict(candidate_only=True,accepted=False,input_sha256=hashes,
                 output_motion_sha256=hashlib.sha256((a.destination/'g1_motion.npz').read_bytes()).hexdigest(),
                 changed_joint_names=[m.joint(j).name for j in changed],root_arms_object_track_unchanged=True,
-                objective='Per-frame leg IK: fixed XY/orientation, vertical shift from support gap; position*1000 orientation*100 joint delta*.1 previous delta*.5; +/-0.75rad within physical limits; continuity and flexed-knee initializations',
+                objective='Per-frame leg IK: fixed XY/orientation, vertical shift from support gap; position*1000 orientation*100 hand/leg 100um clearance hinge*1000 joint delta*.1 previous delta*.5; +/-0.75rad within physical limits; continuity and flexed-knee initializations; 0.001rad finite-difference Jacobian',
                 fits=reports,max_target_error_m=max(r['position_error_m'] for r in reports),
                 limitations=['Support distance translated along room up is an initialization, not guaranteed clearance.',
                              'Requires registered-room audit, continuity checks and three-panel rendering.',
