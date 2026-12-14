@@ -7,7 +7,9 @@ from demo_grasp_contacts import gravity_supported, wrench_contacts
 
 
 def scene(hand_positions, object_positions=(0.,)):
-    hands = ''.join(f'<body name="right_hand_tip{i}" pos="{x} 0 {z}"><geom type="box" size=".01 .01 .01" friction=".5 .01 .001"/></body>'
+    # Spherical tips give unique closest points. Flat box patches have many
+    # equivalent closest points and cannot validate a point-contact model.
+    hands = ''.join(f'<body name="right_hand_tip{i}" pos="{x} 0 {z}"><geom type="sphere" size=".01" friction=".5 .01 .001"/></body>'
                     for i, (x, z) in enumerate(hand_positions))
     parts = ''.join(f'<geom name="part{i}" type="box" pos="{x} 0 0" size=".05 .05 .05" friction=".5 .01 .001"/>'
                     for i, x in enumerate(object_positions))
