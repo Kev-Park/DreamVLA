@@ -45,6 +45,9 @@ def build(scene_xml, room_glb, registration, qposes, mutable_names):
             names.append(name);minimum.append(vertices.min(axis=0));maximum.append(vertices.max(axis=0));record.update(status='convex_proxy',geom_name=name)
         coverage.append(record)
     model=mujoco.MjModel.from_xml_string(ET.tostring(root,encoding='unicode'))
+    # The source XML is kinematic and disables constraints. Recompilation must
+    # retain the fitter's explicit collision-enabled mode, not the XML flag.
+    model.opt.disableflags=0
     assert model.nq==original.nq and model.nv==original.nv
     # MuJoCo groups world geoms before child-body geoms, so appended world
     # proxies can renumber originals. Preserve identity through names.
