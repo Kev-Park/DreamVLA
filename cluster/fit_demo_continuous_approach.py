@@ -20,8 +20,11 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for key in ('source','parent','initial','room_glb','registration','destination'):p.add_argument(key,type=Path)
     p.add_argument('--end-frame',type=int,required=True)
+    p.add_argument('--contact-audits',nargs='+',type=Path,
+                   help='Independent collision reports identifying intervals needing extra control points')
     a=p.parse_args();end=a.end_frame
     paths=[a.source/n for n in ('scene.xml','g1_motion.npz','object_motion.npz')]+[a.parent/'g1_motion.npz',a.parent/'motion_adaptation_receipt.json',a.initial/'g1_motion.npz',a.room_glb,a.registration]
+    paths+=a.contact_audits or []
     hashes={str(p.resolve()):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     m=mujoco.MjModel.from_xml_path(str(paths[0]));m.opt.disableflags=0;d=mujoco.MjData(m)
     original=np.load(paths[1])['qpos'];values=dict(np.load(paths[3]));parent=values['qpos'];objects=np.load(paths[2])
@@ -53,12 +56,21 @@ def main():
     fixed=original[:end+1].copy()
     fixed[:,fa]=(1-weights[:end+1,None])*original[:end+1,fa]+weights[:end+1,None]*parent[end,fa]
     fixed[0,fa]=original[0,fa];fixed[-1,fa]=parent[end,fa]
-    knots=np.unique(np.r_[np.linspace(0,end,8),end-4,end-2]);start=original[0,adr];finish=parent[end,adr]
+    contact_frames=[]
+    for audit_path in a.contact_audits or []:
+        audit=json.loads(audit_path.read_text())
+        assert audit['samples']>len(original), 'Require subframe collision evidence'
+        for pair in audit['worst_pairs'].values():
+            if pair['depth_m']>.0001:
+                frame=float(pair['frame'])+float(pair.get('fraction',0.))
+                if 0<frame<end:contact_frames.append(frame)
+    added_knots=sorted({f for frame in contact_frames for f in range(int(np.floor(frame))-1,int(np.ceil(frame))+2) if 0<f<end})
+    knots=np.unique(np.r_[np.linspace(0,end,8),end-4,end-2,added_knots]);start=original[0,adr];finish=parent[end,adr]
     controls=np.column_stack([np.interp(knots,np.arange(len(initial)),initial[:,j]) for j in adr])
     lo=np.tile(m.jnt_range[joints+fingers,0],len(knots)-2);hi=np.tile(m.jnt_range[joints+fingers,1],len(knots)-2)
     samples=[];velocity=np.zeros(m.nv)
     for f in range(end+1):
-        for fraction in ([0.,.5] if f<end else [0.]):
+        for fraction in ([0.,.25,.5,.75] if f<end else [0.]):
             pose=fixed[f].copy();position=objects['position'][f].copy();quat=objects['quaternion_wxyz'][f].copy();target=guide[f].copy()
             if fraction:
                 mujoco.mj_differentiatePos(m,velocity,1.,fixed[f],fixed[f+1]);mujoco.mj_integratePos(m,pose,velocity,fraction)
@@ -110,6 +122,7 @@ def main():
         changed_joint_names=[m.joint(j).name for j in joints+fingers],root_object_left_arm_legs_torso_unchanged=True,frame_range=[0,end],endpoint_static_support=True,
         initialization='Connected shape-preserving cubic arm/finger path from preceding candidate',objective='Wrist position guide, soft source-proximity finger prior, collision clearance, joint velocity/acceleration regularization; fixed endpoints',
         fitting_samples=len(samples),solver_success=bool(result.success),solver_message=str(result.message),residual_calls=calls,elapsed_seconds=time.time()-started,
+        control_knots=knots.tolist(),audit_contact_frames=sorted(set(contact_frames)),added_contact_knots=added_knots,
         jacobian_absolute_step_rad=.0001,room_proxy_coverage=room['coverage'],room_reach_bounds=room['source_bounds'],
         max_joint_step_rad=float(abs(np.diff(proposed[:,changed],axis=0)).max()),pending=['Independent dense collisions','Detailed-room clearance','Three-frame source/alternate comparisons','Loaded grasp/semantic assessment'])
     (a.destination/'motion_adaptation_receipt.json').write_text(json.dumps(receipt,indent=2));print('COMPLETE',json.dumps(receipt),flush=True)
