@@ -11,12 +11,13 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('sources', type=Path)
 p.add_argument('destination', type=Path)
 p.add_argument('--renders', type=Path, nargs='+', required=True)
+p.add_argument('--clips', type=int, nargs='+', choices=range(1, 7), default=list(range(1, 7)))
 a = p.parse_args()
 a.destination.mkdir(parents=True, exist_ok=False)
 cv2.setNumThreads(1)
 rows = []
 for render_root in a.renders:
-    for clip in range(1, 7):
+    for clip in dict.fromkeys(a.clips):
         name = f'clip{clip:02d}'
         src = a.sources / name
         render = render_root / name
@@ -65,4 +66,6 @@ for render_root in a.renders:
         (out / 'static_alignment.json').write_text(json.dumps(row, indent=2))
         rows.append(row)
         print('STATIC_ALIGNMENT', render_root.name, clip, row['mean_absolute_srgb_error'], flush=True)
-(a.destination / 'static_alignment_summary.json').write_text(json.dumps(dict(complete=True, rows=rows), indent=2))
+(a.destination / 'static_alignment_summary.json').write_text(json.dumps(
+    dict(complete=True, requested_clips=list(dict.fromkeys(a.clips)),
+         all_six_clips=set(a.clips) == set(range(1, 7)), rows=rows), indent=2))

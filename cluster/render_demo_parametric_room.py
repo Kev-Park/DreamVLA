@@ -17,6 +17,8 @@ p = argparse.ArgumentParser()
 p.add_argument('assemblies', type=Path)
 p.add_argument('rooms', type=Path)
 p.add_argument('destination', type=Path)
+p.add_argument('--clips', type=int, nargs='+', choices=range(1, 7), default=list(range(1, 7)),
+               help='Render selected clips into a new output directory; existing outputs are never overwritten')
 p.add_argument('--export-only', action='store_true', help='Publish a GLB display cache without rendering or changing geometry')
 a = p.parse_args()
 a.destination.mkdir(parents=True, exist_ok=False)
@@ -115,7 +117,7 @@ def table_accessories(spec):
 
 
 receipts = []
-for clip in range(1, 7):
+for clip in dict.fromkeys(a.clips):
     name = f'clip{clip:02d}'
     assembly_path = a.assemblies/name/'parametric_assemblies.json'
     room_path = a.rooms/name/'room_planes.json'
