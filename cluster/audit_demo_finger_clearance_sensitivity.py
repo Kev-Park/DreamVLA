@@ -44,16 +44,20 @@ def main():
         d.mocap_quat[mocap] /= np.linalg.norm(d.mocap_quat[mocap])
         def measure(pose):
             d.qpos[:] = pose; kin(m,d)
-            contacts = stable_contacts(m,d)
-            return max((max(0.,-float(c.dist)) for c in contacts),default=0.)
+            contacts = list(stable_contacts(m,d))
+            depth=max((max(0.,-float(c.dist)) for c in contacts),default=0.)
+            direct=max((max(0.,-mujoco.mj_geomDistance(m,d,int(c.geom1),int(c.geom2),.02,None)) for c in contacts),default=0.)
+            return depth,direct
         baseline = measure(seed); trials = []
         for j in joints:
             address = int(m.jnt_qposadr[j])
             for delta in (-.1,-.05,.05,.1):
                 pose = seed.copy(); pose[address] += delta
                 if m.jnt_limited[j] and not m.jnt_range[j,0] <= pose[address] <= m.jnt_range[j,1]: continue
-                trials.append(dict(joint=m.joint(j).name,delta_rad=delta,max_contact_penetration_m=measure(pose)))
-        rows.append(dict(frame=frame,fraction=fraction,baseline_penetration_m=baseline,
+                contact,direct=measure(pose)
+                trials.append(dict(joint=m.joint(j).name,delta_rad=delta,max_contact_penetration_m=contact,
+                                   max_direct_penetration_m=direct))
+        rows.append(dict(frame=frame,fraction=fraction,baseline_penetration_m=baseline[0],baseline_direct_penetration_m=baseline[1],
                          trials=sorted(trials,key=lambda r:r['max_contact_penetration_m'])))
         print('SENSITIVITY_SAMPLE',frame,fraction,flush=True)
     if any(hashlib.sha256(p.read_bytes()).hexdigest()!=hashes[str(p.resolve())] for p in paths):
