@@ -24,6 +24,15 @@ try:
         name=f'clip{clip:02d}';folder=src/name;out=dst/name;out.mkdir()
         state.update(active_clip=name);receipt()
         inputs={n:hashlib.sha256((folder/n).read_bytes()).hexdigest() for n in ['scene.xml','g1_motion.npz','object_motion.npz','retarget_receipt.json']}
+        adaptation_path=folder/'motion_adaptation_receipt.json'
+        adaptation=json.loads(adaptation_path.read_text()) if adaptation_path.exists() else None
+        if adaptation is not None:
+            if adaptation['output_motion_sha256']!=inputs['g1_motion.npz']:
+                raise ValueError('Adaptation receipt/motion mismatch')
+            inputs['motion_adaptation_receipt.json']=hashlib.sha256(adaptation_path.read_bytes()).hexdigest()
+        state['source_motion_modified']=adaptation is not None
+        state['source_motion_change']=adaptation
+        receipt()
         meta=json.loads((folder/'retarget_receipt.json').read_text());motion=np.load(folder/'g1_motion.npz');obj=np.load(folder/'object_motion.npz')
         fps=float(motion['fps']);count=len(motion['qpos'])
         assert count==len(obj['position'])==len(obj['quaternion_wxyz'])
@@ -53,7 +62,8 @@ try:
                 for panel,label in zip(panels,['Original video','Existing robot + scene: source camera','Existing robot + scene: alternate camera']):
                     cv2.rectangle(panel,(0,0),(610,32),(0,0,0),-1);cv2.putText(panel,label,(8,22),cv2.FONT_HERSHEY_SIMPLEX,.45,(255,255,255),1)
                 image=np.concatenate(panels,axis=1)
-                cv2.putText(image,f'{name} frame {f} / {count-1} | {f/fps:.2f}s | kinematic replay, unvalidated contacts',(8,468),cv2.FONT_HERSHEY_SIMPLEX,.5,(255,255,0),1)
+                status='arm/object candidate; unvalidated contacts' if adaptation is not None else 'kinematic replay, unvalidated contacts'
+                cv2.putText(image,f'{name} frame {f} / {count-1} | {f/fps:.2f}s | {status}',(8,468),cv2.FONT_HERSHEY_SIMPLEX,.5,(255,255,0),1)
                 writer.stdin.write(image.tobytes())
                 if f in [0,count//2,count-1]:cv2.imwrite(str(out/f'frame_{f:04d}.jpg'),cv2.cvtColor(image,cv2.COLOR_RGB2BGR))
                 if f%60==0:print(name,f,'/',count,flush=True)
