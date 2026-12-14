@@ -36,7 +36,9 @@ def main():
             if shift>.03:raise ValueError('Support shift outside small correction hypothesis')
             d.qpos[:]=seed;mujoco.mj_kinematics(m,d)
             target=d.xpos[foot].copy()+up*shift;orientation=d.xmat[foot].reshape(3,3).copy()
-            lo=np.maximum(m.jnt_range[joints,0],seed[qa]-.5);hi=np.minimum(m.jnt_range[joints,1],seed[qa]+.5)
+            # The prior candidate saturated the knee's correction bound while
+            # remaining well inside its physical range. Retain physical limits.
+            lo=np.maximum(m.jnt_range[joints,0],seed[qa]-.75);hi=np.minimum(m.jnt_range[joints,1],seed[qa]+.75)
             def residual(x):
                 d.qpos[:]=seed;d.qpos[qa]=x;mujoco.mj_kinematics(m,d)
                 angle=Rotation.from_matrix(orientation@d.xmat[foot].reshape(3,3).T).as_rotvec()
@@ -72,7 +74,7 @@ def main():
     report=dict(candidate_only=True,accepted=False,input_sha256=hashes,
                 output_motion_sha256=hashlib.sha256((a.destination/'g1_motion.npz').read_bytes()).hexdigest(),
                 changed_joint_names=[m.joint(j).name for j in changed],root_arms_object_track_unchanged=True,
-                objective='Per-frame leg IK: fixed XY/orientation, vertical shift from support gap; position*1000 orientation*100 joint delta*.1 previous delta*.5; +/-0.5rad; continuity and flexed-knee initializations',
+                objective='Per-frame leg IK: fixed XY/orientation, vertical shift from support gap; position*1000 orientation*100 joint delta*.1 previous delta*.5; +/-0.75rad within physical limits; continuity and flexed-knee initializations',
                 fits=reports,max_target_error_m=max(r['position_error_m'] for r in reports),
                 limitations=['Support distance translated along room up is an initialization, not guaranteed clearance.',
                              'Requires registered-room audit, continuity checks and three-panel rendering.',
