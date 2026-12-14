@@ -1,0 +1,151 @@
+"""Search fitted-bottle placement within a fixed wrist, without editing a trajectory.
+
+This diagnostic removes the arm IK limitation from an enclosure search. A passing
+pose still needs inverse wrist placement, sequence fitting and the full audits.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import mujoco
+import numpy as np
+from scipy.optimize import least_squares
+
+from fit_demo_dreamcontrol_hands import kin
+from demo_box_separation import stable_contacts
+from demo_grasp_contacts import gravity_supported, wrench_contacts
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source', type=Path)
+    parser.add_argument('destination', type=Path)
+    parser.add_argument('--frame', type=int, required=True)
+    args = parser.parse_args()
+    paths = [args.source.resolve()/name for name in
+             ('scene.xml', 'g1_motion.npz', 'object_motion.npz')]
+    hashes = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+    m = mujoco.MjModel.from_xml_path(str(paths[0]))
+    m.opt.disableflags = 0
+    d = mujoco.MjData(m)
+    seed = np.load(paths[1])['qpos'][args.frame].copy()
+    objects = np.load(paths[2])
+    oid = m.body('demo_object').id
+    mc = int(m.body_mocapid[oid])
+    d.qpos[:] = seed
+    original_pos = objects['position'][args.frame].copy()
+    d.mocap_pos[mc] = original_pos
+    d.mocap_quat[mc] = objects['quaternion_wxyz'][args.frame]
+    kin(m, d)
+    wrist = m.body('right_wrist_yaw_link').id
+    rotation = d.xmat[wrist].reshape(3, 3).copy()
+    origin = d.xpos[wrist].copy()
+    first = m.geom('fitted_bottle_frustum_0').id
+    last = m.geom('fitted_bottle_frustum_39').id
+    original_center = (d.geom_xpos[first]+d.geom_xpos[last])/2
+    original_local = rotation.T@(original_center-origin)
+    axis = d.geom_xpos[last]-d.geom_xpos[first]
+    axis /= np.linalg.norm(axis)
+    joints = [j for j in range(m.njnt)
+              if m.joint(j).name.startswith('right_hand_')
+              and m.jnt_type[j] == mujoco.mjtJoint.mjJNT_HINGE]
+    qa = m.jnt_qposadr[joints]
+    hand = [g for g in range(m.ngeom) if m.geom_contype[g]
+            and m.body(int(m.geom_bodyid[g])).name.startswith('right_hand_')]
+    obj = np.flatnonzero((m.geom_bodyid == oid) & (m.geom_contype != 0))
+    pairs = [(g, int(h)) for g in hand for h in obj]
+    groups = {digit: [i for i, (g, h) in enumerate(pairs)
+                      if '_'+digit+'_' in m.body(int(m.geom_bodyid[g])).name]
+              for digit in ('thumb', 'index', 'middle')}
+    assert len(joints) == 7 and all(groups.values())
+    lo = np.r_[[.06, -.10, -.09], m.jnt_range[joints, 0]]
+    hi = np.r_[[.21, .14, .09], m.jnt_range[joints, 1]]
+
+    def evaluate(x):
+        d.qpos[:] = seed
+        d.qpos[qa] = x[3:]
+        d.mocap_pos[mc] = original_pos+rotation@(x[:3]-original_local)
+        kin(m, d)
+        center = (d.geom_xpos[first]+d.geom_xpos[last])/2
+        gaps = np.array([mujoco.mj_geomDistance(m, d, g, h, .10, None)
+                         for g, h in pairs])
+        directions, digits = [], []
+        for indices in groups.values():
+            i = min(indices, key=lambda i: gaps[i])
+            radial = d.geom_xpos[pairs[i][0]]-center
+            radial -= axis*(radial@axis)
+            directions.append(radial/max(np.linalg.norm(radial), 1e-9))
+            digits.append(gaps[i])
+        depths = {g: 0. for g in hand}
+        for c in stable_contacts(m, d):
+            # Only hand self-contact here: scene/body contacts of the moved
+            # diagnostic bottle are outside this canonical search's scope.
+            if int(c.geom1) in depths and int(c.geom2) in depths:
+                for g in (int(c.geom1), int(c.geom2)):
+                    depths[g] = max(depths[g], -float(c.dist))
+        opposition = [directions[0]@directions[i] for i in (1, 2)]
+        return gaps, np.array(digits), np.array(opposition), np.array(list(depths.values()))
+
+    def residual(x):
+        gaps, digits, opposition, self_depth = evaluate(x)
+        collision = np.maximum(.0001-gaps, 0)*1000
+        return np.r_[collision, collision.max()*np.sqrt(len(collision)),
+                     self_depth*1000, np.maximum(digits-.00025, 0)*200,
+                     np.maximum(opposition+.5, 0)*10]
+
+    def jacobian(x):
+        columns = []
+        for j in range(len(x)):
+            h = .0002 if j < 3 else .001
+            left, right = x.copy(), x.copy()
+            left[j], right[j] = max(lo[j], x[j]-h), min(hi[j], x[j]+h)
+            columns.append((residual(right)-residual(left))/(right[j]-left[j]))
+        return np.column_stack(columns)
+
+    starts = [np.r_[original_local, seed[qa]]]
+    rng = np.random.default_rng(20261214)
+    for y in (-.04, .02, .08):
+        for thumb in (-.9, 0., .9):
+            x = np.r_[[.14, y, 0.], seed[qa]]
+            x[3] = thumb
+            x[4:] += rng.uniform(-.2, .2, 6)
+            starts.append(x)
+    args.destination.mkdir(parents=True, exist_ok=False)
+    rows, parameters = [], []
+    for k, start in enumerate(starts):
+        fit = least_squares(residual, np.clip(start, lo+1e-6, hi-1e-6),
+                            jac=jacobian, bounds=(lo, hi), max_nfev=100)
+        gaps, digits, opposition, depths = evaluate(fit.x)
+        try:
+            supported = gravity_supported(m, d, oid)
+            _, _, contacts = wrench_contacts(m, d, oid)
+            error = None
+        except ValueError as exc:
+            supported, contacts, error = False, [], str(exc)
+        row = dict(trial=k, solver_success=bool(fit.success), evaluations=fit.nfev,
+                   object_profile_center_in_wrist=fit.x[:3].tolist(),
+                   finger_qpos=fit.x[3:].tolist(),
+                   max_hand_object_penetration_m=float(max(0, -gaps.min())),
+                   max_hand_self_penetration_m=float(depths.max(initial=0)),
+                   digit_gaps_m=dict(zip(groups, map(float, digits))),
+                   opposition_dots=opposition.tolist(), gravity_feasible=bool(supported),
+                   contacts=contacts, diagnostic_error=error)
+        rows.append(row)
+        parameters.append(fit.x)
+        (args.destination/'progress.json').write_text(json.dumps(dict(complete=False, trials=rows), indent=2))
+        print('WRIST_ENCLOSURE', k, row['max_hand_object_penetration_m'], supported, flush=True)
+    assert all(hashlib.sha256(p.read_bytes()).hexdigest() == hashes[str(p)] for p in paths)
+    np.savez(args.destination/'canonical_parameters.npz', parameters=parameters)
+    (args.destination/'report.json').write_text(json.dumps(dict(
+        complete=True, accepted=False, candidate_only=True, input_sha256=hashes,
+        frame=args.frame, finger_joint_names=[m.joint(j).name for j in joints],
+        original_profile_center_in_wrist=original_local.tolist(), trials=rows,
+        limitations=['Object translated relative to fixed wrist for diagnostic search only.',
+                     'No trajectory output and no object track modification.',
+                     'Static friction-cone feasibility is not a dynamic grasp test.',
+                     'Inverse wrist fit, full scene clearance, temporal and source/video audits remain required.']), indent=2))
+
+
+if __name__ == '__main__':
+    main()
