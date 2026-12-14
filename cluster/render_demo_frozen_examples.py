@@ -7,6 +7,7 @@ p=argparse.ArgumentParser()
 p.add_argument('source',type=Path)
 p.add_argument('destination',type=Path)
 p.add_argument('--gpu',type=int,required=True)
+p.add_argument('--clips',type=int,nargs='+',choices=range(1,7),default=list(range(1,7)))
 a=p.parse_args();src=a.source.resolve();dst=a.destination.resolve()
 dst.mkdir(parents=True,exist_ok=False)
 scripts=Path(__file__).resolve().parent;owner=os.getpid();selected=[]
@@ -19,7 +20,7 @@ try:
     os.environ.update(MUJOCO_GL='egl',MUJOCO_EGL_DEVICE_ID=str(a.gpu),OMP_NUM_THREADS='1',OPENBLAS_NUM_THREADS='1')
     import cv2, mujoco, numpy as np
     from scipy.spatial.transform import Rotation
-    for clip in range(1,7):
+    for clip in dict.fromkeys(a.clips):
         name=f'clip{clip:02d}';folder=src/name;out=dst/name;out.mkdir()
         state.update(active_clip=name);receipt()
         inputs={n:hashlib.sha256((folder/n).read_bytes()).hexdigest() for n in ['scene.xml','g1_motion.npz','object_motion.npz','retarget_receipt.json']}
