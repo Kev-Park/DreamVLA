@@ -13,6 +13,7 @@ def gravity_supported(m,d,oid):
 
 def wrench_contacts(m,d,oid):
  obj=np.flatnonzero((m.geom_bodyid==oid)&(m.geom_contype!=0));columns=[];sides=[];contacts=[]
+ hulls={}
  def surface(point,h):
   rotation=d.geom_xmat[h].reshape(3,3);x=rotation.T@(point-d.geom_xpos[h]);size=m.geom_size[h]
   if m.geom_type[h]==mujoco.mjtGeom.mjGEOM_BOX:
@@ -24,7 +25,19 @@ def wrench_contacts(m,d,oid):
    radius=np.linalg.norm(x[:2]);radial=radius-size[0];cap=abs(x[2])-size[1]
    if radial>=cap:normal=np.r_[x[:2]/max(radius,1e-12),0.];distance=radial
    else:normal=np.array([0.,0.,1. if x[2]>=0 else -1.]);distance=cap
-  else:raise ValueError('Static grasp diagnostic requires box/cylinder object geometry')
+  elif m.geom_type[h]==mujoco.mjtGeom.mjGEOM_MESH:
+   # MuJoCo mesh colliders are convex hulls. Its stored vertices and geom
+   # transform share the compiled local frame, including mesh recentering.
+   # Plane residuals identify whether a distance-query endpoint is on that
+   # collider; they are not used as a substitute for mj_geomDistance.
+   mesh=int(m.geom_dataid[h])
+   if mesh not in hulls:
+    from scipy.spatial import ConvexHull
+    start=int(m.mesh_vertadr[mesh]);count=int(m.mesh_vertnum[mesh])
+    hulls[mesh]=ConvexHull(np.asarray(m.mesh_vert[start:start+count],dtype=float)).equations
+   planes=hulls[mesh];signed=planes[:,:3]@x+planes[:,3];face=int(np.argmax(signed))
+   normal=planes[face,:3];distance=float(signed[face])
+  else:raise ValueError('Static grasp diagnostic requires box/cylinder/convex-mesh object geometry')
   return float(abs(distance)),rotation@normal
  for g in range(m.ngeom):
   name=mujoco.mj_id2name(m,mujoco.mjtObj.mjOBJ_BODY,int(m.geom_bodyid[g])) or ''
