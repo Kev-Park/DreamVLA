@@ -20,7 +20,7 @@ def main():
     audit=json.loads(paths[3].read_text());obj=m.body('demo_object').id;mc=int(m.body_mocapid[obj])
     joints=[j for j in range(m.njnt) if m.joint(j).name.startswith('right_hand_') and m.jnt_type[j]==mujoco.mjtJoint.mjJNT_HINGE]
     qa=m.jnt_qposadr[joints]
-    times=sorted(set((int(f),0.) for f in np.linspace(0,len(q)-1,32)) | {(r['frame'],r['fraction']) for r in audit['worst_pairs'].values()})
+    times=sorted(set((f,0.) for f in range(len(q))) | {(r['frame'],r['fraction']) for r in audit['worst_pairs'].values()})
     hand=[g for g in range(m.ngeom) if m.body(int(m.geom_bodyid[g])).name.startswith('right_hand_') and m.geom_contype[g]]
     other=[g for g in range(m.ngeom) if g not in hand and m.geom_contype[g]]
     poses=[];positions=[];rotations=[];velocity=np.zeros(m.nv);pairs=set()
@@ -47,13 +47,21 @@ def main():
             for g,h in pairs:
                 gap=mujoco.mj_geomDistance(m,d,g,h,.02,None)
                 rows.append(max(.0001-gap,0.)*1000.)
-        return np.r_[rows,delta*.5]
+        # Penalize the worst pair as well as aggregate intersections.
+        return np.r_[rows,max(rows,default=0.)*np.sqrt(len(rows)),delta*.5]
     lower=np.maximum(-.2,np.max(m.jnt_range[joints,0]-q[:,qa],axis=0))
     upper=np.minimum(.2,np.min(m.jnt_range[joints,1]-q[:,qa],axis=0))
     # Avoid near-zero trust-region steps when the unchanged pose is on a bound.
     initial=np.clip(np.zeros(len(joints)),lower+.1*(upper-lower),upper-.1*(upper-lower))
     baseline_residual=residual(np.zeros(len(joints)))
-    fit=least_squares(residual,initial,bounds=(lower,upper),max_nfev=100,
+    def jacobian(delta):
+        columns=[]
+        for j in range(len(delta)):
+            left=delta.copy();right=delta.copy()
+            left[j]=max(lower[j],delta[j]-.001);right[j]=min(upper[j],delta[j]+.001)
+            columns.append((residual(right)-residual(left))/(right[j]-left[j]))
+        return np.column_stack(columns)
+    fit=least_squares(residual,initial,jac=jacobian,bounds=(lower,upper),max_nfev=100,
                       ftol=1e-8,xtol=1e-8,gtol=1e-8)
     proposed=q.copy();proposed[:,qa]+=fit.x
     body=[]
@@ -74,7 +82,7 @@ def main():
                 optimizer_success=bool(fit.success),optimizer_message=str(fit.message),evaluations=fit.nfev,
                 baseline_squared_residual=float(baseline_residual@baseline_residual),final_squared_residual=float(fit.fun@fit.fun),
                 sample_count=len(times),pair_count=len(pairs),frames=len(q),
-                objective='100um sampled clearance hinge*1000 plus constant finger offset*.5, bounded +/-0.2rad',
+                objective='100um clearance hinge*1000 at all native frames plus audited worst times; worst residual weighted sqrt(pair-sample count); constant offset*.5, bounded +/-0.2rad; Jacobian step 0.001rad',
                 root_arms_object_track_unchanged=True,
                 limitations=['Sampled initialization only; full collision audit and three-panel video required.',
                              'No force closure, dynamic stability or task-semantic certification.'])
