@@ -91,6 +91,8 @@ def main():
     robot = [g for g in range(model.ngeom)
              if belongs(model, int(model.geom_bodyid[g]), pelvis)
              and (model.geom_contype[g] or model.geom_conaffinity[g])]
+    original_bottle = [g for g in range(original.ngeom) if original.geom_bodyid[g] == obj]
+    original_robot = [original.geom(model.geom(g).name).id for g in robot]
     worst = {}; samples = []; velocity = np.zeros(model.nv)
     for frame in range(len(qpos)):
         for fraction in ([0, .25, .5, .75] if frame + 1 < len(qpos) else [0]):
@@ -105,6 +107,16 @@ def main():
             quat /= np.linalg.norm(quat)
             d.qpos[:] = q; d.mocap_pos[mocap] = pos; d.mocap_quat[mocap] = quat
             mujoco.mj_kinematics(model, d)
+            data.qpos[:] = q; data.mocap_pos[mocap] = pos; data.mocap_quat[mocap] = quat
+            mujoco.mj_kinematics(original, data)
+            baseline_minimum = .1
+            for g in original_robot:
+                distances = np.linalg.norm(data.geom_xpos[original_bottle]-data.geom_xpos[g], axis=1)
+                nearby = np.flatnonzero(distances <= original.geom_rbound[original_bottle]+original.geom_rbound[g]+.1)
+                for index in nearby:
+                    gap = float(mujoco.mj_geomDistance(original, data, g, original_bottle[index], .1, None))
+                    if not np.isfinite(gap): raise ValueError('Nonfinite baseline gap')
+                    baseline_minimum = min(baseline_minimum, gap)
             minimum = .1
             for g in robot:
                 distances = np.linalg.norm(d.geom_xpos[bottle]-d.geom_xpos[g], axis=1)
@@ -118,7 +130,8 @@ def main():
                         if -gap > worst.get(name, {}).get('depth_m', 0):
                             worst[name] = dict(depth_m=-gap, frame=frame, fraction=fraction,
                                                body=model.body(int(model.geom_bodyid[g])).name)
-            samples.append(dict(frame=frame, fraction=fraction, minimum_robot_bottle_gap_m=minimum))
+            samples.append(dict(frame=frame, fraction=fraction, minimum_robot_bottle_gap_m=minimum,
+                                original_minimum_robot_bottle_gap_m=baseline_minimum))
     for path in files:
         if hashlib.sha256(path.read_bytes()).hexdigest() != hashes[str(path.resolve())]:
             raise ValueError('Source changed during audit')
@@ -131,6 +144,8 @@ def main():
                   collision_query_method='Direct mj_geomDistance, independent of contact exclusions and explicit pair filters',
                   maximum_robot_bottle_penetration_m=max(0., -min(s['minimum_robot_bottle_gap_m'] for s in samples)),
                   samples_penetration_over_1mm=sum(s['minimum_robot_bottle_gap_m'] < -.001 for s in samples),
+                  original_maximum_robot_bottle_penetration_m=max(0., -min(s['original_minimum_robot_bottle_gap_m'] for s in samples)),
+                  original_samples_penetration_over_1mm=sum(s['original_minimum_robot_bottle_gap_m'] < -.001 for s in samples),
                   worst_pairs=worst,
                   limitations=['Geometry is registered to an approximate manual mask at one frame.',
                                'No force, grasp validity, task semantics or continuous-time certification.',
