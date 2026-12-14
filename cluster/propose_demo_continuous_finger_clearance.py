@@ -15,6 +15,7 @@ def main():
     p.add_argument('source',type=Path);p.add_argument('destination',type=Path)
     a=p.parse_args();source=a.source.resolve()
     paths=[source/n for n in ('scene.xml','g1_motion.npz','object_motion.npz')]
+    if (source/'motion_adaptation_receipt.json').exists():paths.append(source/'motion_adaptation_receipt.json')
     hashes={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     m=mujoco.MjModel.from_xml_path(str(paths[0]));d=mujoco.MjData(m);m.opt.disableflags=0
     values=dict(np.load(paths[1]));q=values['qpos'];o=np.load(paths[2]);fps=float(values['fps'])
@@ -32,17 +33,29 @@ def main():
             for n in neighbors:
                 lower=np.maximum(lower,deltas[n]-step);upper=np.minimum(upper,deltas[n]+step)
             if np.any(lower>=upper):raise ValueError('Continuity bounds infeasible')
-            d.mocap_pos[mc]=o['position'][f];d.mocap_quat[mc]=o['quaternion_wxyz'][f]
             def residual(x):
-                d.qpos[:]=q[f];d.qpos[qa]+=x;kin(m,d)
-                gaps=[max(.0001-mujoco.mj_geomDistance(m,d,g,h,.02,None),0.)*1000 for g,h in pairs]
-                # Include observed self/environment contacts, with fixed vector size.
-                by_geom={g:0. for g in hand}
-                for c in stable_contacts(m,d):
-                    for g in (int(c.geom1),int(c.geom2)):
-                        if g in by_geom:by_geom[g]=max(by_geom[g],-float(c.dist)*1000)
+                current=q[f].copy();current[qa]+=x
+                samples=[(current,o['position'][f],o['quaternion_wxyz'][f])]
+                for n in neighbors:
+                    neighbor=q[n].copy();neighbor[qa]+=deltas[n]
+                    velocity=np.zeros(m.nv);mujoco.mj_differentiatePos(m,velocity,1.,current,neighbor)
+                    r=o['quaternion_wxyz'][f];s=o['quaternion_wxyz'][n];s=s if r@s>=0 else -s
+                    for fraction in (.25,.5,.75):
+                        pose=current.copy();mujoco.mj_integratePos(m,pose,velocity,fraction)
+                        rotation=(1-fraction)*r+fraction*s;rotation/=np.linalg.norm(rotation)
+                        samples.append((pose,(1-fraction)*o['position'][f]+fraction*o['position'][n],rotation))
+                gaps=[];contact_rows=[]
+                for pose,pos,rot in samples:
+                    d.qpos[:]=pose;d.mocap_pos[mc]=pos;d.mocap_quat[mc]=rot;kin(m,d)
+                    gaps.extend(max(.0001-mujoco.mj_geomDistance(m,d,g,h,.02,None),0.)*1000 for g,h in pairs)
+                    # Include observed self/environment contacts, with fixed vector size.
+                    by_geom={g:0. for g in hand}
+                    for c in stable_contacts(m,d):
+                        for g in (int(c.geom1),int(c.geom2)):
+                            if g in by_geom:by_geom[g]=max(by_geom[g],-float(c.dist)*1000)
+                    contact_rows.extend(by_geom.values())
                 continuity=np.concatenate([(x-deltas[n])*2 for n in neighbors])
-                return np.r_[gaps,list(by_geom.values()),max(gaps)*np.sqrt(len(gaps)),x*.5,continuity]
+                return np.r_[gaps,contact_rows,max(gaps)*np.sqrt(len(gaps)),x*.5,continuity]
             def jacobian(x):
                 columns=[]
                 for j in range(len(x)):
@@ -71,7 +84,7 @@ def main():
                 output_motion_sha256=hashlib.sha256((a.destination/'g1_motion.npz').read_bytes()).hexdigest(),
                 changed_joint_names=[m.joint(j).name for j in joints],frames=len(q),frame_solver_reports=reports,
                 max_offset_rad=float(np.max(np.abs(deltas))),max_offset_step_rad=float(np.max(np.abs(np.diff(deltas,axis=0)))),
-                objective='All hand/object distances:100um hinge*1000, max weighted sqrt(pair count); all observed hand contacts; offset*.5, neighbor differences*2; correction speed <=0.9rad/s and +/-0.2rad; three directional sweeps',
+                objective='All hand/object distances at native and neighboring quarter frames:100um hinge*1000, max weighted sqrt(pair-sample count); all observed hand contacts; offset*.5, neighbor differences*2; correction speed <=0.9rad/s and +/-0.2rad relative to parent; three directional sweeps',
                 root_arms_object_track_unchanged=True,
                 limitations=['Full interpolated audit and three-panel video required before acceptance.',
                              'No force closure, dynamic stability or task-semantic certification.'])
