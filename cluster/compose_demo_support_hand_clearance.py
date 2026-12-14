@@ -27,7 +27,11 @@ def main():
     legnames=receipts[1]['changed_joint_names']
     if any(not name.startswith(tuple(side+'_'+part for side in ('left','right') for part in ('hip_','knee_','ankle_'))) for name in legnames):
         raise ValueError('Expected leg-only source')
-    legqa=[m.jnt_qposadr[m.joint(name).id] for name in legnames];q[:,legqa]=legq[:,legqa]
+    legqa=[m.jnt_qposadr[m.joint(name).id] for name in legnames]
+    expected_differences=legqa+[m.jnt_qposadr[j] for j in range(m.njnt) if m.joint(j).name.startswith('right_hand_')]
+    unchanged=np.ones(m.nq,dtype=bool);unchanged[expected_differences]=False
+    if not np.array_equal(q[:,unchanged],legq[:,unchanged]):raise ValueError('Unrelated motion differences between candidates')
+    q[:,legqa]=legq[:,legqa]
     names=['left_shoulder_pitch_joint','left_shoulder_roll_joint','left_elbow_joint']
     joints=[m.joint(name).id for name in names];qa=m.jnt_qposadr[joints]
     hand=[g for g in range(m.ngeom) if m.body(int(m.geom_bodyid[g])).name.startswith('left_hand_') and m.geom_contype[g]]
@@ -67,7 +71,7 @@ def main():
                 output_motion_sha256=hashlib.sha256((a.destination/'g1_motion.npz').read_bytes()).hexdigest(),
                 changed_joint_names=legnames+names,constant_left_arm_offset_rad=dict(zip(names,fit.x.tolist())),
                 solver_success=bool(fit.success),evaluations=fit.nfev,
-                root_right_arm_hands_object_track_unchanged=True,
+                root_right_arm_hand_joints_object_track_unchanged=True,
                 objective='Compose leg-only source and hand source; constant left shoulder/elbow offsets <=0.2rad within physical limits; all native-frame hand/leg/torso 200um clearance hinge*1000, max weighted sqrt(samples), offsets*2.',
                 limitations=['Full dense self/object/environment audit and detailed-room audit required.',
                              'Constant offsets preserve joint increments but can alter hand path; source alignment and three-view comparison required.',
