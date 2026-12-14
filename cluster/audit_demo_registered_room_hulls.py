@@ -105,9 +105,25 @@ def main():
     tracked_new = [model.geom(original.geom(g).name).id for g in tracked]
     proxies = [model.geom(r['geom_name']).id for r in candidates]
     worst = {}; samples = []; query_count = 0
+    support_proxies = [proxies[i] for i, r in enumerate(candidates)
+                       if r['node'] in ('floor', 'rubber_mat')]
+    feet = {side: [g for g in tracked_new
+                   if model.body(int(model.geom_bodyid[g])).name.startswith(side + '_ankle_roll')]
+            for side in ('left', 'right')}
+    support_samples = []
     for frame, fraction, q, pos, quat in states:
         d.qpos[:] = q; d.mocap_pos[mocap] = pos; d.mocap_quat[mocap] = quat
         mujoco.mj_kinematics(model, d)
+        # Query positive gaps too: absence of penetration is not proof of support.
+        support = dict(frame=frame, fraction=fraction)
+        for side, geoms in feet.items():
+            gaps = [float(mujoco.mj_geomDistance(model, d, g, p, .1, None))
+                    for g in geoms for p in support_proxies]
+            query_count += len(gaps)
+            if gaps and not np.isfinite(gaps).all():
+                raise ValueError('Nonfinite support gap')
+            support[side + '_minimum_gap_m'] = min(gaps) if gaps else None
+        support_samples.append(support)
         depth = 0.
         for geom in tracked_new:
             delta = d.geom_xpos[proxies] - d.geom_xpos[geom]
@@ -136,6 +152,16 @@ def main():
                   static_node_coverage=coverage, input_sha256=hashes,
                   moving_bounds_room_world=[union_min.tolist(), union_max.tolist()],
                   accepted_integration=False, original_files_unchanged=True,
+                  foot_support=dict(
+                      available=bool(support_proxies) and all(feet.values()),
+                      distance_cap_m=.1,
+                      support_nodes=[r['node'] for r in candidates if r['node'] in ('floor', 'rubber_mat')],
+                      note='Minimum signed collider distance per foot; values at 0.1m are censored. No stance labels, load, balance or grasp-force inference.',
+                      summary={side: dict(
+                          minimum_gap_m=min(s[side + '_minimum_gap_m'] for s in support_samples),
+                          maximum_gap_m=max(s[side + '_minimum_gap_m'] for s in support_samples),
+                          samples_gap_over_2mm=sum(s[side + '_minimum_gap_m'] > .002 for s in support_samples))
+                          for side in feet if feet[side] and support_proxies}),
                   limitations=['Per-part convex proxies can fill concavities: reported overlaps need exact-geometry follow-up.',
                                'MuJoCo collision hulls, not visual robot triangles; no force or grasp validation.',
                                'Static task object is excluded because its paired moving colliders are checked instead.',
@@ -144,6 +170,7 @@ def main():
     a.destination.mkdir(parents=True, exist_ok=False)
     (a.destination / 'room_hull_audit.json').write_text(json.dumps(report, indent=2))
     (a.destination / 'sample_depths.json').write_text(json.dumps(samples))
+    (a.destination / 'foot_support_samples.json').write_text(json.dumps(support_samples))
     print(json.dumps({k: report[k] for k in ('complete', 'all_static_nodes_accounted_for', 'samples', 'maximum_proxy_depth_m', 'samples_over_1mm')}), flush=True)
 
 
