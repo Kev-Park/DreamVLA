@@ -56,6 +56,9 @@ def main():
         thresholds = [(25, 75), (50, 150), (75, 225)]
         edges = [(cv2.Canny(gray, lo, hi) > 0) & valid for lo, hi in thresholds]
         fields = [distances(e) for e in edges]
+        # A removed/unstable edge must not become a huge geometry-error claim.
+        # Censor a query whenever an unsupported pixel is nearer than its edge.
+        supported_radius = cv2.distanceTransform(valid.astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
         overlay = observed.copy()
         overlay[edges[1]] = (255, 255, 0)
         rows = []
@@ -67,29 +70,35 @@ def main():
                 continue
             metrics = []
             for threshold, field in zip(thresholds, fields):
-                d = field[boundary]
-                metrics.append(dict(canny_thresholds=threshold, mean_px=float(d.mean()),
-                                    median_px=float(np.median(d)), p95_px=float(np.percentile(d, 95)),
-                                    fraction_over_5px=float((d > 5).mean())))
+                supported = boundary & (field + 1 < supported_radius)
+                d = field[supported]
+                metrics.append(dict(canny_thresholds=threshold, supported_boundary_pixels=int(d.size),
+                                    supported_fraction=float(d.size/count),
+                                    mean_px=float(d.mean()) if d.size else None,
+                                    median_px=float(np.median(d)) if d.size else None,
+                                    p95_px=float(np.percentile(d, 95)) if d.size else None,
+                                    fraction_over_5px=float((d > 5).mean()) if d.size else None))
             ys, xs = np.where(boundary)
             rows.append(dict(object=name, boundary_pixels=count, metrics=metrics,
                              bbox_xyxy=[int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]))
-            overlay[boundary & (fields[1] <= 5)] = (0, 255, 0)
-            overlay[boundary & (fields[1] > 5)] = (0, 0, 255)
-        rows.sort(key=lambda r: -r['boundary_pixels']*r['metrics'][1]['fraction_over_5px'])
+            supported = fields[1] + 1 < supported_radius
+            overlay[boundary & ~supported] = (0, 165, 255)
+            overlay[boundary & supported & (fields[1] <= 5)] = (0, 255, 0)
+            overlay[boundary & supported & (fields[1] > 5)] = (0, 0, 255)
+        rows.sort(key=lambda r: -r['metrics'][1]['supported_boundary_pixels']*(r['metrics'][1]['fraction_over_5px'] or 0))
         target = a.destination/f'clip{clip:02d}'
         target.mkdir()
         assert cv2.imwrite(str(target/'boundary_overlay.png'), overlay)
         row = dict(clip=clip, objects=rows, resolution=[width, height],
                    label_sha256=hashlib.sha256(label_path.read_bytes()).hexdigest(),
                    source_audit_sha256=hashlib.sha256((root/'object_pixel_error.json').read_bytes()).hexdigest(),
-                   legend='cyan: observed Canny edge; green/red: predicted boundary within/beyond 5px',
+                   legend='cyan: observed Canny edge; green/red: supported predicted boundary within/beyond 5px; orange: insufficient stable support',
                    limitations=['Nearest image edge is not a matched semantic outline.',
                                 'Texture/shadow edges may falsely lower distances; missing edges may raise them.',
                                 'Only visible stable pixels; no hidden geometry or motion assessment.'])
         (target/'boundary_report.json').write_text(json.dumps(row, indent=2))
         results.append(row)
-        print('BOUNDARIES', clip, [(r['object'], round(r['metrics'][1]['mean_px'], 2)) for r in rows[:5]], flush=True)
+        print('BOUNDARIES', clip, [(r['object'], r['metrics'][1]['mean_px'], r['metrics'][1]['supported_boundary_pixels']) for r in rows[:5]], flush=True)
     (a.destination/'summary.json').write_text(json.dumps(dict(complete=True, clips=results), indent=2))
 
 
