@@ -20,6 +20,8 @@ def main():
         p.add_argument(name, type=Path)
     p.add_argument('--clip', type=int, choices=range(1, 7), required=True)
     p.add_argument('--gpu', type=int, required=True)
+    p.add_argument('--evidence-only', action='store_true',
+                   help='Render source/alternate comparisons at start, middle and end, without encoding a video')
     a = p.parse_args()
     a.destination.mkdir(parents=True, exist_ok=False)
     scripts = Path(__file__).resolve().parent
@@ -177,12 +179,13 @@ def main():
         alternate_lens = 36 / (2 * np.tan(np.radians(25)) * 610 / 480)
         capture = cv2.VideoCapture(str(a.source_video))
         if not capture.isOpened(): raise ValueError('Source video unavailable')
-        writer = subprocess.Popen(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo',
+        writer = None if a.evidence_only else subprocess.Popen(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo',
                                    '-pix_fmt', 'rgb24', '-s', '1830x480', '-r', str(fps), '-i', '-', '-an',
                                    '-c:v', 'libx264', '-crf', '18', '-preset', 'fast', '-pix_fmt', 'yuv420p',
                                    '-threads', '1', '-movflags', '+faststart', str(a.destination / 'comparison.mp4')], stdin=subprocess.PIPE)
         try:
-            for frame in range(frames):
+            frame_indices = sorted(set((0, frames // 2, frames - 1))) if a.evidence_only else range(frames)
+            for frame in frame_indices:
                 for index, root in enumerate(roots):
                     pose = np.eye(4); pose[:3, :3] = rotations[frame, index]; pose[:3, 3] = positions[frame, index]
                     root.matrix_world = Matrix(pose)
@@ -204,21 +207,26 @@ def main():
                           else 'root-placement candidate; contacts unresolved') if source_changed else 'diagnostic: known intersections; motion unchanged'
                 cv2.putText(combined, f'{name} frame {frame}/{frames - 1} | {status}',
                             (8, 468), cv2.FONT_HERSHEY_SIMPLEX, .5, (255, 255, 0), 1)
-                writer.stdin.write(combined.tobytes())
+                if writer is not None:
+                    writer.stdin.write(combined.tobytes())
                 if frame in (0, frames // 2, frames - 1):
                     cv2.imwrite(str(a.destination / f'frame_{frame:04d}.jpg'), cv2.cvtColor(combined, cv2.COLOR_RGB2BGR))
                 if frame % 30 == 0:
                     receipt.update(last_completed_frame=frame); save(); print('REPLAY_FRAME', frame, frames, flush=True)
-            writer.stdin.close()
-            if writer.wait() != 0: raise RuntimeError('Encoder failed')
+            if writer is not None:
+                writer.stdin.close()
+                if writer.wait() != 0: raise RuntimeError('Encoder failed')
         finally:
             capture.release()
-            if writer.poll() is None:
+            if writer is not None and writer.poll() is None:
                 writer.stdin.close(); writer.wait()
         for path in inputs:
             if hashlib.sha256(path.read_bytes()).hexdigest() != hashes[str(path.resolve())]:
                 raise ValueError('Input changed while rendering')
-        receipt.update(complete=True, frames=frames, fps=fps, dimensions=[1830, 480],
+        receipt.update(complete=True, frames=len(frame_indices), source_frames=frames,
+                       rendered_frame_indices=list(frame_indices),
+                       output_type='three_stills' if a.evidence_only else 'video',
+                       fps=fps, dimensions=[1830, 480],
                        input_sha256=hashes, cuda_devices=devices, physical_gpu=a.gpu,
                        source_camera_matrix=source_pose.tolist(), alternate_camera_matrix=alt_pose.tolist(),
                        replaced_static_object_names=removed,
