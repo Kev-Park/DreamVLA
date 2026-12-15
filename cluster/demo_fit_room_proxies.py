@@ -8,7 +8,7 @@ from scipy.spatial import ConvexHull
 import trimesh
 
 
-def build(scene_xml, room_glb, registration, qposes, mutable_names):
+def build(scene_xml, room_glb, registration, qposes, mutable_names, *, native_contacts=False):
     original=mujoco.MjModel.from_xml_path(str(scene_xml));data=mujoco.MjData(original)
     receipt=json.loads(Path(registration).read_text());assert receipt['complete'] and not receipt['motion_modified']
     rotation=np.asarray(receipt['rigid_transform']['rotation']);translation=np.asarray(receipt['rigid_transform']['translation'])
@@ -41,7 +41,8 @@ def build(scene_xml, room_glb, registration, qposes, mutable_names):
             hull=ConvexHull(points);vertices=points[hull.vertices];name=f'fit_room_hull_{len(names)}'
             assert root.find(f".//geom[@name='{name}']") is None
             ET.SubElement(asset,'mesh',name=name,vertex=' '.join(format(float(v),'.17g') for v in vertices.ravel()))
-            ET.SubElement(world,'geom',name=name,type='mesh',mesh=name,contype='0',conaffinity='0',density='0')
+            mask='1' if native_contacts else '0'
+            ET.SubElement(world,'geom',name=name,type='mesh',mesh=name,contype=mask,conaffinity=mask,density='0')
             names.append(name);minimum.append(vertices.min(axis=0));maximum.append(vertices.max(axis=0));record.update(status='convex_proxy',geom_name=name)
         coverage.append(record)
     model=mujoco.MjModel.from_xml_string(ET.tostring(root,encoding='unicode'))
@@ -55,7 +56,7 @@ def build(scene_xml, room_glb, registration, qposes, mutable_names):
     assert all(model.body(original.body(b).name).id==b for b in range(1,original.nbody))
     return model,dict(ids=np.array([model.geom(n).id for n in names]),minimum=np.array(minimum),maximum=np.array(maximum),
                       original_geom_ids=mapping,
-                      coverage=coverage,mutable_reach_radius_m=radius,source_bounds=[lower.tolist(),upper.tolist()],
+                      coverage=coverage,native_contacts=native_contacts,mutable_reach_radius_m=radius,source_bounds=[lower.tolist(),upper.tolist()],
                       limitations=['Per-part convex proxies may fill concavities','Only valid while root trajectory and kinematic tree remain unchanged'])
 
 
