@@ -89,7 +89,7 @@ def main():
             raise ValueError('Conflicting aliased alignment input hashes')
         resolved_hashes[resolved]=digest
     alignment_report['input_sha256']=resolved_hashes
-    normalized= a.destination.parent/(a.destination.name+'_alignment_resolved.json')
+    normalized=original_alignment.with_name(original_alignment.stem+'_resolved.json')
     normalized.parent.mkdir(parents=True,exist_ok=True)
     if normalized.exists():raise ValueError('Resolved alignment output already exists')
     normalized.write_text(json.dumps(alignment_report,indent=2))
