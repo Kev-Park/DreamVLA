@@ -66,7 +66,7 @@ def main():
     assert len(arm) == 10 and len(fingers) == 7 and len(idle) == 14
     adr = model.jnt_qposadr[arm]; finger_adr = model.jnt_qposadr[fingers]; idle_adr = model.jnt_qposadr[idle]
     yaw_index=arm.index(model.joint('waist_yaw_joint').id)
-    candidate[:, idle_adr] = original[0, idle_adr]
+    candidate[:, idle_adr] = anchor_q[idle_adr]
     wrist = model.body('right_wrist_yaw_link').id; torso = model.body('torso_link').id; oid = model.body('demo_object').id; mc = model.body_mocapid[oid]
     data.qpos[:]=anchor_q;data.mocap_pos[mc]=objects['position'][-1];data.mocap_quat[mc]=objects['quaternion_wxyz'][-1];kin(model,data)
     object_rotation=data.xmat[oid].reshape(3,3)
@@ -182,6 +182,7 @@ def main():
                  object_scene_camera_unchanged=True,constant_additional_root_displacement_m=delta.tolist(),
                  root_orientation_and_leg_joints_unchanged_from_grounded_parent=True,source_observations_and_contact_cue_unchanged=True,
                  wrist_targets_recomputed_for_selected_fixed_grasp=True,waist_yaw_limit_deg=20,
+                 idle_arm_posture_source='Selected independently checked anchor, constant throughout trajectory',
                  solve_order='Backward from checked final grasp with piecewise-linear joint-space initialization from five passing contact anchors',
                  initialization_guide_step_deg=guide_step,frames=n,failed_frame_checks=sum(r['constraint_violation_scaled']>1e-5 for r in rows),
                  max_joint_step_deg=float(np.degrees(abs(np.diff(candidate[:,7:],axis=0))).max()),room_proxy_coverage=room['coverage'],

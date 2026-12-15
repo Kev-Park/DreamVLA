@@ -67,7 +67,7 @@ def main():
     lower_arm[yaw]=-np.radians(20);upper_arm[yaw]=np.radians(20)
     lower=np.r_[[-.12,-.12,-np.pi,-.03],m.jnt_range[idle,0],np.tile(lower_arm,len(frames))]
     upper=np.r_[[.12,.12,np.pi,.03],m.jnt_range[idle,1],np.tile(upper_arm,len(frames))]
-    seed=np.r_[plane.T@np.asarray(placement['selected']['root_delta_m']),np.radians(placement['selected']['grip_orbit_delta_deg']),0.,idle_seed,np.asarray(seed_arms).ravel()]
+    seed=np.r_[plane.T@np.asarray(placement['selected']['root_delta_m']),np.radians(placement['selected'].get('grip_orbit_delta_deg',0.)),0.,idle_seed,np.asarray(seed_arms).ravel()]
     seed=np.clip(seed,lower+1e-8,upper-1e-8)
     a.destination.mkdir(parents=True,exist_ok=False);started=time.monotonic()
 
