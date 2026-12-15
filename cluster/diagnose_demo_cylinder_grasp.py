@@ -19,8 +19,8 @@ from audit_demo_primitive_grasp import evaluate, controls
 
 
 def bottle_frame(m, d):
-    candidate=m.geom('v4_geom_106').id
-    if m.geom_type[candidate] == mujoco.mjtGeom.mjGEOM_CYLINDER and m.geom_contype[candidate]:
+    candidate=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_GEOM,'v4_geom_106')
+    if candidate >= 0 and m.geom_type[candidate] == mujoco.mjtGeom.mjGEOM_CYLINDER and m.geom_contype[candidate]:
         g=m.geom('v4_geom_106').id
         return d.geom_xpos[g].copy(),d.geom_xmat[g].reshape(3,3).copy()
     first = d.geom_xpos[m.geom('fitted_bottle_frustum_0').id].copy()
