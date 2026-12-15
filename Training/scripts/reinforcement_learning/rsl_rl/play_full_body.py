@@ -24,6 +24,8 @@ parser.add_argument(
 )
 parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
 parser.add_argument("--task", type=str, default=None, help="Name of the task.")
+parser.add_argument("--body-policy", required=True, help="User-supplied full-body TorchScript policy.")
+parser.add_argument("--upper-body-policy", required=True, help="User-supplied upper-body TorchScript policy.")
 parser.add_argument(
     "--use_pretrained_checkpoint",
     action="store_true",
@@ -102,11 +104,8 @@ def main():
     else:
         resume_path = get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
 
-    # policy_left1.pt is in the same location as where this script is, just change the global path
-    upper_body_policy_path = "/home/azureuser/IsaacLab/scripts/reinforcement_learning/rsl_rl/policy_left1.pt"
-
-    # policy.pt is in the same location as where this script is, just change the global path
-    policy_path = '/home/azureuser/IsaacLab/scripts/reinforcement_learning/rsl_rl/policy.pt' 
+    upper_body_policy_path = retrieve_file_path(args_cli.upper_body_policy)
+    policy_path = retrieve_file_path(args_cli.body_policy)
     log_dir = os.path.dirname(resume_path)
     # print(log_dir)
     # exit(0)

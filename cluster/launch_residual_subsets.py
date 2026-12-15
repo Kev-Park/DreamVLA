@@ -6,6 +6,7 @@ import shlex
 import subprocess
 
 root = Path.home() / "kevin"
+sonic_pt = Path(os.environ["SONIC_PT"]).expanduser().resolve(strict=True)
 manifest = json.loads(Path(__file__).with_name("residual_subset_manifest.json").read_text())
 usage = subprocess.check_output(["nvidia-smi", "--query-gpu=index,memory.used", "--format=csv,noheader,nounits"], text=True)
 free = [int(row.split(",")[0]) for row in usage.splitlines() if int(row.split(",")[1]) < 2000]
@@ -40,7 +41,7 @@ for name, gpu in zip(needed, free):
                "; env HS_REWORK=1 HS_REWORK_OBJ_PC=1 HS_REWORK_OBJ_GATE=1 HS_REWORK_CONTACT_LEAD=2" + expert_flags +
                f" CUDA_VISIBLE_DEVICES={gpu} python scripts/reinforcement_learning/rsl_rl/train_sonic_adapter.py" +
                " --task Isaac-Motion-Tracking-Pick-HOI-v0 --waist-dof 29 --headless --num_envs 1024 --max_iterations 9000" +
-               " --run_name " + name + " --seed 42 --sonic-pt ~/kevin/sonic/sonic_release_3pt_heading_wrist_81-20260415_051436_model_step_100000" +
+               " --run_name " + name + " --seed 42 --sonic-pt " + shlex.quote(str(sonic_pt)) +
                " --residual-scale 0.1 --residual-transform additive_free --ref-motions-path " + name +
                (" --tracking-scale 2.0" if walk else "") + " > " + shlex.quote(str(logdir / (name + ".log"))) +
                " 2>&1; result=$?; printf '%s\n' \"$result\" > " + shlex.quote(str(logdir / (name + ".exit"))))

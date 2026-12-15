@@ -2,6 +2,11 @@
 # Source-side staging: data and a frozen environment, with code obtained by git.
 set -euo pipefail
 HOST=${1:?}; PORT=${2:?}
+SONIC_REL=${SONIC_REL:?Set SONIC_REL to a checkpoint directory relative to ~/kevin}
+EXPERT_REL=${EXPERT_REL:?Set EXPERT_REL to a residual checkpoint relative to ~/kevin}
+for path in "$SONIC_REL" "$EXPERT_REL"; do
+  case "$path" in /*|../*|*/../*|*/..) echo "Checkpoint paths must stay below ~/kevin" >&2; exit 2;; esac
+done
 SSH=(ssh -i "$HOME/kevin/runpod_transport/key" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 -p "$PORT" "root@$HOST")
 "${SSH[@]}" 'mkdir -p /opt/dreamcontrol_51 /opt/kevin /workspace/logs; ln -s /opt/kevin /root/kevin'
 (
@@ -9,7 +14,7 @@ SSH=(ssh -i "$HOME/kevin/runpod_transport/key" -o BatchMode=yes -o StrictHostKey
     "${SSH[@]}" 'tar --no-same-owner -C /opt/dreamcontrol_51 -xf - && touch /workspace/logs/isaac_env.ready'
 ) & ep=$!
 (
-  tar -C ~/kevin -cf - ref_motions/Holosoma_Pick_29_latband60max ref_motions/Holosoma_Pick_29_latband60max_eval sonic/sonic_release_3pt_heading_wrist_81-20260415_051436_model_step_100000 residuals/af60v8c_model_8998.pt |
+  tar -C ~/kevin -cf - ref_motions/Holosoma_Pick_29_latband60max ref_motions/Holosoma_Pick_29_latband60max_eval "$SONIC_REL" "$EXPERT_REL" |
     "${SSH[@]}" 'tar --no-same-owner -C /opt/kevin -xf - && touch /workspace/logs/isaac_data.ready'
 ) & dp=$!
 (
