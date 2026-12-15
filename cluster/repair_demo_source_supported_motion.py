@@ -89,7 +89,7 @@ def main():
         assert grasp_report['input_sha256'][str(file.resolve())]==hashes[str(file.resolve())]
     # Preserve isolated-pose evidence; this is a sibling candidate of the original
     # motion, not a promotion of the pending registered-motion trajectory.
-    for file in [a.grasp/'pose_polish.json',a.grasp/'polished_pose.npz',a.grasp/'independent_grasp/manifold_grasp.json',a.tracking]:
+    for file in [a.grasp/'pose_polish.json',a.grasp/'polished_pose.npz',a.independent_grasp/'manifold_grasp.json',a.tracking]:
         hashes[str(file.resolve())]=hashlib.sha256(file.read_bytes()).hexdigest()
     right_fingers=[i for i,j in enumerate(joints) if m.joint(j).name.startswith('right_hand_')]
     observation=json.loads(a.tracking.read_text()); boxes=np.asarray(observation['boxes_xywh'])
