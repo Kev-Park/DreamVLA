@@ -1,0 +1,153 @@
+"""Fit a continuously speed-bounded waist/arm trajectory with cubic splines.
+
+Uniform objectives across time; no task-phase labels. Earlier retargeted torso
+orientation is a posture prior, not ground-truth human orientation. Independent
+full-video, collision, room and continuity evidence is required for promotion.
+"""
+import argparse
+import hashlib
+import json
+import time
+from pathlib import Path
+import mujoco
+import numpy as np
+from scipy.optimize import minimize, LinearConstraint
+from scipy.interpolate import BSpline
+from scipy.spatial.transform import Rotation
+from demo_box_separation import stable_contacts
+from fit_demo_dreamcontrol_hands import kin
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('source', 'reference', 'destination'):
+        parser.add_argument(name, type=Path)
+    a = parser.parse_args()
+    paths = [a.source/n for n in ('scene.xml', 'g1_motion.npz', 'object_motion.npz')]
+    paths += [a.reference/n for n in ('scene.xml', 'g1_motion.npz')]
+    hashes = {str(p.resolve()): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+    m = mujoco.MjModel.from_xml_path(str(paths[0])); d = mujoco.MjData(m)
+    m.opt.disableflags = 0; m.opt.ccd_tolerance = 1e-10; m.opt.ccd_iterations = 200
+    m.geom_margin[:] = np.maximum(m.geom_margin, .001)
+    m.pair_margin[:] = np.maximum(m.pair_margin, .001)
+    rm = mujoco.MjModel.from_xml_path(str(paths[3])); rd = mujoco.MjData(rm)
+    values = dict(np.load(paths[1])); original = values['qpos']
+    reference = np.load(paths[4])['qpos']; objects = np.load(paths[2])
+    assert len(original) == len(reference)
+    prefixes = ('waist_', 'right_shoulder_', 'right_elbow_', 'right_wrist_',
+                'left_shoulder_', 'left_elbow_', 'left_wrist_')
+    joints = [j for j in range(m.njnt) if m.jnt_type[j] == mujoco.mjtJoint.mjJNT_HINGE and m.joint(j).name.startswith(prefixes)]
+    assert len(joints) == 17
+    adr = m.jnt_qposadr[joints]; dofs = m.jnt_dofadr[joints]
+    baseline = original[:, adr].copy(); n, width = baseline.shape
+    torso = m.body('torso_link').id; rt = rm.body('torso_link').id
+    wrists = [m.body(s+'_wrist_yaw_link').id for s in ('left', 'right')]
+    mc = int(m.body_mocapid[m.body('demo_object').id]); assert mc >= 0
+    targets = []
+    yaw = lambda r: np.arctan2(r[1, 0], r[0, 0])
+    for frame in range(n):
+        d.qpos[:] = original[frame]; kin(m, d)
+        rd.qpos[:] = reference[frame]; mujoco.mj_kinematics(rm, rd)
+        current = d.xmat[torso].reshape(3, 3); previous = rd.xmat[rt].reshape(3, 3)
+        target = Rotation.from_euler('z', yaw(current)-yaw(previous)).as_matrix()@previous
+        targets.append((target, d.xpos[wrists].copy(), d.xmat[wrists].reshape(2, 3, 3).copy()))
+    a.destination.mkdir(parents=True, exist_ok=False)
+    jp = np.zeros((3, m.nv)); jr = jp.copy(); j2 = jp.copy()
+    calls = 0; started = time.time()
+    def objective(flat):
+        nonlocal calls
+        x = flat.reshape(n, width); delta = x-baseline
+        cost = .1*float(np.sum(delta**2)); grad = .2*delta
+        for order, weight in ((1, 20.), (2, 200.)):
+            diff = np.diff(x, n=order, axis=0); cost += weight*float(np.sum(diff**2))
+            g = 2*weight*diff
+            if order == 1:
+                grad[:-1] -= g; grad[1:] += g
+            else:
+                grad[:-2] += g; grad[1:-1] -= 2*g; grad[2:] += g
+        worst = 0.
+        for frame, (target, positions, rotations) in enumerate(targets):
+            d.qpos[:] = original[frame]; d.qpos[adr] = x[frame]
+            d.mocap_pos[mc] = objects['position'][frame]; d.mocap_quat[mc] = objects['quaternion_wxyz'][frame]
+            kin(m, d)
+            for body, rotation, weight in [(torso, target, 3e3), (wrists[1], rotations[1], 100.), (wrists[0], rotations[0], .1)]:
+                error = Rotation.from_matrix(d.xmat[body].reshape(3, 3)@rotation.T).as_rotvec()
+                mujoco.mj_jacBody(m, d, jp, jr, body)
+                cost += weight*float(error@error); grad[frame] += 2*weight*(error@jr[:, dofs])
+            for i, weight in ((0, 10.), (1, 1e5)):
+                error = d.xpos[wrists[i]]-positions[i]
+                mujoco.mj_jacBody(m, d, jp, jr, wrists[i])
+                cost += weight*float(error@error); grad[frame] += 2*weight*(error@jp[:, dofs])
+            pairs = {}
+            for c in stable_contacts(m, d):
+                key = tuple(sorted((int(c.geom1), int(c.geom2))))
+                if key not in pairs or c.dist < pairs[key].dist: pairs[key] = c
+            for c in pairs.values():
+                gap = .0005-float(c.dist)
+                if gap <= 0: continue
+                normal = np.asarray(c.frame[:3]); b1, b2 = map(int, m.geom_bodyid[[c.geom1, c.geom2]])
+                p1 = getattr(c, 'point1', c.pos-normal*float(c.dist)/2)
+                p2 = getattr(c, 'point2', c.pos+normal*float(c.dist)/2)
+                mujoco.mj_jac(m, d, jp, None, p1, b1); mujoco.mj_jac(m, d, j2, None, p2, b2)
+                cost += 1e8*gap*gap; grad[frame] -= 2e8*gap*(normal@(j2-jp)[:, dofs])
+                worst = max(worst, -float(c.dist))
+        calls += 1
+        if calls % 20 == 0:
+            report = dict(calls=calls, cost=cost, elapsed_seconds=time.time()-started, max_sampled_penetration_m=worst)
+            (a.destination/'progress.json').write_text(json.dumps(report, indent=2)); print(json.dumps(report), flush=True)
+        return cost/1e4, grad.ravel()/1e4
+    initial = baseline.ravel()
+    value, gradient = objective(initial)
+    directions = [np.sin(np.arange(len(initial))+.37), np.cos(np.arange(len(initial))*.7)]
+    checks = []
+    for direction in directions:
+        direction /= np.linalg.norm(direction); epsilon = 1e-6
+        numerical = (objective(initial+epsilon*direction)[0]-objective(initial-epsilon*direction)[0])/(2*epsilon)
+        analytic = float(gradient@direction)
+        checks.append(dict(analytic=analytic, numerical=numerical, relative_error=abs(analytic-numerical)/max(1., abs(analytic), abs(numerical))))
+    (a.destination/'gradient_check.json').write_text(json.dumps(checks, indent=2))
+    if max(c['relative_error'] for c in checks) > .03: raise ValueError('Derivative validation failed; no motion written')
+    # Cubic B-spline convex-hull bounds enforce joint limits, and bounding
+    # every derivative control point bounds velocity over continuous time.
+    degree = 3
+    knots = np.r_[np.zeros(4), np.arange(12., n-1, 12.), np.full(4, n-1.)]
+    count = len(knots)-degree-1
+    basis = BSpline.design_matrix(np.arange(n), knots, degree).toarray()
+    fps = float(values['fps']); speed = np.deg2rad(90.)/fps
+    interval = knots[np.arange(count-1)+degree+1]-knots[np.arange(count-1)+1]
+    limits = speed*interval/degree
+    difference = np.kron(np.diff(np.eye(count), axis=0), np.eye(width))
+    continuity = LinearConstraint(difference, -np.repeat(limits,width), np.repeat(limits,width))
+    controls = np.tile(np.mean(baseline,axis=0), (count,1))
+    def spline_objective(flat):
+        cost, gradient = objective((basis@flat.reshape(count,width)).ravel())
+        return cost, (basis.T@gradient.reshape(n,width)).ravel()
+    result = minimize(spline_objective, controls.ravel(), jac=True, method='SLSQP',
+                      bounds=[tuple(m.jnt_range[j]) for _ in range(count) for j in joints],
+                      constraints=[continuity], options=dict(maxiter=350, ftol=1e-8))
+    controls = result.x.reshape(count,width)
+    derivative_bound = float(np.max(abs(np.diff(controls,axis=0))*degree/interval[:,None]))
+    if derivative_bound > speed+1e-6:
+        (a.destination/'failure.json').write_text(json.dumps(dict(reason='Continuous speed bound violated', derivative_bound_rad_frame=derivative_bound)))
+        raise ValueError('Infeasible speed constraint: no motion saved')
+    candidate = original.copy(); candidate[:, adr] = basis@controls
+    unchanged = np.ones(m.nq, bool); unchanged[adr] = False
+    assert np.array_equal(candidate[:, unchanged], original[:, unchanged])
+    for path, digest in hashes.items(): assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest
+    for item in a.source.iterdir():
+        if item.name in ('scene.xml', 'object_motion.npz', 'human_parameters.npz', 'scene_parameters.json', 'retarget_receipt.json', 'hand_model.json', 'environment', 'bottle_parameters.json'):
+            (a.destination/item.name).symlink_to(item.resolve(), target_is_directory=item.is_dir())
+    values.update(qpos=candidate, root_translation=candidate[:, :3], root_quaternion_wxyz=candidate[:, 3:7], joint_positions=candidate[:, 7:])
+    values.pop('body_positions', None); np.savez(a.destination/'g1_motion.npz', **values)
+    receipt = dict(candidate_only=True, accepted=False, source=str(a.source.resolve()), input_sha256=hashes,
+                   changed_joint_names=[m.joint(j).name for j in joints], root_legs_fingers_object_scene_unchanged=True,
+                   objective='Uniform torso prior, working wrist preservation, weak idle-hand prior, contact clearance and temporal regularization',
+                   spline_degree=degree, spline_knots_frames=knots.tolist(), continuous_speed_bound_deg_s=float(np.degrees(derivative_bound)*fps), solver_success=bool(result.success), solver_message=str(result.message), iterations=int(result.nit), calls=calls,
+                   elapsed_seconds=time.time()-started, max_joint_step_deg=float(np.degrees(abs(np.diff(candidate[:, adr], axis=0)).max())),
+                   output_motion_sha256=hashlib.sha256((a.destination/'g1_motion.npz').read_bytes()).hexdigest(),
+                   pending=['Full synchronized parent/candidate video', 'Independent subframe collision audit', 'Detailed-room collision audit', 'Continuity and foot support', 'Task semantics and grasp support'])
+    (a.destination/'motion_adaptation_receipt.json').write_text(json.dumps(receipt, indent=2)); print(json.dumps(receipt), flush=True)
+
+
+if __name__ == '__main__':
+    main()
