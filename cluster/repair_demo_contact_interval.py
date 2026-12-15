@@ -86,7 +86,14 @@ def main():
             cost += 1e4*float(error@error); local_gradient += 2e4*(error@j1[:, dofs])
             rot = Rotation.from_matrix(d.xmat[wrist].reshape(3, 3)@rotation.T).as_rotvec()
             cost += 100*float(rot@rot); local_gradient += 200*(rot@jr[:, dofs])
+            # A manifold can change its number of points under tiny perturbations.
+            # Score each geometry pair once, using its deepest active contact.
+            pairs = {}
             for contact in stable_contacts(m, d):
+                key = tuple(sorted((int(contact.geom1), int(contact.geom2))))
+                if key not in pairs or contact.dist < pairs[key].dist:
+                    pairs[key] = contact
+            for contact in pairs.values():
                 gap = .0001-float(contact.dist)
                 if gap <= 0:
                     continue
@@ -116,10 +123,15 @@ def main():
     # Validate analytic derivatives against the unchanged actual contact scene.
     direction = np.sin(np.arange(len(initial))+.37); direction /= np.linalg.norm(direction)
     epsilon = 1e-6; value, gradient = objective(initial)
-    numerical = (objective(initial+epsilon*direction)[0]-objective(initial-epsilon*direction)[0])/(2*epsilon)
+    values_by_step = []
+    for epsilon in (1e-4, 1e-5, 1e-6):
+        plus = objective(initial+epsilon*direction)[0]
+        minus = objective(initial-epsilon*direction)[0]
+        values_by_step.append(dict(epsilon=epsilon, plus=plus, minus=minus, derivative=(plus-minus)/(2*epsilon)))
+    numerical = values_by_step[-1]['derivative']
     analytic = float(gradient@direction)
     relative = abs(analytic-numerical)/max(1., abs(analytic), abs(numerical))
-    (a.destination/'gradient_check.json').write_text(json.dumps(dict(analytic=analytic, numerical=numerical, relative_error=relative), indent=2))
+    (a.destination/'gradient_check.json').write_text(json.dumps(dict(base_cost=value, analytic=analytic, numerical=numerical, relative_error=relative, finite_differences=values_by_step), indent=2))
     if relative > .03:
         raise ValueError(f'Contact gradient check failed: {relative}')
     result = minimize(objective, initial, jac=True, bounds=bounds, method='L-BFGS-B',
