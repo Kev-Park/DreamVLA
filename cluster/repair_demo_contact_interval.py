@@ -35,6 +35,10 @@ def main():
     # Default mesh-contact precision is too coarse for derivative checks.
     m.opt.ccd_tolerance = 1e-10
     m.opt.ccd_iterations = 200
+    # Detect contacts before the positive clearance penalty becomes active.
+    # Otherwise a zero detection margin introduces a discontinuous cost at touch.
+    m.geom_margin[:] = np.maximum(m.geom_margin, .0002)
+    m.pair_margin[:] = np.maximum(m.pair_margin, .0002)
     d = mujoco.MjData(m)
     values = dict(np.load(paths[1])); original = values['qpos']
     objects = np.load(paths[2]); oid = m.body('demo_object').id
@@ -107,8 +111,6 @@ def main():
                 p2 = getattr(contact, 'point2', contact.pos+normal*float(contact.dist)/2)
                 mujoco.mj_jac(m, d, j1, None, p1, b1); mujoco.mj_jac(m, d, j2, None, p2, b2)
                 derivative = normal@(j2-j1)[:, dofs]
-                if np.linalg.norm(derivative) < 1e-12:
-                    continue
                 cost += 1e8*gap*gap; local_gradient -= 2e8*gap*derivative
                 worst = max(worst, -float(contact.dist))
             for f, weight in ((frame, 1-fraction), (frame+1, fraction)):
@@ -157,6 +159,7 @@ def main():
                    frame_range=[first, last], changed_joint_names=[m.joint(j).name for j in joints],
                    root_environment_object_other_joints_unchanged=True, gradient_relative_error=relative,
                    fit_collision_tolerance=float(m.opt.ccd_tolerance), fit_collision_iterations=int(m.opt.ccd_iterations),
+                   fit_detection_margin_m=.0002, clearance_penalty_margin_m=.0001,
                    objective='Uniform subframe collision clearance, original wrist pose and joint continuity; local right arm/hand variables',
                    solver_success=bool(result.success), solver_message=str(result.message), iterations=int(result.nit),
                    elapsed_seconds=time.time()-started, calls=calls,
