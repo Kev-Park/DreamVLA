@@ -32,6 +32,7 @@ def main():
     hashes={str(p.resolve()):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     assert hashlib.sha256((a.prior/'object_motion.npz').read_bytes()).hexdigest()==hashes[str(paths[2].resolve())]
     placement=json.loads(paths[8].read_text());support=json.loads(paths[10].read_text());checks=json.loads(paths[11].read_text())
+    assert checks['waist_yaw_limit_deg']==20
     assert placement['complete'] and placement['static_gravity_feasible'] and placement['source_maximum_penetration_m']<=1e-8
     assert support['complete'] and support['single_pose_only'] and support['maximum_proxy_depth_m']<=1e-8
     assert max(v['maximum_gap_m'] for v in support['foot_support']['summary'].values())<=.000101
@@ -49,8 +50,7 @@ def main():
     anchor_q=np.load(paths[9])['qpos'];anchor_frame=int(np.load(paths[9])['source_frame'])
     assert anchor_frame==n-1 and np.allclose(anchor_q[:7],candidate[-1,:7],atol=1e-9,rtol=0)
     target_info=json.loads(a.contact_targets.read_text())
-    contact=np.asarray(target_info['contact_weight']);orientation_contact=np.asarray(target_info['orientation_contact_weight'])
-    grip_r=np.asarray(target_info['object_relative_wrist_rotation']);grip_p=np.asarray(target_info['object_relative_wrist_position'])
+    contact=np.asarray(target_info['contact_weight'])
     assert contact.shape==(n,) and np.all((contact>=0)&(contact<=1))
     model=mujoco.MjModel.from_xml_path(str(paths[0]))
     a.destination.mkdir(parents=True,exist_ok=False)
@@ -65,27 +65,54 @@ def main():
     idle = [j for j in range(model.njnt) if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_HINGE and model.joint(j).name.startswith(('left_shoulder_', 'left_elbow_', 'left_wrist_', 'left_hand_'))]
     assert len(arm) == 10 and len(fingers) == 7 and len(idle) == 14
     adr = model.jnt_qposadr[arm]; finger_adr = model.jnt_qposadr[fingers]; idle_adr = model.jnt_qposadr[idle]
+    yaw_index=arm.index(model.joint('waist_yaw_joint').id)
     candidate[:, idle_adr] = original[0, idle_adr]
     wrist = model.body('right_wrist_yaw_link').id; torso = model.body('torso_link').id; oid = model.body('demo_object').id; mc = model.body_mocapid[oid]
+    data.qpos[:]=anchor_q;data.mocap_pos[mc]=objects['position'][-1];data.mocap_quat[mc]=objects['quaternion_wxyz'][-1];kin(model,data)
+    object_rotation=data.xmat[oid].reshape(3,3)
+    grip_p=object_rotation.T@(data.xpos[wrist]-data.xpos[oid])
+    grip_r=object_rotation.T@data.xmat[wrist].reshape(3,3)
     data.qpos[:]=original[0];kin(model,data);initial_rotation=data.xmat[wrist].reshape(3,3).copy()
+    landmarks=SourceLandmarks(model,a.alignment,a.prior,n);hashes.update(landmarks.input_sha256)
+    mapping=list(json.loads(a.alignment.read_text())['mapping'].values())
+    observed=landmarks.detector[:,mapping.index('right_wrist_yaw_link')]
+    assert observed[:,2].min()>.5
+    rotations=[Rotation.from_quat(q[[1,2,3,0]]).as_matrix() for q in objects['quaternion_wxyz']]
+    span=max(Rotation.from_matrix(initial_rotation.T@rotation@grip_r).magnitude() for rotation in rotations)
+    orientation_rate=min(1.,np.deg2rad(90)/fps/max(span,1e-8))
+    orientation_contact=contact.copy()
+    for frame in range(n-2,-1,-1):orientation_contact[frame]=max(orientation_contact[frame],orientation_contact[frame+1]-orientation_rate)
+    for frame in range(1,n):orientation_contact[frame]=max(orientation_contact[frame],orientation_contact[frame-1]-orientation_rate)
+    calibration_frame=120
+    calibration_world=objects['position'][calibration_frame]+rotations[calibration_frame]@grip_p
+    pixel=landmarks.K@(landmarks.rotation@calibration_world+landmarks.offset)
+    pixel_offset=pixel[:2]/pixel[2]-observed[calibration_frame,:2]
     targets=[]
     for frame in range(n):
-        rotation=Rotation.from_quat(objects['quaternion_wxyz'][frame][[1,2,3,0]]).as_matrix()
+        rotation=rotations[frame]
+        data.qpos[:]=original[frame];kin(model,data)
+        camera=landmarks.rotation@data.xpos[wrist]+landmarks.offset
+        ray=np.linalg.solve(landmarks.K,np.r_[observed[frame,:2]+pixel_offset,1.])
+        approach=landmarks.rotation.T@(ray*(camera[2]/ray[2])-landmarks.offset)
+        position=(1-contact[frame])*approach+contact[frame]*(objects['position'][frame]+rotation@grip_p)
         orientation=Slerp([0,1],Rotation.from_matrix([initial_rotation,rotation@grip_r]))([orientation_contact[frame]]).as_matrix()[0]
-        targets.append((np.asarray(target_info['working_wrist_targets'][frame]),orientation))
+        targets.append((position,orientation))
     data.qpos[:]=anchor_q;data.mocap_pos[mc]=objects['position'][-1];data.mocap_quat[mc]=objects['quaternion_wxyz'][-1];kin(model,data)
     assert np.linalg.norm(data.xpos[wrist]-targets[-1][0])<1e-5
     assert Rotation.from_matrix(data.xmat[wrist].reshape(3,3)@targets[-1][1].T).magnitude()<1e-4
     candidate[:,finger_adr]=original[0,finger_adr]+contact[:,None]*(anchor_q[finger_adr]-original[0,finger_adr])
-    landmarks=SourceLandmarks(model,a.alignment,a.prior,n);hashes.update(landmarks.input_sha256)
     anchor_poses=np.load(paths[12])['qpos'];accepted={}
     for index,row in enumerate(checks['results']):
         if row['endpoint_checks_pass']:accepted[int(row['frame'])]=anchor_poses[index,adr]
     assert set(accepted)=={120,160,170,190,n-1}
-    accepted[0]=original[0,adr]
+    accepted[0]=original[0,adr].copy();accepted[0][yaw_index]=np.clip(accepted[0][yaw_index],-np.radians(20),np.radians(20))
     ordered_frames=sorted(accepted)
     guide=np.column_stack([np.interp(np.arange(n),ordered_frames,[accepted[f][j] for f in ordered_frames]) for j in range(len(adr))])
     guide_step=float(np.degrees(abs(np.diff(guide,axis=0))).max())
+    target_info.update(working_wrist_targets=[p.tolist() for p,r in targets],object_relative_wrist_position=grip_p.tolist(),
+                       object_relative_wrist_rotation=grip_r.tolist(),orientation_contact_weight=orientation_contact.tolist(),
+                       orientation_weight_rate_limit=orientation_rate,calibration_frame=calibration_frame,calibration_pixel_offset=pixel_offset.tolist(),
+                       method='Original observation/contact cue; wrist approach reprojected for the selected fixed grasp; no scene/object change')
     (a.destination/'contact_targets.json').write_text(json.dumps(target_info,indent=2))
     (a.destination/'guide.json').write_text(json.dumps(dict(frames=ordered_frames,max_interpolated_joint_step_deg=guide_step,scope='Initialization and soft regularizer, not accepted motion'),indent=2))
     mutable_bodies = {int(model.jnt_bodyid[j]) for j in arm}
@@ -108,6 +135,7 @@ def main():
                 pairs[pair] = min(pairs.get(pair, float('inf')), float(c.dist))
             return pairs
         lower = model.jnt_range[arm, 0].copy(); upper = model.jnt_range[arm, 1].copy()
+        lower[yaw_index]=-np.radians(20);upper[yaw_index]=np.radians(20)
         if processed_index: lower = np.maximum(lower, previous-np.deg2rad(3.)); upper = np.minimum(upper, previous+np.deg2rad(3.))
         def warm_residual(x):
             error=residual(x)
@@ -125,7 +153,7 @@ def main():
             def objective(x):
                 error = residual(x)
                 image_cost,_=landmarks.evaluate(model,data,frame,model.jnt_dofadr[arm])
-                return .001*float(error[:3]@error[:3])+(.00005+.00095*contact[frame])*float(error[3:]@error[3:])+.5*float((x-previous)@(x-previous))+.5*float((x-guide[frame])@(x-guide[frame]))+10*(1-tilt_cos())+image_cost
+                return .001*float(error[:3]@error[:3])+(.00005+.00095*contact[frame])*float(error[3:]@error[3:])+.5*float((x-previous)@(x-previous))+.5*float((x-guide[frame])@(x-guide[frame]))+20*x[yaw_index]**2+10*(1-tilt_cos())+image_cost
             constraints = [dict(type='ineq', fun=lambda x: np.r_[tolerance-residual(x),tolerance+residual(x)]), dict(type='ineq', fun=lambda x: (residual(x), tilt_cos()-np.cos(np.radians(10.)))[1])]
             if ordered: constraints.append(dict(type='ineq', fun=clearance))
             fit = minimize(objective, x, method='SLSQP', bounds=list(zip(lower, upper)), constraints=constraints, options=dict(maxiter=80, ftol=1e-9, eps=1e-6))
@@ -134,7 +162,7 @@ def main():
             source_depth=max([0.]+[-v for pair,v in current.items() if not any(g in room['ids'] for g in pair)])
             room_depth=max([0.]+[-v for pair,v in current.items() if any(g in room['ids'] for g in pair)])
             violation = max(float(np.max(abs(error)-tolerance)), (tilt-10)*10, source_depth*1000-1e-5, room_depth*1000-1e-4)
-            result = dict(source_penetration_m=source_depth,room_proxy_penetration_m=room_depth,frame=frame, solver_success=bool(fit.success), attempts=attempt+1, maximum_penetration_m=depth, torso_tilt_deg=tilt, wrist_position_error_m=float(np.linalg.norm(error[:3])/1000), wrist_rotation_error_rad=float(np.linalg.norm(error[3:])/100), constraint_violation_scaled=violation)
+            result = dict(waist_yaw_deg=float(np.degrees(x[yaw_index])),source_penetration_m=source_depth,room_proxy_penetration_m=room_depth,frame=frame, solver_success=bool(fit.success), attempts=attempt+1, maximum_penetration_m=depth, torso_tilt_deg=tilt, wrist_position_error_m=float(np.linalg.norm(error[:3])/1000), wrist_rotation_error_rad=float(np.linalg.norm(error[3:])/100), constraint_violation_scaled=violation)
             if best is None or violation < best[0]: best = (violation, x.copy(), result)
             if violation <= 1e-5: break
             known.update(pair for pair in current if controllable(pair))
@@ -152,7 +180,8 @@ def main():
     (a.destination/'frame_checks.json').write_text(json.dumps(sorted(rows,key=lambda row:row['frame']),indent=2))
     receipt=dict(candidate_only=True,accepted=False,source=str(a.source.resolve()),prior=str(a.prior.resolve()),input_sha256=hashes,
                  object_scene_camera_unchanged=True,constant_additional_root_displacement_m=delta.tolist(),
-                 root_orientation_and_leg_joints_unchanged_from_grounded_parent=True,source_contact_targets_unchanged=True,
+                 root_orientation_and_leg_joints_unchanged_from_grounded_parent=True,source_observations_and_contact_cue_unchanged=True,
+                 wrist_targets_recomputed_for_selected_fixed_grasp=True,waist_yaw_limit_deg=20,
                  solve_order='Backward from checked final grasp with piecewise-linear joint-space initialization from five passing contact anchors',
                  initialization_guide_step_deg=guide_step,frames=n,failed_frame_checks=sum(r['constraint_violation_scaled']>1e-5 for r in rows),
                  max_joint_step_deg=float(np.degrees(abs(np.diff(candidate[:,7:],axis=0))).max()),room_proxy_coverage=room['coverage'],
