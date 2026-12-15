@@ -29,7 +29,10 @@ def main():
     prefixes=tuple('right_'+s for s in ('shoulder_','elbow_','wrist_','hand_'))
     joints=[j for j in range(m.njnt) if m.joint(j).name.startswith(prefixes) and m.jnt_type[j]==mujoco.mjtJoint.mjJNT_HINGE]
     adr=m.jnt_qposadr[joints];assert len(joints)==14
-    lo=np.maximum(-.005,m.jnt_range[joints,0]-seed[adr]);hi=np.minimum(.005,m.jnt_range[joints,1]-seed[adr])
+    # A 0.005-rad neighborhood could not clear the measured 2.23-mm cylinder
+    # penetration. Keep the search local (1.43 degrees) while permitting clearance.
+    max_change=.025
+    lo=np.maximum(-max_change,m.jnt_range[joints,0]-seed[adr]);hi=np.minimum(max_change,m.jnt_range[joints,1]-seed[adr])
     robot={g for g in range(m.ngeom) if belongs(m,int(m.geom_bodyid[g]),pelvis) and m.geom_contype[g]}
     mutable={g for g in robot if m.body(int(m.geom_bodyid[g])).name.startswith(prefixes)}
     def state(x):
@@ -68,7 +71,8 @@ def main():
     np.savez(a.destination/'polished_pose.npz',qpos=pose,source_frame=frame)
     (a.destination/'pose_polish.json').write_text(json.dumps(dict(complete=True,single_pose_checks_pass=accepted,
         accepted_trajectory=False,source_frame=frame,rounds=rounds,object_relative_wrist=relative,
-        input_sha256=hashes,joint_changes=dict(zip([m.joint(j).name for j in joints],map(float,x))),
+        input_sha256=hashes,code_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        maximum_allowed_joint_change_rad=max_change,joint_changes=dict(zip([m.joint(j).name for j in joints],map(float,x))),
         limitations=['Single pose/source scene only; registered detailed-room audit and trajectory checks remain required.',
                      'Static force feasibility uses near contacts and does not certify loaded dynamics.']),indent=2))
 
