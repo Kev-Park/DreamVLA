@@ -31,6 +31,10 @@ def main():
     hashes = {str(p.resolve()): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     m = mujoco.MjModel.from_xml_path(str(paths[0]))
     m.opt.disableflags = 0
+    # Tighten collision-query convergence without changing shapes or filters.
+    # Default mesh-contact precision is too coarse for derivative checks.
+    m.opt.ccd_tolerance = 1e-10
+    m.opt.ccd_iterations = 200
     d = mujoco.MjData(m)
     values = dict(np.load(paths[1])); original = values['qpos']
     objects = np.load(paths[2]); oid = m.body('demo_object').id
@@ -152,6 +156,7 @@ def main():
     receipt = dict(candidate_only=True, accepted=False, source=str(a.source.resolve()), input_sha256=hashes,
                    frame_range=[first, last], changed_joint_names=[m.joint(j).name for j in joints],
                    root_environment_object_other_joints_unchanged=True, gradient_relative_error=relative,
+                   fit_collision_tolerance=float(m.opt.ccd_tolerance), fit_collision_iterations=int(m.opt.ccd_iterations),
                    objective='Uniform subframe collision clearance, original wrist pose and joint continuity; local right arm/hand variables',
                    solver_success=bool(result.success), solver_message=str(result.message), iterations=int(result.nit),
                    elapsed_seconds=time.time()-started, calls=calls,
