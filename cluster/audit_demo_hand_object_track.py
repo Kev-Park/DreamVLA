@@ -41,6 +41,7 @@ def main():
     assert object_geoms and all(hands.values()), 'Articulated hand/object colliders required'
     checks = controls()
     rows = []; previous = {}; witness = np.zeros(6)
+    distance_cap = .02
     for frame, pose in enumerate(poses):
         data.qpos[:] = pose
         data.mocap_pos[mocap] = objects['position'][frame]
@@ -52,9 +53,17 @@ def main():
             gaps = {}
             for g in geoms:
                 name = model.body(int(model.geom_bodyid[g])).name
-                gap = min(float(mujoco.mj_geomDistance(model, data, g, h, .5, witness)) for h in object_geoms)
+                gap = distance_cap
+                for h in object_geoms:
+                    # The native CCD query is only needed near the surfaces.
+                    # Bounding spheres safely exclude distant pairs; retain a
+                    # censored value rather than claiming an exact far gap.
+                    lower_bound = np.linalg.norm(data.geom_xpos[g]-data.geom_xpos[h])-model.geom_rbound[g]-model.geom_rbound[h]
+                    if lower_bound > distance_cap:
+                        continue
+                    gap = min(gap, float(mujoco.mj_geomDistance(model, data, g, h, distance_cap, witness)))
                 if not np.isfinite(gap): raise ValueError('Nonfinite hand/object distance')
-                gaps[name] = min(gap, gaps.get(name, .5))
+                gaps[name] = min(gap, gaps.get(name, distance_cap))
             wrist = model.body(side + '_wrist_yaw_link').id
             position = rotation.T @ (data.xpos[wrist]-data.xpos[oid])
             orientation = rotation.T @ data.xmat[wrist].reshape(3, 3)
@@ -86,7 +95,7 @@ def main():
                   static_gravity_feasible_frames=[row['frame'] for row in rows if row['static_support']['gravity_feasible']],
                   collision_geometry='Exact source MuJoCo primitive/convex mesh colliders; direct distance queries ignore exclusion filters',
                   sampling='Every original frame; separate dense collision audit required between frames',
-                  distance_cap_m=.5, near_contact_threshold_m=.001,
+                  distance_cap_m=distance_cap, near_contact_threshold_m=.001,
                   limitations=['No task phases or held intervals inferred; approach gaps are expected.',
                                'Near-contact static friction-cone support is not loaded contact or dynamics certification.',
                                'Distance values at the cap are censored; native convex collider representation.',
