@@ -1,0 +1,84 @@
+"""Check exact transport of an independently verified grip at one target frame.
+
+Keeps root orientation, leg joints and object fixed; allows a bounded floor-parallel root shift, waist, working arm
+and fingers. Diagnostic only, with independent source collision/support checks.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import mujoco
+import numpy as np
+from scipy.optimize import least_squares, minimize
+from scipy.spatial.transform import Rotation
+from fit_demo_dreamcontrol_hands import kin
+from demo_box_separation import stable_contacts
+from audit_demo_primitive_grasp import evaluate
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for key in ('source','grasp','destination','registration'):p.add_argument(key,type=Path)
+    p.add_argument('--frame',type=int,required=True);a=p.parse_args()
+    paths=[a.source/name for name in ('scene.xml','g1_motion.npz','object_motion.npz')]
+    paths += [a.grasp/'pose_polish.json',a.grasp/'polished_pose.npz',a.grasp/'independent_grasp/manifold_grasp.json']
+    hashes={str(p.resolve()):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths+[a.registration]}
+    registration=json.loads(a.registration.read_text())
+    plane=np.asarray(registration['rigid_transform']['rotation']).T[:,:2]
+    report=json.loads(paths[3].read_text());check=json.loads(paths[5].read_text())
+    assert report['single_pose_checks_pass'] and check['gravity_feasible']
+    for path in [paths[0],paths[2]]:
+        assert report['input_sha256'][str(path.resolve())]==hashes[str(path.resolve())]
+    assert check['input_sha256'][str(paths[4].resolve())]==hashes[str(paths[4].resolve())]
+    m=mujoco.MjModel.from_xml_path(str(paths[0]));d=mujoco.MjData(m)
+    m.opt.disableflags=0;m.opt.ccd_tolerance=1e-10;m.opt.ccd_iterations=200
+    m.geom_margin[:]=np.maximum(m.geom_margin,.001)
+    seed=np.load(paths[1])['qpos'][a.frame].copy();grip=np.load(paths[4])['qpos'];obj=np.load(paths[2])
+    oid=m.body('demo_object').id;mc=m.body_mocapid[oid]
+    d.mocap_pos[mc]=obj['position'][a.frame];d.mocap_quat[mc]=obj['quaternion_wxyz'][a.frame]
+    d.qpos[:]=seed;kin(m,d);rotation=d.xmat[oid].reshape(3,3).copy()
+    relative=report['object_relative_wrist'];target=d.xpos[oid]+rotation@np.asarray(relative['position'])
+    orientation=rotation@np.asarray(relative['rotation']);wrist=m.body('right_wrist_yaw_link').id
+    arm=[j for j in range(m.njnt) if m.joint(j).name.startswith(('waist_','right_shoulder_','right_elbow_','right_wrist_')) and m.jnt_type[j]==mujoco.mjtJoint.mjJNT_HINGE]
+    fingers=[j for j in range(m.njnt) if m.joint(j).name.startswith('right_hand_') and m.jnt_type[j]==mujoco.mjtJoint.mjJNT_HINGE]
+    assert len(arm)==10 and len(fingers)==7
+    seed[m.jnt_qposadr[fingers]]=grip[m.jnt_qposadr[fingers]];adr=m.jnt_qposadr[arm]
+    def residual(x):
+        d.qpos[:]=seed;d.qpos[adr]=x[:-2];d.qpos[:3]+=plane@x[-2:];kin(m,d)
+        return np.r_[(d.xpos[wrist]-target)*1000,Rotation.from_matrix(d.xmat[wrist].reshape(3,3)@orientation.T).as_rotvec()*100]
+    reference=np.r_[seed[adr],0.,0.];lower=np.r_[m.jnt_range[arm,0],-.05,-.05];upper=np.r_[m.jnt_range[arm,1],.05,.05]
+    initial=least_squares(residual,np.clip(reference,lower+1e-8,upper-1e-8),bounds=(lower,upper),max_nfev=300,ftol=1e-12,xtol=1e-12,gtol=1e-12)
+    m.geom_margin[:]=np.maximum(m.geom_margin,.002);m.pair_margin[:]=np.maximum(m.pair_margin,.002)
+    def contact_gaps(x):
+        residual(x);pairs={}
+        for c in stable_contacts(m,d):
+            pair=tuple(sorted((int(c.geom1),int(c.geom2))))
+            pairs[pair]=min(pairs.get(pair,float('inf')),float(c.dist))
+        return pairs
+    x=initial.x;known=set(contact_gaps(x));rounds=[]
+    for iteration in range(5):
+        ordered=sorted(known)
+        def clearance(x):
+            current=contact_gaps(x)
+            return np.array([current.get(pair,.002)-.00002 for pair in ordered])*1000
+        result=minimize(lambda x:.5*float((x[:-2]-reference[:-2])@(x[:-2]-reference[:-2]))+200.*float(x[-2:]@x[-2:]),x,method='SLSQP',bounds=list(zip(lower,upper)),constraints=[dict(type='eq',fun=residual),dict(type='ineq',fun=clearance)],options=dict(maxiter=160,ftol=1e-12,eps=1e-6))
+        x=result.x;error=residual(x);current=contact_gaps(x);depth=max([0.]+[-v for v in current.values()])
+        check=evaluate(m,d,oid)
+        row=dict(iteration=iteration,solver_success=bool(result.success),message=str(result.message),wrist_position_error_m=float(np.linalg.norm(error[:3])/1000),wrist_orientation_error_rad=float(np.linalg.norm(error[3:])/100),source_maximum_penetration_m=depth,static_gravity_feasible=check['gravity_feasible'])
+        rounds.append(row);print(json.dumps(row),flush=True)
+        if depth<=1e-8 and check['gravity_feasible'] and row['wrist_position_error_m']<1e-5 and row['wrist_orientation_error_rad']<1e-4:break
+        known.update(current)
+    error=residual(result.x);pose=d.qpos.copy();depth=max([0.]+[-float(c.dist) for c in stable_contacts(m,d)])
+    support=evaluate(m,d,oid)
+    for path,digest in hashes.items():assert hashlib.sha256(Path(path).read_bytes()).hexdigest()==digest
+    a.destination.mkdir(parents=True,exist_ok=False)
+    np.savez(a.destination/'exact_grip_pose.npz',qpos=pose,source_frame=a.frame)
+    result=dict(complete=True,trajectory_modified=False,accepted_trajectory=False,frame=a.frame,input_sha256=hashes,
+                wrist_position_error_m=float(np.linalg.norm(error[:3])/1000),wrist_orientation_error_rad=float(np.linalg.norm(error[3:])/100),
+                source_maximum_penetration_m=depth,static_gravity_feasible=support['gravity_feasible'],support=support,
+                root_translation_delta_m=(pose[:3]-seed[:3]).tolist(),floor_plane_offset_m=result.x[-2:].tolist(),root_rotation_unchanged=bool(np.array_equal(pose[3:7],seed[3:7])),root_translation_bound_per_plane_axis_m=.05,rounds=rounds,editable_joints=[m.joint(j).name for j in arm+fingers],code_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),limitations=['Single pose only; no temporal or full-room clearance certification.'])
+    (a.destination/'exact_grip_pose.json').write_text(json.dumps(result,indent=2))
+    print(json.dumps({k:result[k] for k in ['frame','wrist_position_error_m','wrist_orientation_error_rad','source_maximum_penetration_m','static_gravity_feasible']}))
+
+
+if __name__=='__main__':main()
