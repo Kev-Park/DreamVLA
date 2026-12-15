@@ -23,6 +23,9 @@ def main():
     paths = [args.source / name for name in ('scene.xml', 'g1_motion.npz', 'object_motion.npz')]
     hashes = {str(p.resolve()): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     model = mujoco.MjModel.from_xml_path(str(paths[0]))
+    # Kinematic source XML disables collision processing. Enable it before
+    # forward so mesh BVH/contact caches exist for direct distance queries.
+    model.opt.disableflags = 0
     model.opt.ccd_tolerance = 1e-10
     model.opt.ccd_iterations = 200
     data = mujoco.MjData(model)
@@ -37,7 +40,7 @@ def main():
         hands[side] = [g for g in range(model.ngeom) if model.body(int(model.geom_bodyid[g])).name.startswith(side + '_hand_') and (model.geom_contype[g] or model.geom_conaffinity[g])]
     assert object_geoms and all(hands.values()), 'Articulated hand/object colliders required'
     checks = controls()
-    rows = []; previous = {}
+    rows = []; previous = {}; witness = np.zeros(6)
     for frame, pose in enumerate(poses):
         data.qpos[:] = pose
         data.mocap_pos[mocap] = objects['position'][frame]
@@ -49,7 +52,7 @@ def main():
             gaps = {}
             for g in geoms:
                 name = model.body(int(model.geom_bodyid[g])).name
-                gap = min(float(mujoco.mj_geomDistance(model, data, g, h, .5, None)) for h in object_geoms)
+                gap = min(float(mujoco.mj_geomDistance(model, data, g, h, .5, witness)) for h in object_geoms)
                 if not np.isfinite(gap): raise ValueError('Nonfinite hand/object distance')
                 gaps[name] = min(gap, gaps.get(name, .5))
             wrist = model.body(side + '_wrist_yaw_link').id
@@ -67,6 +70,8 @@ def main():
             row['hands'][side] = info
         row['static_support'] = evaluate(model, data, oid)
         rows.append(row)
+        if frame % 30 == 0:
+            print(json.dumps(dict(frame=frame, right_gap_m=row['hands']['right']['minimum_gap_m'])), flush=True)
     for path, digest in hashes.items():
         assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest
     summary = {}
