@@ -33,10 +33,11 @@ def main():
         else:raise ValueError(f'Unsupported object primitive {typ}')
         geometry.append((index,v))
     assert geometry
-    n=len(arrays['positions']);assert n==len(track['boxes_xywh'])==meta['frames']
+    positions=arrays['positions'];rotations=arrays['rotations']
+    n=len(positions);assert n==len(track['boxes_xywh'])==meta['frames']
     rows=[]
     for f in range(n):
-        world=np.concatenate([v@arrays['rotations'][f,i].T+arrays['positions'][f,i] for i,v in geometry])
+        world=np.concatenate([v@rotations[f,i].T+positions[f,i] for i,v in geometry])
         points=(world-C)@R
         if np.any(points[:,2]<=0):raise ValueError('Object behind source camera')
         pixels=points@K.T;pixels=pixels[:,:2]/pixels[:,2:]
