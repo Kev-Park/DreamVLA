@@ -78,6 +78,23 @@ def main():
     assert len(joints) == 43
     adr = m.jnt_qposadr[joints]; dofs = m.jnt_dofadr[joints]
     baseline = original[:, adr].copy(); n, width = baseline.shape
+    # Historical clip3 inputs use symlink aliases; preserve the original report
+    # and normalize only its provenance keys for the resolved-path validator.
+    original_alignment=a.alignment
+    alignment_report=json.loads(original_alignment.read_text())
+    resolved_hashes={}
+    for path,digest in alignment_report['input_sha256'].items():
+        resolved=str(Path(path).resolve())
+        if resolved in resolved_hashes and resolved_hashes[resolved]!=digest:
+            raise ValueError('Conflicting aliased alignment input hashes')
+        resolved_hashes[resolved]=digest
+    alignment_report['input_sha256']=resolved_hashes
+    normalized= a.destination.parent/(a.destination.name+'_alignment_resolved.json')
+    normalized.parent.mkdir(parents=True,exist_ok=True)
+    if normalized.exists():raise ValueError('Resolved alignment output already exists')
+    normalized.write_text(json.dumps(alignment_report,indent=2))
+    hashes[str(original_alignment.resolve())]=hashlib.sha256(original_alignment.read_bytes()).hexdigest()
+    a.alignment=normalized
     landmarks = SourceLandmarks(m, a.alignment, a.source, n)
     mapping=list(json.loads(a.alignment.read_text())['mapping'].values())
     landmarks.indices=list(range(len(mapping)));landmarks.bodies=[m.body(name).id for name in mapping];landmarks.weight=2.
