@@ -20,8 +20,6 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('source', 'anchor', 'registration', 'placement', 'destination'):
         p.add_argument(name, type=Path)
-    p.add_argument('--grip-orbit-deg', type=float, default=0.,
-                   help='One constant grip rotation around the fitted bottle axis for every tested frame')
     a = p.parse_args()
     paths = [a.source / s for s in ('scene.xml', 'g1_motion.npz', 'object_motion.npz')]
     paths += [a.anchor / 'exact_grip_pose.npz', a.registration, Path(__file__), a.placement/'selected_pose.json', a.placement/'selected_pose.npz']
@@ -45,7 +43,11 @@ def main():
            and m.joint(j).name.startswith(('waist_', 'right_shoulder_', 'right_elbow_', 'right_wrist_'))]
     fingers = [j for j in range(m.njnt) if m.joint(j).name.startswith('right_hand_')]
     adr = m.jnt_qposadr[arm]; fa = m.jnt_qposadr[fingers]
-    d.qpos[:] = aq; d.mocap_pos[mc] = obj['position'][af]; d.mocap_quat[mc] = obj['quaternion_wxyz'][af]; kin(m, d)
+    lower = m.jnt_range[arm, 0].copy(); upper = m.jnt_range[arm, 1].copy()
+    yaw_index = arm.index(m.joint('waist_yaw_joint').id)
+    lower[yaw_index] = -np.radians(20); upper[yaw_index] = np.radians(20)
+    selected_frame = int(placement['selected']['frame'])
+    d.qpos[:] = placed_q; d.mocap_pos[mc] = obj['position'][selected_frame]; d.mocap_quat[mc] = obj['quaternion_wxyz'][selected_frame]; kin(m, d)
     relative_p = d.xmat[oid].reshape(3, 3).T @ (d.xpos[wrist] - d.xpos[oid])
     relative_r = d.xmat[oid].reshape(3, 3).T @ d.xmat[wrist].reshape(3, 3)
     bottle = [g for g in range(m.ngeom) if m.geom(g).name.startswith('fitted_bottle_frustum_')]
@@ -53,14 +55,11 @@ def main():
     centers = m.geom_pos[bottle]; center = centers.mean(axis=0)
     _, singular, vectors = np.linalg.svd(centers-center, full_matrices=False)
     assert singular[1]/singular[0] < .01
-    orbit = Rotation.from_rotvec(vectors[0]*np.radians(a.grip_orbit_deg)).as_matrix()
-    relative_p = center + orbit @ (relative_p-center)
-    relative_r = orbit @ relative_r
     mutable = {int(m.jnt_bodyid[j]) for j in arm}
     controllable = lambda pair: any(belongs(m, int(m.geom_bodyid[g]), b) for g in pair for b in mutable)
     results = []; poses = []
     for frame in (120, 160, 170, 190, len(motion)-1):
-        fixed = motion[frame].copy(); fixed[fa] = aq[fa]; fixed[:3] += delta
+        fixed = motion[frame].copy(); fixed[fa] = placed_q[fa]; fixed[:3] += delta
         d.mocap_pos[mc] = obj['position'][frame]; d.mocap_quat[mc] = obj['quaternion_wxyz'][frame]
         rot = Rotation.from_quat(obj['quaternion_wxyz'][frame][[1, 2, 3, 0]]).as_matrix()
         target = obj['position'][frame] + rot @ relative_p; orient = rot @ relative_r
@@ -78,8 +77,8 @@ def main():
             residual(x)
             return float((rr @ d.xmat[torso].reshape(3, 3)[:, 2])[2])
         for seed_name, seed in [('placed_endpoint', placed_q[adr]), ('sequential', fixed[adr]), ('checked_anchor', aq[adr])]:
-            warm = least_squares(residual, np.clip(seed, m.jnt_range[arm, 0]+1e-8, m.jnt_range[arm, 1]-1e-8),
-                                 bounds=(m.jnt_range[arm, 0], m.jnt_range[arm, 1]), max_nfev=200)
+            warm = least_squares(residual, np.clip(seed, lower+1e-8, upper-1e-8),
+                                 bounds=(lower, upper), max_nfev=200)
             x = warm.x; known = {pair for pair in gaps(x) if controllable(pair)}
             for iteration in range(4):
                 pairs = sorted(known)
@@ -89,7 +88,7 @@ def main():
                 constraints = [dict(type='eq', fun=residual), dict(type='ineq', fun=lambda x: tilt(x)-np.cos(np.radians(10)))]
                 if pairs: constraints.append(dict(type='ineq', fun=clearance))
                 fit = minimize(lambda x: .5*float((x-seed)@(x-seed))+10*(1-tilt(x)), x,
-                               method='SLSQP', bounds=list(map(tuple, m.jnt_range[arm])), constraints=constraints,
+                               method='SLSQP', bounds=list(zip(lower, upper)), constraints=constraints,
                                options=dict(maxiter=160, ftol=1e-11, eps=1e-6))
                 x = fit.x; contacts = gaps(x); error = residual(x)
                 worst = sorted(contacts.items(), key=lambda item: item[1])[:8]
@@ -97,7 +96,7 @@ def main():
                 passed = depth <= 1e-8 and np.linalg.norm(error[:3]) <= .01 and np.linalg.norm(error[3:]) <= .01 and angle <= 10.000001
                 if passed: break
                 known.update(pair for pair in contacts if controllable(pair))
-            row = dict(frame=frame, seed=seed_name, endpoint_checks_pass=bool(passed), solver_success=bool(fit.success),
+            row = dict(frame=frame, seed=seed_name, waist_yaw_deg=float(np.degrees(x[yaw_index])), endpoint_checks_pass=bool(passed), solver_success=bool(fit.success),
                        penetration_m=depth, torso_tilt_deg=angle, wrist_error_m=float(np.linalg.norm(error[:3])/1000),
                        wrist_rotation_error_rad=float(np.linalg.norm(error[3:])/100),
                        worst_pairs=[dict(geoms=[m.geom(g).name for g in pair], gap_m=v) for pair, v in worst])
@@ -107,7 +106,8 @@ def main():
     a.destination.mkdir(parents=True, exist_ok=False)
     np.savez(a.destination/'diagnostic_poses.npz', qpos=np.asarray(poses), frames=[r['frame'] for r in results])
     (a.destination/'reachability.json').write_text(json.dumps(dict(input_sha256=hashes, results=results,
-        grip_orbit_delta_deg=a.grip_orbit_deg, bottle_axis=vectors[0].tolist(), bottle_axis_point=center.tolist(),
+        waist_yaw_limit_deg=20, grasp_relative_pose_source='Selected independently checked pose',
+        grip_orbit_delta_deg=placement['selected'].get('grip_orbit_delta_deg',0), bottle_axis=vectors[0].tolist(), bottle_axis_point=center.tolist(),
         constant_root_delta_m=delta.tolist(), trajectory_modified=False, accepted=False, scope='Native geometry endpoint diagnostics only; no room, temporal, force, or visual certificate'), indent=2))
 
 
