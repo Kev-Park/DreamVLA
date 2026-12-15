@@ -14,12 +14,31 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('source', 'probe', 'destination'): p.add_argument(name, type=Path)
     a = p.parse_args()
-    report = json.loads((a.probe/'reachability.json').read_text())
-    saved = np.load(a.probe/'diagnostic_poses.npz')
-    assert len(saved['qpos']) == len(report['results'])
-    options = [(row['root_delta_norm_m'], index, row) for index, row in enumerate(report['results']) if row['endpoint_checks_pass']]
-    _, index, row = min(options)
-    frame = int(row['frame']); pose = saved['qpos'][index]
+    report_path = a.probe/'reachability.json'
+    pose_path = a.probe/'diagnostic_poses.npz'
+    if report_path.exists():
+        report = json.loads(report_path.read_text())
+        saved = np.load(pose_path)
+        assert len(saved['qpos']) == len(report['results'])
+        if report.get('global_fit'):
+            assert report['all_anchor_checks_pass']
+            index = max(range(len(report['results'])), key=lambda i: report['results'][i]['frame'])
+            row = report['results'][index]
+        else:
+            options = [(row['root_delta_norm_m'], index, row) for index, row in enumerate(report['results']) if row['endpoint_checks_pass']]
+            _, index, row = min(options)
+        frame = int(row['frame']); pose = saved['qpos'][index]
+        selection = 'Passing final anchor for global fits; otherwise smallest passing tested placement'
+    else:
+        report_path = a.probe/'exact_grip_pose.json'
+        pose_path = a.probe/'exact_grip_pose.npz'
+        report = json.loads(report_path.read_text()); saved = np.load(pose_path)
+        assert report['single_pose_checks_pass'] and not report['accepted_trajectory']
+        pose = saved['qpos']; frame = int(saved['source_frame'])
+        delta = pose[:3]-np.load(a.source/'g1_motion.npz')['qpos'][frame,:3]
+        row = dict(frame=frame, root_delta_m=delta.tolist(), root_delta_norm_m=float(np.linalg.norm(delta)),
+                   endpoint_checks_pass=True, provenance='Locally refined diagnostic grip')
+        selection = 'Single locally refined grip, independently rechecked here'
     paths = [a.source/name for name in ('scene.xml', 'g1_motion.npz', 'object_motion.npz')]
     for path in paths:
         assert report['input_sha256'][str(path.resolve())] == hashlib.sha256(path.read_bytes()).hexdigest()
@@ -34,9 +53,9 @@ def main():
     assert depth <= 1e-8 and support['gravity_feasible']
     a.destination.mkdir(parents=True, exist_ok=False)
     np.savez(a.destination/'selected_pose.npz', qpos=pose, source_frame=frame)
-    paths += [a.probe/'reachability.json', a.probe/'diagnostic_poses.npz', Path(__file__)]
+    paths += [report_path, pose_path, Path(__file__)]
     receipt = dict(complete=True, single_pose_only=True, accepted_trajectory=False,
-                   selection='Smallest passing floor-parallel displacement among tested seeds', selected=row,
+                   selection=selection, selected=row,
                    source_maximum_penetration_m=depth, static_gravity_feasible=bool(support['gravity_feasible']), support=support,
                    input_sha256={str(x.resolve()):hashlib.sha256(x.read_bytes()).hexdigest() for x in paths},
                    output_pose_sha256=hashlib.sha256((a.destination/'selected_pose.npz').read_bytes()).hexdigest(),
