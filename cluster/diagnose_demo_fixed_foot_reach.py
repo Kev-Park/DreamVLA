@@ -1,0 +1,70 @@
+"""Check constant vertical placement alternatives for full-clip planted feet.
+
+Numerical diagnostic only: no motion saved, no arm/grasp or dynamics claim.
+Targets come from an independently checked foot-support pose. Every frame is
+solved; neither time phases nor per-frame root translations are introduced.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import mujoco
+import numpy as np
+from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for name in ('source','projection_report','registration','destination'):p.add_argument(name,type=Path)
+    a=p.parse_args();paths=[a.source/n for n in ('scene.xml','g1_motion.npz','object_motion.npz')]
+    paths += [a.projection_report,a.registration,Path(__file__)]
+    hashes={str(p.resolve()):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+    evidence=json.loads(a.projection_report.read_text())
+    for f in paths[:3]:assert evidence['input_sha256'][str(f.resolve())]==hashes[str(f.resolve())]
+    registration=json.loads(a.registration.read_text())
+    for f in paths[:3]:assert registration['input_sha256'][str(f.resolve())]==hashes[str(f.resolve())]
+    up=np.asarray(registration['rigid_transform']['rotation']).T@np.array([0.,0.,1.])
+    targets=np.asarray(evidence['fixed_foot_targets_m']);rotations=np.asarray(evidence['fixed_foot_rotations'])
+    m=mujoco.MjModel.from_xml_path(str(paths[0]));d=mujoco.MjData(m);original=np.load(paths[1])['qpos']
+    trials=[]
+    for displacement in (0.,-.002,-.005,-.01,-.02):
+        trial=original.copy();trial[:,:3]+=up*displacement;changed=[];errors=[]
+        for index,side in enumerate(('left','right')):
+            joints=[j for j in range(m.njnt) if m.jnt_type[j]==mujoco.mjtJoint.mjJNT_HINGE
+                    and m.joint(j).name.startswith(tuple(side+'_'+part for part in ('hip_','knee_','ankle_')))]
+            adr=m.jnt_qposadr[joints];changed.extend(map(int,adr));foot=m.body(side+'_ankle_roll_link').id
+            previous=original[0,adr].copy()
+            for frame in range(len(trial)):
+                def residual(x):
+                    d.qpos[:]=trial[frame];d.qpos[adr]=x;mujoco.mj_kinematics(m,d)
+                    return np.r_[(d.xpos[foot]-targets[index])*1000,
+                                 Rotation.from_matrix(d.xmat[foot].reshape(3,3)@rotations[index].T).as_rotvec()*100]
+                solutions=[]
+                for seed in (previous,original[frame,adr]):
+                    fit=least_squares(residual,np.clip(seed,m.jnt_range[joints,0]+1e-8,m.jnt_range[joints,1]-1e-8),
+                                      bounds=(m.jnt_range[joints,0],m.jnt_range[joints,1]),max_nfev=150,
+                                      ftol=1e-12,xtol=1e-12,gtol=1e-12)
+                    error=residual(fit.x);solutions.append((float(error@error),fit.x.copy(),error.copy()))
+                _,x,error=min(solutions,key=lambda row:row[0]);trial[frame,adr]=x;previous=x.copy()
+                errors.append(dict(frame=frame,side=side,position_error_m=float(np.linalg.norm(error[:3])/1000),
+                                   rotation_error_rad=float(np.linalg.norm(error[3:])/100)))
+        steps=np.degrees(abs(np.diff(trial[:,changed],axis=0)))
+        worst=np.unravel_index(np.argmax(steps),steps.shape)
+        row=dict(constant_root_height_delta_m=displacement,root_translation_delta_m=(up*displacement).tolist(),
+                 failed_pose_checks=sum(x['position_error_m']>1e-6 or x['rotation_error_rad']>1e-5 for x in errors),
+                 max_position_error_m=max(x['position_error_m'] for x in errors),
+                 max_rotation_error_rad=max(x['rotation_error_rad'] for x in errors),
+                 max_leg_step_deg=float(steps[worst]),worst_step_frames=[int(worst[0]),int(worst[0]+1)],
+                 worst_step_qpos_address=changed[worst[1]],frames=len(trial))
+        trials.append(row);print(json.dumps(row),flush=True)
+    for f,h in hashes.items():assert hashlib.sha256(Path(f).read_bytes()).hexdigest()==h
+    a.destination.mkdir(parents=True,exist_ok=False)
+    report=dict(complete=True,motion_written=False,input_sha256=hashes,trials=trials,
+                limitations=['Leg kinematics only; constant root shifts also displace the upper body.',
+                             'Arm/grasp feasibility, collisions, source semantics and dynamics require separate checks.',
+                             'Failure of these seeds is not a proof of global infeasibility.'])
+    (a.destination/'fixed_foot_reach.json').write_text(json.dumps(report,indent=2))
+
+
+if __name__=='__main__':main()
