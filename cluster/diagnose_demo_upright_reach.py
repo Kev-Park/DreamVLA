@@ -19,6 +19,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('source', 'reference', 'destination'):
         p.add_argument(name, type=Path)
+    p.add_argument('--relax-idle-hand', action='store_true', help='Diagnostic: allow idle left hand to move while retaining the right wrist target.')
     a = p.parse_args()
     inputs = [a.source/n for n in ('scene.xml', 'g1_motion.npz', 'object_motion.npz')]
     inputs += [a.reference/n for n in ('scene.xml', 'g1_motion.npz')]
@@ -48,7 +49,9 @@ def main():
             positions = (d.xpos[wrists]-wrist_positions).ravel()
             rotations = np.concatenate([Rotation.from_matrix(d.xmat[w].reshape(3, 3)@wr.T).as_rotvec() for w, wr in zip(wrists, wrist_rotations)])
             body = Rotation.from_matrix(d.xmat[torso].reshape(3, 3)@target.T).as_rotvec()
-            return np.r_[positions*1000, rotations*100, body*100, (x-initial)*.1]
+            position_weights = np.repeat([20., 1000.], 3) if a.relax_idle_hand else 1000.
+            rotation_weights = np.repeat([2., 100.], 3) if a.relax_idle_hand else 100.
+            return np.r_[positions*position_weights, rotations*rotation_weights, body*(300 if a.relax_idle_hand else 100), (x-initial)*.1]
         result = least_squares(residual, np.clip(initial, lower+1e-10, upper-1e-10), bounds=(lower, upper), max_nfev=200)
         residual(result.x)
         contacts = sorted([c for c in stable_contacts(m, d) if c.dist < 0], key=lambda c:c.dist)
@@ -66,7 +69,8 @@ def main():
     if a.destination.exists():
         raise FileExistsError(a.destination)
     report = dict(complete=True, diagnostic_only=True, motion_written=False, root_and_legs_fixed=True,
-                  target='Reference torso orientation with current torso heading retained; both current wrist poses preserved softly',
+                  target='Reference torso orientation with current torso heading retained; current wrist poses preserved softly',
+                  relaxed_idle_left_hand=a.relax_idle_hand,
                   input_sha256=hashes, frames=rows,
                   limitations=['Sparse pose reachability test, not a motion candidate.', 'Reference is earlier retargeting, not measured human orientation.', 'No detailed-room or dynamic support certificate.'])
     a.destination.write_text(json.dumps(report, indent=2)); print(json.dumps(report), flush=True)
