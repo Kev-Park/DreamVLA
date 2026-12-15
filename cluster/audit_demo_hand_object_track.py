@@ -13,6 +13,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from audit_demo_manifold_grasp import controls, evaluate
+from demo_convex_pair_distance import ConvexDistances, controls as distance_controls
 
 
 def main():
@@ -40,6 +41,8 @@ def main():
         hands[side] = [g for g in range(model.ngeom) if model.body(int(model.geom_bodyid[g])).name.startswith(side + '_hand_') and (model.geom_contype[g] or model.geom_conaffinity[g])]
     assert object_geoms and all(hands.values()), 'Articulated hand/object colliders required'
     checks = controls()
+    distance_checks = distance_controls()
+    distances = ConvexDistances(model)
     rows = []; previous = {}; witness = np.zeros(6)
     distance_cap = .02
     for frame, pose in enumerate(poses):
@@ -61,14 +64,14 @@ def main():
                     lower_bound = np.linalg.norm(data.geom_xpos[g]-data.geom_xpos[h])-model.geom_rbound[g]-model.geom_rbound[h]
                     if lower_bound > distance_cap:
                         continue
-                    gap = min(gap, float(mujoco.mj_geomDistance(model, data, g, h, distance_cap, witness)))
+                    gap = min(gap, distances.distance(data, g, h, distance_cap))
                 if not np.isfinite(gap): raise ValueError('Nonfinite hand/object distance')
                 gaps[name] = min(gap, gaps.get(name, distance_cap))
             wrist = model.body(side + '_wrist_yaw_link').id
             position = rotation.T @ (data.xpos[wrist]-data.xpos[oid])
             orientation = rotation.T @ data.xmat[wrist].reshape(3, 3)
             info = dict(minimum_gap_m=min(gaps.values()), per_body_gap_m=gaps,
-                        near_contact_bodies=[name for name, gap in gaps.items() if -1e-7 <= gap <= .001],
+                        near_surface_or_overlap_bodies=[name for name, gap in gaps.items() if -1e-7 <= gap <= .001],
                         wrist_position_object_frame_m=position.tolist(),
                         wrist_rotation_object_frame=orientation.tolist())
             if side in previous:
@@ -86,17 +89,18 @@ def main():
     summary = {}
     for side in hands:
         subset = [row['hands'][side] for row in rows]
-        summary[side] = dict(minimum_signed_gap_m=min(x['minimum_gap_m'] for x in subset),
+        summary[side] = dict(minimum_unsigned_separation_m=min(x['minimum_gap_m'] for x in subset),
                              maximum_minimum_gap_m=max(x['minimum_gap_m'] for x in subset),
-                             near_contact_frames=[row['frame'] for row in rows if row['hands'][side]['near_contact_bodies']],
+                             near_surface_or_overlap_frames=[row['frame'] for row in rows if row['hands'][side]['near_surface_or_overlap_bodies']],
                              max_relative_position_step_m=max(x.get('relative_position_step_m', 0.) for x in subset))
     report = dict(complete=True, motion_modified=False, frames=len(rows), fps=fps,
-                  input_sha256=hashes, summary=summary, controls=checks,
+                  input_sha256=hashes, summary=summary, controls=checks, distance_controls=distance_checks,
                   static_gravity_feasible_frames=[row['frame'] for row in rows if row['static_support']['gravity_feasible']],
-                  collision_geometry='Exact source MuJoCo primitive/convex mesh colliders; direct distance queries ignore exclusion filters',
+                  collision_geometry='Source box/convex mesh colliders; certified convex-QP positive separation independent of native distance queries',
                   sampling='Every original frame; separate dense collision audit required between frames',
                   distance_cap_m=distance_cap, near_contact_threshold_m=.001,
                   limitations=['No task phases or held intervals inferred; approach gaps are expected.',
+                               'Reported distance is unsigned: zero can mean penetration. Use the separate collision audit for signed depth.',
                                'Near-contact static friction-cone support is not loaded contact or dynamics certification.',
                                'Distance values at the cap are censored; native convex collider representation.',
                                'Relative wrist motion is an indicator, not fingertip slip measurement.'])
