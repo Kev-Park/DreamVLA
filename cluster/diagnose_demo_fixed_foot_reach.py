@@ -23,7 +23,8 @@ def main():
     evidence=json.loads(a.projection_report.read_text())
     for f in paths[:3]:assert evidence['input_sha256'][str(f.resolve())]==hashes[str(f.resolve())]
     registration=json.loads(a.registration.read_text())
-    for f in paths[:3]:assert registration['input_sha256'][str(f.resolve())]==hashes[str(f.resolve())]
+    registered_hashes={str(Path(k).resolve()):v for k,v in registration['input_sha256'].items()}
+    for f in paths[:3]:assert registered_hashes[str(f.resolve())]==hashes[str(f.resolve())]
     up=np.asarray(registration['rigid_transform']['rotation']).T@np.array([0.,0.,1.])
     targets=np.asarray(evidence['fixed_foot_targets_m']);rotations=np.asarray(evidence['fixed_foot_rotations'])
     m=mujoco.MjModel.from_xml_path(str(paths[0]));d=mujoco.MjData(m);original=np.load(paths[1])['qpos']
