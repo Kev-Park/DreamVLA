@@ -11,7 +11,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 from scipy.optimize import minimize
-from audit_demo_manifold_grasp import evaluate as manifold
+from audit_demo_primitive_grasp import evaluate as manifold
 from demo_box_separation import stable_contacts
 from fit_demo_dreamcontrol_hands import kin, belongs
 
