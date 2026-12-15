@@ -92,14 +92,19 @@ def main():
     for k in range(len(frames)):
         sparsity[k*width:(k+1)*width,:4]=1;sparsity[k*width:(k+1)*width,4+10*k:4+10*(k+1)]=1
     sparsity[-4:,:4]=1
+    warm_calls=[0]
     def warm_residual(x):
+        warm_calls[0]+=1
         rows=[]
         for k in range(len(frames)):
             error,cosine,contacts,directions,_=inspect(x,k);penetrations=np.zeros(m.nbody)
             for pair,gap in contacts.items():
                 for g in pair:penetrations[m.geom_bodyid[g]]=max(penetrations[m.geom_bodyid[g]],margin(pair)-gap)
             rows.extend(np.r_[error,max(0.,np.cos(np.radians(10))-cosine)*1000,penetrations*3000,directions])
-        return np.r_[rows,x[:2]*30,x[2]*.01,x[3]*30]
+        result=np.r_[rows,x[:2]*30,x[2]*.01,x[3]*30]
+        if warm_calls[0]%100==0:
+            print(json.dumps(dict(stage='warm_progress',calls=warm_calls[0],residual_norm=float(np.linalg.norm(result)),elapsed_seconds=time.monotonic()-started)),flush=True)
+        return result
     warm=least_squares(warm_residual,seed,bounds=(lower,upper),jac_sparsity=sparsity.tocsr(),max_nfev=160,ftol=1e-9,xtol=1e-9,gtol=1e-9)
     x=warm.x;known=[set(inspect(x,k)[2]) for k in range(len(frames))];rounds=[];best=None
     print(json.dumps(dict(stage='warm',evaluations=warm.nfev,cost=float(warm.cost),elapsed_seconds=time.monotonic()-started)),flush=True)
@@ -138,15 +143,16 @@ def main():
         rounds.append(summary);print(json.dumps(summary),flush=True)
         (a.destination/'progress.json').write_text(json.dumps(summary,indent=2))
         if best is None or violation<best[0]:best=(violation,x.copy(),rows,np.asarray(poses))
-        if all(r['endpoint_checks_pass'] for r in rows):break
+        if all(r['endpoint_checks_pass'] for r in rows) and inequalities(x).min()>=-1e-5:break
     _,x,rows,poses=best
     for k,row in enumerate(rows):
         inspect(x,k);row['static_gravity_feasible']=bool(grasp_check(m,d,oid)['gravity_feasible'])
         row['endpoint_checks_pass'] &= row['static_gravity_feasible']
     for path,digest in hashes.items():assert hashlib.sha256(Path(path).read_bytes()).hexdigest()==digest
     np.savez(a.destination/'diagnostic_poses.npz',qpos=poses,frames=frames)
+    anchor_step=float(np.degrees(abs(np.diff(x[4:].reshape(-1,10),axis=0))/np.diff(frames)[:,None]).max())
     report=dict(global_fit=True,input_sha256=hashes,results=rows,rounds=rounds,waist_yaw_limit_deg=20,placement_limit_m=.12,
-                grip_axis_shift_limit_m=.03,all_anchor_checks_pass=all(r['endpoint_checks_pass'] for r in rows),
+                anchor_average_joint_step_deg=anchor_step,grip_axis_shift_limit_m=.03,all_anchor_checks_pass=all(r['endpoint_checks_pass'] for r in rows) and anchor_step<=3.000001,
                 objective='One shared placement, grasp orbit and axial offset; observed arm directions and image landmarks; no phase labels',
                 trajectory_modified=False,accepted=False,scope='Five contact anchors only; detailed room, full motion, support continuity and visual review pending')
     (a.destination/'reachability.json').write_text(json.dumps(report,indent=2))
