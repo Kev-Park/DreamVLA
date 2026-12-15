@@ -1,5 +1,8 @@
 # External assets
 
+See [third-party notices](../THIRD_PARTY_NOTICES.md) and the
+[asset/license review](ASSET_LICENSE_REVIEW.md) before publishing bundled assets.
+
 The public workflow starts with NVIDIA's default SONIC acquisition process,
 documented in the [README](../README.md#get-assets-and-create-training-data).
 Users generate reference pools, train residual experts, collect their own

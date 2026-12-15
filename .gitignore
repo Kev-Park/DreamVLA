@@ -77,6 +77,11 @@ _build
 *.engine
 *.jit
 *.torchscript
+*.trt
+*.tflite
+pytorch_model*.bin
+adapter_model*.bin
+model-*.bin
 
 # Teleop Recorded Dataset
 # datasets

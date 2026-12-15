@@ -57,7 +57,7 @@ def main():
         for name, task, refs in cases:
             command = [sys.executable, str(root / "cluster/isaac62/probe_task.py"),
                        "--task", task, "--ref-motions-path", str(refs), "--steps", "128",
-                       "--num-envs", "2", "--output", str(output / name), "--device", "cuda:0",
+                       "--num-envs", "1", "--output", str(output / name), "--device", "cuda:0",
                        "--kit_args", "--portable-root " + str(workspace / "results/render_gpu0/kit")
                        + " --/plugins/carb.tasking.plugin/threadCount=4"]
             row = {"task": name, "command": command, "started": time.time()}

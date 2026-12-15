@@ -17,9 +17,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: false
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install 'setuptools>=68' build pytest 'numpy>=1.24,<3'
-      - run: python tools/check_release_weights.py
+      - run: python tools/check_release_weights.py --history
+      - run: python tools/check_release_paths.py
       - run: python -m pytest checks -q

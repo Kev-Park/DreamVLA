@@ -3,6 +3,12 @@
 Validation dates: 2026-12-06 and 2026-12-09. This is a technical qualification record, not a
 reproduction of paper success rates. Public release is **not yet cleared**.
 
+On 2026-12-15 the project owner waived further complete DAgger-workflow
+qualification as a release requirement. The bounded mechanics checks below
+remain evidence of interfaces, not a claim that a full public-data study or
+its success rates were reproduced. Asset/visual and publication-history gates
+remain separate. See [asset/license review](ASSET_LICENSE_REVIEW.md).
+
 The audit used isolated Linux checkouts and new simulation, GR00T and conversion
 environments. Source evolved during fixes: initial installation used `85869a4`,
 most runtime checks used `548fd2a`, the revised complete installer used
@@ -101,7 +107,9 @@ small collected-data fixtures remain available for audit.
   conversion and a real training update. A complete failure-conditioned rescue
   round with a qualified public-default expert, physically successful base
   demonstrations and held-out task evaluation remains unqualified. Prior
-  private-checkpoint migration evidence does not close this gate.
+  private-checkpoint migration evidence does not close this qualification gap.
+  Further full-workflow verification was waived by the owner on 2026-12-15;
+  it is no longer a release gate for this project.
 * Legacy original-motion generation and retargeting remain outside the three
   qualified installation profiles. Existing retargeted examples do not establish
   that a new user can recreate those upstream assets.

@@ -17,6 +17,11 @@ p.add_argument('--checkpoint-destination', required=True)
 p.add_argument('--remote-pack', required=True)
 p.add_argument('--remote-code', required=True)
 a = p.parse_args()
+if Path(a.run).name != a.run:
+    p.error('--run must be a directory name')
+for value in [a.remote_code, a.remote_pack, a.base_checkpoint, a.checkpoint_destination]:
+    if not value.startswith('/'):
+        p.error('Remote checkpoint, pack and code paths must be absolute Linux paths')
 stage = a.stage_root.expanduser().resolve() / a.run
 def failed(kind, value, trace):
     (stage/'phase').write_text('failed')

@@ -21,7 +21,7 @@ dreamvla-tasks = "dreamvla_drawer_button.__main__:main"
 [tool.setuptools]
 packages = ["dreamvla", "dreamvla.environments", "dreamvla.tasks", "dreamvla.tasks.pick", "dreamvla.tasks.walk_pick", "dreamvla.tasks.drawer", "dreamvla.tasks.button", "dreamvla_drawer_button", "dreamvla_drawer_button.isaac", "vla_sonic"]
 include-package-data = false
-license-files = ["LICENSE", "contrib/drawer_button/NOTICE.md", "contrib/drawer_button/LICENSES/*.txt"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "LICENSES/*.txt", "TrajGen/utils/PYTORCH3D_LICENSE", "contrib/drawer_button/NOTICE.md", "contrib/drawer_button/LICENSES/*.txt"]
 
 [tool.setuptools.package-dir]
 dreamvla = "src/dreamvla"

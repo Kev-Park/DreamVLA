@@ -362,6 +362,15 @@ def main():
         (output/'nvidia_after_startup.xml').write_text(inventory.stdout)
         # Warm up render products without advancing physics.
         before = SimulationManager.get_num_physics_steps()
+        # Keep the diagnostic viewport inside enclosed scenes. This changes
+        # only the spectator camera, never a policy's observation camera.
+        center = robot.data.root_pos_w[0].detach().cpu().numpy()
+        eye = (center + np.asarray([-1.4, -1.4, 0.9])).tolist()
+        target = (center + np.asarray([0.0, 0.0, 0.25])).tolist()
+        base.sim.set_camera_view(eye, target, camera_prim_path=cfg.viewer.cam_prim_path)
+        receipt['diagnostic_camera'] = {'eye': eye, 'target': target,
+                                        'prim_path': cfg.viewer.cam_prim_path,
+                                        'policy_camera_changed': False}
         # rgb_array attaches its render product lazily. Attach before warming
         # the renderer; warming only existing scene sensors leaves this product
         # empty on its first capture.
