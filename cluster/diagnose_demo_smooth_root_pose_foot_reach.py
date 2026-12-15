@@ -26,7 +26,7 @@ def main():
     registered_hashes={str(Path(k).resolve()):v for k,v in registration['input_sha256'].items()}
     for f in paths[:3]:assert registered_hashes[str(f.resolve())]==hashes[str(f.resolve())]
     up=np.asarray(registration['rigid_transform']['rotation']).T@np.array([0.,0.,1.])
-    targets=np.asarray(evidence['fixed_foot_targets_m']);rotations=np.asarray(evidence['fixed_foot_rotations'])
+    targets=np.asarray(evidence['fixed_foot_targets_m']);foot_rotations=np.asarray(evidence['fixed_foot_rotations'])
     m=mujoco.MjModel.from_xml_path(str(paths[0]));d=mujoco.MjData(m);original=np.load(paths[1])['qpos']
     rotations=Rotation.from_quat(original[:,[4,5,6,3]])
     reference_rotation=rotations[0]
@@ -56,7 +56,7 @@ def main():
                 def residual(x):
                     d.qpos[:]=trial[frame];d.qpos[adr]=x;mujoco.mj_kinematics(m,d)
                     return np.r_[(d.xpos[foot]-targets[index])*1000,
-                                 Rotation.from_matrix(d.xmat[foot].reshape(3,3)@rotations[index].T).as_rotvec()*100]
+                                 Rotation.from_matrix(d.xmat[foot].reshape(3,3)@foot_rotations[index].T).as_rotvec()*100]
                 solutions=[]
                 for seed in (previous,original[frame,adr]):
                     fit=least_squares(residual,np.clip(seed,m.jnt_range[joints,0]+1e-8,m.jnt_range[joints,1]-1e-8),
