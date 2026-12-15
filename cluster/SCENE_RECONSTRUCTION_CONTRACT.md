@@ -43,7 +43,7 @@ tessellated for rendering, provided the generating parameters are preserved.
 
 Keep scene edits and motion edits separately attributable. Re-audit contacts and
 collisions whenever geometry changes. Kinematic playback and geometric checks
-do not establish physical tracking or task success. The user reviews behavior.
+do not establish physical tracking or task success. Trained-policy behavior requires user review. Reconstruction visual assessment follows the December 15 exception below.
 
 ## Robot-first candidate review (user authorization, 2026-12-14)
 
@@ -92,9 +92,11 @@ candidates remain attributable and are not silently merged into a later result.
 6. Save before/after metric deltas plus worst-case frames, not only averages.
    Record review status as pending/accepted/rejected with reviewer and reasons.
    Missing visual or quantitative evidence leaves a candidate unreviewed.
-   Basic file/image sanity checks may be automated; under EMBER/AGENTS.md the
-   user reviews robot behavior, task semantics, and the comparative videos.
-   Never infer visual acceptance from a render completing successfully.
+   Under the December 15 EMBER/AGENTS.md clarification, the agent may visually
+   review reconstruction behavior, task semantics, and comparative videos,
+   recording the reviewer and evidence. User-only behavioral review applies
+   to trained-policy evaluation. Never infer visual acceptance from a render
+   completing successfully; quantitative failures remain failures.
 
 ## Permitted initial G1 root-position adjustment
 
@@ -121,3 +123,12 @@ human-pose estimation. It is accepted only through the same comparative review.
 The December 12 frozen examples are a review baseline, not validated collision-
 free trajectories. The newest standalone room candidate and its motion pairing
 remain separate until their joint alignment/contact checks are performed.
+
+## Reconstruction review clarification (user instruction, 2026-12-15)
+
+The user-only behavior/task-success restriction applies to trained-policy
+evaluation, not scene extraction or motion retargeting. The agent may compare
+reconstructions visually against source video and iterate on scene coherence,
+contacts, and task semantics without waiting for user behavioral review. All
+parent/candidate evidence and quantitative gates above remain required.
+Visual acceptance is not proof of dynamic feasibility or policy performance.
