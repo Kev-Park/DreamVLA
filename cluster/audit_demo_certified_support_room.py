@@ -16,7 +16,7 @@ from scipy.spatial import ConvexHull, QhullError
 import trimesh
 
 from fit_demo_dreamcontrol_hands import belongs
-from demo_refined_convex_distance import ConvexDistances, controls as distance_controls
+from demo_support_convex_distance import ConvexDistances, controls as distance_controls
 
 
 def main():
@@ -26,7 +26,7 @@ def main():
     p.add_argument('--pose-file', type=Path, help='Audit one saved qpos and its declared source frame instead of a trajectory')
     a = p.parse_args()
     files = [a.motion / n for n in ('scene.xml', 'g1_motion.npz', 'object_motion.npz')]
-    files += [a.replay_receipt, a.room_glb, Path(__file__), Path(__file__).with_name("demo_refined_convex_distance.py")]
+    files += [a.replay_receipt, a.room_glb, Path(__file__), Path(__file__).with_name("demo_refined_convex_distance.py"), Path(__file__).with_name("demo_support_convex_distance.py")]
     if a.pose_file: files.append(a.pose_file)
     hashes = {str(f.resolve()): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
     receipt = json.loads(a.replay_receipt.read_text())
