@@ -5,6 +5,8 @@ between anchors. Image arm directions guide embodiment adaptation continuously;
 there are no labelled motion phases. This is not a full trajectory certificate.
 """
 import argparse
+import faulthandler
+faulthandler.enable()
 import hashlib
 import json
 import time
@@ -127,7 +129,9 @@ def main():
                     if m.geom_type[ga]==mujoco.mjtGeom.mjGEOM_BOX and m.geom_type[gb]==mujoco.mjtGeom.mjGEOM_BOX:
                         gap,_=box_separation(d.geom_xpos[ga],d.geom_xmat[ga].reshape(3,3),m.geom_size[ga],d.geom_xpos[gb],d.geom_xmat[gb].reshape(3,3),m.geom_size[gb])
                     else:
-                        gap=mujoco.mj_geomDistance(m,d,ga,gb,.2,None)
+                        # Preserve native non-box contact distances. Arbitrary
+                        # geomDistance queries can enter unsupported dispatch paths.
+                        gap=contacts.get(pair,.002)
                     contacts[pair]=float(gap)
                 values.extend((contacts.get(pair,.002)-margin(pair))*1000 for pair in pairs[k])
             arms=x[11:].reshape(-1,10)
