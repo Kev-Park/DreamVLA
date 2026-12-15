@@ -85,8 +85,15 @@ def main():
     oid=m.body('demo_object').id;mc=int(m.body_mocapid[oid]);grasp_frame=250
     assert 0<=grasp_frame<n
     d.qpos[:]=original[grasp_frame];d.mocap_pos[mc]=objects['position'][grasp_frame];d.mocap_quat[mc]=objects['quaternion_wxyz'][grasp_frame]
-    grasp_check=check_grasp(m,d,oid)
+    # Run the source-grasp force diagnostic on the source model. Registered
+    # room proxies are kinematic collision geometry, not dynamic bodies for
+    # mj_forward's constraint solver (mocap/static contacts are unsupported).
+    grasp_model=mujoco.MjModel.from_xml_path(str(paths[0]));grasp_data=mujoco.MjData(grasp_model)
+    grasp_data.qpos[:]=original[grasp_frame];grasp_mc=grasp_model.body_mocapid[grasp_model.body('demo_object').id]
+    grasp_data.mocap_pos[grasp_mc]=objects['position'][grasp_frame];grasp_data.mocap_quat[grasp_mc]=objects['quaternion_wxyz'][grasp_frame]
+    grasp_check=check_grasp(grasp_model,grasp_data,grasp_model.body('demo_object').id)
     if not grasp_check['gravity_feasible']:raise ValueError('Original isolated bimanual grip does not pass independent manifold check')
+    kin(m,d)
     grip_rotation=d.xmat[oid].reshape(3,3).copy();grips=[]
     for side in ['left','right']:
         body=m.body(side+'_wrist_yaw_link').id
