@@ -20,6 +20,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('source', 'anchor', 'registration', 'destination'):
         p.add_argument(name, type=Path)
+    p.add_argument('--grip-orbit-deg', type=float, default=0.,
+                   help='One constant grip rotation around the fitted bottle axis for every tested frame')
     a = p.parse_args()
     paths = [a.source / s for s in ('scene.xml', 'g1_motion.npz', 'object_motion.npz')]
     paths += [a.anchor / 'exact_grip_pose.npz', a.registration, Path(__file__)]
@@ -40,6 +42,14 @@ def main():
     d.qpos[:] = aq; d.mocap_pos[mc] = obj['position'][af]; d.mocap_quat[mc] = obj['quaternion_wxyz'][af]; kin(m, d)
     relative_p = d.xmat[oid].reshape(3, 3).T @ (d.xpos[wrist] - d.xpos[oid])
     relative_r = d.xmat[oid].reshape(3, 3).T @ d.xmat[wrist].reshape(3, 3)
+    bottle = [g for g in range(m.ngeom) if m.geom(g).name.startswith('fitted_bottle_frustum_')]
+    assert len(bottle) > 8
+    centers = m.geom_pos[bottle]; center = centers.mean(axis=0)
+    _, singular, vectors = np.linalg.svd(centers-center, full_matrices=False)
+    assert singular[1]/singular[0] < .01
+    orbit = Rotation.from_rotvec(vectors[0]*np.radians(a.grip_orbit_deg)).as_matrix()
+    relative_p = center + orbit @ (relative_p-center)
+    relative_r = orbit @ relative_r
     mutable = {int(m.jnt_bodyid[j]) for j in arm}
     controllable = lambda pair: any(belongs(m, int(m.geom_bodyid[g]), b) for g in pair for b in mutable)
     results = []; poses = []
@@ -90,6 +100,7 @@ def main():
     a.destination.mkdir(parents=True, exist_ok=False)
     np.savez(a.destination/'diagnostic_poses.npz', qpos=np.asarray(poses), frames=[r['frame'] for r in results])
     (a.destination/'reachability.json').write_text(json.dumps(dict(input_sha256=hashes, results=results,
+        grip_orbit_delta_deg=a.grip_orbit_deg, bottle_axis=vectors[0].tolist(), bottle_axis_point=center.tolist(),
         trajectory_modified=False, accepted=False, scope='Native geometry endpoint diagnostics only; no room, temporal, force, or visual certificate'), indent=2))
 
 
