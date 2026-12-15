@@ -9,6 +9,24 @@ class ConvexDistances(PolytopeDistances):
     def distance(self, data, g, h, limit=.1):
         sphere = mujoco.mjtGeom.mjGEOM_SPHERE
         if self.model.geom_type[g] != sphere:
+            # A supporting face supplies an exact certificate when the nearest
+            # vertex projects inside that face. This avoids ill-conditioned
+            # QPs for nearly parallel foot/floor surfaces without relaxing any
+            # gap tolerance or changing geometry.
+            va, _ = self.polytope(g)
+            _, planes = self.polytope(h)
+            ra = data.geom_xmat[g].reshape(3, 3)
+            rb = data.geom_xmat[h].reshape(3, 3)
+            points = va @ (rb.T@ra).T + (rb.T@(data.geom_xpos[g]-data.geom_xpos[h]))*1000
+            for plane in planes:
+                normal, offset = plane[:3], plane[3]
+                signed = points@normal+offset
+                index = int(np.argmin(signed)); gap = float(signed[index])
+                if gap < 0:
+                    continue
+                projected = points[index]-gap*normal
+                if np.max(planes[:, :3]@projected+planes[:, 3]) <= 1e-7:
+                    return min(limit, gap/1000)
             return super().distance(data, g, h, limit)
         vertices, planes = self.polytope(h)
         rotation = data.geom_xmat[h].reshape(3, 3)
