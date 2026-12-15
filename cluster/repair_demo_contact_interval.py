@@ -11,7 +11,7 @@ from pathlib import Path
 
 import mujoco
 import numpy as np
-from scipy.optimize import minimize
+from scipy.optimize import minimize, LinearConstraint
 from scipy.spatial.transform import Rotation
 from demo_box_separation import stable_contacts
 from fit_demo_dreamcontrol_hands import kin
@@ -124,7 +124,20 @@ def main():
             (a.destination/'progress.json').write_text(json.dumps(progress, indent=2))
             print(json.dumps(progress), flush=True)
         return cost, grad.ravel()
-    initial = baseline[first:last+1].ravel()
+    fps = float(values['fps']); assert fps > 0
+    speed_bound = np.deg2rad(90.)
+    step_bound = speed_bound/fps
+    # Use a smooth, joint-bounded initialization instead of retaining the
+    # penetrating one-frame arm jump. Root and object timing remain unchanged.
+    initial = np.linspace(baseline[first-1], baseline[last+1], n+2)[1:-1].ravel()
+    if np.max(abs(baseline[last+1]-baseline[first-1]))/(n+1) > step_bound:
+        raise ValueError('Audited interval too short for the requested continuity bound')
+    basis = np.vstack([np.zeros((1,n)), np.eye(n), np.zeros((1,n))])
+    difference = np.kron(np.diff(basis, axis=0), np.eye(width))
+    endpoints = np.zeros((n+2,width)); endpoints[0] = baseline[first-1]; endpoints[-1] = baseline[last+1]
+    offset = np.diff(endpoints, axis=0).ravel()
+    continuity = LinearConstraint(difference, -step_bound-offset, step_bound-offset)
+    assert np.max(abs(difference@initial+offset)) <= step_bound+1e-12
     bounds = [tuple(m.jnt_range[j]) for _ in range(n) for j in joints]
     # Validate analytic derivatives against the unchanged actual contact scene.
     direction = np.sin(np.arange(len(initial))+.37); direction /= np.linalg.norm(direction)
@@ -140,8 +153,15 @@ def main():
     (a.destination/'gradient_check.json').write_text(json.dumps(dict(base_cost=value, analytic=analytic, numerical=numerical, relative_error=relative, finite_differences=values_by_step), indent=2))
     if relative > .03:
         raise ValueError(f'Contact gradient check failed: {relative}')
-    result = minimize(objective, initial, jac=True, bounds=bounds, method='L-BFGS-B',
-                      options=dict(maxiter=600, maxls=40, ftol=1e-12, gtol=1e-7))
+    def scaled_objective(x):
+        cost, gradient = objective(x)
+        return cost*1e-4, gradient*1e-4
+    result = minimize(scaled_objective, initial, jac=True, bounds=bounds, method='SLSQP',
+                      constraints=[continuity], options=dict(maxiter=300, ftol=1e-9))
+    actual_step = float(np.max(abs(difference@result.x+offset)))
+    if actual_step > step_bound+1e-5:
+        (a.destination/'failure.json').write_text(json.dumps(dict(reason='Continuity constraint failed', max_step_rad=actual_step, bound_rad=step_bound, solver_message=str(result.message)), indent=2))
+        raise ValueError('Rejected infeasible optimizer output; no motion saved')
     candidate = original.copy(); candidate[first:last+1, adr] = result.x.reshape(n, width)
     unchanged = np.ones(m.nq, bool); unchanged[adr] = False
     assert np.array_equal(candidate[:, unchanged], original[:, unchanged])
@@ -160,6 +180,8 @@ def main():
                    root_environment_object_other_joints_unchanged=True, gradient_relative_error=relative,
                    fit_collision_tolerance=float(m.opt.ccd_tolerance), fit_collision_iterations=int(m.opt.ccd_iterations),
                    fit_detection_margin_m=.0002, clearance_penalty_margin_m=.0001,
+                   initialization='Linear joint interpolation between fixed surrounding frames',
+                   fps=fps, fitting_speed_bound_deg_s=90., interval_max_joint_step_deg=float(np.degrees(actual_step)),
                    objective='Uniform subframe collision clearance, original wrist pose and joint continuity; local right arm/hand variables',
                    solver_success=bool(result.success), solver_message=str(result.message), iterations=int(result.nit),
                    elapsed_seconds=time.time()-started, calls=calls,
