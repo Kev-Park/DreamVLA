@@ -29,6 +29,8 @@ def audit(scene, urdf):
         if force is not None and max(abs(x) for x in force)>effort+1e-6:
             problems.append(name+': MJCF force exceeds URDF effort')
         rows.append(dict(name=name, position_range_rad=position, velocity_limit_rad_s=velocity,
+                         mjcf_position_range_rad=model.jnt_range[index].tolist(),
+                         maximum_position_bound_difference_rad=float(np.max(abs(np.asarray(position)-model.jnt_range[index]))),
                          urdf_symmetric_effort_nm=effort, mjcf_force_range_nm=force,
                          position_bounds_match=consistent))
     return dict(scene_sha256=digest(scene), urdf_sha256=digest(urdf),
