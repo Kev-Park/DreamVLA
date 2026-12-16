@@ -67,7 +67,12 @@ or every upstream dependency has already been audited.
 The 13 legacy `.pt` files under `Sim2Real/deploy/policies` were removed from
 the Git index on 2026-12-06; existing local copies were retained and ignored.
 The release filename check rejects newly tracked weight files. Historical
-objects remain and require a separate publication review. See
+objects remain in the private research repository by owner decision; publication
+will use a separate, reviewed weight-free copy. Routine CI checks current
+tracked files. Run `python tools/check_release_weights.py --history` against the
+actual public repository before publishing it (or dispatch CI with
+`audit_history` enabled). A normal Git clone copies historical objects too;
+create the public repository from a clean export or sanitized mirror. See
 [external assets](EXTERNAL_ASSETS.md) for manifest requirements and audit scope.
 
 ## Remaining work

@@ -9,6 +9,14 @@ remain evidence of interfaces, not a claim that a full public-data study or
 its success rates were reproduced. Asset/visual and publication-history gates
 remain separate. See [asset/license review](ASSET_LICENSE_REVIEW.md).
 
+Publication decision (2026-12-15): keep this research repository's existing
+history and prepare a separate public repository later. Routine development CI
+checks the current tracked tree for weights; a full history audit is available
+as the explicit `audit_history` workflow-dispatch option. Historical weights in
+this private research repository are not a development-test failure. The final
+public copy must still be weight-free: a normal Git clone preserves history,
+so use a reviewed clean export or the sanitized publication mirror.
+
 The audit used isolated Linux checkouts and new simulation, GR00T and conversion
 environments. Source evolved during fixes: initial installation used `85869a4`,
 most runtime checks used `548fd2a`, the revised complete installer used
