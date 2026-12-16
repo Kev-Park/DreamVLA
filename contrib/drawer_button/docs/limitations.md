@@ -1,75 +1,43 @@
-# Limitations and experiment boundaries
+# Controller and data contracts
 
-## Release validation
+## Policy interfaces
 
-The contribution is isolated under `contrib/drawer_button`, with unique task IDs,
-so it does not overwrite Kevin's native task registrations. The extracted native
-task snapshots still depend on DreamControl's common motion library, reset,
-observation and reward functions. A change in those functions can change the
-experiment even when this directory is unchanged. Pin revisions and run the GPU
-smoke checklist in `setup.md` before merging or reporting new performance.
+The PPO expert emits 64 residual channels and two hand primitives. The student
+emits a full 64-channel SONIC token and 14 hand-joint targets. Keep these action
+formats separate; the student token is sent to the decoder without adding or
+multiplying the reference token again. See the [protocol](protocol.md).
 
-CPU tests verify interfaces and failure guards, not stable whole-body execution,
-task success, camera asset fidelity or GPU stream behavior. No success-rate
-claim accompanies the refactor. Historical model checkpoints, statistics,
-recordings and evaluation outputs remain outside this code contribution.
+The native GR00T launcher trains on the online dataset. Cached-feature/head-only
+trainers use different sample windows and initialization rules. Configure those
+workflows explicitly rather than mixing their statistics or export formats.
+Frame-based epochs, action-window passes, and optimizer updates are different
+quantities. Preserve preprocessing companions with exported weights.
 
-## Fine-tuning is explicit, not retroactively identical
+## Expert history during DAgger
 
-The native launcher uses NVIDIA's online dataset/trainer. Historical experiments
-also used frozen visual-feature caches, sliced embodiment adapters, action-input
-rescaling, warm starts and small-data refinement. Those are materially different
-recipes. Their dated orchestration scripts are deliberately not presented as one
-canonical pipeline here. The native launcher does not silently copy trained
-weights, apply the x64 initialization, remove padded channels, or override the
-standard loss/noise. An optional head checkpoint can be loaded explicitly for
-inference with strict row/shape checks; that is not a fresh-pretrained training
-run. `action_initialization.py` is an opt-in research utility, never auto-called.
-
-Frame-epoch budgets, valid-window passes and optimizer steps are different
-quantities; see `protocol.md`. Native sharded sampling has its own semantics.
-The final effective batch can slightly exceed the nominal frame budget.
-
-## DAgger teacher-history issue (not fixed by renaming a recipe)
-
-The PPO teacher observes its previous **residual** action (66 dimensions). The
-student predicts a full FSQ token plus 14 hand commands (78 dimensions). Their
-history inputs are not interchangeable. The approximate residual reconstruction
+The PPO teacher observes its previous 66-dimensional residual action. A student
+outputs 78-dimensional full-token/hand commands. A proxy such as
 
 ```text
 residual_proxy = (student_full_token / reference_token - 1) / alpha
 ```
 
-cannot represent a nonzero student token where the reference is zero, and FSQ
-rounding discards information about the original pre-quantized residual.
-`actions.previous_action_proxy` returns the unrepresentable mask explicitly. It
-is not an exact reconstruction, a validated correction, or equivalent to an
-expert designed around decoded joint-command history.
+is not defined for zero reference channels and loses information after FSQ
+rounding. `actions.previous_action_proxy` returns an unrepresentable mask.
+Choose a compatible teacher-history convention for intervention collection.
 
-`dagger.replay_plan` implements bounded attempts on failed student rollouts with
-random takeover times. `dagger.aggregate` rejects duplicate demonstrations and
-requires full-state expert labels for correction episodes. These bookkeeping
-utilities do not resolve the history mismatch, reproduce simulator snapshots, or
-make a teacher capable of recovering arbitrary off-distribution states.
+`dagger.replay_plan` creates bounded takeover plans; `dagger.aggregate` checks
+identity/label requirements when combining data. A campaign still needs explicit
+collection, label alignment, training, and evaluation orchestration. Train only
+on expert-labeled observations, or use a mask-aware trainer for suffix labels.
+See [DAgger](../../../docs/DAGGER.md).
 
-There is deliberately **no automatic multi-round DAgger launcher** in this
-candidate. Before adding one: define compatible teacher history, verify expert
-action execution at takeover, label every student-visited training observation
-(or use a mask-aware trainer), audit reset/replay equivalence, isolate final test
-banks from correction selection, and compare to matched offline data/training
-exposure. A success-only full-state replay recipe is a selective variant, not
-unfiltered textbook DAgger. Fresh retraining and continuing prior weights must
-also be reported as different optimization protocols.
+## Evaluation and services
 
-## Evaluation limits
+Drawer acceptance uses 5 cm opening; `paper_success` uses 15 cm. Report the
+selected key. The drawer second track varies reset/reference seeds; standing
+button also varies the configured initial XY/yaw. Use the exact definitions in
+the [protocol](protocol.md).
 
-The drawer recorder's second track is currently seed variation, not additional
-pose randomization. The standing-button second track includes small root
-perturbations. Neither is a new out-of-distribution task or a real-robot test.
-The 5 cm drawer acceptance criterion and 15 cm criterion are both retained and
-must never be conflated. No MPJPE averaging convention is silently assumed.
-
-The loopback bridge is for two trusted local processes, not an authenticated
-public inference service. Keep it on `127.0.0.1`. Never load untrusted reference
-pickles, PPO checkpoints or model files. No training/launch command grants
-permission to monopolize shared GPUs; allocation remains an external concern.
+The model bridge connects trusted local processes on `127.0.0.1`; it is not an
+authenticated remote inference endpoint. Only load trusted pickle/model inputs.

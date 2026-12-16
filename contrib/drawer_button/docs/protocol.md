@@ -50,10 +50,10 @@ so that terminal boundary is intentionally not mislabeled as a teacher action
 for the next episode. Video is 50 Hz, captured independently of the 2.5 Hz VLA
 inference schedule. Repeating sparse inference frames is not smooth video.
 
-The contributed task environment enforces this fixed ten-second cap even when
+The task environment enforces this fixed ten-second cap even when
 a reference contains a longer tail. It does not inherit the native pick/walk
 environment's automatic extension to the longest reference. This applies to
-the contributed PPO, collection and evaluation paths, not other registered tasks.
+PPO, collection and evaluation paths, not other registered tasks.
 
 Conversion uses SONIC's official feature/modality exporter and creates LeRobot
 v2.1 metadata, Parquet tables, per-episode MP4 video and statistics. It checks
@@ -84,7 +84,7 @@ for 5.7 frame-based epochs. This is not 5.7 passes over a cache containing only
 sampler for custom cached-head trainers; the native online launcher uses a
 nominal update budget and NVIDIA's sampler, including its padding/sharding
 behavior. Its last full optimizer batch can overshoot the target by <B samples.
-Do not claim bitwise-equal sample visitation across those two training paths.
+Record which training path and sampler are used.
 
 ## Metrics and evaluation tracks
 
@@ -94,7 +94,7 @@ can be evaluated against the same bank; DAgger development cases must be kept
 separate from an untouched final reporting bank. A rollout is an attempt, not an
 accepted training demonstration. Failed eval rollouts are never replaced.
 
-Drawer `accepted` is the legacy criterion: no early termination, upright, and
+Drawer `accepted` is the collection criterion: no early termination, upright, and
 bottom-drawer displacement >0.05 m for the last 50 controls. `paper_success`
 requires >0.15 m over that same final second. Record both and explicitly name
 which numerator is reported. These are thresholds on simulated joint position,
@@ -108,19 +108,15 @@ only and does not change reward or success.
 
 `repeatability` uses seeded resets; standing-button XY/yaw perturbations are
 disabled. `fresh_start` uses independent seeds and the standing task's existing
-±1 cm XY / ±2° yaw perturbations. **For drawer the extracted recorder currently
-only changes reference/reset seeds, not an additional XY/yaw distribution.** It
-must not be reported as a separate pose-randomization benchmark. Adding such a
-benchmark requires a versioned reset contract and new validation, not relabeling
-historical results. This limitation is intentionally visible in the release.
+±1 cm XY / ±2° yaw perturbations. **For drawer the recorder
+only changes reference/reset seeds, not an additional XY/yaw distribution.** Describe this track as seed variation; its pose distribution is unchanged.
 
 All evaluation observation corruption is disabled. This does not disable PPO
 training corruption, physics/reset randomization, or GR00T sampling noise.
 Use 100 attempts per track for final reporting, report raw successes/attempts,
 and retain per-case outcomes. Use short banks for integration smoke tests only.
 
-MPJPE is not inferred from action MSE or token cosine similarity. Any future
+MPJPE is not inferred from action MSE or token cosine similarity. A
 tracking-error report must specify joint set, coordinate frame/alignment,
 reference sampling, episode weighting and meters-to-millimeters conversion.
-This package does not carry historical MPJPE results or generate an unspecified
-cross-task average.
+Report task-specific results and name the aggregation convention.

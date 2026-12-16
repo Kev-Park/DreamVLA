@@ -1,92 +1,81 @@
-# Trajectory generation for DreamControl
+# Motion generation and retargeting
 
-Motion/reference PKL pools are not bundled. Generate your own references before
-using the task examples. The optional joints-to-SMPL mean-initialization HDF5
-file is included; SMPL body models and fitting priors remain separate inputs.
-See [external assets](../docs/EXTERNAL_ASSETS.md#bundled-scene-and-optional-fitting-data).
+TrajGen generates human joint trajectories, retargets them to the G1, and refines
+task interaction references. See the root [reference guide](../docs/REFERENCES.md)
+for bank organization and train/evaluation splits.
 
-## Setup environment
+Generated motion PKL pools are not included. Keep outputs in your own data
+workspace, and supply the required input motions before running task scripts.
 
-Install ffmpeg (if not already installed):
+## Human-motion environment
 
-```shell
-sudo apt update
-sudo apt install ffmpeg
-```
-For windows use [this](https://www.geeksforgeeks.org/how-to-install-ffmpeg-on-windows/) instead.
+OmniControl uses a separate environment from Isaac and GR00T. From `TrajGen`:
 
-Setup conda env:
-```shell
+```bash
 conda env create -f environment.yml
 conda activate omnicontrol
 python -m spacy download en_core_web_sm
 pip install git+https://github.com/openai/CLIP.git
 ```
 
-Install JAX and JAXLIB with cuda support (Replace cuda12 with your cuda version):
-```bash
-conda activate dreamcontrol_51 # As latest JAX requires python 3.10, so we need to use the dreamcontrol_51 environment to install JAX.
-pip install jax[cuda12]
-```
+Acquire the [OmniControl model](https://drive.google.com/file/d/1oTkBtArc3xjqkYD6Id7LksrTOn3e1Zud/view)
+and place its checkpoint at `save/omnicontrol_ckpt/model_humanml3d.pt`, with
+its model configuration/normalization companions. Follow
+[OmniControl's setup](https://github.com/neu-3dvi/OmniControl) for the matching
+HumanML inputs and their access conditions.
 
-### Download the pretrained model
+## Generate a pick motion batch
 
-Download the following model and place it in `./save/`. 
-
-[model_humanml](https://drive.google.com/file/d/1oTkBtArc3xjqkYD6Id7LksrTOn3e1Zud/view?usp=sharing)
-
-
-## Task-specific Motion Synthesis
-
-To run trajectory generation for a task, run the following command:
+Run from `TrajGen` in the OmniControl environment:
 
 ```bash
-bash collect_<TASK_NAME>.sh
+python -m sample.generate \
+  --model_path ./save/omnicontrol_ckpt/model_humanml3d.pt \
+  --num_repetitions 1 --task pick --output_dir sample/Pick_sim --batch_size 128
 ```
 
-TASK_NAME can be one of the following:
-```
-- Pick
-- Button_Press
-- Punch
-- Kick
-- Bimanual_Pick
-- Ground_Pick
-- Ground_Pick_Top
-- Open_Drawer
-- Open_Door
-- Jump
-- Sit
-- Pick_Place
-```
-
-
-For instance, to run trajectory generation for ```Button_Press``` task, run the following command:
+The following task-local pipeline targets the 27-body-DoF G1. For 29-body-DoF
+reference generation, use the [Holosoma adapters](holosoma_adapters/README.md).
+Run the task-local retargeter and refinement script in
+the reference-utility environment. From `TrajGen`, with `SIM_PY` configured:
 
 ```bash
-bash collect_Button_Press.sh
+cd sample/Pick_sim
+"$SIM_PY" retarget.py
+cd ../Pick_sim1
+"$SIM_PY" refine_motions_al.py
 ```
 
-This will generate the trajectories in the `sample/<TASK_NAME>_sim2` folder. This will first generate human reference trajectories in `sample/<TASK_NAME>_sim` folder, and then generate retargeted trajectories in `sample/<TASK_NAME>_sim1` folder. Later, it will refine the retargeted trajectories and save them in `sample/<TASK_NAME>_sim2` folder. For task-specific retargeting and refinement, refer to `sample/<TASK_NAME>_sim/retarget.py` and `sample/<TASK_NAME>_sim1/refine_motions.py` scripts. To visualize the trajectories, run the following command:
+These scripts use task-specific relative input/output paths. Read their input
+settings before running a different task, and preserve existing output data.
+The `collect_*.sh` scripts combine the stages but also activate named environments
+and clear output directories; use the individual stage commands for a new setup.
+
+## Other task generators
+
+Task code is organized under `sample/<task>_sim` and its retargeting/refinement
+siblings. Drawer generators use retargeted standing/squatting base motions;
+button generators use a standing-button base. Provide your own base motion
+paths to the [drawer/button reference workflow](../docs/REFERENCES.md#drawer-and-button-references).
+Other included generators cover reaching, kicking, punching, jumping, sitting,
+and bimanual interactions.
+
+To inspect generated trajectories, run from `TrajGen/sample`:
 
 ```bash
-cd sample
-python visualize_trajectories.py --folder <FOLDER_NAME> --id <ID>
+"$SIM_PY" visualize_trajectories.py --folder Pick_sim2 --id YOUR_MOTION_ID
 ```
 
-For instance, to visualize the trajectory for ```Button_Press``` task with trajectory ID ```0_n```, run the following command:
+## Optional SMPL fitting
 
-```bash
-python visualize_trajectories.py --folder Button_Press_sim2 --id 0_n
-```
+The [joints-to-SMPL tool](visualize/joints2smpl/README.md) fits a body model to
+3D joint trajectories. It uses the included mean-initialization HDF5 file and
+separately acquired SMPL body models/priors. Robot reference retargeting and
+SMPL mesh visualization are separate stages.
 
-## Code pointer to the main module of OmniControl
-[Spatial Guidance](./diffusion/gaussian_diffusion.py#L450). (./diffusion/gaussian_diffusion.py#L450)  
-[Realism Guidance](./model/cmdm.py#L158). (./model/cmdm.py#L158)
+## Attribution
 
-## Acknowledgments
-
-This part of the code is based on [OmniControl](https://github.com/neu-vi/omnicontrol). We thank the authors for their contributions.
-
-## License
-Note that this part of the code depends on other libraries, including CLIP, SMPL, SMPL-X, PyTorch3D, and uses datasets that each have their own respective licenses that must also be followed.
+Motion synthesis builds on [OmniControl](https://github.com/neu-3dvi/OmniControl).
+Retain its [MIT notice](../LICENSES/OmniControl-MIT.txt) and the notices for CLIP,
+PyTorch3D, SMPL/SMPL-X, and any input datasets. Code licenses do not replace
+model or dataset access terms.

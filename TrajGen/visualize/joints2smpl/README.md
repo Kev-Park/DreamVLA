@@ -1,34 +1,36 @@
-# joints2smpl
-fit SMPL model using 3D joints
+# Joints-to-SMPL fitting
 
-## Prerequisites
-We have tested the code on Ubuntu 18.04/20.04 with CUDA 10.2/11.3
+Fit an SMPL body model to sequences of 3D joints using `fit_seq.py`.
 
-## Installation
-First you have to make sure that you have all dependencies in place.
-The simplest way to do is to use the [anaconda](https://www.anaconda.com/).
+## Inputs
 
-You can create an anaconda environment called `fit3d` using
-```
+- A joint trajectory array in the format expected by the selected joint category.
+- An authorized neutral SMPL body model and the fitting-prior inputs.
+- The included `smpl_models/neutral_smpl_mean_params.h5` initialization file.
+
+The mean file contains 72 pose and 10 shape values. It initializes the first
+frame; subsequent frames initialize from the previous fitted result. It is not
+the SMPL body model.
+
+Acquire body models from the [SMPL provider](https://smpl.is.tue.mpg.de/) under
+its terms. Configure `SMPL_MODEL_DIR`, `GMM_MODEL_DIR`, and other required paths
+in `src/config.py`. These defaults are relative to the `TrajGen` working directory.
+
+## Environment and command
+
+The optional fitter has its own environment specification:
+
+```bash
+cd TrajGen/visualize/joints2smpl
 conda env create -f environment.yaml
 conda activate fit3d
+cd ../..
+python visualize/joints2smpl/fit_seq.py --files test_motion.npy \
+  --data_folder /path/to/joint_arrays --save_folder /path/to/fitted_sequences
 ```
 
-## Download SMPL models
-Download [SMPL Female and Male](https://smpl.is.tue.mpg.de/) and [SMPL Netural](https://smplify.is.tue.mpg.de/), and rename the files and extract them to `<current directory>/smpl_models/smpl/`, eventually, the `<current directory>/smpl_models` folder should have the following structure:
-   ```
-   smpl_models
-    └-- smpl
-    	└-- SMPL_FEMALE.pkl
-		└-- SMPL_MALE.pkl
-		└-- SMPL_NEUTRAL.pkl
-   ```   
-
-## Demo
-### Demo for sequences
-python fit_seq.py --files test_motion2.npy
-
-The results will locate in ./demo/demo_results/
+Use the script's `--help` for joint-category, batch, iteration, and device options.
+Only load trusted model/prior inputs. Retain their original licenses.
 
 ## Citation
 If you find this project useful for your research, please consider citing:
