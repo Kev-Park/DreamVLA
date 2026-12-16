@@ -15,7 +15,7 @@ from demo_box_separation import stable_contacts
 from fit_demo_dreamcontrol_hands import kin,belongs
 
 
-def fit(model,qposes,objects,registration,tracking,room):
+def fit(model,qposes,objects,registration,tracking,room,seed_positions=None):
     started=time.time();d=mujoco.MjData(model);oid=model.body('demo_object').id;mc=model.body_mocapid[oid]
     original=np.asarray(objects['position']);n=len(original);K=np.asarray(registration['camera']['intrinsics'])
     Rc=np.asarray(registration['camera']['camera_to_world_rotation']).T@np.asarray(registration['rigid_transform']['rotation'])
@@ -41,7 +41,9 @@ def fit(model,qposes,objects,registration,tracking,room):
         endpoints[f]=top+.0001-bottom-world_t[2]
     offsets=np.einsum('ij,njk,vk->nvi',Rc,rot,local)
     knots=np.r_[np.zeros(4),np.arange(8.,n-1,8.),np.full(4,n-1.)];basis=BSpline.design_matrix(np.arange(n),knots,3).toarray()
-    control=np.linalg.lstsq(basis,original,rcond=None)[0];count=len(control);calls=0
+    initial_positions=original if seed_positions is None else np.asarray(seed_positions)
+    assert initial_positions.shape==original.shape and np.isfinite(initial_positions).all()
+    control=np.linalg.lstsq(basis,initial_positions,rcond=None)[0];count=len(control);calls=0
     masks=model.geom_contype.copy(),model.geom_conaffinity.copy();margins=model.geom_margin.copy()
     for g in range(model.ngeom):
         if belongs(model,int(model.geom_bodyid[g]),model.body('pelvis').id):model.geom_contype[g]=model.geom_conaffinity[g]=0
