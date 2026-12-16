@@ -44,6 +44,14 @@ initial/contact anchors. Root and object paths remain locked for the first
 comparison. Nonzero root relocation fails explicitly until supported by a
 separate placement candidate. Unimplemented controls must fail, not be ignored.
 
+`collision_priority_scale` is the one controlled numerical variable in the first
+optimization loop. Default1 preserves the initial recipe;250 multiplies the
+summed collision penalty without changing anchors or acceptance tolerances.
+This is a soft penalty, not a hard clearance constraint. Both tested revisions
+start from the original motion, never from a rejected candidate. Increasing this
+scale does not guarantee lower worst-case penetration or better continuity.
+`audit_saved` attributes anchor residuals to body/frame without rerunning a solve.
+
 Planned shared dynamics compiler controls: evidenced root-placement region,
 grasp region/orientation range, approach corridor, contact-time uncertainty,
 reference-deviation allowances and initial-guess choice. Derive contact intervals

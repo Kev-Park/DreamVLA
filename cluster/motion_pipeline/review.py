@@ -6,10 +6,15 @@ from pathlib import Path
 
 
 def build(folder):
-    rows = []
+    rows = []; summary=[]
     for path in sorted(folder.glob('*/report.json')):
         report = json.loads(path.read_text())
         before, after = report.get('baseline_metrics', {}), report.get('metrics', {})
+        if after:
+            summary.append('<tr><td>{}</td><td>{:.2f}</td><td>{:.2f}</td><td>{:.2f}</td><td>{:.2f}</td></tr>'.format(
+                html.escape(path.parent.name),1000*before['maximum_penetration_m'],
+                1000*after['maximum_penetration_m'],1000*after['maximum_anchor_error_m'],
+                after['maximum_editable_joint_acceleration_rad_s2']))
         metrics = []
         for key in sorted(set(before) | set(after)):
             if isinstance(before.get(key, after.get(key)), (dict, list)):
@@ -32,6 +37,9 @@ def build(folder):
                     f'<a href="{relative}">Full evidence receipt</a>'
                     '<table><tr><th>Metric</th><th>Parent</th><th>Candidate</th></tr>'
                     + ''.join(metrics) + '</table>' + ''.join(videos) + '</section>')
+    notes=folder/'loop_analysis.txt'
+    analysis='<pre style="white-space:pre-wrap">'+html.escape(notes.read_text(encoding='utf-8'))+'</pre>' if notes.exists() else ''
+    overview='<table><tr><th>Attempt</th><th>Source penetration (mm)</th><th>Candidate penetration (mm)</th><th>Anchor error (mm)</th><th>Peak joint acceleration (rad/s²)</th></tr>'+''.join(summary)+'</table>'
     page = ('<!doctype html><meta charset="utf-8"><title>AnyTO motion review</title>'
             '<style>body{font:16px system-ui;max-width:1300px;margin:30px auto;background:#fafafa;color:#222}'
             'section{padding:20px;margin:20px 0;background:white;border:1px solid #ccc}'
@@ -39,7 +47,7 @@ def build(folder):
             'video{width:100%}</style><h1>AnyTO motion integration</h1>'
             '<p>Immutable source scenes. Geometric refinement is not a dynamics solution. '
             'Missing comparisons, support, grasp or dynamics checks prevent promotion. '
-            'This is a saved snapshot, not a live dashboard.</p>' + ''.join(rows))
+            'This is a saved snapshot, not a live dashboard.</p>' + analysis + overview + ''.join(rows))
     (folder/'review.html').write_text(page, encoding='utf-8')
 
 
