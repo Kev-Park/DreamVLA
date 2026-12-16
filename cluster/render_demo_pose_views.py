@@ -26,6 +26,10 @@ elif 'completed_frame' in motion and a.frame>int(motion['completed_frame']):rais
 q=motion['qpos']
 if q.ndim==1:
  if 'source_frame' not in motion or int(motion['source_frame'])!=a.frame:raise ValueError('Single pose must identify the requested source frame')
+elif 'frames' in motion and motion['frames'].ndim==1 and len(motion['frames'])==len(q):
+ indices=np.flatnonzero(motion['frames']==a.frame)
+ if len(indices)!=1:raise ValueError('Diagnostic snapshot must identify one pose for the requested frame')
+ q=q[int(indices[0])]
 else:q=q[a.frame]
 if q.shape!=(m.nq,) or not np.isfinite(q).all():raise ValueError('Invalid pose dimensions or values')
 d=mujoco.MjData(m);d.qpos[:]=q;o=np.load(a.folder/'object_motion.npz');d.mocap_pos[0]=o['position'][a.frame];d.mocap_quat[0]=o['quaternion_wxyz'][a.frame];mujoco.mj_forward(m,d)
