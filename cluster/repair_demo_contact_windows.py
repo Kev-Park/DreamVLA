@@ -28,7 +28,19 @@ def main():
     names=[native.geom(g).name for g in range(native.ngeom)
            if native.body(int(native.geom_bodyid[g])).name.startswith(('left_hand_','right_hand_','left_wrist_','right_wrist_'))
            and (native.geom_contype[g] or native.geom_conaffinity[g])]
-    m,room=build(paths[0],a.room,a.registration,result,names,native_contacts=True)
+    collision_receipt=paths[0].resolve().parent/'collision_scene_receipt.json'
+    if collision_receipt.exists():
+        integrated=json.loads(collision_receipt.read_text())
+        assert integrated['complete'] and integrated['moving_geometry_and_sampled_kinematics_preserved']
+        assert integrated['output_scene_sha256']==hashlib.sha256(paths[0].read_bytes()).hexdigest()
+        assert integrated['input_sha256'][str(a.room.resolve())]==hashlib.sha256(a.room.read_bytes()).hexdigest()
+        # The canonical scene already contains the verified room. Adding it
+        # again would duplicate contacts; retaining old static furniture would
+        # reintroduce the mismatched table that this integration superseded.
+        hashes[str(collision_receipt.resolve())]=hashlib.sha256(collision_receipt.read_bytes()).hexdigest()
+        m=native
+    else:
+        m,room=build(paths[0],a.room,a.registration,result,names,native_contacts=True)
     m.opt.ccd_tolerance=1e-10;m.opt.ccd_iterations=200
     m.geom_margin[:]=np.maximum(m.geom_margin,.002);m.pair_margin[:]=np.maximum(m.pair_margin,.002)
     d=mujoco.MjData(m);mc=m.body_mocapid[m.body('demo_object').id]
