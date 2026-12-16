@@ -198,6 +198,15 @@ def audit(problem, Q):
         mujoco.mj_differentiatePos(m, delta, 1./fps, previous, current)
         velocities.append(delta[~problem['fixed']].copy())
     velocities = np.asarray(velocities)
+    free_body_continuity = {}
+    for joint in range(m.njnt):
+        if m.jnt_type[joint] != mujoco.mjtJoint.mjJNT_FREE: continue
+        address = int(m.jnt_qposadr[joint])
+        steps = np.linalg.norm(np.diff(Q[:,address:address+3],axis=0),axis=1)
+        free_body_continuity[m.body(int(m.jnt_bodyid[joint])).name] = dict(
+            maximum_translation_step_m=float(steps.max()) if len(steps) else 0.,
+            maximum_linear_speed_m_s=float(steps.max()*fps) if len(steps) else 0.,
+            step_start_frame=int(steps.argmax()) if len(steps) else 0)
     for original, candidate in zip(problem['Q'], Q):
         mujoco.mj_differentiatePos(m, delta, 1., original, candidate)
         changed.append(float(np.max(abs(delta[~problem['fixed']]))))
@@ -206,6 +215,7 @@ def audit(problem, Q):
                 samples=samples, sampling_hz=fps*subdivisions,
                 maximum_anchor_error_m=maximum_anchor, maximum_joint_change_rad=max(changed),
                 anchor_error_by_body=anchor_by_body,
+                free_body_continuity=free_body_continuity,
                 maximum_joint_limit_violation_rad=limit_violation,
                 maximum_editable_joint_speed_rad_s=float(np.max(abs(velocities))) if len(velocities) else 0.,
                 maximum_editable_joint_acceleration_rad_s2=float(np.max(abs(np.diff(velocities, axis=0)))*fps) if len(velocities)>1 else 0.,
