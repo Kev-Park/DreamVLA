@@ -59,8 +59,10 @@ def main():
             tangent=np.cross(n,[0,0,1] if abs(n[2])<.9 else [1,0,0]);tangent/=np.linalg.norm(tangent)
             other=np.cross(n,tangent);force=f[3*j:3*j+3]
             normal=ca.dot(rotation@ca.DM(n),force)
-            for axis in (tangent,other):
-                value=ca.dot(rotation@ca.DM(axis),force);rows.extend([.5*normal-value,.5*normal+value])
+            tangential=[ca.dot(rotation@ca.DM(axis),force) for axis in (tangent,other)]
+            # Inscribed diamond cone, matching the verified four-ray grasp LP.
+            for s1,s2 in ((1,1),(1,-1),(-1,1),(-1,-1)):
+                rows.append(.5*normal+s1*tangential[0]+s2*tangential[1])
             rows.append(normal)
         return ca.vertcat(*rows)
     start=time.monotonic();nlp=NLP()
@@ -68,6 +70,8 @@ def main():
     foot_force=nlp.var(3*sum(len(x[0]) for x in supports),1)
     hand_force=nlp.var(3*len(ra),1)
     nlp.bound(rq[robot.iq],robot.qlo[:,None],robot.qhi[:,None])
+    nlp.bound(rq[:3],(qr[:3]-[.2,.2,.3])[:,None],(qr[:3]+[.2,.2,.3])[:,None])
+    nlp.bound(oq[:3],(qo[:3]-.1)[:,None],(qo[:3]+.1)[:,None])
     limits=json.loads((e/'required_force_ranges.json').read_text())
     lower=-.95*robot.tau_max;upper=.95*robot.tau_max
     for i,name in enumerate(robot.names):
@@ -84,7 +88,7 @@ def main():
                 rload+=J.T@f
                 rows.extend([(ca.dot(normal,rf[fid]-point),-1e-6,1e-6),
                              (rf[fid][:2]-ca.DM(target[:2]),-.002,.002),
-                             (ca.vertcat(.5*f[2]-f[0],.5*f[2]+f[0],.5*f[2]-f[1],.5*f[2]+f[1],f[2]),0,np.inf)])
+                             (ca.vertcat(.5*f[2]-f[0]-f[1],.5*f[2]-f[0]+f[1],.5*f[2]+f[0]-f[1],.5*f[2]+f[0]+f[1],f[2]),0,np.inf)])
         for j,(rid,oid) in enumerate(zip(ra,ob)):
             f=hf[3*j:3*j+3]
             rload-=robot.tree.sx_frame_jacobian_lwa(rr,rp,rf[rid],rid)[:3,:].T@f
@@ -126,22 +130,42 @@ def main():
         _,_,frames=robot.tree.sx_frames_fk(q)
         return [(ca.vertcat(*[(Rc@(frames[fid]-cp))[2] for fid,_ in image_rows]),.01,np.inf)]
     nlp.subject_to(depth,[rq])
-    x0=np.zeros(nlp.nx);x0[rq[:,0]]=qr;x0[oq[:,0]]=qo
-    x0[foot_force[2::3,0]]=robot.mass*9.81/(foot_force.shape[0]//3)
+    # Keep the verified relative hand/object geometry in the initial guess.
+    # This is not an accepted ancestor body pose or a replacement video prior.
+    template_path=a.contacts.expanduser()/'grasp_template.npz'
+    template=np.load(template_path);tq=template['qpos'];oa=int(template['object_address'])
+    old_object=registered(tq[oa:oa+7]);old_robot=registered(tq[:robot.nq])
+    relative=Rotation.from_quat(qo[3:7])*Rotation.from_quat(old_object[3:7]).inv()
+    guess_robot=old_robot.copy();guess_robot[:3]=relative.apply(old_robot[:3]-old_object[:3])+qo[:3]
+    guess_robot[3:7]=(relative*Rotation.from_quat(old_robot[3:7])).as_quat()
+    x0=np.zeros(nlp.nx);x0[rq[:,0]]=guess_robot;x0[oq[:,0]]=qo
+    x0[foot_force[2::3,0]]=(robot.mass+obj.mass)*9.81/(foot_force.shape[0]//3)
     receipt=dict(status='compiled',purpose='physical contact seed, not full trajectory',
         source_frame=a.frame,variables=nlp.nx,compile_seconds=time.monotonic()-start,
+        initialization='Verified relative finger/object template, rigidly registered to current object pose; not an accepted motion',
+        object_position_bound_m=.1,root_position_bounds_m=[.2,.2,.3],
         native_actuator_bounds=True,contact_count=len(ra),scene_modified=False,
         dense_image_landmarks=len(image_rows),
-        input_sha256={str(x.resolve()):digest(x) for x in [hpath,reference,source/'scene.xml',source/'object_motion.npz',alignment_path,arrays_path]},
+        input_sha256={str(x.resolve()):digest(x) for x in [hpath,reference,source/'scene.xml',source/'object_motion.npz',alignment_path,arrays_path,template_path]},
         accepted=False,trajectory_solved=False,
         limitations=['Static equilibrium only; no full-trajectory dynamics or video fidelity validation.',
                     'Scene clearance is independently audited, not enforced in this seed solve.'])
     (out/'report.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt),flush=True)
-    solution,meta=run_ipopt_nlp(nlp,x0,tag='contact_seed',max_iter=150,tol=1e-6,verbose=True,
+    solution,meta=run_ipopt_nlp(nlp,x0,tag='contact_seed',max_iter=1500,tol=1e-6,verbose=True,
         ipopt={'ipopt.max_cpu_time':480.})
     result={'robot':solution[rq],'object':solution[oq]}
     np.savez(out/'optimizer_state.npz',**result,foot_force=solution[foot_force],hand_force=solution[hand_force])
     q=result['robot'][:,0];o=result['object'][:,0]
+    labels=[f'{foot["body"]}_{j}_{kind}' for ids,foot,_ in supports for j in range(len(ids)) for kind in ('surface','position_xy','friction')]
+    labels += [f'finger_{j}_{c["body"]}' for j,c in enumerate(h['grasp_contacts'])]
+    labels += ['robot_base_equilibrium','object_equilibrium','actuator_torque_bounds','finger_friction','robot_quaternion','object_quaternion','left_force_cap','right_force_cap']
+    evaluated=constraints(ca.DM(q),ca.DM(o),ca.DM(solution[foot_force]),ca.DM(solution[hand_force]))
+    assert len(labels)==len(evaluated)
+    residuals=[]
+    for label,(value,lo,hi) in zip(labels,evaluated):
+        value=np.asarray(value).ravel()
+        violation=np.maximum(np.maximum(np.asarray(lo)-value,value-np.asarray(hi)),0)
+        residuals.append(dict(name=label,maximum_violation=float(violation.max(initial=0))))
     def native(q):
         result=q.copy();result[:3]=R.T@(q[:3]-t)
         result[3:7]=(Rotation.from_matrix(R.T)*Rotation.from_quat(q[3:7])).as_quat()[[3,0,1,2]]
@@ -152,6 +176,7 @@ def main():
     worst=sorted([dict(pair=[m.geom(int(c.geom1)).name,m.geom(int(c.geom2)).name],gap_m=float(c.dist))
                   for c in d.contact if c.dist< -1e-6],key=lambda x:x['gap_m'])
     receipt.update(status='solver_returned',solver=meta,wall_seconds=time.monotonic()-start,
+        constraint_residuals=sorted(residuals,key=lambda x:-x['maximum_violation']),
         native_penetrations=worst[:30],maximum_native_penetration_m=max([0.]+[-x['gap_m'] for x in worst]),
         root_displacement_m=float(np.linalg.norm(q[:3]-qr[:3])),
         object_displacement_m=float(np.linalg.norm(o[:3]-qo[:3])))
