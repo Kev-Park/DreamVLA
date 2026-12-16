@@ -42,11 +42,20 @@ def make_problem(spec, output):
     mocap = int(model.body_mocapid[object_id]); assert mocap >= 0
     # Create an attributable optimization-only model; source XML is never edited.
     root = ET.parse(paths[0]).getroot()
+    compiler = root.find('compiler')
     for element in root.iter():
         if 'file' in element.attrib:
             p = Path(element.get('file'))
             if not p.is_absolute():
-                raise ValueError('Scene asset paths must be resolved before adaptation: ' + str(p))
+                directory = ''
+                if compiler is not None:
+                    directory = compiler.get('meshdir' if element.tag == 'mesh' else 'texturedir', '') if element.tag in ('mesh', 'texture') else ''
+                base = Path(directory)
+                if not base.is_absolute(): base = paths[0].parent/base
+                p = (base/p).resolve()
+                if not p.is_file(): raise ValueError('Missing scene dependency: '+str(p))
+                element.set('file', str(p))
+            if p.is_file(): hashes[str(p.resolve())] = digest(p)
     body = next(b for b in root.iter('body') if b.get('name') == spec['object_body'])
     assert body.get('mocap') == 'true' and not body.findall('joint') and not body.findall('freejoint')
     body.attrib.pop('mocap')
@@ -55,7 +64,7 @@ def make_problem(spec, output):
     ET.ElementTree(root).write(xml, encoding='unicode')
     opt = mujoco.MjModel.from_xml_path(str(xml))
     assert opt.ngeom == model.ngeom and opt.nbody == model.nbody and opt.nq == model.nq + 7
-    for field in ('geom_type', 'geom_size', 'geom_pos', 'geom_quat', 'geom_bodyid', 'body_mass', 'body_inertia'):
+    for field in ('geom_type', 'geom_size', 'geom_pos', 'geom_quat', 'geom_bodyid', 'body_mass', 'body_inertia', 'mesh_vert', 'mesh_face'):
         assert np.allclose(getattr(model, field), getattr(opt, field), atol=1e-12, rtol=0), field
     Q = np.tile(opt.qpos0, (n, 1)); mapping = []
     for j in range(model.njnt):
