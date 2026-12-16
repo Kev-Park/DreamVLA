@@ -48,12 +48,20 @@ def main():
         body=side+'_ankle_roll_link';bid=m.body(body).id;gid=m.geom(body).id
         world=vertices(m,d,gid)
         local=(world-d.xpos[bid])@d.xmat[bid].reshape(3,3)
-        hull=ConvexHull(local);plane=min(hull.equations,key=lambda x:x[2])
-        if plane[2]>-.9:raise ValueError('Sole requires an explicit non-flat support model')
-        face=local[np.abs(local@plane[:3]+plane[3])<1e-5]
-        # Hull vertices suffice for the planar support polygon; retain all corners.
-        face=face[ConvexHull(face[:,:2]).vertices]
+        hull=ConvexHull(local)
+        # Select an actual supporting triangle, not an almost-planar cloud whose
+        # tiny mesh deviations make exact coplanarity constraints inconsistent.
+        choices=[i for i,e in enumerate(hull.equations) if e[2]<-.99]
+        if not choices:raise ValueError('Sole requires an explicit non-flat support model')
+        area=lambda i:np.linalg.norm(np.cross(local[hull.simplices[i,1]]-local[hull.simplices[i,0]],
+                                              local[hull.simplices[i,2]]-local[hull.simplices[i,0]]))
+        selected=max(choices,key=area);plane=hull.equations[selected]
+        face=local[hull.simplices[selected]]
         registered=(face@d.xmat[bid].reshape(3,3).T+d.xpos[bid])@R.T+t
+        normal=R@d.xmat[bid].reshape(3,3)@plane[:3]
+        align=Rotation.align_vectors(np.array([[0.,0.,-1.]]),normal[None])[0].as_matrix()
+        center=registered.mean(0)
+        registered=(registered-center)@align.T+center
         candidates=[]
         for name in ('floor','rubber_mat'):
             s=surfaces[name];lo,hi=np.asarray(s['bounds_xy'])
@@ -64,6 +72,7 @@ def main():
         targets=registered.copy();targets[:,2]=height
         feet.append(dict(body=body,geom=m.geom(gid).name,local_points=face.tolist(),
                          surface=surface,initial_targets=targets.tolist(),
+                         sole_supporting_plane_local=plane.tolist(),alignment_rotation=align.tolist(),
                          vertical_correction_m=(height-registered[:,2]).tolist()))
     # Recompute the earlier contact manifold on the CURRENT geometry, at the old
     # isolated grasp pose. Later edited object paths are not used to invent points.
@@ -97,9 +106,19 @@ def main():
     path=out/'dynamics_object.xml';ET.ElementTree(root).write(path,encoding='unicode')
     isolated=mujoco.MjModel.from_xml_path(str(path))
     assert isolated.nq==7 and abs(isolated.body_mass.sum()-m.body_mass[oid])<1e-9
+    object_vertices=[]
+    for gid in range(m.ngeom):
+        if m.geom_bodyid[gid]==oid and m.geom_contype[gid]:
+            object_vertices.extend((vertices(m,d,gid)-d.xpos[oid])@d.xmat[oid].reshape(3,3))
+    ov=np.asarray(object_vertices);hull=ConvexHull(ov)
+    choices=[i for i,e in enumerate(hull.equations) if e[2]<-.99]
+    if not choices:raise ValueError('Object requires non-flat support modeling')
+    area=lambda i:np.linalg.norm(np.cross(ov[hull.simplices[i,1]]-ov[hull.simplices[i,0]],
+                                          ov[hull.simplices[i,2]]-ov[hull.simplices[i,0]]))
+    bottom=ov[hull.simplices[max(choices,key=area)]]
     report=dict(source_sha256=problem['hashes'],registration_sha256=digest(a.registration.expanduser()),
         grasp_source_sha256={str((old/n).resolve()):digest(old/n) for n in ('scene.xml','g1_motion.npz','object_motion.npz')},
-        registration=reg,surfaces=surfaces,feet=feet,grasp=grasp,grasp_contacts=contacts,
+        registration=reg,surfaces=surfaces,feet=feet,grasp=grasp,grasp_contacts=contacts,object_bottom_points=bottom.tolist(),
         grasp_template_frame=a.grasp_frame,object_body=spec['object_body'],object_mass_kg=float(m.body_mass[oid]),
         accepted=False,trajectory_solved=False,limitations=['Physical hypotheses require source and dynamic trajectory validation.',
           'Static support test does not establish joint-torque feasibility or collision-free posture.'])

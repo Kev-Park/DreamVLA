@@ -1,0 +1,162 @@
+"""Bounded AnyTO two-body equilibrium solve for a physically realizable contact seed.
+
+This is a prerequisite diagnostic, not a trajectory or an accepted reconstruction.
+Full native scene collisions are audited independently after the solve.
+"""
+import argparse
+import json
+import time
+from pathlib import Path
+import numpy as np
+import mujoco
+from scipy.spatial.transform import Rotation
+from .runtime import upstream, kinematics
+from .spec import digest
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('embodiment',type=Path);p.add_argument('contacts',type=Path)
+    p.add_argument('reference',type=Path);p.add_argument('source',type=Path)
+    p.add_argument('output',type=Path);p.add_argument('--frame',type=int,required=True)
+    p.add_argument('--alignment',type=Path,required=True)
+    a=p.parse_args();upstream()
+    import casadi as ca
+    from anyto.robot import Robot
+    from anyto.dynamics import _quat_to_mat_sx
+    from anyto.nlp import NLP
+    from anyto.collocation import run_ipopt_nlp
+    out=a.output.expanduser().resolve();out.mkdir(parents=True,exist_ok=False)
+    hpath=a.contacts.expanduser()/'contact_hypothesis.json';h=json.loads(hpath.read_text())
+    assert h['grasp']['gravity_feasible'] and len(h['grasp_contacts'])>=3
+    e=a.embodiment.expanduser();source=a.source.expanduser()
+    robot=Robot(e/'robot_spec.json',symmetrize=False,use_limit_overrides=False)
+    obj=Robot(a.contacts.expanduser()/'object_spec.json',symmetrize=False,use_limit_overrides=False)
+    # Empty joint lists are indices, not floating arrays, on an unactuated prop.
+    obj.iq=obj.iq.astype(int);obj.iv=obj.iv.astype(int)
+    m=mujoco.MjModel.from_xml_path(str(source/'scene.xml'));d=mujoco.MjData(m)
+    reference=a.reference.expanduser();q_native=np.load(reference)['qpos'][a.frame]
+    objects=dict(np.load(source/'object_motion.npz'));R=np.asarray(h['registration']['rotation']);t=np.asarray(h['registration']['translation'])
+    def registered(q):
+        result=q.copy();result[:3]=R@q[:3]+t
+        result[3:7]=(Rotation.from_matrix(R)*Rotation.from_quat(q[[4,5,6,3]])).as_quat()
+        return result
+    qr=registered(q_native)
+    qo=registered(np.r_[objects['position'][a.frame],objects['quaternion_wxyz'][a.frame]])
+    supports=[]
+    for index,foot in enumerate(h['feet']):
+        ids=tuple(robot.add_contact_frame(f'sole_{index}_{j}',foot['body'],pt) for j,pt in enumerate(foot['local_points']))
+        surface=h['surfaces'][foot['surface']]
+        supports.append((ids,foot,surface))
+    ra=[];ob=[];normals=[]
+    for index,c in enumerate(h['grasp_contacts']):
+        ra.append(robot.add_contact_frame(f'finger_{index}',c['body'],c['robot_local_point']))
+        ob.append(obj.add_contact_frame(f'grasp_{index}',h['object_body'],c['object_local_point']))
+        normals.append(np.asarray(c['object_local_normal']))
+    def cone(q,f):
+        rotation=_quat_to_mat_sx(q[3:7]);rows=[]
+        for j,n in enumerate(normals):
+            tangent=np.cross(n,[0,0,1] if abs(n[2])<.9 else [1,0,0]);tangent/=np.linalg.norm(tangent)
+            other=np.cross(n,tangent);force=f[3*j:3*j+3]
+            normal=ca.dot(rotation@ca.DM(n),force)
+            for axis in (tangent,other):
+                value=ca.dot(rotation@ca.DM(axis),force);rows.extend([.5*normal-value,.5*normal+value])
+            rows.append(normal)
+        return ca.vertcat(*rows)
+    start=time.monotonic();nlp=NLP()
+    rq=nlp.var(robot.nq,1);oq=nlp.var(obj.nq,1)
+    foot_force=nlp.var(3*sum(len(x[0]) for x in supports),1)
+    hand_force=nlp.var(3*len(ra),1)
+    nlp.bound(rq[robot.iq],robot.qlo[:,None],robot.qhi[:,None])
+    limits=json.loads((e/'required_force_ranges.json').read_text())
+    lower=-.95*robot.tau_max;upper=.95*robot.tau_max
+    for i,name in enumerate(robot.names):
+        if name in limits:
+            lower[i]=max(lower[i],limits[name][0]);upper[i]=min(upper[i],limits[name][1])
+    def constraints(q,o,ff,hf):
+        rr,rp,rf=robot.tree.sx_frames_fk(q);orr,orp,of=obj.tree.sx_frames_fk(o)
+        rload=ca.SX.zeros(robot.nv);oload=ca.SX.zeros(obj.nv);rows=[];index=0
+        for ids,foot,surface in supports:
+            normal=ca.DM(surface['normal']);point=ca.DM(surface['point'])
+            for fid,target in zip(ids,foot['initial_targets']):
+                f=ff[3*index:3*index+3];index+=1
+                J=robot.tree.sx_frame_jacobian_lwa(rr,rp,rf[fid],fid)[:3,:]
+                rload+=J.T@f
+                rows.extend([(ca.dot(normal,rf[fid]-point),-1e-6,1e-6),
+                             (rf[fid][:2]-ca.DM(target[:2]),-.002,.002),
+                             (ca.vertcat(.5*f[2]-f[0],.5*f[2]+f[0],.5*f[2]-f[1],.5*f[2]+f[1],f[2]),0,np.inf)])
+        for j,(rid,oid) in enumerate(zip(ra,ob)):
+            f=hf[3*j:3*j+3]
+            rload-=robot.tree.sx_frame_jacobian_lwa(rr,rp,rf[rid],rid)[:3,:].T@f
+            oload+=obj.tree.sx_frame_jacobian_lwa(orr,orp,of[oid],oid)[:3,:].T@f
+            rows.append((rf[rid]-of[oid],-1e-5,1e-5))
+        rtau=robot.tree.sx_rnea(q,ca.SX.zeros(robot.nv),ca.SX.zeros(robot.nv))-rload
+        otau=obj.tree.sx_rnea(o,ca.SX.zeros(obj.nv),ca.SX.zeros(obj.nv))-oload
+        rows.extend([(rtau[:6]/(robot.mass*9.81),0,0),(otau/(obj.mass*9.81),0,0),
+                     (rtau[robot.iv]/robot.tau_max,lower/robot.tau_max,upper/robot.tau_max),
+                     (cone(o,hf),0,np.inf),(ca.sumsqr(q[3:7]),1,1),(ca.sumsqr(o[3:7]),1,1)])
+        for side in ('left','right'):
+            forces=[hf[3*j:3*j+3] for j,c in enumerate(h['grasp_contacts']) if c['body'].startswith(side)]
+            rows.append((sum(ca.sqrt(ca.sumsqr(f)+1e-12) for f in forces),0,50.))
+        return rows
+    nlp.subject_to(constraints,[rq,oq,foot_force,hand_force])
+    alignment_path=a.alignment.expanduser();alignment=json.loads(alignment_path.read_text())
+    registered_view=alignment['registered_view']
+    assert np.allclose(registered_view['rigid_transform']['rotation'],R,atol=1e-8)
+    assert np.allclose(registered_view['rigid_transform']['translation'],t,atol=1e-8)
+    arrays_path=alignment_path.parent/'dense_alignment.npz';evidence=np.load(arrays_path)
+    detector=evidence['detector'][a.frame];valid=evidence['valid'][a.frame]
+    camera=registered_view['camera'];K=ca.DM(camera['intrinsics'])
+    Rc=ca.DM(np.asarray(camera['camera_to_world_rotation']).T);cp=ca.DM(camera['position'])
+    names=list(alignment['mapping'].values());image_rows=[]
+    for j,name in enumerate(names):
+        if valid[j] and robot.tree.exist_frame(name):image_rows.append((robot.tree.get_frame_id(name),detector[j]))
+    def objective(q,o,ff,hf):
+        _,_,frames=robot.tree.sx_frames_fk(q)
+        cost=10*ca.sumsqr(q[:3]-qr[:3])+5*(1-ca.dot(q[3:7],qr[3:7])**2)
+        cost+=2*ca.sumsqr(q[robot.iq]-qr[robot.iq])/robot.nj
+        cost+=50*ca.sumsqr(o[:3]-qo[:3])+5*(1-ca.dot(o[3:7],qo[3:7])**2)
+        for fid,obs in image_rows:
+            proj=K@(Rc@(frames[fid]-cp));err=(proj[:2]/proj[2]-ca.DM(obs[:2]))/50.
+            cost+=float(np.clip(obs[2],0,1))*2*(ca.sqrt(1+ca.sumsqr(err))-1)/max(len(image_rows),1)
+        return cost+1e-5*(ca.sumsqr(ff)+ca.sumsqr(hf))
+    nlp.minimize(objective,[rq,oq,foot_force,hand_force])
+    # Reject behind-camera solutions explicitly rather than allowing reprojection singularities.
+    def depth(q):
+        _,_,frames=robot.tree.sx_frames_fk(q)
+        return [(ca.vertcat(*[(Rc@(frames[fid]-cp))[2] for fid,_ in image_rows]),.01,np.inf)]
+    nlp.subject_to(depth,[rq])
+    x0=np.zeros(nlp.nx);x0[rq[:,0]]=qr;x0[oq[:,0]]=qo
+    x0[foot_force[2::3,0]]=robot.mass*9.81/(foot_force.shape[0]//3)
+    receipt=dict(status='compiled',purpose='physical contact seed, not full trajectory',
+        source_frame=a.frame,variables=nlp.nx,compile_seconds=time.monotonic()-start,
+        native_actuator_bounds=True,contact_count=len(ra),scene_modified=False,
+        dense_image_landmarks=len(image_rows),
+        input_sha256={str(x.resolve()):digest(x) for x in [hpath,reference,source/'scene.xml',source/'object_motion.npz',alignment_path,arrays_path]},
+        accepted=False,trajectory_solved=False,
+        limitations=['Static equilibrium only; no full-trajectory dynamics or video fidelity validation.',
+                    'Scene clearance is independently audited, not enforced in this seed solve.'])
+    (out/'report.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt),flush=True)
+    solution,meta=run_ipopt_nlp(nlp,x0,tag='contact_seed',max_iter=150,tol=1e-6,verbose=True,
+        ipopt={'ipopt.max_cpu_time':480.})
+    result={'robot':solution[rq],'object':solution[oq]}
+    np.savez(out/'optimizer_state.npz',**result,foot_force=solution[foot_force],hand_force=solution[hand_force])
+    q=result['robot'][:,0];o=result['object'][:,0]
+    def native(q):
+        result=q.copy();result[:3]=R.T@(q[:3]-t)
+        result[3:7]=(Rotation.from_matrix(R.T)*Rotation.from_quat(q[3:7])).as_quat()[[3,0,1,2]]
+        return result
+    d.qpos[:]=native(q);mc=m.body_mocapid[m.body(h['object_body']).id]
+    no=native(o);d.mocap_pos[mc]=no[:3];d.mocap_quat[mc]=no[3:7];m.opt.disableflags=0
+    mujoco.mj_forward(m,d)
+    worst=sorted([dict(pair=[m.geom(int(c.geom1)).name,m.geom(int(c.geom2)).name],gap_m=float(c.dist))
+                  for c in d.contact if c.dist< -1e-6],key=lambda x:x['gap_m'])
+    receipt.update(status='solver_returned',solver=meta,wall_seconds=time.monotonic()-start,
+        native_penetrations=worst[:30],maximum_native_penetration_m=max([0.]+[-x['gap_m'] for x in worst]),
+        root_displacement_m=float(np.linalg.norm(q[:3]-qr[:3])),
+        object_displacement_m=float(np.linalg.norm(o[:3]-qo[:3])))
+    (out/'report.json').write_text(json.dumps(receipt,indent=2,default=lambda x:x.tolist() if isinstance(x,np.ndarray) else float(x)))
+    print('CONTACT_SEED_TERMINAL',json.dumps({k:v for k,v in receipt.items() if k not in ('input_sha256','native_penetrations','native_actuator_bounds')}),flush=True)
+
+
+if __name__=='__main__':main()
