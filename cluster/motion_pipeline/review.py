@@ -30,11 +30,13 @@ def build(folder):
             else:
                 videos.append(f'<p>{name}: pending — visual review incomplete.</p>')
         relative = html.escape(path.relative_to(folder).as_posix())
+        diagnostic=folder/(path.parent.name+'_diagnostics')/'diagnostics.json'
+        diagnostic_link = f'<p><a href="{html.escape(diagnostic.relative_to(folder).as_posix())}">Per-body contact and continuity diagnostics</a></p>' if diagnostic.is_file() else ''
         rows.append(f'<section><h2>{html.escape(path.parent.name)}</h2>'
                     f'<p>Status: {html.escape(report.get("status", "unknown"))}. '
                     f'Accepted: {report.get("accepted", False)}. Executable: {report.get("executable", False)}.</p>'
                     f'<p>{html.escape(report.get("next_action", report.get("error", "Work in progress")))}</p>'
-                    f'<a href="{relative}">Full evidence receipt</a>'
+                    f'<a href="{relative}">Full evidence receipt</a>' + diagnostic_link +
                     '<table><tr><th>Metric</th><th>Parent</th><th>Candidate</th></tr>'
                     + ''.join(metrics) + '</table>' + ''.join(videos) + '</section>')
     notes=folder/'loop_analysis.txt'
