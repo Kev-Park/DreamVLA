@@ -92,7 +92,10 @@ def main():
                         penalties.extend(v*1000 for v in depths.values())
                     return np.r_[penalties,x*.01,
                                  np.concatenate([(x-(result[nb,qa]-q[nb,qa]))*.02 for nb in neighbors])]
-                initial=np.clip(result[f,qa]-q[f,qa],lower+1e-10,upper-1e-10)
+                padding=np.minimum(1e-10,(upper-lower)*.1)
+                initial=np.clip(result[f,qa]-q[f,qa],lower+padding,upper-padding)
+                free=(upper-lower)>1e-8
+                initial[~free]=(lower[~free]+upper[~free])*.5
                 before=residual(initial)
                 if max(before[:len(geoms)*(1+3*len(neighbors))],default=0)<1e-5:continue
                 def jacobian(x):
@@ -102,10 +105,15 @@ def main():
                         left[j]=max(lower[j],x[j]-1e-4);right[j]=min(upper[j],x[j]+1e-4)
                         columns.append((residual(right)-residual(left))/(right[j]-left[j]))
                     return np.column_stack(columns)
-                fit=least_squares(residual,initial,jac=jacobian,bounds=(lower,upper),max_nfev=50,
+                if not np.any(free):continue
+                def expand(x):
+                    value=initial.copy();value[free]=x;return value
+                fit=least_squares(lambda x:residual(expand(x)),initial[free],
+                                  jac=lambda x:jacobian(expand(x))[:,free],
+                                  bounds=(lower[free],upper[free]),max_nfev=50,
                                   ftol=1e-10,xtol=1e-9,gtol=1e-9)
-                after=residual(fit.x)
-                if after@after<before@before:result[f,qa]=q[f,qa]+fit.x
+                proposal=expand(fit.x);after=residual(proposal)
+                if after@after<before@before:result[f,qa]=q[f,qa]+proposal
                 records.append(dict(side=side,sweep=sweep,frame=f,solver_success=bool(fit.success),
                                     residual_before=float(max(before)),residual_after=float(max(after))))
             print(json.dumps(dict(side=side,sweep=sweep,elapsed_seconds=time.monotonic()-started,
