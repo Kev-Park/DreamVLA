@@ -46,7 +46,10 @@ def main():
     else:
         m,room=build(paths[0],a.room,a.registration,result,names,native_contacts=True)
     m.opt.disableflags=0;m.opt.ccd_tolerance=1e-10;m.opt.ccd_iterations=200
-    m.geom_margin[:]=np.maximum(m.geom_margin,.002);m.pair_margin[:]=np.maximum(m.pair_margin,.002)
+    # Expanded detection margins expose near-pad gaps without the direct
+    # mesh-distance query that segfaulted on this original object collider.
+    # Signed physical separation and geometry remain unchanged.
+    m.geom_margin[:]=np.maximum(m.geom_margin,.02);m.pair_margin[:]=np.maximum(m.pair_margin,.02)
     d=mujoco.MjData(m);mc=m.body_mocapid[m.body('demo_object').id]
     events={side:[] for side in ('left','right')}
     for p in (a.native_audit,a.room_audit):
@@ -99,7 +102,8 @@ def main():
             for pose,pos,quat,w,cue in samples:
                 d.qpos[:]=pose;d.qpos[qa]+=w*x;d.mocap_pos[mc]=pos;d.mocap_quat[mc]=quat;kin(m,d)
                 depths={g:0. for g in geoms}
-                for c in stable_contacts(m,d):
+                contacts=list(stable_contacts(m,d))
+                for c in contacts:
                     for g in (int(c.geom1),int(c.geom2)):
                         if g in depths:depths[g]=max(depths[g],.00002-float(c.dist))
                 errors.extend(v*1000 for v in depths.values())
@@ -107,7 +111,9 @@ def main():
                 # opposing distal pads near the object; clearing intersections
                 # by simply opening the hand is not the intended solution.
                 for group_geoms in pads:
-                    gap=min(float(mujoco.mj_geomDistance(m,d,g,o,.02,None)) for g in group_geoms for o in object_geoms)
+                    gap=min([float(c.dist) for c in contacts
+                             if ((int(c.geom1) in group_geoms and int(c.geom2) in object_geoms)
+                                 or (int(c.geom2) in group_geoms and int(c.geom1) in object_geoms))]+[.02])
                     errors.append((gap-.0001)*1000*cue)
 
             return np.r_[errors,x*.01]
