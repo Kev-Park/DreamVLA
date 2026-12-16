@@ -12,6 +12,17 @@ The geometric refiner cannot set any of these to true. Full AnyTO dynamics
 compilation, video losses, finger-force feasibility and controller validation are
 still integration work, not capabilities implied by importing AnyTO.
 
+`contact_evidence` now audits every original frame, extracts native exterior
+finger/object points in both bodies' coordinates and records actual finite-room
+support contacts. The crate source has14/285 frames with verified near grasp
+contacts,0 passing the static gravity-support diagnostic and0 with simultaneous
+native contacts for both feet. This does not prove task infeasibility. It rejects
+silently treating inherited wrist/ankle pins as physically valid contacts.
+`actuator_bounds` intersects AnyTO knot and midpoint effort bounds with the
+native asymmetric actuator intervals, without modifying vendored source or
+loosening its existing motor margins. It is ready for the coupled compiler;
+it has not yet been exercised in a solved full-trajectory NLP.
+
 The exact 43-joint DreamControl-hand rigid-body tree is now exported by
 `compile_embodiment`. Its58 body frames and center of mass matched MuJoCo over
 all285 clip05 frames. `audit_dynamics_model` additionally cross-checks mass
