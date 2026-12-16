@@ -37,6 +37,19 @@ def main():
         elif m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
             mesh = int(m.geom_dataid[g]); start = int(m.mesh_vertadr[mesh])
             points = m.mesh_vert[start:start+int(m.mesh_vertnum[mesh])]
+        elif m.geom_type[g] in (mujoco.mjtGeom.mjGEOM_CAPSULE, mujoco.mjtGeom.mjGEOM_CYLINDER,
+                                mujoco.mjtGeom.mjGEOM_SPHERE):
+            rotation = r@d.geom_xmat[g].reshape(3, 3)
+            center = r@d.geom_xpos[g]+t
+            radius, half_length = m.geom_size[g, :2]
+            if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE:
+                extent = np.full(3, radius)
+            else:
+                radial = np.ones(3) if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_CAPSULE else np.sqrt(np.sum(rotation[:, :2]**2, axis=1))
+                extent = radius*radial+half_length*np.abs(rotation[:, 2])
+            native.append(dict(name=m.geom(g).name, collision_enabled=bool(m.geom_contype[g] or m.geom_conaffinity[g]),
+                               minimum=(center-extent).tolist(), maximum=(center+extent).tolist()))
+            continue
         else:
             raise ValueError(f'Unsupported table geom {m.geom(g).name}')
         points = points@d.geom_xmat[g].reshape(3, 3).T+d.geom_xpos[g]
