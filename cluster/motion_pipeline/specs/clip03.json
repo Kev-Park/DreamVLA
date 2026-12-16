@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "name": "clip03_reference_refinement",
+  "source": "~/kevin/eval_videos/demo_reconstruction_v12_clip03_registered_collision_exact_20261215/clip03",
+  "robot_root": "pelvis",
+  "object_body": "demo_object",
+  "evidence": [
+    {
+      "path": "~/kevin/eval_videos/demo_reconstruction_v12_clip03_registered_collision_exact_20261215/clip03/collision_scene_receipt.json",
+      "role": "Registered room collision integration"
+    },
+    {
+      "path": "~/kevin/eval_videos/demo_reconstruction_v12_clip03_registered_collision_exact_20261215/clip03/contact_targets.json",
+      "role": "Inherited contact hypothesis; uncertainty retained"
+    }
+  ],
+  "adjustments": {
+    "root_translation_m": [
+      0,
+      0,
+      0
+    ],
+    "editable_joint_prefixes": [
+      "waist_",
+      "left_",
+      "right_"
+    ],
+    "initial_guess": "source"
+  },
+  "anchors": [
+    {
+      "body": "left_ankle_roll_link",
+      "mode": "initial_pose",
+      "local_points": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0.03,
+          0,
+          0
+        ],
+        [
+          0,
+          0.03,
+          0
+        ]
+      ],
+      "frame": 0,
+      "cue": null
+    },
+    {
+      "body": "right_ankle_roll_link",
+      "mode": "initial_pose",
+      "local_points": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0.03,
+          0,
+          0
+        ],
+        [
+          0,
+          0.03,
+          0
+        ]
+      ],
+      "frame": 0,
+      "cue": null
+    },
+    {
+      "body": "right_wrist_yaw_link",
+      "mode": "object_relative",
+      "local_points": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0.03,
+          0,
+          0
+        ],
+        [
+          0,
+          0.03,
+          0
+        ]
+      ],
+      "frame": 220,
+      "cue": "~/kevin/eval_videos/demo_reconstruction_v12_clip03_registered_collision_exact_20261215/clip03/contact_targets.json"
+    }
+  ],
+  "semantics": [
+    "Preserve original timing and fixed environment",
+    "Preserve source-specific approach; source-video comparison mandatory",
+    "No synthetic rigid attachment establishes a valid grasp"
+  ]
+}
