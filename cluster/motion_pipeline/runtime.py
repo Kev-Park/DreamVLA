@@ -177,12 +177,15 @@ def audit(problem, Q):
                 gap = float(mujoco.mj_geomDistance(m, d, int(a), int(b), .001, None))
                 if -gap > worst['depth_m']:
                     worst = dict(depth_m=-gap, frame=frame, fraction=fraction, pair=[m.geom(int(a)).name, m.geom(int(b)).name])
-    maximum_anchor = 0.
+    maximum_anchor = 0.; anchor_by_body = {}
     for frame, body, local, target, weight in problem['anchor_rows']:
         if weight < .95: continue
         d.qpos[:] = Q[frame]; kinematics(m, d)
         error = np.linalg.norm(d.xpos[body]+d.xmat[body].reshape(3, 3)@local-target)
         maximum_anchor = max(maximum_anchor, float(error))
+        name=m.body(body).name
+        if float(error) > anchor_by_body.get(name, {}).get('error_m', -1):
+            anchor_by_body[name]=dict(error_m=float(error),frame=int(frame))
     changed = []; locked_error = 0.
     limit_violation = 0.
     for joint in range(m.njnt):
@@ -202,6 +205,7 @@ def audit(problem, Q):
     return dict(maximum_penetration_m=worst['depth_m'], worst_collision=worst,
                 samples=samples, sampling_hz=fps*subdivisions,
                 maximum_anchor_error_m=maximum_anchor, maximum_joint_change_rad=max(changed),
+                anchor_error_by_body=anchor_by_body,
                 maximum_joint_limit_violation_rad=limit_violation,
                 maximum_editable_joint_speed_rad_s=float(np.max(abs(velocities))) if len(velocities) else 0.,
                 maximum_editable_joint_acceleration_rad_s2=float(np.max(abs(np.diff(velocities, axis=0)))*fps) if len(velocities)>1 else 0.,
