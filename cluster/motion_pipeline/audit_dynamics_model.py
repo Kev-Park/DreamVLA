@@ -32,9 +32,7 @@ def main():
         velocity=rng.normal(0,.2,tree.nv);acceleration=rng.normal(0,.5,tree.nv)
         d.qpos[:]=native;d.qvel[order]=velocity;mujoco.mj_forward(m,d)
         matrix=np.zeros((m.nv,m.nv))
-        # MuJoCo changed this binding in newer releases; inspect its declaration.
-        if 'qM' in mujoco.mj_fullM.__doc__:mujoco.mj_fullM(m,matrix,d.qM)
-        else:mujoco.mj_fullM(m,d,matrix)
+        mujoco.mj_fullM(m,matrix,d.qM)
         native_mass=matrix[np.ix_(order,order)]
         native_inverse=native_mass@acceleration+d.qfrc_bias[order]
         mass_error=float(np.max(abs(np.asarray(mass(tq))-native_mass)))
