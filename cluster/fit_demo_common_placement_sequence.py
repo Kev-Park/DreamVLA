@@ -33,6 +33,8 @@ def main():
     assert hashlib.sha256((a.prior/'object_motion.npz').read_bytes()).hexdigest()==hashes[str(paths[2].resolve())]
     placement=json.loads(paths[8].read_text());support=json.loads(paths[10].read_text());checks=json.loads(paths[11].read_text())
     assert checks['waist_yaw_limit_deg']==20
+    tilt_limit_deg=float(checks.get('torso_tilt_limit_deg',10.))
+    assert 0<tilt_limit_deg<=12.
     assert placement['complete'] and placement['static_gravity_feasible'] and placement['source_maximum_penetration_m']<=1e-8
     assert support['complete'] and support['single_pose_only'] and support['maximum_proxy_depth_m']<=1e-8
     assert max(v['maximum_gap_m'] for v in support['foot_support']['summary'].values())<=.000101
@@ -139,7 +141,7 @@ def main():
         if processed_index: lower = np.maximum(lower, previous-np.deg2rad(3.)); upper = np.minimum(upper, previous+np.deg2rad(3.))
         def warm_residual(x):
             error=residual(x)
-            excess=max(0.,np.arccos(np.clip(tilt_cos(),-1,1))-np.radians(10.))
+            excess=max(0.,np.arccos(np.clip(tilt_cos(),-1,1))-np.radians(tilt_limit_deg))
             return np.r_[error[:3], error[3:]*(.05+.95*contact[frame]), excess*1000]
         warm = least_squares(warm_residual, np.clip(guide[frame], lower+1e-9, upper-1e-9), bounds=(lower, upper), max_nfev=80)
         x = warm.x; known = {pair for pair in gaps(x) if controllable(pair)}
@@ -154,14 +156,14 @@ def main():
                 error = residual(x)
                 image_cost,_=landmarks.evaluate(model,data,frame,model.jnt_dofadr[arm])
                 return .001*float(error[:3]@error[:3])+(.00005+.00095*contact[frame])*float(error[3:]@error[3:])+.5*float((x-previous)@(x-previous))+.5*float((x-guide[frame])@(x-guide[frame]))+20*x[yaw_index]**2+10*(1-tilt_cos())+image_cost
-            constraints = [dict(type='ineq', fun=lambda x: np.r_[tolerance-residual(x),tolerance+residual(x)]), dict(type='ineq', fun=lambda x: (residual(x), tilt_cos()-np.cos(np.radians(10.)))[1])]
+            constraints = [dict(type='ineq', fun=lambda x: np.r_[tolerance-residual(x),tolerance+residual(x)]), dict(type='ineq', fun=lambda x: (residual(x), tilt_cos()-np.cos(np.radians(tilt_limit_deg)))[1])]
             if ordered: constraints.append(dict(type='ineq', fun=clearance))
             fit = minimize(objective, x, method='SLSQP', bounds=list(zip(lower, upper)), constraints=constraints, options=dict(maxiter=80, ftol=1e-9, eps=1e-6))
             x = fit.x; error = residual(x); current = gaps(x)
             depth = max([0.]+[-v for v in current.values()]); tilt = float(np.degrees(np.arccos(np.clip(tilt_cos(), -1, 1))))
             source_depth=max([0.]+[-v for pair,v in current.items() if not any(g in room['ids'] for g in pair)])
             room_depth=max([0.]+[-v for pair,v in current.items() if any(g in room['ids'] for g in pair)])
-            violation = max(float(np.max(abs(error)-tolerance)), (tilt-10)*10, source_depth*1000-1e-5, room_depth*1000-1e-4)
+            violation = max(float(np.max(abs(error)-tolerance)), (tilt-tilt_limit_deg)*10, source_depth*1000-1e-5, room_depth*1000-1e-4)
             result = dict(waist_yaw_deg=float(np.degrees(x[yaw_index])),source_penetration_m=source_depth,room_proxy_penetration_m=room_depth,frame=frame, solver_success=bool(fit.success), attempts=attempt+1, maximum_penetration_m=depth, torso_tilt_deg=tilt, wrist_position_error_m=float(np.linalg.norm(error[:3])/1000), wrist_rotation_error_rad=float(np.linalg.norm(error[3:])/100), constraint_violation_scaled=violation)
             if best is None or violation < best[0]: best = (violation, x.copy(), result)
             if violation <= 1e-5: break
@@ -181,7 +183,7 @@ def main():
     receipt=dict(candidate_only=True,accepted=False,source=str(a.source.resolve()),prior=str(a.prior.resolve()),input_sha256=hashes,
                  object_scene_camera_unchanged=True,constant_additional_root_displacement_m=delta.tolist(),
                  root_orientation_and_leg_joints_unchanged_from_grounded_parent=True,source_observations_and_contact_cue_unchanged=True,
-                 wrist_targets_recomputed_for_selected_fixed_grasp=True,waist_yaw_limit_deg=20,
+                 wrist_targets_recomputed_for_selected_fixed_grasp=True,waist_yaw_limit_deg=20,torso_tilt_limit_deg=tilt_limit_deg,
                  idle_arm_posture_source='Selected independently checked anchor, constant throughout trajectory',
                  solve_order='Backward from checked final grasp with piecewise-linear joint-space initialization from five passing contact anchors',
                  initialization_guide_step_deg=guide_step,frames=n,failed_frame_checks=sum(r['constraint_violation_scaled']>1e-5 for r in rows),
