@@ -16,10 +16,10 @@ import trimesh
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for name in ('source', 'registration', 'room', 'destination'):
+    for name in ('source', 'registration', 'room', 'rendered_room', 'destination'):
         p.add_argument(name, type=Path)
     a = p.parse_args()
-    files = [a.source/'scene.xml', a.source/'g1_motion.npz', a.registration, a.room, Path(__file__)]
+    files = [a.source/'scene.xml', a.source/'g1_motion.npz', a.registration, a.room, a.rendered_room, Path(__file__)]
     hashes = {str(f.resolve()): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
     m = mujoco.MjModel.from_xml_path(str(files[0])); d = mujoco.MjData(m)
     d.qpos[:] = np.load(files[1])['qpos'][0]; mujoco.mj_forward(m, d)
@@ -57,6 +57,20 @@ def main():
         native.append(dict(name=m.geom(g).name, collision_enabled=bool(m.geom_contype[g] or m.geom_conaffinity[g]),
                            minimum=points.min(axis=0).tolist(), maximum=points.max(axis=0).tolist()))
     scene = trimesh.load(a.room, force='scene', process=False); visual = []
+    rendered = trimesh.load(a.rendered_room, force='scene', process=False)
+    assert set(scene.graph.nodes_geometry) == set(rendered.graph.nodes_geometry), 'Room node coverage differs'
+    checked_nodes = []
+    for node in scene.graph.nodes_geometry:
+        arrays = []
+        for candidate in (scene, rendered):
+            transform, key = candidate.graph[node]
+            vertices = trimesh.transform_points(candidate.geometry[key].vertices, transform)
+            arrays.append(vertices[np.lexsort(vertices.T[::-1])])
+        assert arrays[0].shape == arrays[1].shape, f'Room vertex coverage differs: {node}'
+        error = float(np.max(np.abs(arrays[0]-arrays[1])))
+        if error > 1e-6:
+            raise ValueError(f'Audited and rendered geometry differ at {node}: {error} m')
+        checked_nodes.append(dict(node=node, maximum_coordinate_difference_m=error))
     for node in scene.graph.nodes_geometry:
         if 'table' not in node.lower():
             continue
@@ -77,6 +91,7 @@ def main():
         assert hashlib.sha256(Path(f).read_bytes()).hexdigest() == digest
     report = dict(complete=True, diagnostic_only=True, source=str(a.source), input_sha256=hashes,
                   native=native, visual=visual, comparisons=comparisons,
+                  rendered_room_geometry_checks=checked_nodes,
                   limitations=['World-axis bounding boxes, not exact surface comparison.',
                                'No geometry, motion, collision masks or acceptance status modified.'])
     a.destination.parent.mkdir(parents=True, exist_ok=True)
