@@ -57,7 +57,16 @@ def main():
         for nb in (frame-1,frame+1):
             if 0<=nb<n:
                 lower=np.maximum(lower,result[nb,qa]-np.radians(3.00001));upper=np.minimum(upper,result[nb,qa]+np.radians(3.00001))
-        assert np.all(lower<=upper)
+        # Preserve reachability of every future source sample under the same
+        # speed bound. Checking only the next sample can trap the following
+        # frame when the source already travels at the allowed maximum speed.
+        if frame+1<n:
+            radius=np.arange(1,n-frame)[:,None]*np.radians(3.00001)
+            lower=np.maximum(lower,np.max(original[frame+1:,qa]-radius,axis=0))
+            upper=np.minimum(upper,np.min(original[frame+1:,qa]+radius,axis=0))
+        if np.any(lower>upper+1e-9):
+            raise ValueError(f'Infeasible continuity bounds at frame {frame}: {(lower-upper).tolist()}')
+        lower=np.minimum(lower,upper)
         initial=np.clip(fixed[qa],lower,upper);free=upper-lower>1e-8
         initial[~free]=(lower[~free]+upper[~free])*.5
         def expand(z):
