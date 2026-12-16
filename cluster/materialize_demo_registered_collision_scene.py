@@ -46,9 +46,14 @@ def main():
             model.geom_contype[target] = model.geom_conaffinity[target] = 0
     a.destination.mkdir(parents=True, exist_ok=False)
     scene_path = a.destination/'scene.xml'
-    mujoco.mj_saveLastXML(str(scene_path), model)
-    tree = ET.parse(scene_path); contact = tree.getroot().find('contact'); removed = []
+    # Preserve source precision: mj_saveLastXML rounds mesh-related values and
+    # failed the moving-geometry invariance check in the first diagnostic.
+    tree = ET.ElementTree(ET.fromstring(room['source_xml']))
+    contact = tree.getroot().find('contact'); removed = []
     disabled_names = {r['name'] for r in disabled}
+    for geom in tree.getroot().iter('geom'):
+        if geom.get('name') in disabled_names:
+            geom.set('contype', '0'); geom.set('conaffinity', '0')
     if contact is not None:
         for pair in list(contact.findall('pair')):
             if pair.get('geom1') in disabled_names or pair.get('geom2') in disabled_names:

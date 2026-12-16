@@ -55,6 +55,7 @@ def build(scene_xml, room_glb, registration, qposes, mutable_names, *, native_co
     mapping={g:model.geom(original.geom(g).name).id for g in range(original.ngeom)}
     assert all(model.body(original.body(b).name).id==b for b in range(1,original.nbody))
     return model,dict(ids=np.array([model.geom(n).id for n in names]),minimum=np.array(minimum),maximum=np.array(maximum),
+                      source_xml=ET.tostring(root,encoding='unicode'),
                       original_geom_ids=mapping,
                       coverage=coverage,native_contacts=native_contacts,mutable_reach_radius_m=radius,source_bounds=[lower.tolist(),upper.tolist()],
                       limitations=['Per-part convex proxies may fill concavities','Only valid while root trajectory and kinematic tree remain unchanged'])
