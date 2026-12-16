@@ -12,6 +12,27 @@ The geometric refiner cannot set any of these to true. Full AnyTO dynamics
 compilation, video losses, finger-force feasibility and controller validation are
 still integration work, not capabilities implied by importing AnyTO.
 
+The exact 43-joint DreamControl-hand rigid-body tree is now exported by
+`compile_embodiment`. Its58 body frames and center of mass matched MuJoCo over
+all285 clip05 frames. `audit_dynamics_model` additionally cross-checks mass
+matrices and inverse dynamics at seven deterministic nonzero-velocity poses,
+including the registered room coordinate transform. These checks validate the
+representation; they do not establish a feasible trajectory or contact model.
+
+`recover_reference` prepares a coherent root/shared-body-joint initialization
+from a timestamp- and camera-matched ancestor. Extra hand joints remain intact.
+The root-only transplant was visually rejected. The coherent body candidate also
+fails collision/contact acceptance, so neither is an accepted motion baseline.
+Original inputs and all rejected candidates remain immutable and attributable.
+
+Next work is the unified MotionSpec: registered gravity, explicit stance and
+finger/object contact forces, preserved asymmetric torque bounds, dense video
+evidence, and clearance at interior samples. Contact intervals must come from
+the footage; keep the fitting objective uniform rather than adding task-phase
+posture templates. Avoid treating a wrist attachment as a valid grasp. The
+remaining object-path discontinuity must be a solver variable or an independently
+reviewed repair, never frozen silently into a supposedly feasible solution.
+
 The upstream G1 is not substituted for our DreamControl-hand embodiment. The
 adapter promotes the moving mocap object to a locked free joint in an isolated
 optimization model. Every frame's geometry/body transforms, masses and inertias
