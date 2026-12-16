@@ -108,7 +108,7 @@ def main():
                          maximum_joint_change_deg=float(np.degrees(abs(best-fixed[qa])).max())))
         if frame%10==0 or frame==n-1:
             progress=dict(frame=frame,frames=n,elapsed_seconds=time.monotonic()-started,
-                          improved_frames=sum(r['after']['objective']<r['before']['objective']-1e-6 for r in rows),latest=rows[-1])
+                          improved_frames=sum(bool(r['after']['objective']<r['before']['objective']-1e-6) for r in rows),latest=rows[-1])
             (a.destination/'progress.json').write_text(json.dumps(progress,indent=2));print(json.dumps(progress),flush=True)
             np.savez(a.destination/'motion_checkpoint.tmp.npz',qpos=result,fps=motion['fps'],fitted_frames=np.arange(frame+1))
             (a.destination/'motion_checkpoint.tmp.npz').replace(a.destination/'motion_checkpoint.npz')
@@ -121,7 +121,7 @@ def main():
     (a.destination/'frame_checks.json').write_text(json.dumps(rows,indent=2))
     receipt=dict(candidate_only=True,accepted=False,source=str(a.source.resolve()),input_sha256=hashes,
                  root_legs_fingers_scene_object_and_timing_unchanged=True,
-                 improved_frames=sum(r['after']['objective']<r['before']['objective']-1e-6 for r in rows),
+                 improved_frames=sum(bool(r['after']['objective']<r['before']['objective']-1e-6) for r in rows),
                  infeasible_endpoint_frames=[r['frame'] for r in rows if r['after']['violation']>1e-7],
                  objective='Continue source-image and continuous approach-target optimization after feasibility; retain only geometrically checked improvements.',
                  output_motion_sha256=hashlib.sha256((a.destination/'g1_motion.npz').read_bytes()).hexdigest(),
