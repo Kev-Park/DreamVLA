@@ -33,14 +33,14 @@ does not assert that unidentified assets have permission to be redistributed.
 * **Three kitchen EXR maps:** exact Poly Haven files, pinned hashes and CC0
   attribution are documented in the acquisition helper and external-assets guide.
 
-## Publication decisions still needed
+## Asset inventory and owner decisions (2026-12-16)
 
 | Files / group | Evidence | Remaining decision |
 | --- | --- | --- |
-| Kitchen geometry, collected materials and other kitchen textures | `.collect.mapping.json` identifies the original Omniverse `SFG_ProjectScully_Phase2_HQ'sKitchen_V02` bundle and author-local paths | Establish the exact content publisher/asset terms or omit these assets from publication and document an authorized acquisition route. Poly Haven's license covers only the verified maps. |
-| Elevator/panel content, task props and derived scene USD | Collection and preparation recipes exist | Record upstream content-specific terms and the source of each derived artifact. General simulator terms alone do not classify every collected asset. |
-| Bundled motion/reference payloads | 6,125 tracked `.pkl` files in the audited asset/reference groups; generated references and upstream numeric data are mixed | Confirm generator/input provenance and permission for each pool, or exclude unverified pools from publication. Do not infer dataset rights from the generator's code license. |
-| `TrajGen/visualize/joints2smpl/smpl_models/neutral_smpl_mean_params.h5` | Numeric pose/shape means, not a neural-policy checkpoint | Identify its source/license. The official [SMPL model terms](https://smpl.is.tue.mpg.de/modellicense.html) restrict redistribution; no permission is inferred from this file's small size. |
+| Kitchen geometry, collected materials and other kitchen textures | `.collect.mapping.json` identifies the original Omniverse `SFG_ProjectScully_Phase2_HQ'sKitchen_V02` bundle and author-local paths | Owner approved bundling scene assets on 2026-12-16. Include via Git LFS; the exact source terms remain unverified. Poly Haven's license covers only the verified maps. |
+| Elevator/panel content, task props and derived scene USD | Collection and preparation recipes exist | Owner approved bundling scene assets; retain existing provenance and notices. This decision does not establish additional third-party permissions. |
+| Bundled motion/reference payloads | 6,125 motion `.pkl` files under `TrajGen/sample` removed from the current Git index; existing local copies preserved | Excluded from the intended public source. Generate your own references; private research history is unchanged. |
+| `TrajGen/visualize/joints2smpl/smpl_models/neutral_smpl_mean_params.h5` | 4,848-byte initialization data used by `fit_seq.py`; byte-identical to the reviewed OmniControl file (Git blob `e36e4fd9bbd4759bfd56bb80c0e62541c7a227d3`) | Retain in the repository as requested, with the OmniControl notice. This does not bundle the separately acquired SMPL body model or establish additional rights to it. |
 | Modified robot descriptions and derived USD | All 64 STL meshes in the `Sim2Real` G1 tree and all 60 meshes in the HumanoidVerse archive match the identified Unitree source | Record the recipe and provenance for the differing XML/URDF variants and derived USD; retain applicable source notices. |
 
 Official sources checked: [Omniverse licensing](https://docs.omniverse.nvidia.com/usd/latest/common/NVIDIA_Omniverse_License_Agreement.html),
@@ -48,4 +48,6 @@ Official sources checked: [Omniverse licensing](https://docs.omniverse.nvidia.co
 [GR00T model card](https://huggingface.co/nvidia/GR00T-N1.7-3B),
 [Cosmos model card](https://huggingface.co/nvidia/Cosmos-Reason2-2B), and the
 immutable source licenses above. The source/asset review is complete as an
-inventory of findings; these remaining decisions prevent blanket asset clearance.
+inventory of findings; owner approval to include scenes is recorded above; this inventory does not certify unidentified third-party rights.
+
+Kitchen material warnings are accepted as-is by the owner (2026-12-16). No shader repair is planned or applied. All existing scene payloads under `Training/assets` are included, excluding OS metadata/cache files. USD layers, HDR/EXR maps and other existing LFS formats use Git LFS. The lightweight Python wheel is not a full simulator-asset distribution; use the Git checkout and `git lfs pull`.

@@ -1,5 +1,10 @@
 # Trajectory generation for DreamControl
 
+Motion/reference PKL pools are not bundled. Generate your own references before
+using the task examples. The optional joints-to-SMPL mean-initialization HDF5
+file is included; SMPL body models and fitting priors remain separate inputs.
+See [external assets](../docs/EXTERNAL_ASSETS.md#bundled-scene-and-optional-fitting-data).
+
 ## Setup environment
 
 Install ffmpeg (if not already installed):

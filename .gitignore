@@ -101,11 +101,9 @@ TrajGen/dataset/HumanML3D/*
 *.mp4
 
 *.pkl
-!TrajGen/sample/*/*.pkl
 
 # Generated datasets (regenerated artifacts, not source). These sit under TrajGen/sample
-# only for historical reasons and are re-ignored AFTER the negation above (last match wins),
-# so they stop showing up as untracked/committable. Generate into the pool instead:
+# only for historical reasons. Motion PKLs are never shipped. Generate into the pool instead:
 #   gen_dataset.sh <gpu> <name> <ids...>      -> ~/kevin/ref_motions/<name>   (see WORKTREES.md)
 # (no trailing slash: in the main checkout these are SYMLINKS into the pooled ~/kevin/ref_motions,
 # and a trailing slash only matches real directories)
@@ -131,3 +129,9 @@ TrajGen/motions*/*
 
 # Ignore virtualenv directories named dreamcontrolenv anywhere in the repo
 dreamcontrolenv/
+
+# Scene payloads ship with the checkout; generated motion pools do not.
+!Training/assets/**/*.usda
+!Training/assets/**/*.usdc
+!Training/assets/**/*.usdz
+!Training/assets/**/*.exr

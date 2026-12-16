@@ -127,8 +127,8 @@ small collected-data fixtures remain available for audit.
   the local asset tree but excluded by the `*.exr` ignore rule. Exact upstream
   Poly Haven downloads were then verified against those copies; the README now
   provides `tools/acquire_kitchen_textures.py` to acquire them with pinned hashes.
-  The three payloads are not bundled in Git. Rendering with the newly acquired
-  maps has not yet been requalified.
+  The three payloads were added to Git LFS on 2026-12-16. The later four-task
+  scene fixtures completed; material warnings remain accepted by the owner.
   Additional MDL names from standalone USD inspection require Kit resolver context
   before calling them missing. Nonblack camera output does not establish scene
   fidelity. No replacement textures/materials were silently introduced.
@@ -147,3 +147,17 @@ small collected-data fixtures remain available for audit.
 
 Do not infer experimental performance from these short smoke runs. Preserve the
 per-check receipts and failed attempts when qualifying the final release commit.
+
+## Owner asset decisions, 2026-12-16
+
+Motion PKLs are excluded from the current tracked tree (6,125 paths); local
+research copies and private history are preserved. Other local scene assets are
+bundled, using Git LFS for binary USD/EXR files. The optional SMPL-fitting
+mean-initialization HDF5 is used by `fit_seq.py` and remains bundled; the actual
+body model remains external. Kitchen material warnings are accepted without
+repair. See the updated asset review for source evidence and terms caveats.
+
+The HTML's four closer clips are 128-frame, 2.56-second zero-action fixtures.
+They support human review of asset appearance, placement and camera framing,
+not trained behavior or success. Earlier short-fixture descriptions above are
+historical records, not descriptions of these newer clips.

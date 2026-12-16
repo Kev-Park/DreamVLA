@@ -95,8 +95,8 @@ python tools/acquire_kitchen_textures.py
 The standard-library helper downloads the three maps into the flattened scene's
 existing authored texture paths. It verifies their pinned SHA-256 and size,
 reuses matching files and refuses to overwrite differing files. No account or
-API key is needed. The EXR payloads remain external downloads rather than Git
-assets. On 2026-12-09, an empty-directory download produced all three files
+API key is needed. The EXR payloads are now bundled via Git LFS (owner decision 2026-12-16).
+The acquisition helper remains available for verification or restoration. On 2026-12-09, an empty-directory download produced all three files
 (3,198,763 bytes), byte-identical to the existing local copies. This restores
 these three maps only; other material/dependency findings remain separate.
 
@@ -225,3 +225,24 @@ Historical `cluster/` study scripts describe machine-specific experiments and
 are not portable public recipes. Their checkpoint paths are provenance, not
 defaults to copy into a new installation. They need a separate selection and
 portability review before inclusion as supported release entry points.
+
+## Bundled scene and optional fitting data
+
+The repository includes scene assets under `Training/assets` and robot resources;
+run the README's `git lfs pull` command after cloning. Scene inclusion was
+approved by the owner on 2026-12-16; existing third-party notices still apply.
+Kitchen material warnings are accepted as-is, with no shader change.
+
+Motion PKL pools are excluded from the current tracked tree. Generate your own
+references; removing them from tracking preserved existing local research files. Before pulling this removal into an existing research checkout,
+move any tracked motion pools you need outside that checkout: a normal `git pull`
+will remove formerly tracked files there.
+
+`TrajGen/visualize/joints2smpl/smpl_models/neutral_smpl_mean_params.h5` is
+bundled in the Git checkout. The optional `fit_seq.py` uses its 72 pose and
+10 shape means to initialize first-frame SMPL fitting. It is byte-identical to
+[OmniControl's file](https://github.com/neu-3dvi/OmniControl/blob/76336a6e78f074f3ba7059643414b91a1eced9f2/visualize/joints2smpl/smpl_models/neutral_smpl_mean_params.h5)
+(Git blob `e36e4fd9bbd4759bfd56bb80c0e62541c7a227d3`); retain the upstream
+MIT notice. It is not a policy checkpoint or the SMPL body model. The optional
+fitter still needs separately acquired body-model/prior inputs under their terms;
+the small means file alone does not make that legacy workflow self-contained.
