@@ -36,6 +36,8 @@ def audit(scene, urdf):
     return dict(scene_sha256=digest(scene), urdf_sha256=digest(urdf),
                 scene=str(scene), urdf=str(urdf), joints=rows, problems=problems,
                 descriptor_consistent=not problems, actuator_count=int(model.nu),
+                position_differences_rounding_only=bool(rows) and all(
+                    j['maximum_position_bound_difference_rad'] <= 5e-6 for j in rows),
                 dynamics_ready=False,
                 limitations=['Descriptor audit only; no actuator model added.',
                              'Preserve asymmetric MJCF force bounds; do not silently symmetrize.',
