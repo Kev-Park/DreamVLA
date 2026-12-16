@@ -173,6 +173,8 @@ def main():
         if frame % 10 == 0 or frame == n-1:
             progress = dict(processed_frames=processed_index+1,frame=frame, frames=n, elapsed_seconds=time.monotonic()-started, failed_frames=sum(r['constraint_violation_scaled'] > 1e-5 for r in rows), latest=row)
             (a.destination/'progress.json').write_text(json.dumps(progress, indent=2)); print(json.dumps(progress), flush=True)
+            np.savez(a.destination/'motion_checkpoint.tmp.npz',qpos=candidate,fps=fps,fitted_frames=np.array([r['frame'] for r in rows]))
+            (a.destination/'motion_checkpoint.tmp.npz').replace(a.destination/'motion_checkpoint.npz')
     assert np.isfinite(candidate).all()
     for path,digest in hashes.items():assert hashlib.sha256(Path(path).read_bytes()).hexdigest()==digest
     for item in a.source.iterdir():

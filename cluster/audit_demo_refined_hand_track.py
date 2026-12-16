@@ -12,7 +12,7 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from audit_demo_manifold_grasp import controls, evaluate
+from audit_demo_primitive_grasp import controls, evaluate
 from demo_refined_convex_distance import ConvexDistances, controls as distance_controls
 
 
@@ -84,6 +84,11 @@ def main():
             previous[side] = (position.copy(), orientation.copy())
             row['hands'][side] = info
         row['static_support'] = evaluate(model, data, oid)
+        left_types=model.geom_contype[hands['left']].copy()
+        try:
+            model.geom_contype[hands['left']]=0
+            row['right_hand_static_support']=evaluate(model,data,oid)
+        finally:model.geom_contype[hands['left']]=left_types
         rows.append(row)
         if frame % 30 == 0:
             print(json.dumps(dict(frame=frame, right_gap_m=row['hands']['right']['minimum_gap_m'])), flush=True)
@@ -97,7 +102,8 @@ def main():
                              near_surface_or_overlap_frames=[row['frame'] for row in rows if row['hands'][side]['near_surface_or_overlap_bodies']],
                              max_relative_position_step_m=max(x.get('relative_position_step_m', 0.) for x in subset))
     report = dict(complete=True, motion_modified=False, frames=len(rows), fps=fps,
-                  input_sha256=hashes, audit_code_sha256={str(p.resolve()):hashlib.sha256(p.read_bytes()).hexdigest() for p in [Path(__file__),Path(__file__).with_name('demo_refined_convex_distance.py')]}, refined_distance_queries=distances.refined_queries, summary=summary, controls=checks, distance_controls=distance_checks,
+                  input_sha256=hashes, audit_code_sha256={str(p.resolve()):hashlib.sha256(p.read_bytes()).hexdigest() for p in [Path(__file__),Path(__file__).with_name('demo_refined_convex_distance.py'),Path(__file__).with_name('audit_demo_primitive_grasp.py')]}, refined_distance_queries=distances.refined_queries, summary=summary, controls=checks, distance_controls=distance_checks,
+                  right_hand_only_gravity_feasible_frames=[row['frame'] for row in rows if row['right_hand_static_support']['gravity_feasible']],
                   static_gravity_feasible_frames=[row['frame'] for row in rows if row['static_support']['gravity_feasible']],
                   collision_geometry='Source box/convex mesh colliders; certified convex-QP positive separation independent of native distance queries',
                   sampling='Every original frame; separate dense collision audit required between frames',
