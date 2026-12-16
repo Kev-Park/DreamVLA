@@ -2,7 +2,7 @@
 
 Fixed root/legs, scene and object. Preserve the current object-relative grasp
 at observed contact; use the previously recorded continuous approach cue.
-Only retain source-objective improvements passing endpoint geometric checks.
+Only retain source-objective improvements passing endpoint and segment checks.
 Full interpolated audits and synchronized video review remain mandatory.
 """
 import argparse,hashlib,json,time
@@ -72,7 +72,8 @@ def main():
         def expand(z):
             x=initial.copy();x[free]=z;return x
         def state(x):
-            d.qpos[:]=fixed;d.qpos[qa]=x;kin(m,d)
+            d.qpos[:]=fixed;d.qpos[qa]=x
+            d.mocap_pos[mc]=obj['position'][frame];d.mocap_quat[mc]=obj['quaternion_wxyz'][frame];kin(m,d)
             error=d.xpos[wrist]-target
             rotation=Rotation.from_matrix(d.xmat[wrist].reshape(3,3)@grip_rotation.T).as_rotvec()
             tilt=float(np.degrees(np.arccos(np.clip((rr@d.xmat[torso].reshape(3,3)[:,2])[2],-1,1))))
@@ -80,6 +81,28 @@ def main():
             for c in stable_contacts(m,d):
                 pair=tuple(sorted((int(c.geom1),int(c.geom2))))
                 if controllable(pair):pairs[pair]=min(pairs.get(pair,np.inf),float(c.dist))
+            # The independent audit found a finger/object overlap at frame
+            # 97.5 despite clear endpoints. Constrain both adjoining segments
+            # using the same quaternion-aware interpolation as that audit.
+            endpoint=d.qpos.copy()
+            for nb in (frame-1,frame+1):
+                if not 0<=nb<n:continue
+                velocity=np.zeros(m.nv)
+                mujoco.mj_differentiatePos(m,velocity,1.,endpoint,result[nb])
+                q0=obj['quaternion_wxyz'][frame];q1=obj['quaternion_wxyz'][nb]
+                if q0@q1<0:q1=-q1
+                for fraction in (.25,.5,.75):
+                    d.qpos[:]=endpoint
+                    mujoco.mj_integratePos(m,d.qpos,velocity,fraction)
+                    d.mocap_pos[mc]=(1-fraction)*obj['position'][frame]+fraction*obj['position'][nb]
+                    quaternion=(1-fraction)*q0+fraction*q1
+                    d.mocap_quat[mc]=quaternion/np.linalg.norm(quaternion);kin(m,d)
+                    for c in stable_contacts(m,d):
+                        pair=tuple(sorted((int(c.geom1),int(c.geom2))))
+                        if controllable(pair):pairs[pair]=min(pairs.get(pair,np.inf),float(c.dist))
+            # Landmark evaluation must see the endpoint, not the last sample.
+            d.qpos[:]=endpoint;d.mocap_pos[mc]=obj['position'][frame]
+            d.mocap_quat[mc]=obj['quaternion_wxyz'][frame];kin(m,d)
             return error,rotation,tilt,pairs
         def objective(x):
             error,rotation,tilt,pairs=state(x)
@@ -132,9 +155,10 @@ def main():
                  root_legs_fingers_scene_object_and_timing_unchanged=True,
                  improved_frames=sum(bool(r['after']['objective']<r['before']['objective']-1e-6) for r in rows),
                  infeasible_endpoint_frames=[r['frame'] for r in rows if r['after']['violation']>1e-7],
-                 objective='Continue source-image and continuous approach-target optimization after feasibility; retain only geometrically checked improvements.',
+                 objective='Continue source-image and continuous approach-target optimization after feasibility; check endpoints and quarter-frame samples of both adjoining segments.',
+                 collision_constraint_fractions=[0,.25,.5,.75,1],
                  output_motion_sha256=hashlib.sha256((a.destination/'g1_motion.npz').read_bytes()).hexdigest(),
-                 limitations=['Endpoint fitting is not interpolated collision certification. Full independent audits and full comparative video required.',
+                 limitations=['Finite sampled constraints are not continuous-time collision certification. Full independent audits and full comparative video required.',
                               'Human landmarks are uncertain embodiment guidance, not robot ground truth.'])
     (a.destination/'motion_adaptation_receipt.json').write_text(json.dumps(receipt,indent=2))
 
