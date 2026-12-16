@@ -151,7 +151,7 @@ def main():
             ordered = sorted(known)
             def clearance(x):
                 current = gaps(x)
-                return np.array([current.get(pair, .002)-(0. if oid in model.geom_bodyid[list(pair)] else .00002) for pair in ordered])*1000
+                return np.array([current.get(pair, .002)-(.002 if oid in model.geom_bodyid[list(pair)] and any(model.body(int(model.geom_bodyid[g])).name.startswith('left_hand_') for g in pair) else 0. if oid in model.geom_bodyid[list(pair)] else .00002) for pair in ordered])*1000
             def objective(x):
                 error = residual(x)
                 image_cost,_=landmarks.evaluate(model,data,frame,model.jnt_dofadr[arm])
@@ -163,8 +163,9 @@ def main():
             depth = max([0.]+[-v for v in current.values()]); tilt = float(np.degrees(np.arccos(np.clip(tilt_cos(), -1, 1))))
             source_depth=max([0.]+[-v for pair,v in current.items() if not any(g in room['ids'] for g in pair)])
             room_depth=max([0.]+[-v for pair,v in current.items() if any(g in room['ids'] for g in pair)])
-            violation = max(float(np.max(abs(error)-tolerance)), (tilt-tilt_limit_deg)*10, source_depth*1000-1e-5, room_depth*1000-1e-4)
-            result = dict(waist_yaw_deg=float(np.degrees(x[yaw_index])),source_penetration_m=source_depth,room_proxy_penetration_m=room_depth,frame=frame, solver_success=bool(fit.success), attempts=attempt+1, maximum_penetration_m=depth, torso_tilt_deg=tilt, wrist_position_error_m=float(np.linalg.norm(error[:3])/1000), wrist_rotation_error_rad=float(np.linalg.norm(error[3:])/100), constraint_violation_scaled=violation)
+            unused_gap=min([v for pair,v in current.items() if oid in model.geom_bodyid[list(pair)] and any(model.body(int(model.geom_bodyid[g])).name.startswith('left_hand_') for g in pair)]+[.002])
+            violation = max((.002-unused_gap)*1000,float(np.max(abs(error)-tolerance)), (tilt-tilt_limit_deg)*10, source_depth*1000-1e-5, room_depth*1000-1e-4)
+            result = dict(unused_hand_object_gap_m_capped=unused_gap,waist_yaw_deg=float(np.degrees(x[yaw_index])),source_penetration_m=source_depth,room_proxy_penetration_m=room_depth,frame=frame, solver_success=bool(fit.success), attempts=attempt+1, maximum_penetration_m=depth, torso_tilt_deg=tilt, wrist_position_error_m=float(np.linalg.norm(error[:3])/1000), wrist_rotation_error_rad=float(np.linalg.norm(error[3:])/100), constraint_violation_scaled=violation)
             if best is None or violation < best[0]: best = (violation, x.copy(), result)
             if violation <= 1e-5: break
             known.update(pair for pair in current if controllable(pair))
@@ -184,7 +185,7 @@ def main():
                  object_scene_camera_unchanged=True,constant_additional_root_displacement_m=delta.tolist(),
                  root_orientation_and_leg_joints_unchanged_from_grounded_parent=True,source_observations_and_contact_cue_unchanged=True,
                  wrist_targets_recomputed_for_selected_fixed_grasp=True,waist_yaw_limit_deg=20,torso_tilt_limit_deg=tilt_limit_deg,
-                 idle_arm_posture_source='Selected independently checked anchor, constant throughout trajectory',
+                 idle_arm_posture_source='Selected independently checked anchor, constant throughout trajectory',unused_hand_object_clearance_m=.002,
                  solve_order='Backward from checked final grasp with piecewise-linear joint-space initialization from five passing contact anchors',
                  initialization_guide_step_deg=guide_step,frames=n,failed_frame_checks=sum(r['constraint_violation_scaled']>1e-5 for r in rows),
                  max_joint_step_deg=float(np.degrees(abs(np.diff(candidate[:,7:],axis=0))).max()),room_proxy_coverage=room['coverage'],
