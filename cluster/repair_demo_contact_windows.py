@@ -41,7 +41,7 @@ def main():
         m=native
     else:
         m,room=build(paths[0],a.room,a.registration,result,names,native_contacts=True)
-    m.opt.ccd_tolerance=1e-10;m.opt.ccd_iterations=200
+    m.opt.disableflags=0;m.opt.ccd_tolerance=1e-10;m.opt.ccd_iterations=200
     m.geom_margin[:]=np.maximum(m.geom_margin,.002);m.pair_margin[:]=np.maximum(m.pair_margin,.002)
     d=mujoco.MjData(m);mc=m.body_mocapid[m.body('demo_object').id]
     events={side:[] for side in ('left','right')}
