@@ -14,11 +14,14 @@ SCP = r'C:\Windows\System32\OpenSSH\scp.exe'
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
+    parser.add_argument('--round', default='01', choices=('01','02','03'))
+    parser.add_argument('--candidate-render', default='candidate_review_v2', choices=('candidate_review_v2','candidate_review_v3','candidate_review_v4'))
     args = parser.parse_args()
     folder = args.destination.resolve()
     remote = 'kevin/eval_videos/'+folder.name
     status = dict(complete=False, started=time.time(), downloaded=[])
-    receipt = folder/'collection_status.json'
+    receipt = folder/('collection_status.json' if args.round=='01' else 'collection_status_'+args.round+'.json')
+    render_dirs = {'parent':'parent_review_v2', 'candidate':args.candidate_render}
 
     def save():
         temporary = receipt.with_suffix('.tmp')
@@ -40,8 +43,8 @@ def main():
             script = ('import json\nfrom pathlib import Path\n'
                       f'b=Path.home()/{remote!r}\n'
                       'result={}\n'
-                      "for mode in ('parent','candidate'):\n"
-                      " p=b/(mode+'_review_v2/manifest.json')\n"
+                      f'for mode, directory in {render_dirs!r}.items():\n'
+                      " p=b/directory/'manifest.json'\n"
                       " result[mode]=json.loads(p.read_text()) if p.exists() else {}\n"
                       'print(json.dumps(result))\n')
             for attempt in range(5):
@@ -63,10 +66,11 @@ def main():
                 if state.get('error'):
                     raise RuntimeError(mode+' render failed: '+state['error'])
                 if state.get('complete') and mode not in completed:
-                    fetch(remote+'/'+mode+'_review_v2/manifest.json',folder/(mode+'_render_manifest.json'))
+                    fetch(remote+'/'+render_dirs[mode]+'/manifest.json',folder/(mode+'_render_manifest_'+args.round+'.json'))
                     for clip in ('03','05'):
-                        destination=folder/f'clip{clip}_refine_01'
-                        fetch(remote+f'/{mode}_review_v2/clip{clip}/comparison.mp4',
+                        destination=folder/f'clip{clip}_refine_{args.round}'
+                        destination.mkdir(exist_ok=True)
+                        fetch(remote+'/'+render_dirs[mode]+f'/clip{clip}/comparison.mp4',
                               destination/(mode+'_comparison.mp4'))
                     completed.add(mode);build(folder)
             if len(completed)<2:time.sleep(30)
