@@ -4,7 +4,7 @@ Shared correction amplitudes move neighboring samples together, avoiding the
 locked neighbor bounds of a per-frame coordinate sweep. No phase objectives.
 Root, proximal arms, scene, object path and timestamps are immutable.
 """
-import argparse,hashlib,json,time
+import argparse,hashlib,json,time,faulthandler
 from pathlib import Path
 import mujoco
 import numpy as np
@@ -15,6 +15,8 @@ from fit_demo_dreamcontrol_hands import kin
 
 
 def main():
+    faulthandler.enable()
+    print(json.dumps(dict(stage='startup')),flush=True)
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('source','registration','room','native_audit','room_audit','destination'):
         parser.add_argument(name,type=Path)
@@ -62,6 +64,7 @@ def main():
                 groups[-1]['last']=point;groups[-1]['wrists'] |= wrists
             else:groups.append(dict(side=side,first=point,last=point,wrists=wrists))
     assert groups
+    print(json.dumps(dict(stage='model_ready',frames=n,groups=len(groups))),flush=True)
     reports=[];started=time.monotonic()
     for group in groups:
         side=group['side'];center=(group['first']+group['last'])/2;radius=(group['last']-group['first'])/2+9
@@ -114,6 +117,7 @@ def main():
                 left=z.copy();right=z.copy();left[j]=max(lower[free][j],z[j]-1e-4);right[j]=min(upper[free][j],z[j]+1e-4)
                 columns.append((residual(right)-residual(left))/(right[j]-left[j]))
             return np.column_stack(columns)
+        print(json.dumps(dict(stage='fit_window',side=side,center=center,radius=radius,samples=len(samples))),flush=True)
         initial=np.zeros(int(free.sum()));before=residual(initial)
         fit=least_squares(residual,initial,jac=jacobian,bounds=(lower[free],upper[free]),max_nfev=70,ftol=1e-10,xtol=1e-9,gtol=1e-9)
         after=residual(fit.x);accepted=bool(after@after<before@before)
