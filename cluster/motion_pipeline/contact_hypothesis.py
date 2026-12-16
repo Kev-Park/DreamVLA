@@ -2,6 +2,7 @@
 import argparse
 import copy
 import json
+import itertools
 from pathlib import Path
 import xml.etree.ElementTree as ET
 import mujoco
@@ -15,6 +16,9 @@ from cluster.audit_demo_manifold_grasp import evaluate
 
 def vertices(m, d, gid):
     """Exact native convex-mesh vertices in world coordinates; no visual mesh substitution."""
+    if m.geom_type[gid] == mujoco.mjtGeom.mjGEOM_BOX:
+        local=np.asarray(list(itertools.product((-1.,1.),repeat=3)))*m.geom_size[gid]
+        return local@d.geom_xmat[gid].reshape(3,3).T+d.geom_xpos[gid]
     if m.geom_type[gid] != mujoco.mjtGeom.mjGEOM_MESH:
         raise ValueError(f'Expected native convex mesh: {m.geom(gid).name}')
     mid = m.geom_dataid[gid]; start = m.mesh_vertadr[mid]; count = m.mesh_vertnum[mid]
@@ -65,7 +69,8 @@ def main():
         candidates=[]
         for name in ('floor','rubber_mat'):
             s=surfaces[name];lo,hi=np.asarray(s['bounds_xy'])
-            if np.all(registered[:,:2]>=lo+1e-4) and np.all(registered[:,:2]<=hi-1e-4):
+            polygon=ConvexHull(np.asarray(s['polygon'])[:,:2]).equations
+            if np.all(registered[:,:2]@polygon[:,:2].T+polygon[:,2]<=-1e-4):
                 candidates.append((s['point'][2],name))
         if not candidates:raise ValueError('Initial sole straddles unsupported surface boundaries')
         height,surface=max(candidates)
