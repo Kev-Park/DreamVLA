@@ -1,7 +1,8 @@
-"""Recover a corrupted floating-root seed from a time/camera-matched ancestor.
+"""Recover a coherent body seed from a time/camera-matched ancestor.
 
 This prepares an unaccepted initialization for AnyTO, never a solved trajectory.
-Joint coordinates, object path and scene are preserved exactly.
+Shared body joints and root are recovered together. Added hand joints, the object
+path and the scene are preserved exactly. Root-only transplantation was rejected.
 """
 import argparse
 import json
@@ -31,8 +32,10 @@ def main():
     assert np.array_equal(values['time'],ref['time']) and float(values['fps'])==float(ref['fps'])
     original=values['qpos'];replacement=ref['qpos'][:,:7]
     assert len(original)==len(replacement) and np.isfinite(replacement).all()
+    models=[]
     for scene in (source/'scene.xml',ancestor/'scene.xml'):
         model=mujoco.MjModel.from_xml_path(str(scene))
+        models.append(model)
         bid=model.body(spec['robot_root']).id;joint=int(model.body_jntadr[bid])
         assert model.body_jntnum[bid]==1 and model.jnt_type[joint]==mujoco.mjtJoint.mjJNT_FREE
         assert model.jnt_qposadr[joint]==0
@@ -40,10 +43,21 @@ def main():
     output.mkdir(parents=True,exist_ok=False)
     validation=output/'validation';validation.mkdir()
     problem=make_problem(spec,validation)
-    Q=problem['Q'].copy();Q[:,:7]=replacement
-    before=audit(problem,problem['Q']);after=audit(problem,Q)
     candidate=original.copy();candidate[:,:7]=replacement
-    assert np.array_equal(candidate[:,7:],original[:,7:])
+    transferred=[];changed=set(range(7));current_model,ancestor_model=models
+    for joint in range(ancestor_model.njnt):
+        if ancestor_model.jnt_type[joint]==mujoco.mjtJoint.mjJNT_FREE:continue
+        assert ancestor_model.jnt_type[joint]==mujoco.mjtJoint.mjJNT_HINGE
+        name=ancestor_model.joint(joint).name
+        target=current_model.joint(name).id
+        assert current_model.jnt_type[target]==mujoco.mjtJoint.mjJNT_HINGE
+        old=int(ancestor_model.jnt_qposadr[joint]);new=int(current_model.jnt_qposadr[target])
+        candidate[:,new]=ref['qpos'][:,old];changed.add(new);transferred.append(name)
+    preserved=sorted(set(range(current_model.nq))-changed)
+    assert np.array_equal(candidate[:,preserved],original[:,preserved])
+    Q=problem['Q'].copy()
+    for old,new,width in problem['mapping']:Q[:,new:new+width]=candidate[:,old:old+width]
+    before=audit(problem,problem['Q']);after=audit(problem,Q)
     values.update(qpos=candidate,root_translation=candidate[:,:3],root_quaternion_wxyz=candidate[:,3:7],joint_positions=candidate[:,7:])
     for stale in ('body_positions','foot_contact','fit_errors_m','orientation_errors_radians'):
         values.pop(stale,None)
@@ -57,7 +71,8 @@ def main():
         initialization_only=True,optimization_run=False,root_recovered=True,
         initial_root_translation_delta_m=(candidate[0,:3]-original[0,:3]).tolist(),
         maximum_root_translation_change_m=float(np.linalg.norm(candidate[:,:3]-original[:,:3],axis=1).max()),
-        scene_geometry_unchanged=True,object_motion_unchanged=True,joint_coordinates_unchanged=True,
+        scene_geometry_unchanged=True,object_motion_unchanged=True,joint_coordinates_unchanged=False,
+        transferred_joint_names=transferred,preserved_qpos_columns=preserved,
         baseline_metrics=before,metrics=after,
         pending=['Full source/alternate-view comparison','Foot support','Reachable grasp','Dense video fidelity','AnyTO constrained solve','Dynamics'])
     for path,expected in hashes.items():assert digest(path)==expected
