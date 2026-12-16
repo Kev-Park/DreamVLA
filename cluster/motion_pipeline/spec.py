@@ -25,8 +25,11 @@ def load(path):
     if set(value) != required or value['schema_version'] != 1:
         raise ValueError('Unsupported or incomplete specification keys')
     adj = value['adjustments']
-    if set(adj) != {'root_translation_m', 'editable_joint_prefixes', 'initial_guess'}:
+    if set(adj) - {'root_translation_m', 'editable_joint_prefixes', 'initial_guess', 'collision_priority_scale'} or not {'root_translation_m', 'editable_joint_prefixes', 'initial_guess'} <= set(adj):
         raise ValueError('Only documented adjustment fields may be edited')
+    scale = adj.get('collision_priority_scale', 1.)
+    if not isinstance(scale, (int, float)) or not 1 <= scale <= 1000:
+        raise ValueError('Collision priority scale must be between 1 and 1000; acceptance tolerances remain fixed')
     if adj['root_translation_m'] != [0, 0, 0]:
         raise ValueError('Root relocation requires a separately evidenced placement candidate')
     if adj['initial_guess'] != 'source':

@@ -27,6 +27,12 @@ class ContractTests(unittest.TestCase):
         self.base['anchors'][-1]['cue'] = None
         with self.assertRaisesRegex(ValueError, 'contact evidence'): self.parse(self.base)
 
+    def test_collision_priority_keeps_acceptance_policy_separate(self):
+        self.base['adjustments']['collision_priority_scale'] = 250
+        self.assertEqual(self.parse(self.base)['adjustments']['collision_priority_scale'],250)
+        self.base['adjustments']['collision_priority_scale'] = float('nan')
+        with self.assertRaisesRegex(ValueError, 'priority scale'): self.parse(self.base)
+
     def test_passing_geometry_never_implies_execution(self):
         result = decision(dict(preflight=dict(passed=True),metrics=dict(maximum_penetration_m=0.,maximum_anchor_error_m=0.,maximum_joint_change_rad=.01)))
         self.assertIn('dynamics and playback gates remain', result)

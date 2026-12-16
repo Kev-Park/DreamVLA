@@ -34,11 +34,14 @@ def worker(spec_path, output, mode):
         report.update(preflight=problem['preflight'], input_sha256=problem['hashes'])
         save(output/'resolved_spec.json', spec); save(output/'report.json', report)
         if mode == 'refine':
+            collision_weight = 400. * spec['adjustments'].get('collision_priority_scale', 1.)
+            report['solver_settings'] = dict(w_track=1., w_smooth=10., w_col=collision_weight,
+                anchor_base_weight=1e5, hard_collision_constraints=False)
             report['baseline_metrics'] = audit(problem, problem['Q'])
             save(output/'report.json', report)
             Q, stats = anyto.refine_trajectory_mj(problem['opt'], problem['Q'],
                 margin=0., check_pairs=problem['pairs'], fixed_v_mask=problem['fixed'],
-                pin_points=problem['pins'], w_track=1., w_smooth=10., w_col=400.,
+                pin_points=problem['pins'], w_track=1., w_smooth=10., w_col=collision_weight,
                 max_iters=POLICY['refine_iterations'], tol_pen=POLICY['penetration_tolerance_m'])
             report['solver'] = stats
             report['metrics'] = audit(problem, Q)
