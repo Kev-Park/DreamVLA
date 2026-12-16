@@ -112,6 +112,10 @@ def main():
             if not new: break
         result[frame, qa] = best; error, angle, pairs = state(best)
         rows.append(dict(frame=frame, position_error_m=float(np.linalg.norm(error)), rotation_error_rad=float(np.linalg.norm(angle)),
+                         source_image_cost=float(landmarks.evaluate(m,d,frame,dofs)[0]),
+                         contact_position_tolerance_m=float(.0002+1-weights[frame]),
+                         contact_angle_tolerance_rad=float(.005+np.pi*(1-weights[frame])),
+                         pose_constraints_pass=bool(np.linalg.norm(error)<=.0002+1-weights[frame] and np.linalg.norm(angle)<=.005+np.pi*(1-weights[frame])),
                          contact_weight=float(weights[frame]), maximum_penetration_m=max([0.]+[-v for v in pairs.values()]), attempts=attempts))
         if frame%10 == 0 or frame == len(result)-1:
             progress=dict(frame=frame, frames=len(result), latest=rows[-1], elapsed_seconds=time.monotonic()-started)
