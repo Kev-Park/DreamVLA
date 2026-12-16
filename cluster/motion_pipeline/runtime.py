@@ -70,8 +70,14 @@ def make_problem(spec, output):
     for j in range(model.njnt):
         name = model.joint(j).name
         if not name:
-            raise ValueError('Joint names required for audited coordinate mapping')
-        new_j = opt.joint(name).id
+            assert model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE
+            old_body = int(model.jnt_bodyid[j]); body_name = model.body(old_body).name
+            new_body = opt.body(body_name).id
+            assert model.body_jntnum[old_body] == opt.body_jntnum[new_body] == 1
+            new_j = int(opt.body_jntadr[new_body])
+            assert opt.jnt_type[new_j] == mujoco.mjtJoint.mjJNT_FREE
+        else:
+            new_j = opt.joint(name).id
         width = 7 if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE else 1
         if model.jnt_type[j] not in (mujoco.mjtJoint.mjJNT_FREE, mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE):
             raise ValueError('Unsupported joint type')
@@ -147,6 +153,8 @@ def make_problem(spec, output):
                                maximum_geometry_rotation_difference=max_rotation,
                                scene_geometry_unchanged=True, object_path_explicit_and_locked=True,
                                root_locked=True, dynamics_status='not_evaluated',
+                               actuator_count=int(model.nu),
+                               dynamics_readiness='Requires registered gravity, validated effort/velocity limits and physical contact specification; kinematic MJCF alone is insufficient',
                                contact_targets='inherited hypothesis; not a grasp feasibility certificate'))
 
 
