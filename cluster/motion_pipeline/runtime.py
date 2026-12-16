@@ -184,6 +184,17 @@ def audit(problem, Q):
         error = np.linalg.norm(d.xpos[body]+d.xmat[body].reshape(3, 3)@local-target)
         maximum_anchor = max(maximum_anchor, float(error))
     changed = []; locked_error = 0.
+    limit_violation = 0.
+    for joint in range(m.njnt):
+        if m.jnt_limited[joint] and m.jnt_type[joint] == mujoco.mjtJoint.mjJNT_HINGE:
+            positions = Q[:, m.jnt_qposadr[joint]]
+            lower, upper = m.jnt_range[joint]
+            limit_violation = max(limit_violation, float(np.max(lower-positions)), float(np.max(positions-upper)))
+    velocities = []
+    for previous, current in zip(Q[:-1], Q[1:]):
+        mujoco.mj_differentiatePos(m, delta, 1./fps, previous, current)
+        velocities.append(delta[~problem['fixed']].copy())
+    velocities = np.asarray(velocities)
     for original, candidate in zip(problem['Q'], Q):
         mujoco.mj_differentiatePos(m, delta, 1., original, candidate)
         changed.append(float(np.max(abs(delta[~problem['fixed']]))))
@@ -191,4 +202,7 @@ def audit(problem, Q):
     return dict(maximum_penetration_m=worst['depth_m'], worst_collision=worst,
                 samples=samples, sampling_hz=fps*subdivisions,
                 maximum_anchor_error_m=maximum_anchor, maximum_joint_change_rad=max(changed),
+                maximum_joint_limit_violation_rad=limit_violation,
+                maximum_editable_joint_speed_rad_s=float(np.max(abs(velocities))) if len(velocities) else 0.,
+                maximum_editable_joint_acceleration_rad_s2=float(np.max(abs(np.diff(velocities, axis=0)))*fps) if len(velocities)>1 else 0.,
                 locked_coordinate_error=locked_error, continuous_time_certificate=False)

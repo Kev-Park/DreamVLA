@@ -63,6 +63,8 @@ def decision(report):
         return 'ready_for_bounded_refinement; no trajectory acceptance'
     if metrics['maximum_penetration_m'] > POLICY['penetration_tolerance_m']:
         return 'collision_failure: inspect worst pair/time and reachability; do not relax coverage'
+    if metrics.get('maximum_joint_limit_violation_rad', 0.) > POLICY['joint_limit_tolerance_rad']:
+        return 'joint_limit_failure: reject candidate'
     if metrics['maximum_anchor_error_m'] > .002:
         return 'contact_failure: review grasp/placement hypothesis rather than smoothing'
     if metrics['maximum_joint_change_rad'] > POLICY['max_reference_joint_change_rad']:
