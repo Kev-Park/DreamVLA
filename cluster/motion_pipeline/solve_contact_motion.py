@@ -24,7 +24,7 @@ from .actuator_bounds import apply_native_force_ranges
 from .motion_initialization import carry_guess
 from .constraint_diagnostics import inspect
 from .motion_refinement import load_iteration, constraints_for_sample
-from .object_image_goal import add_goal
+from .object_image_goal import add_goal, initial_object_path
 from .audit_contact_forces import evaluate as audit_contact_forces
 
 
@@ -125,6 +125,14 @@ def main():
         guess,previous_cuts,previous_collisions,initialization=load_iteration(
             spec['numerical_iteration'],report['input_sha256'],[first,last],duration,contacts,spec)
         report['input_sha256'].update(initialization['input_sha256'])
+    previous_spec=json.loads((Path(spec['numerical_iteration']).expanduser()/'resolved_spec.json').read_text()) if spec.get('numerical_iteration') else {}
+    if spec.get('object_tracking') and not previous_spec.get('object_tracking'):
+        camera=json.loads(paths['alignment'].read_text())['registered_view']['camera']
+        guide,guide_receipt=initial_object_path(m,camera,tracking,state['object'],targets['object'],first,last)
+        guess,ik_receipt=carry_guess(robot,obj,contacts,state,targets,forces,duration,object_guess=guide)
+        initialization=dict(method='Source-conditioned object fit and contact-aware pose IK',
+                            object_fit=guide_receipt,robot_fit=ik_receipt,
+                            constraint_history=initialization if previous_cuts is not None else None)
     save(out/'initialization.json',initialization)
     np.savez(out/'initialization.npz',**{name+'_'+key:value for name,b in guess[0]['bodies'].items() for key,value in b.items()})
     x0=pack_initial_guess(compiled,guess,u_clip=1.)

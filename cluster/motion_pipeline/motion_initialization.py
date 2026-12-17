@@ -4,7 +4,7 @@ from scipy.spatial.transform import Rotation, Slerp
 from .runtime import upstream
 
 
-def carry_guess(robot,obj,contacts,state,targets,forces,duration):
+def carry_guess(robot,obj,contacts,state,targets,forces,duration,object_guess=None):
     upstream()
     import casadi as ca
     from anyto.ik import solve_pose_ik
@@ -20,6 +20,10 @@ def carry_guess(robot,obj,contacts,state,targets,forces,duration):
     oq[:2]+=delta[:2,None]*horizontal
     oq[2]+=delta[2]*vertical
     oq[3:7]=Slerp([0,1],Rotation.from_quat(np.array([state['object'][3:7,0],targets['object'][3:7,-1]])))(alpha).as_quat().T
+    if object_guess is not None:
+        if object_guess.shape!=oq.shape or not np.allclose(object_guess[:,0],state['object'][:,0],atol=1e-8):
+            raise ValueError('Object initial guess must preserve the declared seed and knot count')
+        oq=object_guess.copy()
     qsym=ca.SX.sym('q',robot.nq);_,_,positions=robot.tree.sx_frames_fk(qsym)
     foot_ids=[fid for c in contacts if c.kind=='surface' for fid in c.frame_ids]
     grasp=next(c for c in contacts if c.kind=='coupled');all_ids=foot_ids+list(grasp.frame_ids)
@@ -43,7 +47,8 @@ def carry_guess(robot,obj,contacts,state,targets,forces,duration):
     for name,r,q in (('robot',robot,qr),('object',obj,oq)):
         v,a=fd_vel_acc(r.tree,q,times);bodies[name]=dict(Q=q,V=v,A=a)
     guess=[dict(T=duration,bodies=bodies,contacts={name:dict(F=np.repeat(f,count,axis=1)) for name,f in forces.items()})]
-    receipt=dict(method='AnyTO pose IK along rising-then-forward numerical carry guess',
+    receipt=dict(method='AnyTO pose IK along source-conditioned object path' if object_guess is not None else
+                 'AnyTO pose IK along rising-then-forward numerical carry guess',
         changes_final_targets=False,changes_physical_limits=False,accepted=False,
         maximum_contact_coordinate_error_m=max(x['maximum_contact_coordinate_error_m'] for x in errors),knots=errors,
         limitations=['Initial guess only; collision and dynamic feasibility are not established.'])

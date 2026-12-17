@@ -49,17 +49,11 @@ try:
         renderer=mujoco.Renderer(model,width=610,height=480)
         cap=cv2.VideoCapture(str(Path.home()/f'kevin/incoming/demo_vid/{name}.mov'))
         if not cap.isOpened():raise RuntimeError('Source video unavailable')
-        sequential_source=abs(cap.get(cv2.CAP_PROP_FPS)-fps)<1e-9
         kinematic_only=model.nflex==0 and model.ntendon==0
         writer=subprocess.Popen(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s','1830x480','-r',str(fps),'-i','-','-an','-c:v','libx264','-crf','18','-preset','fast','-pix_fmt','yuv420p','-threads','1','-movflags','+faststart',str(out/'comparison.mp4')],stdin=subprocess.PIPE)
         try:
             for f,q in enumerate(motion['qpos']):
-                if not sequential_source:cap.set(cv2.CAP_PROP_POS_MSEC,1000*f/fps)
-                ok,original=cap.read()
-                if sequential_source and abs(cap.get(cv2.CAP_PROP_POS_MSEC)-1000*f/fps)>.5:
-                    # Nominal FPS alone does not establish constant timestamps.
-                    sequential_source=False
-                    cap.set(cv2.CAP_PROP_POS_MSEC,1000*f/fps);ok,original=cap.read()
+                cap.set(cv2.CAP_PROP_POS_MSEC,1000*f/fps);ok,original=cap.read()
                 if not ok:raise RuntimeError(f'Source ended at frame {f}')
                 original=cv2.cvtColor(cv2.resize(original,(610,480)),cv2.COLOR_BGR2RGB)
                 data.qpos[:]=q;data.mocap_pos[0]=obj['position'][f];data.mocap_quat[0]=obj['quaternion_wxyz'][f]
@@ -89,7 +83,7 @@ try:
             if hashlib.sha256((folder/n).read_bytes()).hexdigest()!=digest:raise RuntimeError('Input changed while rendering')
         row=dict(clip=name,frames=count,fps=fps,dimensions=[1830,480],input_sha256=inputs,source=str(folder),motion_modified=False,scope='Original paired MuJoCo scene and robot/object tracks; latest separate static room not substituted; no human mesh fitting; no physics rollout',alternate_camera_position=alt.tolist())
         row.update(source_motion_modified=adaptation is not None, source_motion_change=adaptation,
-                   render_modified_motion=False,source_decode_sequential=sequential_source,
+                   render_modified_motion=False,source_decode_sequential=False,
                    render_kinematics_only=kinematic_only)
         (out/'render_receipt.json').write_text(json.dumps(row,indent=2));state['clips'].append(row);receipt();print('COMPLETE',name,flush=True)
     state['complete']=True

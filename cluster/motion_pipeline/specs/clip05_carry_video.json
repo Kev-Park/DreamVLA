@@ -1,0 +1,37 @@
+{
+  "name": "clip05_carry_video_evidence",
+  "embodiment": "~/kevin/eval_videos/anyto_integration_20261216/embodiment",
+  "contacts": "~/kevin/eval_videos/anyto_integration_20261216/contact_hypothesis_v5",
+  "seed": "~/kevin/eval_videos/anyto_integration_20261216/contact_cuts_10_adaptive/optimizer_state.npz",
+  "source": "~/kevin/eval_videos/demo_reconstruction_v12_registered_collision_remaining_20261215/clip05",
+  "reference": "~/kevin/eval_videos/anyto_integration_20261216/reference_recovery_body/clip05/g1_motion.npz",
+  "alignment": "~/kevin/eval_videos/demo_reconstruction_v12_clip05_observed_crate_retry_review_20261215/clip05/parent_alignment/robot_image_alignment.json",
+  "source_frames": [
+    180,
+    210
+  ],
+  "intervals": 6,
+  "contact_mode": "two_hand_carry",
+  "evidence": {
+    "source_review": "sediment://file_0000000029b081f58010d0de7f4ea5a1",
+    "reviewer": "agent",
+    "review_window_seconds": [
+      3.5,
+      8.5
+    ],
+    "review_sampling_fps": 2,
+    "observations": [
+      "Original footage at6.0,6.5,7.0s shows both hands on the crate during upward and forward transport.",
+      "By7.5s the crate is on the table; this first segment ends before that support transition.",
+      "Feet appear stationary in the reviewed carry samples. Dense support audit remains mandatory.",
+      "Existing retargeted motion has obvious posture and timing artifacts and is a soft prior, not ground truth."
+    ],
+    "limitations": [
+      "Sparse visual review does not determine exact grasp/placement transition frames.",
+      "Pickup, placement, release and all other clips remain in the full objective."
+    ],
+    "object_tracking_reason": "Native collision refinement improved penetration but the object outline remained inconsistent with the observed carry. Use dense tracked boxes as uncertain source evidence; no generic pose template."
+  },
+  "numerical_iteration": "~/kevin/eval_videos/anyto_integration_20261216/carry_motion_04",
+  "object_tracking": "~/kevin/eval_videos/demo_interaction_review/clip05/tracking.json"
+}
