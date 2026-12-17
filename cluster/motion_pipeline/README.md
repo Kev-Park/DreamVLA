@@ -8,9 +8,29 @@ immutable. All six clips remain in scope; clips03/05 are initial integration cas
 
 Implemented first: model preflight and AnyTO whole-trajectory geometric refinement.
 `numerical_solve`, `trajectory_validated`, `executable` and `accepted` are separate.
-The geometric refiner cannot set any of these to true. Full AnyTO dynamics
-compilation, video losses, finger-force feasibility and controller validation are
-still integration work, not capabilities implied by importing AnyTO.
+The geometric refiner cannot set any of these to true. The coupled AnyTO
+MotionSpec compiler, dense robot-image evidence, finger/object force cones,
+asymmetric effort bounds and native collision constraints are now integrated in
+`solve_contact_motion`. They have only been exercised on clip05's one-second
+carry interval, not a complete source task. Controller validation remains absent.
+No complete trajectory has been accepted.
+
+The static contact seed passed native separation and equilibrium checks. Moving
+trial03 still failed: maximum dense penetration77.15mm, all121 collision samples
+failed, and source crate box IoU fell from0.782 to0.377. Full-clip boundary jumps
+remain explicit failures; splicing a segment into the rejected parent is only a
+review artifact, never an executable output. `motion_refinement` retains native
+collision pairs and adds audited omitted-vertex cuts while reusing a rejected
+iterate numerically; it never replaces the video/reference targets with that
+iterate. `constraint_diagnostics` can inspect saved residuals without optimizing.
+
+`audit_object_evidence` measures projected object bounds against the existing
+forward/backward optical-flow tracks. `object_image_goal` adds the corresponding
+dense confidence-weighted objective when an `object_tracking` evidence path is
+declared. Its symbolic projection/gradient audit passed31 frames, but this does
+not establish better motion. Boxes do not measure orientation or depth and must
+not be described as segmentation masks. Source/alternate-camera videos and
+independent physical audits remain required.
 
 `contact_evidence` now audits every original frame, extracts native exterior
 finger/object points in both bodies' coordinates and records actual finite-room
@@ -56,9 +76,9 @@ The root-only transplant was visually rejected. The coherent body candidate also
 fails collision/contact acceptance, so neither is an accepted motion baseline.
 Original inputs and all rejected candidates remain immutable and attributable.
 
-Next work is the unified MotionSpec: registered gravity, explicit stance and
-finger/object contact forces, preserved asymmetric torque bounds, dense video
-evidence, and clearance at interior samples. Contact intervals must come from
+Next work is a feasible full-clip MotionSpec with registered gravity, explicit
+stance and finger/object contact forces, preserved asymmetric torque bounds,
+dense video evidence, and clearance at interior samples. Contact intervals must come from
 the footage; keep the fitting objective uniform rather than adding task-phase
 posture templates. Avoid treating a wrist attachment as a valid grasp. The
 remaining object-path discontinuity must be a solver variable or an independently
