@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import time
+import sys
+import traceback
 
 import numpy as np
 import mujoco
@@ -46,6 +48,8 @@ def main():
         executable=False,trajectory_validated=False,source_frames=[first,last],source_fps=fps,
         process=dict(pid=os.getpid(),affinity=sorted(os.sched_getaffinity(0))),
         pending_gates=['full_clip_coverage','dense_collision','support','grasp','source_video','controller_playback'])
+    report['implementation_sha256']={name:digest(Path(__file__).with_name(name)) for name in
+        ('solve_contact_motion.py','motion_contacts.py','native_separation.py','actuator_bounds.py')}
     save(out/'report.json',report);save(out/'resolved_spec.json',spec);started=time.monotonic()
     robot,obj,contacts,forces,bodies=build_contact_model(e,folder,state,h)
     native=folder/'optimization_scene.xml';m=mujoco.MjModel.from_xml_path(str(native));d=mujoco.MjData(m)
@@ -122,7 +126,8 @@ def main():
             x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis]=axis0;x0[offset]=offset0
             clearance.append(dict(key=key,index=j,rq=rq,oq=oq,axis=axis,offset=offset,gap=gap,audit=audit,details=details))
             print('CLEARANCE_COMPILED',key,j,nlp.nx,flush=True)
-    inputs=[args.spec,seed,seed.parent/'report.json',hpath,native,paths['reference'],source/'object_motion.npz',paths['alignment'],arrays_path]
+    inputs=[args.spec,seed,seed.parent/'report.json',hpath,native,paths['reference'],source/'object_motion.npz',
+            source/'g1_motion.npz',source/'scene.xml',source/'retarget_receipt.json',paths['alignment'],arrays_path]
     report.update(status='compiled',input_sha256={str(p.resolve()):digest(p) for p in inputs},variables=nlp.nx,
         dense_image_landmarks=dense_rows,compile_seconds=time.monotonic()-started,
         scene_geometry_unchanged=True,object_path_optimized=True,
@@ -219,4 +224,14 @@ def main():
     print('MOTION_TERMINAL',json.dumps({k:v for k,v in report.items() if k!='input_sha256'}),flush=True)
 
 
-if __name__=='__main__':main()
+if __name__=='__main__':
+    try:
+        main()
+    except Exception as exc:
+        if len(sys.argv)>=3:
+            receipt=Path(sys.argv[2]).expanduser()/'report.json'
+            if receipt.is_file():
+                result=json.loads(receipt.read_text())
+                result.update(status='failed',error=f'{type(exc).__name__}: {exc}',traceback=traceback.format_exc())
+                save(receipt,result)
+        raise

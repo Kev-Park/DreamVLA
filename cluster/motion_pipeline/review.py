@@ -26,7 +26,7 @@ def build(folder):
                     html.escape(path.relative_to(folder).as_posix()),detail))
             continue
         before, after = report.get('baseline_metrics', {}), report.get('metrics', {})
-        if after:
+        if after and before and 'maximum_anchor_error_m' in after:
             summary.append('<tr><td>{}</td><td>{:.2f}</td><td>{:.2f}</td><td>{:.2f}</td><td>{:.2f}</td></tr>'.format(
                 html.escape(path.parent.name),1000*before['maximum_penetration_m'],
                 1000*after['maximum_penetration_m'],1000*after['maximum_anchor_error_m'],
@@ -46,13 +46,21 @@ def build(folder):
             else:
                 videos.append(f'<p>{name}: pending — visual review incomplete.</p>')
         relative = html.escape(path.relative_to(folder).as_posix())
+        segment_detail=''
+        if report.get('purpose')=='Time-coupled motion segment candidate':
+            segment_detail=('<p>Only source frames {} were optimized; the rest is the unaccepted parent. '
+                'Segment boundaries and full-clip coverage still require correction.</p>'
+                '<pre style="white-space:pre-wrap">{}</pre>').format(
+                    html.escape(str(report.get('source_frames'))),
+                    html.escape(json.dumps({k:report.get(k,'pending') for k in
+                        ('solver','source_alignment','dynamics','boundary_discontinuities')},indent=2)))
         diagnostic=folder/(path.parent.name+'_diagnostics')/'diagnostics.json'
         diagnostic_link = f'<p><a href="{html.escape(diagnostic.relative_to(folder).as_posix())}">Per-body contact and continuity diagnostics</a></p>' if diagnostic.is_file() else ''
         rows.append(f'<section><h2>{html.escape(path.parent.name)}</h2>'
                     f'<p>Status: {html.escape(report.get("status", "unknown"))}. '
                     f'Accepted: {report.get("accepted", False)}. Executable: {report.get("executable", False)}.</p>'
                     f'<p>{html.escape(report.get("next_action", report.get("error", "Work in progress")))}</p>'
-                    f'<a href="{relative}">Full evidence receipt</a>' + diagnostic_link +
+                    f'<a href="{relative}">Full evidence receipt</a>' + diagnostic_link +segment_detail+
                     '<table><tr><th>Metric</th><th>Parent</th><th>Candidate</th></tr>'
                     + ''.join(metrics) + '</table>' + ''.join(videos) + '</section>')
     notes=folder/'loop_analysis.txt'
