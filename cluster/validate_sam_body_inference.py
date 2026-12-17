@@ -21,7 +21,7 @@ model, config = load_sam_3d_body(str(assets / 'model.ckpt'), device='cuda',
                                mhr_path=str(assets / 'assets/mhr_model.pt'))
 estimator = SAM3DBodyEstimator(model, config,
     human_detector=HumanDetector('vitdet', device='cuda'),
-    fov_estimator=FOVEstimator('moge2', device='cuda'))
+    fov_estimator=FOVEstimator('moge2', device='cuda', path=str(root / 'models/motion_moge2/model.pt')))
 visualizer = SkeletonVisualizer(line_width=2, radius=4)
 visualizer.set_pose_meta(pose_info)
 video = cv2.VideoCapture(str(root / 'incoming/demo_vid/clip01.mov'))
