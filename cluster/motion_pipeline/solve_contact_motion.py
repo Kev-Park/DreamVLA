@@ -53,6 +53,15 @@ def main():
     report['implementation_sha256']={name:digest(Path(__file__).with_name(name)) for name in
         ('solve_contact_motion.py','motion_contacts.py','native_separation.py','actuator_bounds.py','motion_initialization.py')}
     save(out/'report.json',report);save(out/'resolved_spec.json',spec);started=time.monotonic()
+    metadata=(source/'g1_motion.npz').resolve().parent
+    render_receipt=source/'retarget_receipt.json'
+    if not render_receipt.exists():render_receipt=metadata/'retarget_receipt.json'
+    arrays_path=paths['alignment'].parent/'dense_alignment.npz'
+    native=folder/'optimization_scene.xml'
+    inputs=[args.spec,seed,seed.parent/'report.json',hpath,native,paths['reference'],source/'object_motion.npz',
+            source/'g1_motion.npz',source/'scene.xml',render_receipt,paths['alignment'],arrays_path]
+    report['input_sha256']={str(p.resolve()):digest(p) for p in inputs}
+    save(out/'report.json',report)
     robot,obj,contacts,forces,bodies=build_contact_model(e,folder,state,h)
     native=folder/'optimization_scene.xml';m=mujoco.MjModel.from_xml_path(str(native));d=mujoco.MjData(m)
     R=np.asarray(h['registration']['rotation']);t=np.asarray(h['registration']['translation'])
@@ -137,9 +146,7 @@ def main():
             x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis]=axis0;x0[offset]=offset0
             clearance.append(dict(key=key,index=j,rq=rq,oq=oq,axis=axis,offset=offset,gap=gap,audit=audit,details=details))
             print('CLEARANCE_COMPILED',key,j,nlp.nx,flush=True)
-    inputs=[args.spec,seed,seed.parent/'report.json',hpath,native,paths['reference'],source/'object_motion.npz',
-            source/'g1_motion.npz',source/'scene.xml',source/'retarget_receipt.json',paths['alignment'],arrays_path]
-    report.update(status='compiled',input_sha256={str(p.resolve()):digest(p) for p in inputs},variables=nlp.nx,
+    report.update(status='compiled',variables=nlp.nx,
         dense_image_landmarks=dense_rows,compile_seconds=time.monotonic()-started,
         initialization=initialization,
         scene_geometry_unchanged=True,object_path_optimized=True,
