@@ -66,6 +66,20 @@ def build(folder):
             'they are not source-video fidelity comparisons or accepted motion.</p>'
             '<a href="contact_geometry_review/contact_states.jpg"><img style="width:100%" '
             'src="contact_geometry_review/contact_states.jpg"></a></section>')
+    adaptive_image=folder/'contact_adaptive_review/contact_states.jpg'
+    if adaptive_image.is_file():
+        overview+=('<section><h2>Adaptive solver contact inspection</h2>'
+            '<p>Top: starting numerical state. Bottom: adaptive-barrier result. '
+            'Both fail full geometry; these are diagnostic poses, not accepted trajectories.</p>'
+            '<a href="contact_adaptive_review/contact_states.jpg"><img style="width:100%" '
+            'src="contact_adaptive_review/contact_states.jpg"></a></section>')
+    target_path=folder/'grasp_target_surface_audit.json'
+    if target_path.is_file():
+        target=json.loads(target_path.read_text())
+        overview+=('<section><h2>Finger contact target audit</h2><p>Maximum target '
+            'surface residual: {:.6g} mm. This checks target geometry, not grasp feasibility.</p>'
+            '<a href="grasp_target_surface_audit.json">Per-finger evidence</a></section>').format(
+                target['maximum_finger_target_surface_residual_m']*1000)
     separation_path=folder/'separation_diagnostic_corrected.json'
     if separation_path.is_file():
         check=json.loads(separation_path.read_text())
