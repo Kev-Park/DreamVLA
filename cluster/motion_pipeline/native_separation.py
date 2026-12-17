@@ -45,7 +45,7 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
         if gap>=.02 and (a,b) not in retained:continue
         uncertain=gap>=.02 or abs(gap)<1e-9 or abs(np.linalg.norm(witness[3:]-witness[:3])-abs(gap))>1e-5
         normal=data.geom_xpos[b]-data.geom_xpos[a] if uncertain else (witness[3:]-witness[:3])/gap
-        uncertain_axes.append(uncertain);censored.append(gap>=.02)
+        uncertain_axes.append(bool(uncertain));censored.append(bool(gap>=.02))
         if np.linalg.norm(normal)<1e-9:raise ValueError('Cannot initialize separation axis for coincident colliders')
         axes.append(R@normal/np.linalg.norm(normal));active.append((int(a),int(b)));native_gaps.append(float(gap))
     axis_var=nlp.var(3,len(active),lb=-1.,ub=1.)
