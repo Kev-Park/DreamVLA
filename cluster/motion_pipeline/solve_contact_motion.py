@@ -24,6 +24,7 @@ from .actuator_bounds import apply_native_force_ranges
 from .motion_initialization import carry_guess
 from .constraint_diagnostics import inspect
 from .motion_refinement import load_iteration, constraints_for_sample
+from .object_image_goal import add_goal
 
 
 def save(path, value):
@@ -55,7 +56,7 @@ def main():
         pending_gates=['full_clip_coverage','dense_collision','support','grasp','source_video','controller_playback'])
     report['implementation_sha256']={name:digest(Path(__file__).with_name(name)) for name in
         ('solve_contact_motion.py','motion_contacts.py','native_separation.py','actuator_bounds.py','motion_initialization.py',
-         'motion_refinement.py','constraint_diagnostics.py')}
+         'motion_refinement.py','constraint_diagnostics.py','object_image_goal.py','audit_object_evidence.py')}
     save(out/'report.json',report);save(out/'resolved_spec.json',spec);started=time.monotonic()
     metadata=(source/'g1_motion.npz').resolve().parent
     render_receipt=source/'retarget_receipt.json'
@@ -65,6 +66,9 @@ def main():
     inputs=[args.spec,seed,seed.parent/'report.json',hpath,native,paths['reference'],source/'object_motion.npz',
             source/'g1_motion.npz',source/'scene.xml',render_receipt,paths['alignment'],arrays_path]
     report['input_sha256']={str(p.resolve()):digest(p) for p in inputs}
+    if spec.get('object_tracking'):
+        tracking=Path(spec['object_tracking']).expanduser()
+        report['input_sha256'][str(tracking.resolve())]=digest(tracking)
     save(out/'report.json',report)
     robot,obj,contacts,forces,bodies=build_contact_model(e,folder,state,h)
     native=folder/'optimization_scene.xml';m=mujoco.MjModel.from_xml_path(str(native));d=mujoco.MjData(m)
@@ -145,6 +149,8 @@ def main():
         nlp.minimize(image_cost,[rb['Q'][:,k:k+1],rb['Vs'][:,k:k+1],rb['As'][:,k:k+1],rb['Ams'][:,k:k+1],rb['As'][:,k+1:k+2]])
     # Constraint generation stays smooth; all omitted vertices and all native
     # contacts are audited independently. A converged relaxation is not accepted.
+    if spec.get('object_tracking'):
+        report['object_image_evidence']=add_goal(nlp,compiled,bodies[1],m,camera,tracking,first,last,fps,n)
     supported={f['surface'] for f in h['feet']}
     surfaces={s['geom']:s['normal'] for name,s in h['surfaces'].items() if name in supported}
     clearance=[]
