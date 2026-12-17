@@ -99,6 +99,15 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
     evaluator=ca.Function('native_separation_gaps',[qsym,osym,nsym],[gaps(qsym,osym,nsym)])
     rr,_,rf=robot.tree.sx_frames_fk(ca.DM(initial_robot));orr,_,of=obj.tree.sx_frames_fk(ca.DM(initial_object))
     trees={'robot':(robot,rr,rf),'object':(obj,orr,of)}
+    # MuJoCo witness ordering varies between native narrow-phase shape pairs.
+    # Select orientation using actual convex support, not witness sign alone.
+    flipped_axes=[]
+    for i in free_axes:
+        a,b=descriptions[i]
+        def separation(axis):
+            n=ca.DM(axis)
+            return -float(ca.evalf(ca.mmax(projection_bounds(a,n,trees))))-float(ca.evalf(ca.mmax(projection_bounds(b,-n,trees))))
+        if separation(-axes[i])>separation(axes[i]):axes[i]=-axes[i];flipped_axes.append(i)
     offsets=np.array([.5*(float(ca.evalf(ca.mmax(projection_bounds(a,ca.DM(axes[i]),trees))))-
                          float(ca.evalf(ca.mmax(projection_bounds(b,-ca.DM(axes[i]),trees))))) for i,(a,b) in enumerate(descriptions)])[:,None]
     initial_gaps=np.asarray(evaluator(initial_robot,initial_object,np.array(axes).T)).ravel()
@@ -119,4 +128,4 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
         formulation='smooth vertex/primitive epigraph',fixed_support_axes=len(active)-len(free_axes),
         minimum_initial_separation_m=float(initial_gaps.min()),
         maximum_initial_support_vs_native_gap_difference_m=float(np.max(abs(initial_gaps-np.asarray(native_gaps)))),
-        initial_pair_diagnostics=diagnostics,exact_convex_support=True,global_scene_clearance_certified=False)
+        reoriented_axis_count=len(flipped_axes),initial_pair_diagnostics=diagnostics,exact_convex_support=True,global_scene_clearance_certified=False)
