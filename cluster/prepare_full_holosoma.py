@@ -17,6 +17,7 @@ cap=cv2.VideoCapture(str(root/f'incoming/demo_vid/{name}.mov'));W=int(cap.get(3)
 N=report['frames'];R=np.tile(np.eye(3),(N,1,1));C=np.zeros((N,3));extra={}
 axis=np.array([[1.,0.,0.],[0.,0.,1.],[0.,-1.,0.]])
 if method=='sam3d':
+ assert report.get('image_format')=='RGB ndarray, converted from OpenCV BGR before official estimator','Only corrected RGB inference is eligible'
  m=torch.jit.load(str(root/'models/motion_sam3d_body/assets/mhr_model.pt'),map_location='cpu')
  names=m.get_joint_names();assert len(names)==127 and names[0]=='body_world'
  # Anatomical correspondences to Holosoma's canonical SMPL-X body order.
@@ -72,6 +73,7 @@ elif method=='josh':
  extra={'chunk_boundaries':boundaries,'aggregation':'Upstream camera chaining with shared frame; later chunk first frame omitted; optimized camera-space SMPL joints transformed directly to world','boundary_root_steps_m':[float(np.linalg.norm(world[b,0]-world[b-1,0])) for b in boundaries], 'world_frame':'First optimized camera frame; camera-up gravity proxy, no extra alignment','height_provenance':'Neutral SMPL vertex extent from median optimized shape'}
 else:raise ValueError(method)
 assert len(camera)==len(world)==N and np.isfinite(world).all()
+assert np.max(np.abs(R@R.swapaxes(-1,-2)-np.eye(3)))<1e-3,'Invalid camera rotations'
 assert 1.3<height<2.3,height
 zup=world@axis.T;zmin=float(zup[:,[10,11],2].min());offset=zmin-.1 if zmin>=.1 else zmin
 np.savez(dest,global_joint_positions=zup,height=height,fps=30.,time=np.arange(N)/30.)
