@@ -21,8 +21,9 @@ K=view['K'];K=K[0] if K.ndim==3 else K
 donor=repo/'Sim2Real/resources/robots/g1_description/g1_29dof_with_hand.xml'
 xml=ET.parse(donor).getroot();xml.find('compiler').set('meshdir',str(donor.parent/'meshes'))
 world=xml.find('worldbody')
-for geom in list(world.findall('geom')):
- if geom.get('type')=='plane':world.remove(geom)
+for block in xml.findall('worldbody'):
+ for geom in list(block.findall('geom')):
+  if geom.get('type')=='plane':block.remove(geom)
 ET.SubElement(world,'geom',name='review_ground',type='plane',size='10 10 .1',rgba='.78 .81 .84 1')
 ET.SubElement(world,'light',pos='0 -2 5',dir='0 0 -1',diffuse='.8 .8 .8')
 cap=cv2.VideoCapture(str(root/f'incoming/demo_vid/{name}.mov'))
