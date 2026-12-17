@@ -22,6 +22,7 @@ def main():
     p.add_argument('--alignment',type=Path,required=True)
     p.add_argument('--audit-state',type=Path,help='Audit an existing saved numerical state without repeating optimization')
     p.add_argument('--contact-regions',action='store_true',help='Solve contact locations within verified native surface patches')
+    p.add_argument('--clearance-seed',type=Path,help='Saved numerical initialization for a new hard native-clearance solve; not a promoted motion')
     a=p.parse_args();upstream()
     import casadi as ca
     from anyto.robot import Robot
@@ -153,16 +154,27 @@ def main():
     guess_robot[3:7]=(relative*Rotation.from_quat(old_robot[3:7])).as_quat()
     x0=np.zeros(nlp.nx);x0[rq[:,0]]=guess_robot;x0[oq[:,0]]=qo
     x0[foot_force[2::3,0]]=(robot.mass+obj.mass)*9.81/(foot_force.shape[0]//3)
+    clearance=None;axis_var=None
+    if a.clearance_seed:
+        if not a.contact_regions:raise ValueError('Clearance stage requires the verified surface-region formulation')
+        from .native_separation import add_clearance
+        saved=np.load(a.clearance_seed.expanduser())
+        for key,indices in (('robot',rq),('object',oq),('foot_force',foot_force),('hand_force',hand_force),('patch_offsets',patch_vars)):
+            x0[indices]=saved[key]
+        axis_var,axis_guess,clearance_fn,clearance=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,saved['robot'][:,0],saved['object'][:,0])
+        x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis_var]=axis_guess
     receipt=dict(status='compiled',purpose='physical contact seed, not full trajectory',
         source_frame=a.frame,variables=nlp.nx,compile_seconds=time.monotonic()-start,
         initialization='Verified relative finger/object template, rigidly registered to current object pose; not an accepted motion',
         object_position_bound_m=.1,root_position_bounds_m=[.2,.2,.3],
         native_actuator_bounds=True,contact_count=len(ra),scene_modified=False,
         contact_regions=a.contact_regions,
+        clearance=clearance,clearance_seed_sha256=digest(a.clearance_seed.expanduser()) if a.clearance_seed else None,
         dense_image_landmarks=len(image_rows),
         input_sha256={str(x.resolve()):digest(x) for x in [hpath,reference,source/'scene.xml',source/'object_motion.npz',alignment_path,arrays_path,template_path]},
         accepted=False,trajectory_solved=False,
         limitations=['Static equilibrium only; no full-trajectory dynamics or video fidelity validation.',
+                    'All native collisions are independently audited; active-pair constraints do not certify all newly activated pairs.' if clearance else
                     'Scene clearance is independently audited, not enforced in this seed solve.'])
     (out/'report.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt),flush=True)
     if a.audit_state:
@@ -205,6 +217,9 @@ def main():
         native_penetrations=worst[:30],maximum_native_penetration_m=max([0.]+[-x['gap_m'] for x in worst]),
         root_displacement_m=float(np.linalg.norm(q[:3]-qr[:3])),
         object_displacement_m=float(np.linalg.norm(o[:3]-qo[:3])))
+    if axis_var is not None:
+        receipt['minimum_constrained_separation_m']=float(np.asarray(clearance_fn(q,o,solution[axis_var])).min())
+        receipt['maximum_separation_axis_norm_error']=float(np.max(abs(np.linalg.norm(solution[axis_var],axis=0)-1)))
     (out/'report.json').write_text(json.dumps(receipt,indent=2,default=lambda x:x.tolist() if isinstance(x,np.ndarray) else float(x)))
     print('CONTACT_SEED_TERMINAL',json.dumps({k:v for k,v in receipt.items() if k not in ('input_sha256','native_penetrations','native_actuator_bounds')}),flush=True)
 

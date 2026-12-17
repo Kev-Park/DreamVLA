@@ -25,6 +25,34 @@ def kinematics(model, data):
     mujoco.mj_comPos(model, data)
 
 
+def native_collision_pairs(opt, robot_root, object_body):
+    object_id = opt.body(object_body).id
+    # Honor native collision masks, explicit exclusions and parent/weld filters.
+    # No hop-based blanket exclusions or expected-contact penetration exceptions.
+    excluded = set(int(x) for x in opt.exclude_signature)
+    pairs = []
+    moving = set()
+    root_id = opt.body(robot_root).id
+    for b in range(1, opt.nbody):
+        ancestor = b
+        while ancestor and ancestor != root_id: ancestor = int(opt.body_parentid[ancestor])
+        if ancestor == root_id or b == object_id: moving.add(b)
+    for a in range(opt.ngeom):
+        ba = int(opt.geom_bodyid[a]); wa = int(opt.body_weldid[ba])
+        for b in range(a+1, opt.ngeom):
+            bb = int(opt.geom_bodyid[b]); wb = int(opt.body_weldid[bb])
+            if ba not in moving and bb not in moving: continue
+            if not ((opt.geom_contype[a] & opt.geom_conaffinity[b]) or (opt.geom_contype[b] & opt.geom_conaffinity[a])): continue
+            if wa == wb: continue
+            if wa and wb and (opt.body_weldid[opt.body_parentid[wa]] == wb or opt.body_weldid[opt.body_parentid[wb]] == wa): continue
+            if ((min(ba, bb) << 16) + max(ba, bb)) in excluded: continue
+            pairs.append((a, b))
+    for a, b in zip(opt.pair_geom1, opt.pair_geom2):
+        pairs.append((min(int(a), int(b)), max(int(a), int(b))))
+    pairs = sorted(set(pairs))
+    return pairs
+
+
 def make_problem(spec, output):
     source = Path(spec['source'])
     paths = [source / n for n in ('scene.xml', 'g1_motion.npz', 'object_motion.npz')]
@@ -123,29 +151,7 @@ def make_problem(spec, output):
                 if weights[frame] > 1e-5:
                     pins.setdefault(frame, []).append((bid, point, target, float(weights[frame])*1e5))
                     anchor_rows.append((frame, bid, point, target, float(weights[frame])))
-    # Honor native collision masks, explicit exclusions and parent/weld filters.
-    # No hop-based blanket exclusions or expected-contact penetration exceptions.
-    excluded = set(int(x) for x in opt.exclude_signature)
-    pairs = []
-    moving = set()
-    root_id = opt.body(spec['robot_root']).id
-    for b in range(1, opt.nbody):
-        ancestor = b
-        while ancestor and ancestor != root_id: ancestor = int(opt.body_parentid[ancestor])
-        if ancestor == root_id or b == object_id: moving.add(b)
-    for a in range(opt.ngeom):
-        ba = int(opt.geom_bodyid[a]); wa = int(opt.body_weldid[ba])
-        for b in range(a+1, opt.ngeom):
-            bb = int(opt.geom_bodyid[b]); wb = int(opt.body_weldid[bb])
-            if ba not in moving and bb not in moving: continue
-            if not ((opt.geom_contype[a] & opt.geom_conaffinity[b]) or (opt.geom_contype[b] & opt.geom_conaffinity[a])): continue
-            if wa == wb: continue
-            if wa and wb and (opt.body_weldid[opt.body_parentid[wa]] == wb or opt.body_weldid[opt.body_parentid[wb]] == wa): continue
-            if ((min(ba, bb) << 16) + max(ba, bb)) in excluded: continue
-            pairs.append((a, b))
-    for a, b in zip(opt.pair_geom1, opt.pair_geom2):
-        pairs.append((min(int(a), int(b)), max(int(a), int(b))))
-    pairs = sorted(set(pairs))
+    pairs = native_collision_pairs(opt, spec['robot_root'], spec['object_body'])
     return dict(model=model, opt=opt, Q=Q, mapping=mapping, values=values, objects=objects,
                 fixed=fixed, pins=pins, anchor_rows=anchor_rows, pairs=pairs, hashes=hashes,
                 preflight=dict(passed=True, frames=n, editable_joints=editable, collision_pairs=len(pairs),
