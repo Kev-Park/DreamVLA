@@ -4,7 +4,7 @@ method=$1
 repo="$HOME/kevin/wt/demo-reconstruction"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 XLA_PYTHON_CLIENT_PREALLOCATE=false PYOPENGL_PLATFORM=egl HF_HUB_DISABLE_XET=1
 if [ "$method" = sam3d ]; then
- env="$HOME/kevin/envs/motion_sam3d_body"; requested_gpu=2; mb=26000; script=extract_sam_body_full.py
+ env="$HOME/kevin/envs/motion_sam3d_body"; requested_gpu=3; mb=26000; script=extract_sam_body_full.py
  export TORCH_HOME="$HOME/kevin/cache/motion_torch" XDG_CACHE_HOME="$HOME/kevin/cache/motion_xdg"
 elif [ "$method" = josh ]; then
  env="$HOME/kevin/envs/motion_josh"; requested_gpu=1; mb=33000; script=extract_josh_full.py
