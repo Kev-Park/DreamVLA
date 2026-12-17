@@ -14,7 +14,7 @@ estimator=SAM3DBodyEstimator(model,config,human_detector=HumanDetector('vitdet',
 def iou(a,b):
  lo=np.maximum(a[:2],b[:2]);hi=np.minimum(a[2:],b[2:]);inter=np.maximum(hi-lo,0).prod()
  return float(inter/((a[2:]-a[:2]).prod()+(b[2:]-b[:2]).prod()-inter+1e-9))
-for index in range(1,7):
+for index in (list(map(int,sys.argv[1:])) or list(range(1,7))):
  name=f'clip{index:02d}';out=study/f'sam3d_full/{name}';out.mkdir(parents=True,exist_ok=True)
  if (out/'numeric_validation.json').exists():continue
  source=root/f'incoming/demo_vid/{name}.mov';cap=cv2.VideoCapture(str(source))

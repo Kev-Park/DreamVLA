@@ -6,7 +6,7 @@ root=Path.home()/'kevin';study=root/'eval_videos/motion_extraction_20261217';sou
 os.chdir(source_repo)
 def run(args,log):
  with log.open('a') as f:subprocess.run([sys.executable,'-u',*args],stdout=f,stderr=subprocess.STDOUT,check=True)
-for index in range(1,7):
+for index in (list(map(int,sys.argv[1:])) or list(range(1,7))):
  name=f'clip{index:02d}';out=study/f'josh_full/{name}';out.mkdir(parents=True,exist_ok=True);(out/'rgb').mkdir(exist_ok=True)
  if (out/'numeric_validation.json').exists():continue
  video=root/f'incoming/demo_vid/{name}.mov';cap=cv2.VideoCapture(str(video));frames=int(cap.get(cv2.CAP_PROP_FRAME_COUNT));fps=cap.get(cv2.CAP_PROP_FPS);cap.release();assert abs(fps-30)<.01
