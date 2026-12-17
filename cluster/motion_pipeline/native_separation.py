@@ -4,13 +4,14 @@ Axes are optimization variables. This is exact per selected convex pair; newly
 active pairs still require the independent full native collision audit.
 """
 import numpy as np
+import itertools
 import mujoco
 from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 from .runtime import native_collision_pairs,kinematics
 
 
-def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,initial_object):
+def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,initial_object,support_surfaces):
     import casadi as ca
     from anyto.refine import _prepare_pair_bounds,_active_candidate_pairs
     R=np.asarray(registration['rotation']);t=np.asarray(registration['translation'])
@@ -32,6 +33,13 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
         if np.linalg.norm(normal)<1e-9:raise ValueError('Cannot initialize separation axis for coincident colliders')
         axes.append(R@normal/np.linalg.norm(normal));active.append((int(a),int(b)))
     axis_var=nlp.var(3,len(active),lb=-1.,ub=1.)
+    offset_var=nlp.var(len(active),1)
+    free_axes=[]
+    for i,(a,b) in enumerate(active):
+        ga,gb=model.geom(a).name,model.geom(b).name
+        if ga in support_surfaces:axes[i]=np.asarray(support_surfaces[ga]);nlp.bound(axis_var[:,i],axes[i],axes[i])
+        elif gb in support_surfaces:axes[i]=-np.asarray(support_surfaces[gb]);nlp.bound(axis_var[:,i],axes[i],axes[i])
+        else:free_axes.append(i)
     def descriptor(gid):
         if gid in cache:return cache[gid]
         body=model.body(int(model.geom_bodyid[gid])).name
@@ -46,7 +54,7 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
             raise ValueError(f'Unimplemented exact support function: {model.geom(gid).name}')
         cache[gid]=row;return row
     descriptions=[(descriptor(a),descriptor(b)) for a,b in active]
-    def support(desc,n,trees):
+    def projection_bounds(desc,n,trees):
         if desc['owner']=='static':center=ca.DM(desc['world_pos']);rotation=ca.DM(desc['world_rot'])
         else:
             rob,rotations,positions=trees[desc['owner']]
@@ -54,21 +62,36 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
             body_rot=rotations[frame.parent_joint]@ca.DM(frame.R)
             center=positions[fid]+body_rot@ca.DM(desc['pos']);rotation=body_rot@ca.DM(desc['rot'])
         local=rotation.T@n;kind=desc['kind'];size=desc['size']
-        if kind==mujoco.mjtGeom.mjGEOM_BOX:radius=ca.dot(ca.fabs(local),ca.DM(size))
+        if kind==mujoco.mjtGeom.mjGEOM_BOX:
+            radius=ca.DM(np.asarray(list(itertools.product((-1.,1.),repeat=3)))*size)@local
         elif kind==mujoco.mjtGeom.mjGEOM_SPHERE:radius=size[0]*ca.sqrt(ca.sumsqr(local)+1e-20)
-        elif kind==mujoco.mjtGeom.mjGEOM_CAPSULE:radius=size[0]*ca.sqrt(ca.sumsqr(local)+1e-20)+size[1]*ca.fabs(local[2])
-        elif kind==mujoco.mjtGeom.mjGEOM_CYLINDER:radius=size[0]*ca.sqrt(ca.sumsqr(local[:2])+1e-20)+size[1]*ca.fabs(local[2])
-        else:radius=ca.mmax(ca.DM(desc['vertices'])@local)
+        elif kind==mujoco.mjtGeom.mjGEOM_CAPSULE:
+            radius=size[0]*ca.sqrt(ca.sumsqr(local)+1e-20)+ca.vertcat(size[1]*local[2],-size[1]*local[2])
+        elif kind==mujoco.mjtGeom.mjGEOM_CYLINDER:
+            radius=size[0]*ca.sqrt(ca.sumsqr(local[:2])+1e-20)+ca.vertcat(size[1]*local[2],-size[1]*local[2])
+        else:radius=ca.DM(desc['vertices'])@local
         return ca.dot(n,center)+radius
     def gaps(q,o,n):
         rr,_,rf=robot.tree.sx_frames_fk(q);orr,_,of=obj.tree.sx_frames_fk(o)
         trees={'robot':(robot,rr,rf),'object':(obj,orr,of)}
-        return ca.vertcat(*[-support(a,n[:,i],trees)-support(b,-n[:,i],trees) for i,(a,b) in enumerate(descriptions)])
-    # A single block owns all axis variables; no accidental column broadcasting.
-    nlp.subject_to(lambda q,o,n:[(gaps(q,o,ca.reshape(n,3,len(active))),0,np.inf),
-        (ca.sum1(ca.reshape(n,3,len(active))**2).T,1,1)], [rq,oq,axis_var.reshape(-1,1,order='F')])
+        return ca.vertcat(*[-ca.mmax(projection_bounds(a,n[:,i],trees))-ca.mmax(projection_bounds(b,-n[:,i],trees)) for i,(a,b) in enumerate(descriptions)])
+    def separating_planes(q,o,nflat,offset):
+        n=ca.reshape(nflat,3,len(active));rr,_,rf=robot.tree.sx_frames_fk(q);orr,_,of=obj.tree.sx_frames_fk(o)
+        trees={'robot':(robot,rr,rf),'object':(obj,orr,of)};rows=[]
+        for i,(a,b) in enumerate(descriptions):
+            rows.extend([(projection_bounds(a,n[:,i],trees)-offset[i],-np.inf,0),
+                         (projection_bounds(b,-n[:,i],trees)+offset[i],-np.inf,0)])
+        rows.append((ca.sum1(n[:,free_axes]**2).T,1,1))
+        return rows
+    # Smooth epigraph inequalities avoid differentiating max/abs at contact faces.
+    nlp.subject_to(separating_planes,[rq,oq,axis_var.reshape(-1,1,order='F'),offset_var])
     qsym=ca.SX.sym('q',robot.nq);osym=ca.SX.sym('o',obj.nq);nsym=ca.SX.sym('axis',3,len(active))
     evaluator=ca.Function('native_separation_gaps',[qsym,osym,nsym],[gaps(qsym,osym,nsym)])
-    return axis_var,np.array(axes).T,evaluator,dict(active_pairs=len(active),total_native_pairs=len(pairs),
+    rr,_,rf=robot.tree.sx_frames_fk(ca.DM(initial_robot));orr,_,of=obj.tree.sx_frames_fk(ca.DM(initial_object))
+    trees={'robot':(robot,rr,rf),'object':(obj,orr,of)}
+    offsets=np.array([.5*(float(ca.evalf(ca.mmax(projection_bounds(a,ca.DM(axes[i]),trees))))-
+                         float(ca.evalf(ca.mmax(projection_bounds(b,-ca.DM(axes[i]),trees))))) for i,(a,b) in enumerate(descriptions)])[:,None]
+    return axis_var,np.array(axes).T,offset_var,offsets,evaluator,dict(active_pairs=len(active),total_native_pairs=len(pairs),
         pairs=[[model.geom(a).name,model.geom(b).name] for a,b in active],
+        formulation='smooth vertex/primitive epigraph',fixed_support_axes=len(active)-len(free_axes),
         exact_convex_support=True,global_scene_clearance_certified=False)

@@ -9,6 +9,17 @@ def build(folder):
     rows = []; summary=[]
     for path in sorted(folder.glob('*/report.json')):
         report = json.loads(path.read_text())
+        if report.get('purpose') == 'physical contact seed, not full trajectory':
+            residuals=report.get('constraint_residuals',[])[:6]
+            detail=''.join('<tr><td>{}</td><td>{:.6g}</td></tr>'.format(html.escape(r['name']),r['maximum_violation']) for r in residuals)
+            rows.append('<section><h2>{}</h2><p>Contact-seed diagnostic only; no trajectory generated or promoted.</p>'
+                '<p>Solver: {}. Native maximum penetration: {:.2f} mm.</p>'
+                '<a href="{}">Full contact/force report</a>'
+                '<table><tr><th>Constraint</th><th>Violation (constraint-specific units)</th></tr>{}</table></section>'.format(
+                    html.escape(path.parent.name),html.escape(report.get('solver',{}).get('status',report['status'])),
+                    report.get('maximum_native_penetration_m',0)*1000,
+                    html.escape(path.relative_to(folder).as_posix()),detail))
+            continue
         before, after = report.get('baseline_metrics', {}), report.get('metrics', {})
         if after:
             summary.append('<tr><td>{}</td><td>{:.2f}</td><td>{:.2f}</td><td>{:.2f}</td><td>{:.2f}</td></tr>'.format(

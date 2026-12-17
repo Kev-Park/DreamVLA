@@ -161,8 +161,9 @@ def main():
         saved=np.load(a.clearance_seed.expanduser())
         for key,indices in (('robot',rq),('object',oq),('foot_force',foot_force),('hand_force',hand_force),('patch_offsets',patch_vars)):
             x0[indices]=saved[key]
-        axis_var,axis_guess,clearance_fn,clearance=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,saved['robot'][:,0],saved['object'][:,0])
-        x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis_var]=axis_guess
+        axis_var,axis_guess,offset_var,offset_guess,clearance_fn,clearance=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,
+            saved['robot'][:,0],saved['object'][:,0],{s['geom']:s['normal'] for s in h['surfaces'].values()})
+        x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis_var]=axis_guess;x0[offset_var]=offset_guess
     receipt=dict(status='compiled',purpose='physical contact seed, not full trajectory',
         source_frame=a.frame,variables=nlp.nx,compile_seconds=time.monotonic()-start,
         initialization='Verified relative finger/object template, rigidly registered to current object pose; not an accepted motion',

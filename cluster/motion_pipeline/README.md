@@ -23,6 +23,24 @@ native asymmetric actuator intervals, without modifying vendored source or
 loosening its existing motor margins. It is ready for the coupled compiler;
 it has not yet been exercised in a solved full-trajectory NLP.
 
+`contact_hypothesis` reconstructs finite support surfaces, exact sole support
+triangles, and a previously verified isolated grasp on current geometry. Its
+surface patches remain on native object hull faces. `coupled_contact_seed` uses
+AnyTO's block NLP and exact rigid-body inverse dynamics to solve both bodies'
+static equilibrium, unilateral friction, hand-force caps, asymmetric actuator
+bounds and source-image landmarks. This is an initialization diagnostic, not
+the full MotionSpec trajectory solve. Fixed contact-point trials failed; allowing
+5mm tangential contact regions converged in180 iterations with residuals below
+the specified constraints, but native geometry still penetrated by22.6mm.
+
+`native_separation` adds hard separation constraints for active unchanged native
+convex colliders using optimized unit separating axes. It supports native mesh,
+box, sphere, capsule and cylinder support functions and rejects unsupported
+types. All native collision masks and exclusions are retained. The first
+clearance trial includes57 active pairs from8450 native candidate pairs. New
+active pairs must still be independently audited; active-pair optimization is
+not a global collision certificate. No contact-seed state is an accepted motion.
+
 The exact 43-joint DreamControl-hand rigid-body tree is now exported by
 `compile_embodiment`. Its58 body frames and center of mass matched MuJoCo over
 all285 clip05 frames. `audit_dynamics_model` additionally cross-checks mass
