@@ -1,6 +1,7 @@
 """Hard separating-axis constraints for active unchanged native convex colliders.
 
-Axes are optimization variables. This is exact per selected convex pair; newly
+Axes are fixed during each inner solve and refreshed from native geometry.
+The constraints are conservative per selected convex pair; newly
 active pairs still require the independent full native collision audit.
 """
 import numpy as np
@@ -98,8 +99,6 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
             return [(ca.mmax(projection_bounds(a,n,trees))-offset,-np.inf,0),
                     (ca.mmax(projection_bounds(b,-n,trees))+offset,-np.inf,0)]
         nlp.subject_to(separating_pair,[rq,oq,axis_var[:,i:i+1],offset_var[i:i+1]])
-    if free_axes:
-        nlp.subject_to(lambda n:[(ca.sumsqr(n),1,1)],[axis_var[:,free_axes]])
     qsym=ca.SX.sym('q',robot.nq);osym=ca.SX.sym('o',obj.nq);nsym=ca.SX.sym('axis',3,len(active))
     evaluator=ca.Function('native_separation_gaps',[qsym,osym,nsym],[gaps(qsym,osym,nsym)])
     rr,_,rf=robot.tree.sx_frames_fk(ca.DM(initial_robot));orr,_,of=obj.tree.sx_frames_fk(ca.DM(initial_object))
@@ -113,6 +112,7 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
             n=ca.DM(axis)
             return -float(ca.evalf(ca.mmax(projection_bounds(a,n,trees))))-float(ca.evalf(ca.mmax(projection_bounds(b,-n,trees))))
         if separation(-axes[i])>separation(axes[i]):axes[i]=-axes[i];flipped_axes.append(i)
+    for i,axis in enumerate(axes):nlp.bound(axis_var[:,i],axis,axis)
     offsets=np.array([.5*(float(ca.evalf(ca.mmax(projection_bounds(a,ca.DM(axes[i]),trees))))-
                          float(ca.evalf(ca.mmax(projection_bounds(b,-ca.DM(axes[i]),trees))))) for i,(a,b) in enumerate(descriptions)])[:,None]
     initial_gaps=np.asarray(evaluator(initial_robot,initial_object,np.array(axes).T)).ravel()
@@ -132,7 +132,7 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
     if maximum_transform_error>1e-8:raise ValueError(f'Symbolic/native support mismatch: {maximum_transform_error}')
     return axis_var,np.array(axes).T,offset_var,offsets,evaluator,dict(active_pairs=len(active),total_native_pairs=len(pairs),
         pairs=[[model.geom(a).name,model.geom(b).name] for a,b in active],retained_pairs=len(retained),broadphase_margin_m=.02,
-        formulation='exact maximum-support epigraph; nonsmooth at face switches',fixed_support_axes=len(active)-len(free_axes),
+        formulation='fixed-axis exact maximum-support inner solve; refresh axes between solves',fixed_support_axes=len(active)-len(free_axes),fixed_inner_axes=len(active),
         minimum_initial_separation_m=float(initial_gaps.min()),
         maximum_initial_support_vs_native_gap_difference_m=float(np.max(abs(initial_gaps-np.asarray(native_gaps)))),
         reoriented_axis_count=len(flipped_axes),initial_pair_diagnostics=diagnostics,exact_convex_support=True,global_scene_clearance_certified=False)
