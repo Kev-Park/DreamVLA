@@ -1,13 +1,14 @@
 """Hard separating-axis constraints for active unchanged native convex colliders.
 
 Axes stay in a verified hemisphere during each solve and refresh from native geometry.
-The constraints are conservative per selected convex pair; newly
-active pairs still require the independent full native collision audit.
+Selected vertex constraints are a relaxation. Every omitted vertex and every
+native collision pair must pass independent auditing before clearance is claimed.
 """
 import numpy as np
 import itertools
 import mujoco
 from scipy.spatial import ConvexHull
+from scipy.optimize import linprog
 from scipy.spatial.transform import Rotation
 from .runtime import native_collision_pairs,kinematics
 
@@ -97,7 +98,7 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
     trees={'robot':(robot,rr,rf),'object':(obj,orr,of)}
     # MuJoCo witness ordering varies between native narrow-phase shape pairs.
     # Select orientation using actual convex support, not witness sign alone.
-    flipped_axes=[]
+    flipped_axes=[];linear_separator_fallbacks=[]
     for i in free_axes:
         a,b=descriptions[i]
         def separation(axis):
@@ -109,7 +110,22 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
         axes[i]=max(candidates,key=separation)
         if separation(axes[i])>separation(original)+1e-12:flipped_axes.append(i)
         if censored[i] and separation(axes[i])<0:
-            raise ValueError(f'No verified separator for retained distant pair {active[i]}; do not fabricate a zero-distance constraint')
+            # Exact small LP finds a separator for distant polyhedral pairs when
+            # world-axis/center guesses are insufficient. Check the full support.
+            def world_vertices(desc):
+                if desc['kind']==mujoco.mjtGeom.mjGEOM_MESH:local=desc['vertices']
+                elif desc['kind']==mujoco.mjtGeom.mjGEOM_BOX:local=np.asarray(list(itertools.product((-1.,1.),repeat=3)))*desc['size']
+                else:raise ValueError('Distant curved primitive needs a certified separator')
+                return local@desc['world_rot'].T+desc['world_pos']
+            va,vb=world_vertices(a),world_vertices(b)
+            lhs=np.vstack([np.c_[va,-np.ones(len(va)),.5*np.ones(len(va))],
+                           np.c_[-vb,np.ones(len(vb)),.5*np.ones(len(vb))]])
+            result=linprog([0,0,0,0,-1],A_ub=lhs,b_ub=np.zeros(len(lhs)),
+                bounds=[(-1,1)]*3+[(None,None),(0,None)],method='highs')
+            if not result.success or result.x[4]<1e-7:raise ValueError(f'No verified separator for retained distant pair {active[i]}')
+            candidate=result.x[:3]/np.linalg.norm(result.x[:3])
+            if separation(candidate)<1e-7:raise ValueError('LP separator failed independent support validation')
+            axes[i]=candidate;linear_separator_fallbacks.append(i)
     # Separation is invariant to positive axis scaling. A linear hemisphere
     # constraint prevents the zero vector without a nonlinear unit-sphere equality.
     for i in free_axes:
@@ -169,4 +185,4 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
         formulation='smooth vertex cutting-plane relaxation; full omitted-vertex audit required',active_vertex_cuts=working_cuts,full_support_rows=full_rows,selected_support_rows=selected_rows,fixed_support_axes=len(active)-len(free_axes),fixed_inner_axes=len(active)-len(free_axes),minimum_axis_projection=.5,
         minimum_initial_separation_m=float(initial_gaps.min()),
         maximum_initial_support_vs_native_gap_difference_m=max([abs(float(initial_gaps[i])-native_gaps[i]) for i in range(len(active)) if not uncertain_axes[i]] or [0.]),
-        reoriented_axis_count=len(flipped_axes),initial_pair_diagnostics=diagnostics,exact_convex_support_audit=True,all_vertices_constrained=False,global_scene_clearance_certified=False)
+        linear_separator_fallbacks=linear_separator_fallbacks,reoriented_axis_count=len(flipped_axes),initial_pair_diagnostics=diagnostics,exact_convex_support_audit=True,all_vertices_constrained=False,global_scene_clearance_certified=False)

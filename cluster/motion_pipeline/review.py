@@ -58,6 +58,14 @@ def build(folder):
     notes=folder/'loop_analysis.txt'
     analysis='<pre style="white-space:pre-wrap">'+html.escape(notes.read_text(encoding='utf-8'))+'</pre>' if notes.exists() else ''
     overview='<table><tr><th>Attempt</th><th>Source penetration (mm)</th><th>Candidate penetration (mm)</th><th>Anchor error (mm)</th><th>Peak joint acceleration (rad/s²)</th></tr>'+''.join(summary)+'</table>'
+    contact_image=folder/'contact_geometry_review/contact_states.jpg'
+    if contact_image.is_file():
+        overview+=('<section><h2>Native hand/object geometry inspection</h2>'
+            '<p>Rejected numerical poses: trial07 (top), trial12 (bottom). '
+            'These orbit views show native geometry for contact diagnosis; '
+            'they are not source-video fidelity comparisons or accepted motion.</p>'
+            '<a href="contact_geometry_review/contact_states.jpg"><img style="width:100%" '
+            'src="contact_geometry_review/contact_states.jpg"></a></section>')
     separation_path=folder/'separation_diagnostic_corrected.json'
     if separation_path.is_file():
         check=json.loads(separation_path.read_text())
