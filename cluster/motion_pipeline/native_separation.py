@@ -84,14 +84,15 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
         rr,_,rf=robot.tree.sx_frames_fk(q);orr,_,of=obj.tree.sx_frames_fk(o)
         trees={'robot':(robot,rr,rf),'object':(obj,orr,of)}
         return ca.vertcat(*[-ca.mmax(projection_bounds(a,n[:,i],trees))-ca.mmax(projection_bounds(b,-n[:,i],trees)) for i,(a,b) in enumerate(descriptions)])
-    # Smooth epigraph inequalities avoid differentiating max/abs at contact faces.
-    # Pair blocks retain local sparsity and avoid a monolithic all-axis Hessian.
+    # Aggregate each exact support envelope instead of creating tens of thousands
+    # of redundant vertex inequalities. Same feasible set; nonsmooth face switches
+    # remain explicit and the independent native audit is mandatory.
     for i,(a,b) in enumerate(descriptions):
         def separating_pair(q,o,n,offset,a=a,b=b):
             rr,_,rf=robot.tree.sx_frames_fk(q);orr,_,of=obj.tree.sx_frames_fk(o)
             trees={'robot':(robot,rr,rf),'object':(obj,orr,of)}
-            return [(projection_bounds(a,n,trees)-offset,-np.inf,0),
-                    (projection_bounds(b,-n,trees)+offset,-np.inf,0)]
+            return [(ca.mmax(projection_bounds(a,n,trees))-offset,-np.inf,0),
+                    (ca.mmax(projection_bounds(b,-n,trees))+offset,-np.inf,0)]
         nlp.subject_to(separating_pair,[rq,oq,axis_var[:,i:i+1],offset_var[i:i+1]])
     if free_axes:
         nlp.subject_to(lambda n:[(ca.sumsqr(n),1,1)],[axis_var[:,free_axes]])
@@ -127,7 +128,7 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
     if maximum_transform_error>1e-8:raise ValueError(f'Symbolic/native support mismatch: {maximum_transform_error}')
     return axis_var,np.array(axes).T,offset_var,offsets,evaluator,dict(active_pairs=len(active),total_native_pairs=len(pairs),
         pairs=[[model.geom(a).name,model.geom(b).name] for a,b in active],
-        formulation='smooth vertex/primitive epigraph',fixed_support_axes=len(active)-len(free_axes),
+        formulation='exact maximum-support epigraph; nonsmooth at face switches',fixed_support_axes=len(active)-len(free_axes),
         minimum_initial_separation_m=float(initial_gaps.min()),
         maximum_initial_support_vs_native_gap_difference_m=float(np.max(abs(initial_gaps-np.asarray(native_gaps)))),
         reoriented_axis_count=len(flipped_axes),initial_pair_diagnostics=diagnostics,exact_convex_support=True,global_scene_clearance_certified=False)

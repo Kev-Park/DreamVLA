@@ -53,6 +53,16 @@ def build(folder):
     notes=folder/'loop_analysis.txt'
     analysis='<pre style="white-space:pre-wrap">'+html.escape(notes.read_text(encoding='utf-8'))+'</pre>' if notes.exists() else ''
     overview='<table><tr><th>Attempt</th><th>Source penetration (mm)</th><th>Candidate penetration (mm)</th><th>Anchor error (mm)</th><th>Peak joint acceleration (rad/s²)</th></tr>'+''.join(summary)+'</table>'
+    separation_path=folder/'separation_diagnostic_corrected.json'
+    if separation_path.is_file():
+        check=json.loads(separation_path.read_text())
+        overview+=('<section><h2>Collision representation audit</h2>'
+            '<p>{} nearby pairs checked within {} native candidate pairs. {} axes reoriented. '
+            'Maximum symbolic/native distance difference: {:.3g} m.</p>'
+            '<p>This validates initialization geometry, not trajectory feasibility.</p>'
+            '<a href="separation_diagnostic_corrected.json">Per-pair evidence</a></section>').format(
+                check['active_pairs'],check['total_native_pairs'],check['reoriented_axis_count'],
+                check['maximum_initial_support_vs_native_gap_difference_m'])
     contact_path=folder/'contact_evidence.json'
     if contact_path.is_file():
         contact=json.loads(contact_path.read_text())
