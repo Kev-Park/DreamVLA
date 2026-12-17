@@ -194,7 +194,9 @@ def main():
         save(out/'report.json',report)
         return
     setup_started=time.monotonic()
-    solver=nlp.solver(default_ipopt_opts(max_iter=1500,tol=1e-6,verbose=True,extra=report['solver_options']))
+    solver_options=default_ipopt_opts(max_iter=1500,tol=1e-6,verbose=True,extra=report['solver_options'])
+    solver_options['record_time']=True
+    solver=nlp.solver(solver_options)
     setup_seconds=time.monotonic()-setup_started
     print('SOLVER_SETUP_SECONDS',setup_seconds,flush=True)
     x,meta=run_ipopt_nlp(nlp,x0,tag=spec['name'],max_iter=1500,tol=1e-6,verbose=True,
