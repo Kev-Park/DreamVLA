@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 import requests
+import tarfile
+import shutil
 from huggingface_hub import hf_hub_download
 
 root = Path.home() / 'kevin'
@@ -34,6 +36,22 @@ if not deco.exists():
             for block in response.iter_content(1024 * 1024): f.write(block)
     assert temporary.stat().st_size > 1000000
     temporary.rename(deco)
+with deco.open('rb') as f:
+    is_archive = f.read(2) == b'\x1f\x8b'
+if is_archive:
+    archive = dest / 'deco_release_original.tar.gz'
+    assert not archive.exists(), archive
+    deco.rename(archive)
+    # Extract only the named regular file to an explicit destination.
+    with tarfile.open(archive, 'r|gz') as bundle:
+        for member in bundle:
+            if member.name == 'Release_Checkpoint/deco_best.pth':
+                assert member.isfile()
+                with bundle.extractfile(member) as source, deco.open('wb') as output:
+                    shutil.copyfileobj(source, output, 1024 * 1024)
+                break
+        else:
+            raise RuntimeError('DECO checkpoint missing from official archive')
 receipt = {'vimo': {'repository': repo, 'revision': revision, 'file': name,
                    'sha256': sha, 'original_drive_download_failed': True,
                    'original_drive_hash_independently_verified': False},

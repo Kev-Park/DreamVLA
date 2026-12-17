@@ -7,7 +7,7 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export XLA_PYTHON_CLIENT_PREALLOCATE=false PYOPENGL_PLATFORM=egl HF_HUB_DISABLE_XET=1
 export TORCH_HOME="$root/cache/motion_torch" XDG_CACHE_HOME="$root/cache/motion_xdg"
 test -s "$root/eval_videos/motion_extraction_20261217/setup/sam3d_assets.json"
-gpu=$(python "$repo/cluster/gpu_slots.py" reserve --owner $$ --count 1 --mb 26000)
+gpu=$(python "$repo/cluster/gpu_slots.py" reserve --owner $$ --count 1 --mb 26000 --gpu 0)
 test -n "$gpu" || exit 4
 trap 'status=$?; python "$repo/cluster/gpu_slots.py" release --owner $$ --gpu "$gpu"; echo "SAM3D_VALIDATION_EXIT=$status"' EXIT
 export CUDA_VISIBLE_DEVICES="$gpu" EGL_DEVICE_ID="$gpu"
