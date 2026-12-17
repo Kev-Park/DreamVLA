@@ -25,6 +25,7 @@ from .motion_initialization import carry_guess
 from .constraint_diagnostics import inspect
 from .motion_refinement import load_iteration, constraints_for_sample
 from .object_image_goal import add_goal
+from .audit_contact_forces import evaluate as audit_contact_forces
 
 
 def save(path, value):
@@ -56,7 +57,8 @@ def main():
         pending_gates=['full_clip_coverage','dense_collision','support','grasp','source_video','controller_playback'])
     report['implementation_sha256']={name:digest(Path(__file__).with_name(name)) for name in
         ('solve_contact_motion.py','motion_contacts.py','native_separation.py','actuator_bounds.py','motion_initialization.py',
-         'motion_refinement.py','constraint_diagnostics.py','object_image_goal.py','audit_object_evidence.py')}
+         'motion_refinement.py','constraint_diagnostics.py','object_image_goal.py','audit_object_evidence.py',
+         'audit_contact_forces.py')}
     save(out/'report.json',report);save(out/'resolved_spec.json',spec);started=time.monotonic()
     metadata=(source/'g1_motion.npz').resolve().parent
     render_receipt=source/'retarget_receipt.json'
@@ -196,6 +198,8 @@ def main():
         force_specs.append(('F'+name,'F'+name,'Fm'+name,contact['F'].shape[0]))
     dense=sample_coupled_250hz([flat],body_specs,dt=1/120.,force_specs=force_specs)
     np.savez(out/'dense_motion.npz',**{k:v for k,v in dense.items() if isinstance(v,np.ndarray)})
+    force_audit=audit_contact_forces(robot,obj,contacts,dense)
+    save(out/'contact_force_audit.json',force_audit)
     np.savez(out/'collocation.npz',**{k:v for k,v in flat.items() if isinstance(v,np.ndarray)})
     cut_reports=[]
     for row in clearance:
@@ -264,7 +268,7 @@ def main():
             maximum_foot_displacement_m=max(float(np.linalg.norm(np.array(v)-v[0],axis=2).max()) for v in foot_history.values()),
             maximum_joint_speed_rad_s=float(abs(dense['Vrobot'][:,robot.iv]).max()),maximum_joint_acceleration_rad_s2=float(abs(dense['Arobot'][:,robot.iv]).max()),
             maximum_omitted_vertex_violation_m=max(c['maximum_omitted_vertex_violation_m'] for c in cut_reports)),
-        dynamics=dynamics,boundary_discontinuities=boundaries,
+        dynamics=dynamics,contact_force_audit=force_audit,boundary_discontinuities=boundaries,
         source_alignment=dict(landmark_count=len(pixel_errors),mean_pixel_error=float(np.mean(pixel_errors)),
             p95_pixel_error=float(np.percentile(pixel_errors,95)),maximum_pixel_error=float(max(pixel_errors)),
             provenance='Existing detector landmarks with valid masks; not robot ground truth',
