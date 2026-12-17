@@ -33,8 +33,11 @@ for index in range(1,7):
    r=np.asarray(d['pred_rotmat']);err=float(np.max(np.abs(r@r.swapaxes(-1,-2)-np.eye(3))));assert err<1e-3
    tracks.append({'file':path.name,'frames':np.asarray(d['frame']).tolist(),'rotation_orthogonality_max_error':err})
   assert tracks
-  chunks.append({'start':start,'frames':n,'directory':existing[0].parent.name,'optimized_frame_indices':list(map(int,scene['img_idx'])),'tracks':tracks});start+=n
-  (out/'progress.json').write_text(json.dumps({'completed_frames':start,'total_frames':frames,'chunks':chunks},indent=2))
+  chunks.append({'start':start,'frames':n,'directory':existing[0].parent.name,'optimized_frame_indices':list(map(int,scene['img_idx'])),'tracks':tracks})
+  completed=start+n
+  (out/'progress.json').write_text(json.dumps({'completed_frames':completed,'total_frames':frames,'chunks':chunks},indent=2))
+  # The published aggregator drops the repeated first frame of each later chunk.
+  start=completed if completed==frames else completed-1
  assert start==frames
  (out/'numeric_validation.json').write_text(json.dumps({'passed':True,'frames':frames,'fps':fps,'chunks':chunks,'recipe':'Published JOSH Pi3X, default 500+200 steps, interval5/max_frames21 chunk rule; no global bundle adjustment','losses_changed':False},indent=2))
  print('JOSH_FULL_READY',name,frames,flush=True)
