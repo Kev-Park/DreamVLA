@@ -1,6 +1,6 @@
 """Hard separating-axis constraints for active unchanged native convex colliders.
 
-Axes are fixed during each inner solve and refreshed from native geometry.
+Axes stay in a verified hemisphere during each solve and refresh from native geometry.
 The constraints are conservative per selected convex pair; newly
 active pairs still require the independent full native collision audit.
 """
@@ -120,7 +120,11 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
         if separation(axes[i])>separation(original)+1e-12:flipped_axes.append(i)
         if censored[i] and separation(axes[i])<0:
             raise ValueError(f'No verified separator for retained distant pair {active[i]}; do not fabricate a zero-distance constraint')
-    for i,axis in enumerate(axes):nlp.bound(axis_var[:,i],axis,axis)
+    # Separation is invariant to positive axis scaling. A linear hemisphere
+    # constraint prevents the zero vector without a nonlinear unit-sphere equality.
+    for i in free_axes:
+        direction=ca.DM(axes[i])
+        nlp.subject_to(lambda n,direction=direction:[(ca.dot(direction,n),.5,np.inf)],[axis_var[:,i:i+1]])
     offsets=np.array([.5*(float(ca.evalf(ca.mmax(projection_bounds(a,ca.DM(axes[i]),trees))))-
                          float(ca.evalf(ca.mmax(projection_bounds(b,-ca.DM(axes[i]),trees))))) for i,(a,b) in enumerate(descriptions)])[:,None]
     initial_gaps=np.asarray(evaluator(initial_robot,initial_object,np.array(axes).T)).ravel()
@@ -140,7 +144,7 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
     if maximum_transform_error>1e-8:raise ValueError(f'Symbolic/native support mismatch: {maximum_transform_error}')
     return axis_var,np.array(axes).T,offset_var,offsets,evaluator,dict(active_pairs=len(active),total_native_pairs=len(pairs),
         pairs=[[model.geom(a).name,model.geom(b).name] for a,b in active],retained_pairs=len(retained),broadphase_margin_m=.02,
-        formulation='fixed-axis exact maximum-support inner solve; refresh axes between solves',fixed_support_axes=len(active)-len(free_axes),fixed_inner_axes=len(active),
+        formulation='nonzero hemisphere-axis exact maximum-support; no unit-sphere equality',fixed_support_axes=len(active)-len(free_axes),fixed_inner_axes=len(active)-len(free_axes),minimum_axis_projection=.5,
         minimum_initial_separation_m=float(initial_gaps.min()),
         maximum_initial_support_vs_native_gap_difference_m=max([abs(float(initial_gaps[i])-native_gaps[i]) for i in range(len(active)) if not uncertain_axes[i]] or [0.]),
         reoriented_axis_count=len(flipped_axes),initial_pair_diagnostics=diagnostics,exact_convex_support=True,global_scene_clearance_certified=False)
