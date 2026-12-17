@@ -34,13 +34,13 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
     set_native_state(model,data,robot,initial_robot,initial_object,registration)
     pairs=native_collision_pairs(model,'pelvis','demo_object')
     pa,radii=_prepare_pair_bounds(model,pairs)
-    active=[];axes=[];cache={}
+    active=[];axes=[];cache={};native_gaps=[]
     for a,b in _active_candidate_pairs(model,data,pa,radii,.005):
         witness=np.zeros(6);gap=mujoco.mj_geomDistance(model,data,int(a),int(b),.005,witness)
         if gap>=.005:continue
         normal=(witness[3:]-witness[:3])/gap if abs(gap)>1e-9 else data.geom_xpos[b]-data.geom_xpos[a]
         if np.linalg.norm(normal)<1e-9:raise ValueError('Cannot initialize separation axis for coincident colliders')
-        axes.append(R@normal/np.linalg.norm(normal));active.append((int(a),int(b)))
+        axes.append(R@normal/np.linalg.norm(normal));active.append((int(a),int(b)));native_gaps.append(float(gap))
     axis_var=nlp.var(3,len(active),lb=-1.,ub=1.)
     offset_var=nlp.var(len(active),1)
     free_axes=[]
@@ -84,23 +84,27 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
         rr,_,rf=robot.tree.sx_frames_fk(q);orr,_,of=obj.tree.sx_frames_fk(o)
         trees={'robot':(robot,rr,rf),'object':(obj,orr,of)}
         return ca.vertcat(*[-ca.mmax(projection_bounds(a,n[:,i],trees))-ca.mmax(projection_bounds(b,-n[:,i],trees)) for i,(a,b) in enumerate(descriptions)])
-    def separating_planes(q,o,nflat,offset):
-        n=ca.reshape(nflat,3,len(active));rr,_,rf=robot.tree.sx_frames_fk(q);orr,_,of=obj.tree.sx_frames_fk(o)
-        trees={'robot':(robot,rr,rf),'object':(obj,orr,of)};rows=[]
-        for i,(a,b) in enumerate(descriptions):
-            rows.extend([(projection_bounds(a,n[:,i],trees)-offset[i],-np.inf,0),
-                         (projection_bounds(b,-n[:,i],trees)+offset[i],-np.inf,0)])
-        rows.append((ca.sum1(n[:,free_axes]**2).T,1,1))
-        return rows
     # Smooth epigraph inequalities avoid differentiating max/abs at contact faces.
-    nlp.subject_to(separating_planes,[rq,oq,axis_var.reshape(-1,1,order='F'),offset_var])
+    # Pair blocks retain local sparsity and avoid a monolithic all-axis Hessian.
+    for i,(a,b) in enumerate(descriptions):
+        def separating_pair(q,o,n,offset,a=a,b=b):
+            rr,_,rf=robot.tree.sx_frames_fk(q);orr,_,of=obj.tree.sx_frames_fk(o)
+            trees={'robot':(robot,rr,rf),'object':(obj,orr,of)}
+            return [(projection_bounds(a,n,trees)-offset,-np.inf,0),
+                    (projection_bounds(b,-n,trees)+offset,-np.inf,0)]
+        nlp.subject_to(separating_pair,[rq,oq,axis_var[:,i:i+1],offset_var[i:i+1]])
+    if free_axes:
+        nlp.subject_to(lambda n:[(ca.sumsqr(n),1,1)],[axis_var[:,free_axes]])
     qsym=ca.SX.sym('q',robot.nq);osym=ca.SX.sym('o',obj.nq);nsym=ca.SX.sym('axis',3,len(active))
     evaluator=ca.Function('native_separation_gaps',[qsym,osym,nsym],[gaps(qsym,osym,nsym)])
     rr,_,rf=robot.tree.sx_frames_fk(ca.DM(initial_robot));orr,_,of=obj.tree.sx_frames_fk(ca.DM(initial_object))
     trees={'robot':(robot,rr,rf),'object':(obj,orr,of)}
     offsets=np.array([.5*(float(ca.evalf(ca.mmax(projection_bounds(a,ca.DM(axes[i]),trees))))-
                          float(ca.evalf(ca.mmax(projection_bounds(b,-ca.DM(axes[i]),trees))))) for i,(a,b) in enumerate(descriptions)])[:,None]
+    initial_gaps=np.asarray(evaluator(initial_robot,initial_object,np.array(axes).T)).ravel()
     return axis_var,np.array(axes).T,offset_var,offsets,evaluator,dict(active_pairs=len(active),total_native_pairs=len(pairs),
         pairs=[[model.geom(a).name,model.geom(b).name] for a,b in active],
         formulation='smooth vertex/primitive epigraph',fixed_support_axes=len(active)-len(free_axes),
+        minimum_initial_separation_m=float(initial_gaps.min()),
+        maximum_initial_support_vs_native_gap_difference_m=float(np.max(abs(initial_gaps-np.asarray(native_gaps)))),
         exact_convex_support=True,global_scene_clearance_certified=False)

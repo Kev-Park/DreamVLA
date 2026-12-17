@@ -185,7 +185,10 @@ def main():
         for key,indices in (('robot',rq),('object',oq),('foot_force',foot_force),('hand_force',hand_force)):
             solution[indices]=saved[key]
         if patch_vars is not None:solution[patch_vars]=saved['patch_offsets']
-        meta=dict(ok=False,status='Audited_existing_unconverged_state',state_sha256=digest(a.audit_state.expanduser()))
+        meta_path=a.audit_state.expanduser().parent/'solver_meta.json'
+        original_meta=json.loads(meta_path.read_text()) if meta_path.is_file() else None
+        meta=dict(ok=bool(original_meta and original_meta.get('ok')),status='Audited_existing_state',
+                  original_solver=original_meta,state_sha256=digest(a.audit_state.expanduser()))
     else:
         solution,meta=run_ipopt_nlp(nlp,x0,tag='contact_seed',max_iter=1500,tol=1e-6,verbose=True,
             ipopt={'ipopt.max_cpu_time':480.})
