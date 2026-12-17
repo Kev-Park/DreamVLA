@@ -242,6 +242,7 @@ def main():
             '120Hz collision sampling is not a continuous-time certificate.','Source/alternate videos and full-clip solve remain required.'])
     save(out/'collision_report.json',collisions);save(out/'report.json',report)
     save(out/'motion_adaptation_receipt.json',dict(candidate_only=True,accepted=False,source=str(source),backend='AnyTO MotionSpec coupled dynamics',
+        output_motion_sha256=digest(out/'g1_motion.npz'),output_object_sha256=digest(out/'object_motion.npz'),
         source_frames=[first,last],scene_geometry_unchanged=True,object_motion_unchanged=False,root_unchanged=False,input_sha256=report['input_sha256']))
     for path,expected in report['input_sha256'].items():assert digest(Path(path))==expected,'Input changed during solve'
     print('MOTION_TERMINAL',json.dumps({k:v for k,v in report.items() if k!='input_sha256'}),flush=True)
