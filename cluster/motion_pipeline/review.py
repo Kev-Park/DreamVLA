@@ -10,14 +10,19 @@ def build(folder):
     for path in sorted(folder.glob('*/report.json')):
         report = json.loads(path.read_text())
         if report.get('purpose') == 'physical contact seed, not full trajectory':
+            terminal_path=path.parent/'terminal.json'
+            terminal=json.loads(terminal_path.read_text()) if terminal_path.is_file() else {}
+            status=terminal.get('status',report.get('solver',{}).get('status',report['status']))
+            penetration=report.get('maximum_native_penetration_m')
+            penetration_text=f'{penetration*1000:.2f} mm' if penetration is not None else 'not measured; no terminal solution'
             residuals=report.get('constraint_residuals',[])[:6]
             detail=''.join('<tr><td>{}</td><td>{:.6g}</td></tr>'.format(html.escape(r['name']),r['maximum_violation']) for r in residuals)
             rows.append('<section><h2>{}</h2><p>Contact-seed diagnostic only; no trajectory generated or promoted.</p>'
-                '<p>Solver: {}. Native maximum penetration: {:.2f} mm.</p>'
+                '<p>Solver: {}. Native maximum penetration: {}.</p>'
                 '<a href="{}">Full contact/force report</a>'
                 '<table><tr><th>Constraint</th><th>Violation (constraint-specific units)</th></tr>{}</table></section>'.format(
-                    html.escape(path.parent.name),html.escape(report.get('solver',{}).get('status',report['status'])),
-                    report.get('maximum_native_penetration_m',0)*1000,
+                    html.escape(path.parent.name),html.escape(status),
+                    html.escape(penetration_text),
                     html.escape(path.relative_to(folder).as_posix()),detail))
             continue
         before, after = report.get('baseline_metrics', {}), report.get('metrics', {})

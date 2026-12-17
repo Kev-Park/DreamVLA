@@ -160,7 +160,13 @@ def main():
     if a.clearance_seed:
         if not a.contact_regions:raise ValueError('Clearance stage requires the verified surface-region formulation')
         from .native_separation import add_clearance
-        saved=np.load(a.clearance_seed.expanduser())
+        saved=dict(np.load(a.clearance_seed.expanduser()))
+        # Rejected numerical states may violate quaternion norm constraints.
+        # Normalize only the initial guess before native/symbolic comparisons.
+        for key in ('robot','object'):
+            saved[key]=saved[key].copy();norm=np.linalg.norm(saved[key][3:7,0])
+            if not np.isfinite(norm) or norm<1e-8:raise ValueError('Invalid initial quaternion')
+            saved[key][3:7,0]/=norm
         for key,indices in (('robot',rq),('object',oq),('foot_force',foot_force),('hand_force',hand_force),('patch_offsets',patch_vars)):
             x0[indices]=saved[key]
         axis_var,axis_guess,offset_var,offset_guess,clearance_fn,clearance=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,
@@ -168,7 +174,8 @@ def main():
         x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis_var]=axis_guess;x0[offset_var]=offset_guess
     receipt=dict(status='compiled',purpose='physical contact seed, not full trajectory',
         source_frame=a.frame,variables=nlp.nx,compile_seconds=time.monotonic()-start,
-        initialization='Verified relative finger/object template, rigidly registered to current object pose; not an accepted motion',
+        initialization=('Saved numerical state with normalized quaternion initial guesses; not an accepted pose or motion' if a.clearance_seed else
+            'Verified relative finger/object template, rigidly registered to current object pose; not an accepted motion'),
         object_position_bound_m=.1,root_position_bounds_m=[.2,.2,.3],
         native_actuator_bounds=True,contact_count=len(ra),scene_modified=False,
         contact_regions=a.contact_regions,
