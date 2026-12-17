@@ -11,18 +11,27 @@ from scipy.spatial.transform import Rotation
 from .runtime import native_collision_pairs,kinematics
 
 
+def set_native_state(model,data,robot,q,o,registration):
+    R=np.asarray(registration['rotation']);t=np.asarray(registration['translation'])
+    def native(x):
+        result=x.copy();result[:3]=R.T@(x[:3]-t)
+        result[3:7]=(Rotation.from_matrix(R.T)*Rotation.from_quat(x[3:7])).as_quat()[[3,0,1,2]]
+        return result
+    assert model.nmocap==0, 'Full pair coverage requires the validated free-object model'
+    rq=native(q);oq=native(o)
+    rj=int(model.body_jntadr[model.body('pelvis').id]);ra=int(model.jnt_qposadr[rj])
+    data.qpos[ra:ra+7]=rq[:7]
+    for name,iq in zip(robot.names,robot.iq):data.qpos[model.jnt_qposadr[model.joint(name).id]]=rq[iq]
+    oa=model.jnt_qposadr[model.joint('motion_pipeline_object_free').id]
+    data.qpos[oa:oa+7]=oq
+    kinematics(model,data)
+
+
 def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,initial_object,support_surfaces):
     import casadi as ca
     from anyto.refine import _prepare_pair_bounds,_active_candidate_pairs
     R=np.asarray(registration['rotation']);t=np.asarray(registration['translation'])
-    def native(q):
-        result=q.copy();result[:3]=R.T@(q[:3]-t)
-        result[3:7]=(Rotation.from_matrix(R.T)*Rotation.from_quat(q[3:7])).as_quat()[[3,0,1,2]]
-        return result
-    data.qpos[:]=native(initial_robot)
-    oid=model.body('demo_object').id;mc=model.body_mocapid[oid]
-    oo=native(initial_object);data.mocap_pos[mc]=oo[:3];data.mocap_quat[mc]=oo[3:7]
-    kinematics(model,data)
+    set_native_state(model,data,robot,initial_robot,initial_object,registration)
     pairs=native_collision_pairs(model,'pelvis','demo_object')
     pa,radii=_prepare_pair_bounds(model,pairs)
     active=[];axes=[];cache={}

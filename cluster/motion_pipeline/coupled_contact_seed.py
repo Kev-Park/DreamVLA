@@ -37,7 +37,9 @@ def main():
     obj=Robot(a.contacts.expanduser()/'object_spec.json',symmetrize=False,use_limit_overrides=False)
     # Empty joint lists are indices, not floating arrays, on an unactuated prop.
     obj.iq=obj.iq.astype(int);obj.iv=obj.iv.astype(int)
-    m=mujoco.MjModel.from_xml_path(str(source/'scene.xml'));d=mujoco.MjData(m)
+    native_model=a.contacts.expanduser()/'optimization_scene.xml'
+    m=mujoco.MjModel.from_xml_path(str(native_model));d=mujoco.MjData(m)
+    assert m.nmocap==0 and m.nq==robot.nq+obj.nq
     reference=a.reference.expanduser();q_native=np.load(reference)['qpos'][a.frame]
     objects=dict(np.load(source/'object_motion.npz'));R=np.asarray(h['registration']['rotation']);t=np.asarray(h['registration']['translation'])
     def registered(q):
@@ -172,7 +174,7 @@ def main():
         contact_regions=a.contact_regions,
         clearance=clearance,clearance_seed_sha256=digest(a.clearance_seed.expanduser()) if a.clearance_seed else None,
         dense_image_landmarks=len(image_rows),
-        input_sha256={str(x.resolve()):digest(x) for x in [hpath,reference,source/'scene.xml',source/'object_motion.npz',alignment_path,arrays_path,template_path]},
+        input_sha256={str(x.resolve()):digest(x) for x in [hpath,reference,source/'scene.xml',native_model,source/'object_motion.npz',alignment_path,arrays_path,template_path]},
         accepted=False,trajectory_solved=False,
         limitations=['Static equilibrium only; no full-trajectory dynamics or video fidelity validation.',
                     'All native collisions are independently audited; active-pair constraints do not certify all newly activated pairs.' if clearance else
@@ -204,16 +206,23 @@ def main():
         value=np.asarray(ca.evalf(value)).ravel()
         violation=np.maximum(np.maximum(np.asarray(lo)-value,value-np.asarray(hi)),0)
         residuals.append(dict(name=label,maximum_violation=float(violation.max(initial=0))))
-    def native(q):
-        result=q.copy();result[:3]=R.T@(q[:3]-t)
-        result[3:7]=(Rotation.from_matrix(R.T)*Rotation.from_quat(q[3:7])).as_quat()[[3,0,1,2]]
-        return result
-    d.qpos[:]=native(q);mc=m.body_mocapid[m.body(h['object_body']).id]
-    no=native(o);d.mocap_pos[mc]=no[:3];d.mocap_quat[mc]=no[3:7];m.opt.disableflags=0
+    from .native_separation import set_native_state
+    set_native_state(m,d,robot,q,o,h['registration']);m.opt.disableflags=0
     mujoco.mj_forward(m,d)
+    from .runtime import native_collision_pairs
+    maximum_fk_error=0.
+    for rob,pose in ((robot,q),(obj,o)):
+        pose=pose.copy();pose[3:7]/=np.linalg.norm(pose[3:7])
+        positions=rob.tree.frame_placements(pose)[3]
+        for fid,frame in enumerate(rob.tree.frames):
+            bid=mujoco.mj_name2id(m,mujoco.mjtObj.mjOBJ_BODY,frame.name)
+            if bid>=0:maximum_fk_error=max(maximum_fk_error,float(np.max(abs(positions[fid]-(R@d.xpos[bid]+t)))))
+    assert maximum_fk_error<1e-8,'Native free-object state mapping does not match symbolic FK'
     worst=sorted([dict(pair=[m.geom(int(c.geom1)).name,m.geom(int(c.geom2)).name],gap_m=float(c.dist))
                   for c in d.contact if c.dist< -1e-6],key=lambda x:x['gap_m'])
     receipt.update(status='solver_returned',solver=meta,wall_seconds=time.monotonic()-start,
+        native_collision_pair_count=len(native_collision_pairs(m,'pelvis','demo_object')),
+        full_free_object_collision_model=True,maximum_native_symbolic_fk_difference_m=maximum_fk_error,
         constraint_residuals=sorted(residuals,key=lambda x:-x['maximum_violation']),
         native_penetrations=worst[:30],maximum_native_penetration_m=max([0.]+[-x['gap_m'] for x in worst]),
         root_displacement_m=float(np.linalg.norm(q[:3]-qr[:3])),
