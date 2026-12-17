@@ -73,6 +73,22 @@ def build(folder):
             'Both fail full geometry; these are diagnostic poses, not accepted trajectories.</p>'
             '<a href="contact_adaptive_review/contact_states.jpg"><img style="width:100%" '
             'src="contact_adaptive_review/contact_states.jpg"></a></section>')
+    feasible_image=folder/'contact_feasible_seed_review/contact_states.jpg'
+    if feasible_image.is_file():
+        overview+=('<section><h2>Static seed: full-geometry checks passed</h2>'
+            '<p>Top: rejected adaptive trial09. Bottom: trial10 static seed. '
+            'The latter passes native penetration and full-support checks, but '
+            'does not establish a valid trajectory or source-video fidelity.</p>'
+            '<a href="contact_feasible_seed_review/contact_states.jpg"><img style="width:100%" '
+            'src="contact_feasible_seed_review/contact_states.jpg"></a></section>')
+    compiler_path=folder/'motion_spec_audit_01/audit.json'
+    if compiler_path.is_file():
+        audit=json.loads(compiler_path.read_text())
+        overview+=('<section><h2>Time-coupled compiler audit</h2>'
+            '<p>Passed: {}. Checked {} constraint values on a repeated static pose. '
+            'No moving trajectory or controller execution is implied.</p>'
+            '<a href="motion_spec_audit_01/audit.json">Compiler audit</a></section>').format(
+                audit['passed'],audit['checked_constraint_values'])
     target_path=folder/'grasp_target_surface_audit.json'
     if target_path.is_file():
         target=json.loads(target_path.read_text())
