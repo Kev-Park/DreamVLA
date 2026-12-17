@@ -21,6 +21,7 @@ from .spec import digest
 from .motion_contacts import build_contact_model
 from .native_separation import add_clearance, set_native_state
 from .actuator_bounds import apply_native_force_ranges
+from .motion_initialization import carry_guess
 
 
 def save(path, value):
@@ -50,7 +51,7 @@ def main():
         process=dict(pid=os.getpid(),affinity=sorted(os.sched_getaffinity(0))),
         pending_gates=['full_clip_coverage','dense_collision','support','grasp','source_video','controller_playback'])
     report['implementation_sha256']={name:digest(Path(__file__).with_name(name)) for name in
-        ('solve_contact_motion.py','motion_contacts.py','native_separation.py','actuator_bounds.py')}
+        ('solve_contact_motion.py','motion_contacts.py','native_separation.py','actuator_bounds.py','motion_initialization.py')}
     save(out/'report.json',report);save(out/'resolved_spec.json',spec);started=time.monotonic()
     robot,obj,contacts,forces,bodies=build_contact_model(e,folder,state,h)
     native=folder/'optimization_scene.xml';m=mujoco.MjModel.from_xml_path(str(native));d=mujoco.MjData(m)
@@ -98,9 +99,9 @@ def main():
         lo=np.minimum(targets[name][:3].min(axis=1),state[name][:3,0])-margin
         hi=np.maximum(targets[name][:3].max(axis=1),state[name][:3,0])+margin
         for key in ('Q','Qm'):nlp.bound(b[key][:3],lo[:,None],hi[:,None])
-    guess=[dict(T=duration,bodies={name:dict(Q=np.repeat(state[name],n+1,axis=1),
-        V=np.zeros((r.nv,n+1)),A=np.zeros((r.nv,n+1))) for name,r in (('robot',robot),('object',obj))},
-        contacts={name:dict(F=np.repeat(f,n+1,axis=1)) for name,f in forces.items()})]
+    guess,initialization=carry_guess(robot,obj,contacts,state,targets,forces,duration)
+    save(out/'initialization.json',initialization)
+    np.savez(out/'initialization.npz',**{name+'_'+key:value for name,b in guess[0]['bodies'].items() for key,value in b.items()})
     x0=pack_initial_guess(compiled,guess,u_clip=1.)
     alignment=json.loads(paths['alignment'].read_text());arrays_path=paths['alignment'].parent/'dense_alignment.npz'
     evidence=dict(np.load(arrays_path));view=alignment['registered_view']
@@ -131,7 +132,7 @@ def main():
     for key,count in (('Q',n+1),('Qm',n)):
         for j in range(count):
             rq=phase['bodies']['robot'][key][:,j:j+1];oq=phase['bodies']['object'][key][:,j:j+1]
-            result=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,state['robot'][:,0],state['object'][:,0],surfaces)
+            result=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,x0[rq][:,0],x0[oq][:,0],surfaces)
             axis,axis0,offset,offset0,gap,audit,details=result
             x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis]=axis0;x0[offset]=offset0
             clearance.append(dict(key=key,index=j,rq=rq,oq=oq,axis=axis,offset=offset,gap=gap,audit=audit,details=details))
@@ -140,6 +141,7 @@ def main():
             source/'g1_motion.npz',source/'scene.xml',source/'retarget_receipt.json',paths['alignment'],arrays_path]
     report.update(status='compiled',input_sha256={str(p.resolve()):digest(p) for p in inputs},variables=nlp.nx,
         dense_image_landmarks=dense_rows,compile_seconds=time.monotonic()-started,
+        initialization=initialization,
         scene_geometry_unchanged=True,object_path_optimized=True,
         static_seed_sha256=digest(seed),contact_mode=spec['contact_mode'],knots=n+1,
         solver_options={'ipopt.mu_strategy':'adaptive','ipopt.max_cpu_time':480.})
