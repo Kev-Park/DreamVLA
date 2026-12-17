@@ -26,5 +26,23 @@ fi
 if [ ! -s "$out/tram/hps_track_0.npy" ]; then
  python -u -m preprocess.run_tram --input_folder "$out"
 fi
-python -u -m preprocess.run_deco --input_folder "$out"
+if [ ! -s "$out/deco/hps_track_0.npy" ]; then
+ python -u -m preprocess.run_deco --input_folder "$out"
+fi
+python - "$out" <<'PY'
+import sys,json,numpy as np
+from pathlib import Path
+p=Path(sys.argv[1])
+assert len(list((p/'mask').glob('*.png')))==60
+assert len(list((p/'mask').glob('*.json')))==60
+tracks=list((p/'tram').glob('*.npy'))
+assert tracks
+for f in tracks:
+ d=np.load(f,allow_pickle=True).item()
+ for k in ['pred_rotmat','pred_shape','pred_trans']: assert np.isfinite(d[k]).all(),k
+ assert min(d['frame'])>=0 and max(d['frame'])<60
+ c=np.load(p/'deco'/f.name)
+ assert c.shape==(len(d['frame']),6890) and np.isfinite(c).all()
+print('JOSH_PREPROCESSING_VALIDATED')
+PY
 python -u josh/inference.py --input_folder "$out"
