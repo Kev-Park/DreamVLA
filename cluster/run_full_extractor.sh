@@ -11,6 +11,7 @@ if [ "$method" = sam3d ]; then
 elif [ "$method" = josh ]; then
  env="$HOME/kevin/envs/motion_josh"; requested_gpu=1; mb=33000; script=extract_josh_full.py
  if [ "$shard" = b ]; then requested_gpu=3; fi
+ if [ "$shard" = c ]; then requested_gpu=2; fi
 else exit 2; fi
 export PATH="$env/bin:$PATH"
 mkdir -p "$HOME/kevin/eval_videos/motion_extraction_20261217/${method}_full"
@@ -22,5 +23,7 @@ trap 'status=$?; python "$repo/cluster/gpu_slots.py" release --owner $$ --gpu "$
 export CUDA_VISIBLE_DEVICES="$gpu" EGL_DEVICE_ID="$gpu" MUJOCO_EGL_DEVICE_ID="$gpu"
 echo "EXTRACTOR=$method OWNER=$$ GPU=$gpu"
 if [ "$shard" = a ]; then python -u "$repo/cluster/$script" 1 2 3
+elif [ "$shard" = b ] && [ "$method" = josh ]; then python -u "$repo/cluster/$script" 4 5
 elif [ "$shard" = b ]; then python -u "$repo/cluster/$script" 4 5 6
+elif [ "$shard" = c ] && [ "$method" = josh ]; then python -u "$repo/cluster/$script" 6
 else exit 2; fi
