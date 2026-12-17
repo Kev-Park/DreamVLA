@@ -8,5 +8,5 @@ trap 'python3 "$repo/cluster/gpu_slots.py" release --owner $$ --gpu 0' EXIT
 export CUDA_VISIBLE_DEVICES=0 MUJOCO_EGL_DEVICE_ID=0 EGL_DEVICE_ID=0 MUJOCO_GL=egl
 for clip in clip01 clip02 clip03 clip04 clip05 clip06; do
  test -f "$HOME/kevin/eval_videos/motion_extraction_20261217/holosoma_gem/motions/$clip.npz"
- "$HOME/.holosoma_deps/miniconda3/envs/hsretargeting/bin/python" -u "$repo/cluster/render_holosoma_comparison.py" "$clip"
+ "$HOME/kevin/envs/demo_gvhmr/bin/python" -u "$repo/cluster/render_holosoma_comparison.py" "$clip"
 done
