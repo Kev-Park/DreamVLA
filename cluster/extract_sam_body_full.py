@@ -25,7 +25,7 @@ for index in (list(map(int,sys.argv[1:])) or list(range(1,7))):
   record_path=out/f'frame_{frame_idx:06d}.json'
   if record_path.exists():
    record=json.loads(record_path.read_text());previous=np.array(record['selected_bbox']);records.append(record);continue
-  predictions=estimator.process_one_image(frame,bbox_thr=.8,use_mask=False)
+  predictions=estimator.process_one_image(cv2.cvtColor(frame,cv2.COLOR_BGR2RGB),bbox_thr=.8,use_mask=False)
   assert predictions,f'No detection: {name} frame {frame_idx}; no interpolation substituted'
   boxes=[np.asarray(r['bbox']) for r in predictions]
   scores=[float(np.prod(b[2:]-b[:2])) if previous is None else iou(previous,b) for b in boxes]
@@ -47,5 +47,5 @@ for index in (list(map(int,sys.argv[1:])) or list(range(1,7))):
   if frame_idx%10==0:print('SAM_PROGRESS',name,frame_idx+1,count,'elapsed_s',round(time.time()-started,1),flush=True)
  cap.release()
  assert len(records)==count
- report={'passed':True,'frames':count,'fps':fps,'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'temporal_smoothing_applied':False,'identity_selection':'Largest first detection, then maximum bbox IoU; every detection preserved','ambiguous_frames':[r['frame'] for r in records if r['ambiguous']],'records':records}
+ report={'passed':True,'frames':count,'fps':fps,'image_format':'RGB ndarray, converted from OpenCV BGR before official estimator','source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'temporal_smoothing_applied':False,'identity_selection':'Largest first detection, then maximum bbox IoU; every detection preserved','ambiguous_frames':[r['frame'] for r in records if r['ambiguous']],'records':records}
  (out/'numeric_validation.json').write_text(json.dumps(report,indent=2));print('SAM_FULL_READY',name,count,flush=True)
