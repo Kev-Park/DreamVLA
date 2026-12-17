@@ -48,8 +48,8 @@ cd ../Pick_sim1
 
 These scripts use task-specific relative input/output paths. Read their input
 settings before running a different task, and preserve existing output data.
-The `collect_*.sh` scripts combine the stages but also activate named environments
-and clear output directories; use the individual stage commands for a new setup.
+Run the individual generation, retargeting, and refinement stages in their
+corresponding environments. Use explicit input/output locations for each batch.
 
 ## Other task generators
 

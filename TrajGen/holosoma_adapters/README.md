@@ -75,6 +75,6 @@ timing. Check the resulting approach, contacts, object calibration, and full
 interaction before using a bank for expert training. Keep train/eval inputs
 separate and retain the input/output manifest.
 
-For batch processing, inspect `gen_dataset.sh` and its environment/path settings
-before use. The individual commands above avoid its site-specific environment
-activation and shared-output defaults.
+For batches, iterate over explicit motion IDs and independent output paths using
+the export, retargeting, and conversion commands above. Preserve the input/output
+manifest for each bank.

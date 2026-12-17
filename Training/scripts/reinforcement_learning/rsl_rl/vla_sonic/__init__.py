@@ -1,27 +1,8 @@
-"""VLA → SONIC glue for closed-loop eval in WBCBenchmark.
+"""SONIC policy interfaces for residual control and GR00T inference.
 
-Pipeline wired up across these modules:
-    env.obs ─▶ obs_to_policy ─▶ Gr00tPolicy ─▶ teleop command dict
-                                                      │
-                                              vla_to_planner
-                                                      │
-                                              PlannerWrapper (ONNX)
-                                                      │
-                                              planner_to_utm
-                                                      │
-                                              UtmWrapper (PyTorch)
-                                                      │
-                                              env.step(joint_targets)
-
-Shipped now (no VLA checkpoint or SONIC weights required):
-- planner_wrapper: onnxruntime session for planner_sonic.onnx.
-- frame_transforms: coordinate transforms + speed_to_mode.
-- obs_to_policy:   Isaac Lab env obs → Gr00tPolicy input dict.
-
-Shipped once weights land (Stage 2c):
-- utm_wrapper:     load UniversalTokenModule from sonic_release/last.pt.
-- vla_to_planner:  VLA action dict → planner ONNX input dict.
-- planner_to_utm:  planner output + VLA upper-body → UTM tokenizer input.
+Includes token composition/decoding, coordinate transforms, action assembly,
+and planner/native-model adapters. Import observation adapters explicitly after
+initializing the simulator.
 """
 
 # Eager re-exports: modules that have no heavy dependencies.
