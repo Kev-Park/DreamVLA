@@ -171,7 +171,7 @@ def main():
             rq=phase['bodies']['robot'][key][:,j:j+1];oq=phase['bodies']['object'][key][:,j:j+1]
             coverage={} if previous_cuts is None else constraints_for_sample(previous_cuts,previous_collisions,
                 key,j,first/fps+(j+(0.5 if key=='Qm' else 0))*duration/n,duration/n/2)
-            result=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,x0[rq][:,0],x0[oq][:,0],surfaces,**coverage)
+            result=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,x0[rq][:,0],x0[oq][:,0],surfaces,compact_full_support=True,**coverage)
             axis,axis0,offset,offset0,gap,audit,details=result
             x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis]=axis0;x0[offset]=offset0
             clearance.append(dict(key=key,index=j,rq=rq,oq=oq,axis=axis,offset=offset,gap=gap,audit=audit,details=details))

@@ -29,7 +29,7 @@ def set_native_state(model,data,robot,q,o,registration):
     kinematics(model,data)
 
 
-def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,initial_object,support_surfaces,required_pairs=(),cut_history=None,full_pairs=()):
+def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,initial_object,support_surfaces,required_pairs=(),cut_history=None,full_pairs=(),compact_full_support=False):
     import casadi as ca
     from anyto.refine import _prepare_pair_bounds,_active_candidate_pairs
     R=np.asarray(registration['rotation']);t=np.asarray(registration['translation'])
@@ -140,16 +140,21 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
         for label,desc,direction in (('a',a,axes[i]),('b',b,-axes[i])):
             values=np.asarray(ca.evalf(projection_bounds(desc,ca.DM(direction),trees))).ravel();full_rows+=len(values)
             indices=set(old.get(label,[]))
-            if frozenset(model.geom(g).name for g in active[i]) in full_pair_names:indices.update(range(len(values)))
+            if compact_full_support or frozenset(model.geom(g).name for g in active[i]) in full_pair_names:indices.update(range(len(values)))
             else:indices.update(np.argsort(values)[-min(4,len(values)):].tolist())
             if any(j<0 or j>=len(values) for j in indices):raise ValueError('Native vertex ordering changed')
-            chosen[label]=sorted(indices);selected_rows+=len(indices)
+            chosen[label]=sorted(indices);selected_rows+=1 if compact_full_support else len(indices)
         working_cuts[key]=chosen
         def separating_pair(q,o,n,offset,a=a,b=b,chosen=chosen):
             rr,_,rf=robot.tree.sx_frames_fk(q);orr,_,of=obj.tree.sx_frames_fk(o)
             current={'robot':(robot,rr,rf),'object':(obj,orr,of)}
-            return [(projection_bounds(a,n,current)[chosen['a']]-offset,-np.inf,0),
-                    (projection_bounds(b,-n,current)[chosen['b']]+offset,-np.inf,0)]
+            va=projection_bounds(a,n,current)[chosen['a']]-offset
+            vb=projection_bounds(b,-n,current)[chosen['b']]+offset
+            # max(v) <= 0 is exactly equivalent to every v_i <= 0.
+            # This is nonsmooth at support switches; no smoothing or geometry
+            # relaxation is introduced. Independent dense audits remain required.
+            if compact_full_support:va=ca.mmax(va);vb=ca.mmax(vb)
+            return [(va,-np.inf,0),(vb,-np.inf,0)]
         nlp.subject_to(separating_pair,[rq,oq,axis_var[:,i:i+1],offset_var[i:i+1]])
     def audit_cuts(q,o,n,offset):
         rr,_,rf=robot.tree.sx_frames_fk(ca.DM(q));orr,_,of=obj.tree.sx_frames_fk(ca.DM(o))
@@ -183,7 +188,7 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
     if maximum_transform_error>1e-8:raise ValueError(f'Symbolic/native support mismatch: {maximum_transform_error}')
     return axis_var,np.array(axes).T,offset_var,offsets,evaluator,audit_cuts,dict(active_pairs=len(active),total_native_pairs=len(pairs),
         pairs=[[model.geom(a).name,model.geom(b).name] for a,b in active],retained_pairs=len(retained),broadphase_margin_m=.02,
-        formulation='smooth vertex cutting-plane relaxation; full omitted-vertex audit required',active_vertex_cuts=working_cuts,full_support_rows=full_rows,selected_support_rows=selected_rows,fully_materialized_pairs=[list(p) for p in full_pairs],fixed_support_axes=len(active)-len(free_axes),fixed_inner_axes=len(active)-len(free_axes),minimum_axis_projection=.5,
+        formulation=('exact full-support maxima; nonsmooth at support switches' if compact_full_support else 'smooth vertex cutting-plane relaxation; full omitted-vertex audit required'),active_vertex_cuts=working_cuts,full_support_rows=full_rows,selected_support_rows=selected_rows,fully_materialized_pairs=([[model.geom(a).name,model.geom(b).name] for a,b in active] if compact_full_support else [list(p) for p in full_pairs]),fixed_support_axes=len(active)-len(free_axes),fixed_inner_axes=len(active)-len(free_axes),minimum_axis_projection=.5,
         minimum_initial_separation_m=float(initial_gaps.min()),
         maximum_initial_support_vs_native_gap_difference_m=max([abs(float(initial_gaps[i])-native_gaps[i]) for i in range(len(active)) if not uncertain_axes[i]] or [0.]),
-        linear_separator_fallbacks=linear_separator_fallbacks,reoriented_axis_count=len(flipped_axes),initial_pair_diagnostics=diagnostics,exact_convex_support_audit=True,all_vertices_constrained=False,global_scene_clearance_certified=False)
+        linear_separator_fallbacks=linear_separator_fallbacks,reoriented_axis_count=len(flipped_axes),initial_pair_diagnostics=diagnostics,exact_convex_support_audit=True,all_vertices_constrained=compact_full_support,global_scene_clearance_certified=False)
