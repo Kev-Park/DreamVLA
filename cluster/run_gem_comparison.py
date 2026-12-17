@@ -14,7 +14,7 @@ out = root / 'eval_videos/motion_extraction_20261217/gem_full'
 out.mkdir(parents=True, exist_ok=True)
 receipt = json.loads((root / 'eval_videos/motion_extraction_20261217/gem_smoke/checkpoint_validation.json').read_text())
 assert receipt['passed']
-seeded_entry = "import random,numpy as np,torch,runpy;random.seed(0);np.random.seed(0);torch.manual_seed(0);runpy.run_path('scripts/demo/demo_smpl_hpe.py',run_name='__main__')"
+seeded_entry = "import sys,random,numpy as np,torch,runpy;sys.path.insert(0,'scripts/demo');random.seed(0);np.random.seed(0);torch.manual_seed(0);runpy.run_path('scripts/demo/demo_smpl_hpe.py',run_name='__main__')"
 for clip in range(1,7):
     video=root / f'incoming/demo_vid/clip{clip:02d}.mov'
     result=out / video.stem
@@ -26,7 +26,8 @@ for clip in range(1,7):
     count=int(cap.get(cv2.CAP_PROP_FRAME_COUNT));fps=cap.get(cv2.CAP_PROP_FPS);cap.release()
     assert count>0 and abs(fps-30)<0.01, (video,count,fps)
     result.mkdir(parents=True,exist_ok=True)
-    with (result/'inference.log').open('w') as log:
+    attempt=1+len(list(result.glob('inference*.log')))
+    with (result/f'inference_attempt{attempt:02d}.log').open('w') as log:
         subprocess.run([sys.executable,'-u','-c',seeded_entry,'--video',str(video),
             '--ckpt_path',str(root/'models/motion_gem/gem_smpl.ckpt'),
             '--output_root',str(out),'--static_cam','--no_render'],cwd=source,stdout=log,stderr=subprocess.STDOUT,check=True)
