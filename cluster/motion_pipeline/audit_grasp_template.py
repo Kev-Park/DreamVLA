@@ -11,11 +11,11 @@ def main():
  m=mujoco.MjModel.from_xml_path(str(paths[0]));d=mujoco.MjData(m);d.qpos[:]=np.load(paths[1])['qpos'];m.opt.disableflags=0;mujoco.mj_forward(m,d)
  oid=m.body(h['object_body']).id;rows=[]
  for c in d.contact:
-  a,b=int(c.geom1),int(c.geom2);ba,bb=int(m.geom_bodyid[a]),int(m.geom_bodyid[b])
+  ga,gb=int(c.geom1),int(c.geom2);ba,bb=int(m.geom_bodyid[ga]),int(m.geom_bodyid[gb])
   if ba!=oid and bb!=oid:continue
   rb=bb if ba==oid else ba;name=m.body(rb).name
   if 'hand' not in name and 'wrist' not in name:continue
-  rows.append(dict(pair=[m.geom(a).name,m.geom(b).name],robot_body=name,gap_m=float(c.dist)))
+  rows.append(dict(pair=[m.geom(ga).name,m.geom(gb).name],robot_body=name,gap_m=float(c.dist)))
  rows.sort(key=lambda x:x['gap_m'])
  result=dict(template_only=True,near_contact_gravity_test=h['grasp']['gravity_feasible'],native_hand_object_contacts=rows,
    penetrating_pairs=sum(x['gap_m'] < -1e-6 for x in rows),maximum_hand_object_penetration_m=max([0.]+[-x['gap_m'] for x in rows]),
