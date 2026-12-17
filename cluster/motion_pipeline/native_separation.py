@@ -123,6 +123,8 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
             flipped_axis_gap_m=-support(a,-n)-support(b,n),
             symbolic_vs_native_support_error_m=max(abs(support(a,n)-support(actual_a,n)),abs(support(b,-n)-support(actual_b,-n))),
             axis=axes[i].tolist()))
+    maximum_transform_error=max(row['symbolic_vs_native_support_error_m'] for row in diagnostics)
+    if maximum_transform_error>1e-8:raise ValueError(f'Symbolic/native support mismatch: {maximum_transform_error}')
     return axis_var,np.array(axes).T,offset_var,offsets,evaluator,dict(active_pairs=len(active),total_native_pairs=len(pairs),
         pairs=[[model.geom(a).name,model.geom(b).name] for a,b in active],
         formulation='smooth vertex/primitive epigraph',fixed_support_axes=len(active)-len(free_axes),

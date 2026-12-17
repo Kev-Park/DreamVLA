@@ -185,6 +185,8 @@ def main():
         for key,indices in (('robot',rq),('object',oq),('foot_force',foot_force),('hand_force',hand_force)):
             solution[indices]=saved[key]
         if patch_vars is not None:solution[patch_vars]=saved['patch_offsets']
+        if axis_var is not None:
+            solution[axis_var]=saved['separation_axes'];solution[offset_var]=saved['separation_offsets']
         meta_path=a.audit_state.expanduser().parent/'solver_meta.json'
         original_meta=json.loads(meta_path.read_text()) if meta_path.is_file() else None
         meta=dict(ok=bool(original_meta and original_meta.get('ok')),status='Audited_existing_state',
@@ -195,7 +197,9 @@ def main():
     (out/'solver_meta.json').write_text(json.dumps(meta))
     result={'robot':solution[rq],'object':solution[oq]}
     np.savez(out/'optimizer_state.npz',**result,foot_force=solution[foot_force],hand_force=solution[hand_force],
-             patch_offsets=solution[patch_vars] if patch_vars is not None else np.empty(0))
+             patch_offsets=solution[patch_vars] if patch_vars is not None else np.empty(0),
+             separation_axes=solution[axis_var] if axis_var is not None else np.empty(0),
+             separation_offsets=solution[offset_var] if axis_var is not None else np.empty(0))
     q=result['robot'][:,0];o=result['object'][:,0]
     labels=[f'{foot["body"]}_{j}_{kind}' for ids,foot,_ in supports for j in range(len(ids)) for kind in ('surface','position_xy','friction')]
     labels += [f'finger_{j}_{c["body"]}' for j,c in enumerate(h['grasp_contacts'])]

@@ -37,7 +37,9 @@ the specified constraints, but native geometry still penetrated by22.6mm.
 convex colliders using optimized unit separating axes. It supports native mesh,
 box, sphere, capsule and cylinder support functions and rejects unsupported
 types. All native collision masks and exclusions are retained. The first
-clearance trial includes57 active pairs from8450 native candidate pairs. New
+clearance trial includes 57 active pairs from 11,648 native candidate pairs. The
+original mocap seed audit omitted object/static-room pairs; the corrected audit
+uses the validated free-object model and preserves all native exclusions. New
 active pairs must still be independently audited; active-pair optimization is
 not a global collision certificate. No contact-seed state is an accepted motion.
 
@@ -125,3 +127,15 @@ Required before promotion: synchronized full parent/candidate videos with source
 and alternate views; collision, foot/object support, grasp, motion continuity,
 source fidelity and dynamics results. Require controller playback before claiming
 execution. HTML should distinguish pending evidence from passed evidence.
+
+### Separation initialization audit
+
+`audit_separation` compares symbolic convex support to MuJoCo world geometry and
+native narrow-phase distances before another optimization. Witness endpoint
+orientation is not assumed: both axis signs are evaluated against actual support.
+At the clip05 static seed, 57 near pairs agree with native distances within
+1.8e-9 m after this correction; geometry transforms agree within floating precision.
+This is a model/initialization check, not a feasible motion or global certificate.
+The earlier three clearance integration trials were reviewed: missing object/static
+coverage, monolithic compilation, and reversed witness axes were corrected before
+trial04. No acceptance tolerances, geometry, torque limits or task semantics changed.
