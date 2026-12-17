@@ -20,6 +20,7 @@ def main():
     p.add_argument('reference',type=Path);p.add_argument('source',type=Path)
     p.add_argument('output',type=Path);p.add_argument('--frame',type=int,required=True)
     p.add_argument('--alignment',type=Path,required=True)
+    p.add_argument('--audit-state',type=Path,help='Audit an existing saved numerical state without repeating optimization')
     a=p.parse_args();upstream()
     import casadi as ca
     from anyto.robot import Robot
@@ -151,8 +152,15 @@ def main():
         limitations=['Static equilibrium only; no full-trajectory dynamics or video fidelity validation.',
                     'Scene clearance is independently audited, not enforced in this seed solve.'])
     (out/'report.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt),flush=True)
-    solution,meta=run_ipopt_nlp(nlp,x0,tag='contact_seed',max_iter=1500,tol=1e-6,verbose=True,
-        ipopt={'ipopt.max_cpu_time':480.})
+    if a.audit_state:
+        saved=np.load(a.audit_state.expanduser());solution=x0.copy()
+        for key,indices in (('robot',rq),('object',oq),('foot_force',foot_force),('hand_force',hand_force)):
+            solution[indices]=saved[key]
+        meta=dict(ok=False,status='Audited_existing_unconverged_state',state_sha256=digest(a.audit_state.expanduser()))
+    else:
+        solution,meta=run_ipopt_nlp(nlp,x0,tag='contact_seed',max_iter=1500,tol=1e-6,verbose=True,
+            ipopt={'ipopt.max_cpu_time':480.})
+    (out/'solver_meta.json').write_text(json.dumps(meta))
     result={'robot':solution[rq],'object':solution[oq]}
     np.savez(out/'optimizer_state.npz',**result,foot_force=solution[foot_force],hand_force=solution[hand_force])
     q=result['robot'][:,0];o=result['object'][:,0]
@@ -163,7 +171,7 @@ def main():
     assert len(labels)==len(evaluated)
     residuals=[]
     for label,(value,lo,hi) in zip(labels,evaluated):
-        value=np.asarray(value).ravel()
+        value=np.asarray(ca.evalf(value)).ravel()
         violation=np.maximum(np.maximum(np.asarray(lo)-value,value-np.asarray(hi)),0)
         residuals.append(dict(name=label,maximum_violation=float(violation.max(initial=0))))
     def native(q):
