@@ -184,7 +184,10 @@ def main():
               (previous_report.get('clearance') or {}).get('next_vertex_cuts',(previous_report.get('clearance') or {}).get('active_vertex_cuts',{})),
               [x['pair'] for x in previous_report.get('native_penetrations',[])] if len(previous_report.get('native_penetrations',[]))<=4 else [])
         x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis_var]=axis_guess;x0[offset_var]=offset_guess
-    receipt=dict(status='compiled',purpose='physical contact seed, not full trajectory',
+    solver_options={'ipopt.max_cpu_time':480.,'ipopt.mu_strategy':'adaptive'}
+    receipt=dict(status='compiled',solver_options=solver_options,
+        implementation_sha256={str(Path(__file__).name):digest(Path(__file__)),
+            'native_separation.py':digest(Path(__file__).with_name('native_separation.py'))},purpose='physical contact seed, not full trajectory',
         source_frame=a.frame,variables=nlp.nx,compile_seconds=time.monotonic()-start,
         initialization=('Saved numerical state with normalized quaternion initial guesses; not an accepted pose or motion' if a.clearance_seed else
             'Verified relative finger/object template, rigidly registered to current object pose; not an accepted motion'),
@@ -213,7 +216,7 @@ def main():
                   original_solver=original_meta,state_sha256=digest(a.audit_state.expanduser()))
     else:
         solution,meta=run_ipopt_nlp(nlp,x0,tag='contact_seed',max_iter=1500,tol=1e-6,verbose=True,
-            ipopt={'ipopt.max_cpu_time':480.})
+            ipopt=solver_options)
     (out/'solver_meta.json').write_text(json.dumps(meta))
     result={'robot':solution[rq],'object':solution[oq]}
     np.savez(out/'optimizer_state.npz',**result,placement_xy=solution[placement],foot_force=solution[foot_force],hand_force=solution[hand_force],
