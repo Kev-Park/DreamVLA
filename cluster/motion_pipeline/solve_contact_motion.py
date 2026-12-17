@@ -23,6 +23,7 @@ from .native_separation import add_clearance, set_native_state
 from .actuator_bounds import apply_native_force_ranges
 from .motion_initialization import carry_guess
 from .constraint_diagnostics import inspect
+from .motion_refinement import load_iteration, constraints_for_sample
 
 
 def save(path, value):
@@ -53,7 +54,8 @@ def main():
         process=dict(pid=os.getpid(),affinity=sorted(os.sched_getaffinity(0))),
         pending_gates=['full_clip_coverage','dense_collision','support','grasp','source_video','controller_playback'])
     report['implementation_sha256']={name:digest(Path(__file__).with_name(name)) for name in
-        ('solve_contact_motion.py','motion_contacts.py','native_separation.py','actuator_bounds.py','motion_initialization.py')}
+        ('solve_contact_motion.py','motion_contacts.py','native_separation.py','actuator_bounds.py','motion_initialization.py',
+         'motion_refinement.py','constraint_diagnostics.py')}
     save(out/'report.json',report);save(out/'resolved_spec.json',spec);started=time.monotonic()
     metadata=(source/'g1_motion.npz').resolve().parent
     render_receipt=source/'retarget_receipt.json'
@@ -112,6 +114,11 @@ def main():
         hi=np.maximum(targets[name][:3].max(axis=1),state[name][:3,0])+margin
         for key in ('Q','Qm'):nlp.bound(b[key][:3],lo[:,None],hi[:,None])
     guess,initialization=carry_guess(robot,obj,contacts,state,targets,forces,duration)
+    previous_cuts=previous_collisions=None
+    if spec.get('numerical_iteration'):
+        guess,previous_cuts,previous_collisions,initialization=load_iteration(
+            spec['numerical_iteration'],report['input_sha256'],[first,last],duration,contacts,spec)
+        report['input_sha256'].update(initialization['input_sha256'])
     save(out/'initialization.json',initialization)
     np.savez(out/'initialization.npz',**{name+'_'+key:value for name,b in guess[0]['bodies'].items() for key,value in b.items()})
     x0=pack_initial_guess(compiled,guess,u_clip=1.)
@@ -146,7 +153,9 @@ def main():
         for j in range(count):
             block_start=len(nlp.blocks)
             rq=phase['bodies']['robot'][key][:,j:j+1];oq=phase['bodies']['object'][key][:,j:j+1]
-            result=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,x0[rq][:,0],x0[oq][:,0],surfaces)
+            coverage={} if previous_cuts is None else constraints_for_sample(previous_cuts,previous_collisions,
+                key,j,first/fps+(j+(0.5 if key=='Qm' else 0))*duration/n,duration/n/2)
+            result=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,x0[rq][:,0],x0[oq][:,0],surfaces,**coverage)
             axis,axis0,offset,offset0,gap,audit,details=result
             x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis]=axis0;x0[offset]=offset0
             clearance.append(dict(key=key,index=j,rq=rq,oq=oq,axis=axis,offset=offset,gap=gap,audit=audit,details=details))
