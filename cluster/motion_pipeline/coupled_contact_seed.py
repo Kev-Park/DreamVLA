@@ -77,7 +77,9 @@ def main():
     hand_force=nlp.var(3*len(ra),1)
     placement=nlp.var(2,1,lb=-.2,ub=.2)
     support_planes={name:ConvexHull(np.asarray(surface['polygon'])[:,:2]).equations for name,surface in h['surfaces'].items()}
-    patch_vars=nlp.var(2*len(ra),1,lb=-.005,ub=.005) if a.contact_regions else None
+    patch_bounds=[c['patch'].get('uv_bounds_m',[[-c['patch'].get('radius_m',.005)]*2,[c['patch'].get('radius_m',.005)]*2]) for c in h['grasp_contacts']]
+    patch_vars=nlp.var(2*len(ra),1,lb=np.array([b[0] for b in patch_bounds]).reshape(-1,1),
+                       ub=np.array([b[1] for b in patch_bounds]).reshape(-1,1)) if a.contact_regions else None
     nlp.bound(rq[robot.iq],robot.qlo[:,None],robot.qhi[:,None])
     nlp.bound(rq[:3],(qr[:3]-[.2,.2,.3])[:,None],(qr[:3]+[.2,.2,.3])[:,None])
     nlp.bound(oq[:3],(qo[:3]-.1)[:,None],(qo[:3]+.1)[:,None])
@@ -186,7 +188,7 @@ def main():
             'Verified relative finger/object template, rigidly registered to current object pose; not an accepted motion'),
         object_position_bound_m=.1,root_position_bounds_m=[.2,.2,.3],
         native_actuator_bounds=True,contact_count=len(ra),scene_modified=False,
-        contact_regions=a.contact_regions,coherent_stance_translation_bounds_m=[-.2,.2],finite_support_polygons=True,
+        contact_regions=a.contact_regions,contact_region_bounds_m=patch_bounds,coherent_stance_translation_bounds_m=[-.2,.2],finite_support_polygons=True,
         clearance=clearance,clearance_seed_sha256=digest(a.clearance_seed.expanduser()) if a.clearance_seed else None,
         dense_image_landmarks=len(image_rows),
         input_sha256={str(x.resolve()):digest(x) for x in [hpath,reference,source/'scene.xml',native_model,source/'object_motion.npz',alignment_path,arrays_path,template_path]},

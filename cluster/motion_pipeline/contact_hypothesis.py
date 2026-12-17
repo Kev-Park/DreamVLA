@@ -106,11 +106,15 @@ def main():
         center=object_point-face[:3]*(face[:3]@object_point+face[3])
         tangent=np.cross(face[:3],[0,0,1] if abs(face[2])<.9 else [1,0,0]);tangent/=np.linalg.norm(tangent)
         bitangent=np.cross(face[:3],tangent)
+        face_points=points[np.abs(points@face[:3]+face[3])<1e-5]
+        uv=(face_points-center)@np.stack([tangent,bitangent],axis=1)
         contacts.append(dict(body=c['robot_body'],object_geom=c['object_geom'],
             robot_local_point=((hand_point-d.xpos[bid])@d.xmat[bid].reshape(3,3)).tolist(),
             object_local_point=object_point.tolist(),object_local_normal=inward.tolist(),gap_m=c['gap_m'],
             patch=dict(center=center.tolist(),tangent=tangent.tolist(),bitangent=bitangent.tolist(),
-                       inward_normal=(-face[:3]).tolist(),hull_planes=planes.tolist(),radius_m=.005)))
+                       inward_normal=(-face[:3]).tolist(),hull_planes=planes.tolist(),
+                       uv_bounds_m=[uv.min(0).tolist(),uv.max(0).tolist()],
+                       region_provenance='Full unchanged native support face containing the verified source grasp point')))
     # Exact independent rigid-object dynamics body, preserving its inertial frame.
     root=ET.parse(out/'optimization_scene.xml').getroot();world=root.find('worldbody')
     obj=copy.deepcopy(next(b for b in world.findall('body') if b.get('name')==spec['object_body']))
