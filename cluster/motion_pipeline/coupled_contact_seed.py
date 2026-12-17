@@ -181,7 +181,8 @@ def main():
         supported_surfaces={f['surface'] for f in h['feet']}
         axis_var,axis_guess,offset_var,offset_guess,clearance_fn,cut_audit,clearance=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,
             saved['robot'][:,0],saved['object'][:,0],{s['geom']:s['normal'] for name,s in h['surfaces'].items() if name in supported_surfaces},retained_pairs,
-              (previous_report.get('clearance') or {}).get('next_vertex_cuts',(previous_report.get('clearance') or {}).get('active_vertex_cuts',{})))
+              (previous_report.get('clearance') or {}).get('next_vertex_cuts',(previous_report.get('clearance') or {}).get('active_vertex_cuts',{})),
+              [x['pair'] for x in previous_report.get('native_penetrations',[])] if len(previous_report.get('native_penetrations',[]))<=4 else [])
         x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis_var]=axis_guess;x0[offset_var]=offset_guess
     receipt=dict(status='compiled',purpose='physical contact seed, not full trajectory',
         source_frame=a.frame,variables=nlp.nx,compile_seconds=time.monotonic()-start,
