@@ -40,7 +40,7 @@ def main():
     import casadi as ca
     from anyto.unified.spec import MotionSpec,PhaseSpec,DimensionlessCostCfg,RefTrackGoal,CustomKnotConstraint,BoxGoal,ClearanceSpec
     from anyto.unified.compiler import compile_motion,pack_initial_guess,unpack_motion
-    from anyto.collocation import run_ipopt_nlp,sample_coupled_250hz
+    from anyto.collocation import run_ipopt_nlp,sample_coupled_250hz,default_ipopt_opts
     from anyto.math import poly
     spec=json.loads(args.spec.read_text());out=args.output.expanduser();out.mkdir(parents=True,exist_ok=False)
     paths={k:Path(spec[k]).expanduser() for k in ('embodiment','contacts','seed','source','reference','alignment')}
@@ -193,7 +193,14 @@ def main():
                       motion_generated=False,solver_run=False)
         save(out/'report.json',report)
         return
-    x,meta=run_ipopt_nlp(nlp,x0,tag=spec['name'],max_iter=1500,tol=1e-6,verbose=True,ipopt=report['solver_options'])
+    setup_started=time.monotonic()
+    solver=nlp.solver(default_ipopt_opts(max_iter=1500,tol=1e-6,verbose=True,extra=report['solver_options']))
+    setup_seconds=time.monotonic()-setup_started
+    print('SOLVER_SETUP_SECONDS',setup_seconds,flush=True)
+    x,meta=run_ipopt_nlp(nlp,x0,tag=spec['name'],max_iter=1500,tol=1e-6,verbose=True,
+                         ipopt=report['solver_options'],solver=solver)
+    meta['setup_s']=setup_seconds;meta['wall_s']+=setup_seconds
+    save(out/'solver_timing.json',{k:v for k,v in solver.stats().items() if k.startswith(('t_','n_call_'))})
     save(out/'final_constraint_diagnostics.json',inspect(nlp,x,groups))
     np.savez(out/'optimizer_state.npz',x=x);save(out/'solver_meta.json',meta)
     solution=unpack_motion(compiled,x);item=solution[0];flat=dict(T=item['T'],name=item['name'])
