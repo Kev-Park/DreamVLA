@@ -28,7 +28,7 @@ def set_native_state(model,data,robot,q,o,registration):
     kinematics(model,data)
 
 
-def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,initial_object,support_surfaces,required_pairs=()):
+def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,initial_object,support_surfaces,required_pairs=(),cut_history=None):
     import casadi as ca
     from anyto.refine import _prepare_pair_bounds,_active_candidate_pairs
     R=np.asarray(registration['rotation']);t=np.asarray(registration['translation'])
@@ -91,16 +91,6 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
         rr,_,rf=robot.tree.sx_frames_fk(q);orr,_,of=obj.tree.sx_frames_fk(o)
         trees={'robot':(robot,rr,rf),'object':(obj,orr,of)}
         return ca.vertcat(*[-ca.mmax(projection_bounds(a,n[:,i],trees))-ca.mmax(projection_bounds(b,-n[:,i],trees)) for i,(a,b) in enumerate(descriptions)])
-    # Aggregate each exact support envelope instead of creating tens of thousands
-    # of redundant vertex inequalities. Same feasible set; nonsmooth face switches
-    # remain explicit and the independent native audit is mandatory.
-    for i,(a,b) in enumerate(descriptions):
-        def separating_pair(q,o,n,offset,a=a,b=b):
-            rr,_,rf=robot.tree.sx_frames_fk(q);orr,_,of=obj.tree.sx_frames_fk(o)
-            trees={'robot':(robot,rr,rf),'object':(obj,orr,of)}
-            return [(ca.mmax(projection_bounds(a,n,trees))-offset,-np.inf,0),
-                    (ca.mmax(projection_bounds(b,-n,trees))+offset,-np.inf,0)]
-        nlp.subject_to(separating_pair,[rq,oq,axis_var[:,i:i+1],offset_var[i:i+1]])
     qsym=ca.SX.sym('q',robot.nq);osym=ca.SX.sym('o',obj.nq);nsym=ca.SX.sym('axis',3,len(active))
     evaluator=ca.Function('native_separation_gaps',[qsym,osym,nsym],[gaps(qsym,osym,nsym)])
     rr,_,rf=robot.tree.sx_frames_fk(ca.DM(initial_robot));orr,_,of=obj.tree.sx_frames_fk(ca.DM(initial_object))
@@ -125,6 +115,38 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
     for i in free_axes:
         direction=ca.DM(axes[i])
         nlp.subject_to(lambda n,direction=direction:[(ca.dot(direction,n),.5,np.inf)],[axis_var[:,i:i+1]])
+    # Smooth inner approximation with explicit full-support separation audit.
+    # Omitted vertices are never treated as verified clearance.
+    cut_history=cut_history or {};working_cuts={};full_rows=0;selected_rows=0
+    for i,(a,b) in enumerate(descriptions):
+        key='|'.join(model.geom(g).name for g in active[i]);old=cut_history.get(key,{})
+        chosen={}
+        for label,desc,direction in (('a',a,axes[i]),('b',b,-axes[i])):
+            values=np.asarray(ca.evalf(projection_bounds(desc,ca.DM(direction),trees))).ravel();full_rows+=len(values)
+            indices=set(old.get(label,[]))
+            indices.update(np.argsort(values)[-min(4,len(values)):].tolist())
+            if any(j<0 or j>=len(values) for j in indices):raise ValueError('Native vertex ordering changed')
+            chosen[label]=sorted(indices);selected_rows+=len(indices)
+        working_cuts[key]=chosen
+        def separating_pair(q,o,n,offset,a=a,b=b,chosen=chosen):
+            rr,_,rf=robot.tree.sx_frames_fk(q);orr,_,of=obj.tree.sx_frames_fk(o)
+            current={'robot':(robot,rr,rf),'object':(obj,orr,of)}
+            return [(projection_bounds(a,n,current)[chosen['a']]-offset,-np.inf,0),
+                    (projection_bounds(b,-n,current)[chosen['b']]+offset,-np.inf,0)]
+        nlp.subject_to(separating_pair,[rq,oq,axis_var[:,i:i+1],offset_var[i:i+1]])
+    def audit_cuts(q,o,n,offset):
+        rr,_,rf=robot.tree.sx_frames_fk(ca.DM(q));orr,_,of=obj.tree.sx_frames_fk(ca.DM(o))
+        current={'robot':(robot,rr,rf),'object':(obj,orr,of)};expanded={};worst=0.;violations=[]
+        for i,(a,b) in enumerate(descriptions):
+            key='|'.join(model.geom(g).name for g in active[i]);expanded[key]={}
+            for label,desc,direction,sign in (('a',a,n[:,i],-1),('b',b,-n[:,i],1)):
+                values=np.asarray(ca.evalf(projection_bounds(desc,ca.DM(direction),current))).ravel()+sign*float(offset[i,0])
+                old=set(working_cuts[key][label]);missing=[j for j in range(len(values)) if j not in old and values[j]>1e-7]
+                missing.sort(key=lambda j:values[j],reverse=True)
+                if missing:
+                    worst=max(worst,float(values[missing[0]]));violations.append(dict(pair=key,side=label,maximum_omitted_violation_m=float(values[missing[0]])))
+                expanded[key][label]=sorted(old|set(missing[:8]))
+        return dict(next_vertex_cuts=expanded,maximum_omitted_vertex_violation_m=worst,omitted_vertex_failures=violations)
     offsets=np.array([.5*(float(ca.evalf(ca.mmax(projection_bounds(a,ca.DM(axes[i]),trees))))-
                          float(ca.evalf(ca.mmax(projection_bounds(b,-ca.DM(axes[i]),trees))))) for i,(a,b) in enumerate(descriptions)])[:,None]
     initial_gaps=np.asarray(evaluator(initial_robot,initial_object,np.array(axes).T)).ravel()
@@ -142,9 +164,9 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
             axis=axes[i].tolist()))
     maximum_transform_error=max(row['symbolic_vs_native_support_error_m'] for row in diagnostics)
     if maximum_transform_error>1e-8:raise ValueError(f'Symbolic/native support mismatch: {maximum_transform_error}')
-    return axis_var,np.array(axes).T,offset_var,offsets,evaluator,dict(active_pairs=len(active),total_native_pairs=len(pairs),
+    return axis_var,np.array(axes).T,offset_var,offsets,evaluator,audit_cuts,dict(active_pairs=len(active),total_native_pairs=len(pairs),
         pairs=[[model.geom(a).name,model.geom(b).name] for a,b in active],retained_pairs=len(retained),broadphase_margin_m=.02,
-        formulation='nonzero hemisphere-axis exact maximum-support; no unit-sphere equality',fixed_support_axes=len(active)-len(free_axes),fixed_inner_axes=len(active)-len(free_axes),minimum_axis_projection=.5,
+        formulation='smooth vertex cutting-plane relaxation; full omitted-vertex audit required',active_vertex_cuts=working_cuts,full_support_rows=full_rows,selected_support_rows=selected_rows,fixed_support_axes=len(active)-len(free_axes),fixed_inner_axes=len(active)-len(free_axes),minimum_axis_projection=.5,
         minimum_initial_separation_m=float(initial_gaps.min()),
         maximum_initial_support_vs_native_gap_difference_m=max([abs(float(initial_gaps[i])-native_gaps[i]) for i in range(len(active)) if not uncertain_axes[i]] or [0.]),
-        reoriented_axis_count=len(flipped_axes),initial_pair_diagnostics=diagnostics,exact_convex_support=True,global_scene_clearance_certified=False)
+        reoriented_axis_count=len(flipped_axes),initial_pair_diagnostics=diagnostics,exact_convex_support_audit=True,all_vertices_constrained=False,global_scene_clearance_certified=False)

@@ -179,8 +179,9 @@ def main():
         previous_report=json.loads((a.clearance_seed.expanduser().parent/'report.json').read_text())
         retained_pairs=(previous_report.get('clearance') or {}).get('pairs',[])
         supported_surfaces={f['surface'] for f in h['feet']}
-        axis_var,axis_guess,offset_var,offset_guess,clearance_fn,clearance=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,
-            saved['robot'][:,0],saved['object'][:,0],{s['geom']:s['normal'] for name,s in h['surfaces'].items() if name in supported_surfaces},retained_pairs)
+        axis_var,axis_guess,offset_var,offset_guess,clearance_fn,cut_audit,clearance=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,
+            saved['robot'][:,0],saved['object'][:,0],{s['geom']:s['normal'] for name,s in h['surfaces'].items() if name in supported_surfaces},retained_pairs,
+              (previous_report.get('clearance') or {}).get('next_vertex_cuts',(previous_report.get('clearance') or {}).get('active_vertex_cuts',{})))
         x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis_var]=axis_guess;x0[offset_var]=offset_guess
     receipt=dict(status='compiled',purpose='physical contact seed, not full trajectory',
         source_frame=a.frame,variables=nlp.nx,compile_seconds=time.monotonic()-start,
@@ -254,6 +255,7 @@ def main():
         root_displacement_m=float(np.linalg.norm(q[:3]-qr[:3])),
         object_displacement_m=float(np.linalg.norm(o[:3]-qo[:3])))
     if axis_var is not None:
+        receipt['clearance'].update(cut_audit(q,o,solution[axis_var],solution[offset_var]))
         receipt['minimum_constrained_separation_m']=float(np.asarray(clearance_fn(q,o,solution[axis_var])).min())
         receipt['maximum_separation_axis_norm_error']=float(np.max(abs(np.linalg.norm(solution[axis_var],axis=0)-1)))
     (out/'report.json').write_text(json.dumps(receipt,indent=2,default=lambda x:x.tolist() if isinstance(x,np.ndarray) else float(x)))
