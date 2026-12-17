@@ -35,15 +35,17 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
     set_native_state(model,data,robot,initial_robot,initial_object,registration)
     pairs=native_collision_pairs(model,'pelvis','demo_object')
     pa,radii=_prepare_pair_bounds(model,pairs)
-    active=[];axes=[];cache={};native_gaps=[]
+    active=[];axes=[];cache={};native_gaps=[];uncertain_axes=[];censored=[]
     # Retain previously constrained pairs across active-set refreshes.
     retained={tuple(sorted((model.geom(a).id,model.geom(b).id))) for a,b in required_pairs}
     if not retained.issubset(set(pairs)):raise ValueError('Historical pair outside native collision coverage')
     candidates=set(map(tuple,_active_candidate_pairs(model,data,pa,radii,.02)))|retained
     for a,b in sorted(candidates):
-        witness=np.zeros(6);gap=mujoco.mj_geomDistance(model,data,int(a),int(b),100.,witness)
+        witness=np.zeros(6);gap=mujoco.mj_geomDistance(model,data,int(a),int(b),.02,witness)
         if gap>=.02 and (a,b) not in retained:continue
-        normal=(witness[3:]-witness[:3])/gap if abs(gap)>1e-9 else data.geom_xpos[b]-data.geom_xpos[a]
+        uncertain=gap>=.02 or abs(gap)<1e-9 or abs(np.linalg.norm(witness[3:]-witness[:3])-abs(gap))>1e-5
+        normal=data.geom_xpos[b]-data.geom_xpos[a] if uncertain else (witness[3:]-witness[:3])/gap
+        uncertain_axes.append(uncertain);censored.append(gap>=.02)
         if np.linalg.norm(normal)<1e-9:raise ValueError('Cannot initialize separation axis for coincident colliders')
         axes.append(R@normal/np.linalg.norm(normal));active.append((int(a),int(b)));native_gaps.append(float(gap))
     axis_var=nlp.var(3,len(active),lb=-1.,ub=1.)
@@ -111,7 +113,13 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
         def separation(axis):
             n=ca.DM(axis)
             return -float(ca.evalf(ca.mmax(projection_bounds(a,n,trees))))-float(ca.evalf(ca.mmax(projection_bounds(b,-n,trees))))
-        if separation(-axes[i])>separation(axes[i]):axes[i]=-axes[i];flipped_axes.append(i)
+        original=axes[i].copy()
+        candidates=[original,-original]
+        if uncertain_axes[i]:candidates.extend(list(np.eye(3))+list(-np.eye(3)))
+        axes[i]=max(candidates,key=separation)
+        if separation(axes[i])>separation(original)+1e-12:flipped_axes.append(i)
+        if censored[i] and separation(axes[i])<0:
+            raise ValueError(f'No verified separator for retained distant pair {active[i]}; do not fabricate a zero-distance constraint')
     for i,axis in enumerate(axes):nlp.bound(axis_var[:,i],axis,axis)
     offsets=np.array([.5*(float(ca.evalf(ca.mmax(projection_bounds(a,ca.DM(axes[i]),trees))))-
                          float(ca.evalf(ca.mmax(projection_bounds(b,-ca.DM(axes[i]),trees))))) for i,(a,b) in enumerate(descriptions)])[:,None]
@@ -123,7 +131,7 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
         actual_a=dict(a,owner='static');actual_b=dict(b,owner='static')
         native_support_gap=-support(actual_a,n)-support(actual_b,-n)
         diagnostics.append(dict(pair=[model.geom(g).name for g in active[i]],
-            native_gap_m=native_gaps[i],symbolic_gap_m=float(initial_gaps[i]),
+            native_gap_m=native_gaps[i],native_distance_censored=censored[i],witness_fallback=uncertain_axes[i],symbolic_gap_m=float(initial_gaps[i]),
             native_transform_support_gap_m=native_support_gap,
             flipped_axis_gap_m=-support(a,-n)-support(b,n),
             symbolic_vs_native_support_error_m=max(abs(support(a,n)-support(actual_a,n)),abs(support(b,-n)-support(actual_b,-n))),
@@ -134,5 +142,5 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
         pairs=[[model.geom(a).name,model.geom(b).name] for a,b in active],retained_pairs=len(retained),broadphase_margin_m=.02,
         formulation='fixed-axis exact maximum-support inner solve; refresh axes between solves',fixed_support_axes=len(active)-len(free_axes),fixed_inner_axes=len(active),
         minimum_initial_separation_m=float(initial_gaps.min()),
-        maximum_initial_support_vs_native_gap_difference_m=float(np.max(abs(initial_gaps-np.asarray(native_gaps)))),
+        maximum_initial_support_vs_native_gap_difference_m=max([abs(float(initial_gaps[i])-native_gaps[i]) for i in range(len(active)) if not uncertain_axes[i]] or [0.]),
         reoriented_axis_count=len(flipped_axes),initial_pair_diagnostics=diagnostics,exact_convex_support=True,global_scene_clearance_certified=False)
