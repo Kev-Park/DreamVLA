@@ -4,6 +4,25 @@ User approval: December 16, 2026. One specification, runner and report format
 replace clip-specific optimizer variants. Scene visuals and source artifacts stay
 immutable. All six clips remain in scope; clips03/05 are initial integration cases.
 
+## Initial retargeting decision — December 17, 2026
+
+The user selected Holosoma for initial retargeting. Future comparisons start
+from original extracted human motion and use Holosoma's interaction-mesh
+retargeter, not `retarget_demo_g1.py` or accumulated v8–v12 robot corrections.
+`prepare_holosoma` converts original GVHMR SMPL24 body joints to the documented
+22-joint, Z-up Holosoma SMPL-X input without smoothing, grounding, or scaling.
+It requires explicit human-height provenance and preserves all timestamps.
+This converter does not claim an end-to-end retargeting result.
+
+Freeze one Holosoma body recipe across extractors for the blind comparison.
+Keep body extraction and body retargeting comparisons separate. The body's
+29-DoF G1 mapping does not infer DreamControl finger motion. Fingers, moving
+objects, full room collision integration and AnyTO refinement are subsequent
+stages with separate receipts. Record and invert Holosoma's floor normalization
+and scale before placing outputs into the fixed reconstructed room. Do not
+rescale the scene or hide method-specific corrections in the comparison.
+See `MOTION_EXTRACTION_COMPARISON.md` for the agreed direction and review plan.
+
 ## Stages and honest status
 
 Implemented first: model preflight and AnyTO whole-trajectory geometric refinement.
