@@ -96,10 +96,21 @@ def main():
     for c in grasp['contacts']:
         bid=m.body(c['robot_body']).id;point=np.asarray(c['point']);normal=np.asarray(c['normal'])
         hand_point=point-normal*c['gap_m']
+        object_point=(point-d.xpos[oid])@d.xmat[oid].reshape(3,3)
+        inward=normal@d.xmat[oid].reshape(3,3)
+        points=(vertices(m,d,m.geom(c['object_geom']).id)-d.xpos[oid])@d.xmat[oid].reshape(3,3)
+        planes=ConvexHull(points).equations
+        candidates=[i for i,e in enumerate(planes) if abs(e[:3]@object_point+e[3])<1e-5]
+        if not candidates:raise ValueError('No native support face at verified grasp point')
+        face=planes[min(candidates,key=lambda i:planes[i,:3]@inward)]
+        center=object_point-face[:3]*(face[:3]@object_point+face[3])
+        tangent=np.cross(face[:3],[0,0,1] if abs(face[2])<.9 else [1,0,0]);tangent/=np.linalg.norm(tangent)
+        bitangent=np.cross(face[:3],tangent)
         contacts.append(dict(body=c['robot_body'],object_geom=c['object_geom'],
             robot_local_point=((hand_point-d.xpos[bid])@d.xmat[bid].reshape(3,3)).tolist(),
-            object_local_point=((point-d.xpos[oid])@d.xmat[oid].reshape(3,3)).tolist(),
-            object_local_normal=(normal@d.xmat[oid].reshape(3,3)).tolist(),gap_m=c['gap_m']))
+            object_local_point=object_point.tolist(),object_local_normal=inward.tolist(),gap_m=c['gap_m'],
+            patch=dict(center=center.tolist(),tangent=tangent.tolist(),bitangent=bitangent.tolist(),
+                       inward_normal=(-face[:3]).tolist(),hull_planes=planes.tolist(),radius_m=.005)))
     # Exact independent rigid-object dynamics body, preserving its inertial frame.
     root=ET.parse(out/'optimization_scene.xml').getroot();world=root.find('worldbody')
     obj=copy.deepcopy(next(b for b in world.findall('body') if b.get('name')==spec['object_body']))

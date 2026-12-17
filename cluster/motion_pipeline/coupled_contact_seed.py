@@ -21,6 +21,7 @@ def main():
     p.add_argument('output',type=Path);p.add_argument('--frame',type=int,required=True)
     p.add_argument('--alignment',type=Path,required=True)
     p.add_argument('--audit-state',type=Path,help='Audit an existing saved numerical state without repeating optimization')
+    p.add_argument('--contact-regions',action='store_true',help='Solve contact locations within verified native surface patches')
     a=p.parse_args();upstream()
     import casadi as ca
     from anyto.robot import Robot
@@ -53,7 +54,7 @@ def main():
     for index,c in enumerate(h['grasp_contacts']):
         ra.append(robot.add_contact_frame(f'finger_{index}',c['body'],c['robot_local_point']))
         ob.append(obj.add_contact_frame(f'grasp_{index}',h['object_body'],c['object_local_point']))
-        normals.append(np.asarray(c['object_local_normal']))
+        normals.append(np.asarray(c['patch']['inward_normal'] if a.contact_regions else c['object_local_normal']))
     def cone(q,f):
         rotation=_quat_to_mat_sx(q[3:7]);rows=[]
         for j,n in enumerate(normals):
@@ -70,6 +71,7 @@ def main():
     rq=nlp.var(robot.nq,1);oq=nlp.var(obj.nq,1)
     foot_force=nlp.var(3*sum(len(x[0]) for x in supports),1)
     hand_force=nlp.var(3*len(ra),1)
+    patch_vars=nlp.var(2*len(ra),1,lb=-.005,ub=.005) if a.contact_regions else None
     nlp.bound(rq[robot.iq],robot.qlo[:,None],robot.qhi[:,None])
     nlp.bound(rq[:3],(qr[:3]-[.2,.2,.3])[:,None],(qr[:3]+[.2,.2,.3])[:,None])
     nlp.bound(oq[:3],(qo[:3]-.1)[:,None],(qo[:3]+.1)[:,None])
@@ -78,7 +80,7 @@ def main():
     for i,name in enumerate(robot.names):
         if name in limits:
             lower[i]=max(lower[i],limits[name][0]);upper[i]=min(upper[i],limits[name][1])
-    def constraints(q,o,ff,hf):
+    def constraints(q,o,ff,hf,uv=None):
         rr,rp,rf=robot.tree.sx_frames_fk(q);orr,orp,of=obj.tree.sx_frames_fk(o)
         rload=ca.SX.zeros(robot.nv);oload=ca.SX.zeros(obj.nv);rows=[];index=0
         for ids,foot,surface in supports:
@@ -93,8 +95,13 @@ def main():
         for j,(rid,oid) in enumerate(zip(ra,ob)):
             f=hf[3*j:3*j+3]
             rload-=robot.tree.sx_frame_jacobian_lwa(rr,rp,rf[rid],rid)[:3,:].T@f
-            oload+=obj.tree.sx_frame_jacobian_lwa(orr,orp,of[oid],oid)[:3,:].T@f
-            rows.append((rf[rid]-of[oid],-1e-5,1e-5))
+            point=of[oid]
+            if uv is not None:
+                patch=h['grasp_contacts'][j]['patch']
+                local=ca.DM(patch['center'])+uv[2*j]*ca.DM(patch['tangent'])+uv[2*j+1]*ca.DM(patch['bitangent'])
+                point=o[:3]+_quat_to_mat_sx(o[3:7])@local
+            oload+=obj.tree.sx_frame_jacobian_lwa(orr,orp,point,oid)[:3,:].T@f
+            rows.append((rf[rid]-point,-1e-5,1e-5))
         rtau=robot.tree.sx_rnea(q,ca.SX.zeros(robot.nv),ca.SX.zeros(robot.nv))-rload
         otau=obj.tree.sx_rnea(o,ca.SX.zeros(obj.nv),ca.SX.zeros(obj.nv))-oload
         rows.extend([(rtau[:6]/(robot.mass*9.81),0,0),(otau/(obj.mass*9.81),0,0),
@@ -103,8 +110,13 @@ def main():
         for side in ('left','right'):
             forces=[hf[3*j:3*j+3] for j,c in enumerate(h['grasp_contacts']) if c['body'].startswith(side)]
             rows.append((sum(ca.sqrt(ca.sumsqr(f)+1e-12) for f in forces),0,50.))
+        if uv is not None:
+            for j,c in enumerate(h['grasp_contacts']):
+                patch=c['patch'];planes=np.asarray(patch['hull_planes'])
+                local=ca.DM(patch['center'])+uv[2*j]*ca.DM(patch['tangent'])+uv[2*j+1]*ca.DM(patch['bitangent'])
+                rows.append((ca.DM(planes[:,:3])@local+ca.DM(planes[:,3]),-np.inf,1e-7))
         return rows
-    nlp.subject_to(constraints,[rq,oq,foot_force,hand_force])
+    nlp.subject_to(constraints,[rq,oq,foot_force,hand_force]+([patch_vars] if patch_vars is not None else []))
     alignment_path=a.alignment.expanduser();alignment=json.loads(alignment_path.read_text())
     registered_view=alignment['registered_view']
     assert np.allclose(registered_view['rigid_transform']['rotation'],R,atol=1e-8)
@@ -146,6 +158,7 @@ def main():
         initialization='Verified relative finger/object template, rigidly registered to current object pose; not an accepted motion',
         object_position_bound_m=.1,root_position_bounds_m=[.2,.2,.3],
         native_actuator_bounds=True,contact_count=len(ra),scene_modified=False,
+        contact_regions=a.contact_regions,
         dense_image_landmarks=len(image_rows),
         input_sha256={str(x.resolve()):digest(x) for x in [hpath,reference,source/'scene.xml',source/'object_motion.npz',alignment_path,arrays_path,template_path]},
         accepted=False,trajectory_solved=False,
@@ -156,18 +169,22 @@ def main():
         saved=np.load(a.audit_state.expanduser());solution=x0.copy()
         for key,indices in (('robot',rq),('object',oq),('foot_force',foot_force),('hand_force',hand_force)):
             solution[indices]=saved[key]
+        if patch_vars is not None:solution[patch_vars]=saved['patch_offsets']
         meta=dict(ok=False,status='Audited_existing_unconverged_state',state_sha256=digest(a.audit_state.expanduser()))
     else:
         solution,meta=run_ipopt_nlp(nlp,x0,tag='contact_seed',max_iter=1500,tol=1e-6,verbose=True,
             ipopt={'ipopt.max_cpu_time':480.})
     (out/'solver_meta.json').write_text(json.dumps(meta))
     result={'robot':solution[rq],'object':solution[oq]}
-    np.savez(out/'optimizer_state.npz',**result,foot_force=solution[foot_force],hand_force=solution[hand_force])
+    np.savez(out/'optimizer_state.npz',**result,foot_force=solution[foot_force],hand_force=solution[hand_force],
+             patch_offsets=solution[patch_vars] if patch_vars is not None else np.empty(0))
     q=result['robot'][:,0];o=result['object'][:,0]
     labels=[f'{foot["body"]}_{j}_{kind}' for ids,foot,_ in supports for j in range(len(ids)) for kind in ('surface','position_xy','friction')]
     labels += [f'finger_{j}_{c["body"]}' for j,c in enumerate(h['grasp_contacts'])]
     labels += ['robot_base_equilibrium','object_equilibrium','actuator_torque_bounds','finger_friction','robot_quaternion','object_quaternion','left_force_cap','right_force_cap']
-    evaluated=constraints(ca.DM(q),ca.DM(o),ca.DM(solution[foot_force]),ca.DM(solution[hand_force]))
+    if patch_vars is not None:labels += [f'contact_patch_{j}' for j in range(len(ra))]
+    evaluated=constraints(ca.DM(q),ca.DM(o),ca.DM(solution[foot_force]),ca.DM(solution[hand_force]),
+                          ca.DM(solution[patch_vars]) if patch_vars is not None else None)
     assert len(labels)==len(evaluated)
     residuals=[]
     for label,(value,lo,hi) in zip(labels,evaluated):
