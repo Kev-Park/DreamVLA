@@ -56,6 +56,10 @@ try:
             for f,q in enumerate(motion['qpos']):
                 if not sequential_source:cap.set(cv2.CAP_PROP_POS_MSEC,1000*f/fps)
                 ok,original=cap.read()
+                if sequential_source and abs(cap.get(cv2.CAP_PROP_POS_MSEC)-1000*f/fps)>.5:
+                    # Nominal FPS alone does not establish constant timestamps.
+                    sequential_source=False
+                    cap.set(cv2.CAP_PROP_POS_MSEC,1000*f/fps);ok,original=cap.read()
                 if not ok:raise RuntimeError(f'Source ended at frame {f}')
                 original=cv2.cvtColor(cv2.resize(original,(610,480)),cv2.COLOR_BGR2RGB)
                 data.qpos[:]=q;data.mocap_pos[0]=obj['position'][f];data.mocap_quat[0]=obj['quaternion_wxyz'][f]
