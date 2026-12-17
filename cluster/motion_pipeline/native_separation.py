@@ -102,9 +102,21 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
     offsets=np.array([.5*(float(ca.evalf(ca.mmax(projection_bounds(a,ca.DM(axes[i]),trees))))-
                          float(ca.evalf(ca.mmax(projection_bounds(b,-ca.DM(axes[i]),trees))))) for i,(a,b) in enumerate(descriptions)])[:,None]
     initial_gaps=np.asarray(evaluator(initial_robot,initial_object,np.array(axes).T)).ravel()
+    diagnostics=[]
+    for i,(a,b) in enumerate(descriptions):
+        n=ca.DM(axes[i])
+        def support(desc,axis):return float(ca.evalf(ca.mmax(projection_bounds(desc,axis,trees))))
+        actual_a=dict(a,owner='static');actual_b=dict(b,owner='static')
+        native_support_gap=-support(actual_a,n)-support(actual_b,-n)
+        diagnostics.append(dict(pair=[model.geom(g).name for g in active[i]],
+            native_gap_m=native_gaps[i],symbolic_gap_m=float(initial_gaps[i]),
+            native_transform_support_gap_m=native_support_gap,
+            flipped_axis_gap_m=-support(a,-n)-support(b,n),
+            symbolic_vs_native_support_error_m=max(abs(support(a,n)-support(actual_a,n)),abs(support(b,-n)-support(actual_b,-n))),
+            axis=axes[i].tolist()))
     return axis_var,np.array(axes).T,offset_var,offsets,evaluator,dict(active_pairs=len(active),total_native_pairs=len(pairs),
         pairs=[[model.geom(a).name,model.geom(b).name] for a,b in active],
         formulation='smooth vertex/primitive epigraph',fixed_support_axes=len(active)-len(free_axes),
         minimum_initial_separation_m=float(initial_gaps.min()),
         maximum_initial_support_vs_native_gap_difference_m=float(np.max(abs(initial_gaps-np.asarray(native_gaps)))),
-        exact_convex_support=True,global_scene_clearance_certified=False)
+        initial_pair_diagnostics=diagnostics,exact_convex_support=True,global_scene_clearance_certified=False)
