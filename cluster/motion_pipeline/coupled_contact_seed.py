@@ -169,8 +169,11 @@ def main():
             saved[key][3:7,0]/=norm
         for key,indices in (('robot',rq),('object',oq),('foot_force',foot_force),('hand_force',hand_force),('patch_offsets',patch_vars)):
             x0[indices]=saved[key]
+        previous_report=json.loads((a.clearance_seed.expanduser().parent/'report.json').read_text())
+        retained_pairs=(previous_report.get('clearance') or {}).get('pairs',[])
+        supported_surfaces={f['surface'] for f in h['feet']}
         axis_var,axis_guess,offset_var,offset_guess,clearance_fn,clearance=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,
-            saved['robot'][:,0],saved['object'][:,0],{s['geom']:s['normal'] for s in h['surfaces'].values()})
+            saved['robot'][:,0],saved['object'][:,0],{s['geom']:s['normal'] for name,s in h['surfaces'].items() if name in supported_surfaces},retained_pairs)
         x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis_var]=axis_guess;x0[offset_var]=offset_guess
     receipt=dict(status='compiled',purpose='physical contact seed, not full trajectory',
         source_frame=a.frame,variables=nlp.nx,compile_seconds=time.monotonic()-start,

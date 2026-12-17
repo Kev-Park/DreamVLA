@@ -27,7 +27,7 @@ def set_native_state(model,data,robot,q,o,registration):
     kinematics(model,data)
 
 
-def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,initial_object,support_surfaces):
+def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,initial_object,support_surfaces,required_pairs=()):
     import casadi as ca
     from anyto.refine import _prepare_pair_bounds,_active_candidate_pairs
     R=np.asarray(registration['rotation']);t=np.asarray(registration['translation'])
@@ -35,9 +35,13 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
     pairs=native_collision_pairs(model,'pelvis','demo_object')
     pa,radii=_prepare_pair_bounds(model,pairs)
     active=[];axes=[];cache={};native_gaps=[]
-    for a,b in _active_candidate_pairs(model,data,pa,radii,.005):
-        witness=np.zeros(6);gap=mujoco.mj_geomDistance(model,data,int(a),int(b),.005,witness)
-        if gap>=.005:continue
+    # Retain previously constrained pairs across active-set refreshes.
+    retained={tuple(sorted((model.geom(a).id,model.geom(b).id))) for a,b in required_pairs}
+    if not retained.issubset(set(pairs)):raise ValueError('Historical pair outside native collision coverage')
+    candidates=set(map(tuple,_active_candidate_pairs(model,data,pa,radii,.02)))|retained
+    for a,b in sorted(candidates):
+        witness=np.zeros(6);gap=mujoco.mj_geomDistance(model,data,int(a),int(b),100.,witness)
+        if gap>=.02 and (a,b) not in retained:continue
         normal=(witness[3:]-witness[:3])/gap if abs(gap)>1e-9 else data.geom_xpos[b]-data.geom_xpos[a]
         if np.linalg.norm(normal)<1e-9:raise ValueError('Cannot initialize separation axis for coincident colliders')
         axes.append(R@normal/np.linalg.norm(normal));active.append((int(a),int(b)));native_gaps.append(float(gap))
@@ -127,7 +131,7 @@ def add_clearance(nlp,robot,obj,model,data,registration,rq,oq,initial_robot,init
     maximum_transform_error=max(row['symbolic_vs_native_support_error_m'] for row in diagnostics)
     if maximum_transform_error>1e-8:raise ValueError(f'Symbolic/native support mismatch: {maximum_transform_error}')
     return axis_var,np.array(axes).T,offset_var,offsets,evaluator,dict(active_pairs=len(active),total_native_pairs=len(pairs),
-        pairs=[[model.geom(a).name,model.geom(b).name] for a,b in active],
+        pairs=[[model.geom(a).name,model.geom(b).name] for a,b in active],retained_pairs=len(retained),broadphase_margin_m=.02,
         formulation='exact maximum-support epigraph; nonsmooth at face switches',fixed_support_axes=len(active)-len(free_axes),
         minimum_initial_separation_m=float(initial_gaps.min()),
         maximum_initial_support_vs_native_gap_difference_m=float(np.max(abs(initial_gaps-np.asarray(native_gaps)))),
