@@ -84,6 +84,7 @@ report={'frames':len(q),'fps':30,'source_motion_sha256':hashlib.sha256(raw.read_
  'max_root_step_m':float(np.max(np.linalg.norm(np.diff(q[:,:3],axis=0),axis=1))),
  'native_contact_max_penetration_m':worst,'native_contact_frames_over_1mm':bad_frames,
  'native_contact_pairs_over_1mm':pairs,'collision_scope':'DreamControl native collision configuration plus flat ground; no room/object or swept collision audit',
+ 'geometry_bodies':{model.geom(g).name or f'geom{g}':model.body(int(model.geom_bodyid[g])).name for g in range(model.ngeom)},
  'finger_motion':'DreamControl hands at neutral; body retargeting only','source_camera_registration':{'R':R.tolist(),'C':C.tolist(),'scale':scale,'floor_offset':offset},
  'environment':'neutral review floor; reconstructed room unchanged','dynamics_validated':False,'accepted':False}
 (out/'audit.json').write_text(json.dumps(report,indent=2));print('HOLOSOMA_REVIEW_READY',name,flush=True)
