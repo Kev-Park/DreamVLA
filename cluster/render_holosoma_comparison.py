@@ -9,15 +9,17 @@ from scipy.spatial.transform import Rotation
 
 root=Path.home()/'kevin';repo=Path(__file__).resolve().parents[1]
 study=root/'eval_videos/motion_extraction_20261217';name=sys.argv[1]
-out=study/f'holosoma_gem/review/{name}';out.mkdir(parents=True,exist_ok=True)
-raw=study/f'holosoma_gem/motions/{name}.npz';motion=np.load(raw);q=motion['qpos']
+method=sys.argv[2] if len(sys.argv)>2 else 'gem'
+out=study/f'holosoma_{method}/review/{name}';out.mkdir(parents=True,exist_ok=True)
+raw=study/f'holosoma_{method}/motions/{name}.npz';motion=np.load(raw);q=motion['qpos']
 assert q.ndim==2 and q.shape[1]==36 and np.isfinite(q).all()
-view=np.load(out/'view_inputs.npz');receipt=json.loads((study/f'holosoma_gem/inputs/{name}.receipt.json').read_text())
+view=np.load(out/'view_inputs.npz');receipt=json.loads((study/f'holosoma_{method}/inputs/{name}.receipt.json').read_text())
 assert len(q)==receipt['frames']==len(view['camera_joints'])
 scale=receipt['holosoma_scale'];offset=receipt['holosoma_floor_offset_before_scaling']
 axis=np.array(receipt['axis_rotation']);R=axis@view['camera_to_global_rotation']
-C=(axis@view['camera_global_position']-np.array([0,0,offset]))*scale
-K=view['K'];K=K[0] if K.ndim==3 else K
+C=(view['camera_global_position']@axis.T-np.array([0,0,offset]))*scale
+Rs=R if R.ndim==3 else np.tile(R,(len(q),1,1));Cs=C if C.ndim==2 else np.tile(C,(len(q),1));Ks=view['K'] if view['K'].ndim==3 else np.tile(view['K'],(len(q),1,1))
+R,C,K=Rs[0],Cs[0],Ks[0]
 donor=repo/'Sim2Real/resources/robots/g1_description/g1_29dof_with_hand.xml'
 xml=ET.parse(donor).getroot();xml.find('compiler').set('meshdir',str(donor.parent/'meshes'))
 world=xml.find('worldbody')
@@ -42,11 +44,14 @@ alt=mujoco.MjvCamera();alt.lookat[:]=np.mean(q[:,:3],axis=0);alt.lookat[2]=.72;a
 def writer(path):return subprocess.Popen(['ffmpeg','-v','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s','1830x480','-r','30','-i','-','-an','-c:v','libx264','-threads','1','-crf','20','-pix_fmt','yuv420p',str(path)],stdin=subprocess.PIPE)
 robot=writer(out/'robot_comparison.mp4');human=writer(out/'human_comparison.mp4')
 parents=[-1,0,0,0,1,2,3,4,5,6,7,8,9,9,9,12,13,14,16,17,18,19,20,21]
-worst=0.;bad_frames=0;pairs={};limit_error=0.;snapshots=[]
+worst=0.;bad_frames=0;pairs={};limit_error=0.;snapshots=[];human_snapshots=[]
 try:
  for f in range(len(q)):
   ok,im=cap.read();assert ok
   original=cv2.cvtColor(cv2.resize(im,(610,480)),cv2.COLOR_BGR2RGB)
+  R,C,K=Rs[f],Cs[f],Ks[f]
+  cam_id=model.camera('source').id;model.cam_pos[cam_id]=C;model.cam_quat[cam_id]=Rotation.from_matrix(R@np.diag([1,-1,-1])).as_quat()[[3,0,1,2]]
+  model.cam_fovy[cam_id]=np.degrees(2*np.arctan(H/(2*K[1,1])))
   data.qpos[:]=mapped[f];mujoco.mj_forward(model,data)
   renderer.update_scene(data,camera='source');front=renderer.render().copy()
   renderer.update_scene(data,camera=alt);side=renderer.render().copy()
@@ -68,17 +73,18 @@ try:
   overlay=original.copy();other=np.full_like(original,240)
   centered=p-p[0];rot=Rotation.from_euler('y',60,degrees=True).as_matrix();v=(centered@rot.T)[:,:2]*200+[305,235]
   for canvas,points in [(overlay,uv),(other,v)]:
-   for j,parent in enumerate(parents):
+   for j,parent in enumerate(parents[:len(points)]):
     if parent>=0:cv2.line(canvas,tuple(points[parent].astype(int)),tuple(points[j].astype(int)),(245,140,20),2)
    for xy in points:cv2.circle(canvas,tuple(xy.astype(int)),3,(180,40,40),-1)
   hp=[original.copy(),overlay,other]
-  for im2,label in zip(hp,['Source video','GEM 3D: source projection','GEM 3D: alternate view']):cv2.putText(im2,f'{label} | f{f}',(8,22),cv2.FONT_HERSHEY_SIMPLEX,.45,(230,100,30),1)
+  for im2,label in zip(hp,['Source video',f'{method.upper()} 3D: source projection',f'{method.upper()} 3D: alternate view']):cv2.putText(im2,f'{label} | f{f}',(8,22),cv2.FONT_HERSHEY_SIMPLEX,.45,(230,100,30),1)
   human.stdin.write(np.hstack(hp).tobytes())
-  if f in [0,len(q)//2,len(q)-1]:snapshots.append(joined)
+  if f in [0,len(q)//2,len(q)-1]:snapshots.append(joined);human_snapshots.append(np.hstack(hp))
 finally:
  cap.release();renderer.close();robot.stdin.close();human.stdin.close()
  assert robot.wait()==0 and human.wait()==0
 assert cv2.imwrite(str(out/'three_frame_comparison.jpg'),cv2.cvtColor(np.vstack(snapshots),cv2.COLOR_RGB2BGR))
+assert cv2.imwrite(str(out/'human_three_frame_comparison.jpg'),cv2.cvtColor(np.vstack(human_snapshots),cv2.COLOR_RGB2BGR))
 report={'frames':len(q),'fps':30,'source_motion_sha256':hashlib.sha256(raw.read_bytes()).hexdigest(),
  'finite':True,'joint_limit_max_violation_rad':limit_error,'root_quaternion_norm_max_error':float(np.max(np.abs(np.linalg.norm(q[:,3:7],axis=1)-1))),
  'max_body_joint_step_deg':float(np.degrees(np.max(np.abs(np.diff(q[:,7:],axis=0))))),
@@ -86,6 +92,6 @@ report={'frames':len(q),'fps':30,'source_motion_sha256':hashlib.sha256(raw.read_
  'native_contact_max_penetration_m':worst,'native_contact_frames_over_1mm':bad_frames,
  'native_contact_pairs_over_1mm':pairs,'collision_scope':'DreamControl native collision configuration plus flat ground; no room/object or swept collision audit',
  'geometry_bodies':{model.geom(g).name or f'geom{g}':model.body(int(model.geom_bodyid[g])).name for g in range(model.ngeom)},
- 'finger_motion':'DreamControl hands at neutral; body retargeting only','source_camera_registration':{'R':R.tolist(),'C':C.tolist(),'scale':scale,'floor_offset':offset},
+ 'finger_motion':'DreamControl hands at neutral; body retargeting only','method':method,'source_camera_registration':{'R_first':Rs[0].tolist(),'C_first':Cs[0].tolist(),'scale':scale,'floor_offset':offset},
  'environment':'neutral review floor; reconstructed room unchanged','dynamics_validated':False,'accepted':False}
 (out/'audit.json').write_text(json.dumps(report,indent=2));print('HOLOSOMA_REVIEW_READY',name,flush=True)
