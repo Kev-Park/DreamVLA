@@ -14,6 +14,7 @@ import traceback
 import numpy as np
 import mujoco
 from scipy.spatial.transform import Rotation, Slerp
+from scipy.spatial import ConvexHull
 
 from .runtime import upstream
 from .spec import digest
@@ -31,7 +32,7 @@ def main():
     parser.add_argument('spec',type=Path);parser.add_argument('output',type=Path)
     args=parser.parse_args();upstream()
     import casadi as ca
-    from anyto.unified.spec import MotionSpec,PhaseSpec,DimensionlessCostCfg,RefTrackGoal,CustomKnotConstraint,BoxGoal
+    from anyto.unified.spec import MotionSpec,PhaseSpec,DimensionlessCostCfg,RefTrackGoal,CustomKnotConstraint,BoxGoal,ClearanceSpec
     from anyto.unified.compiler import compile_motion,pack_initial_guess,unpack_motion
     from anyto.collocation import run_ipopt_nlp,sample_coupled_250hz
     from anyto.math import poly
@@ -79,8 +80,17 @@ def main():
     # symmetry, phase posture template, or airborne tuck/swim objective.
     cost=DimensionlessCostCfg(w_post=0.,w_post_air=0.,w_tuck=0.,w_swim=0.,
         w_sym_q=0.,w_sym_v=0.,w_np=0.,w_np_v=0.,w_hint=0.)
+    support_clearances=[];support_planes={}
+    for contact,foot in zip(contacts,h['feet']):
+        planes=ConvexHull(np.asarray(h['surfaces'][foot['surface']]['polygon'])[:,:2]).equations
+        support_planes[contact.name]=planes
+        def finite_support(q,ids=contact.frame_ids,planes=planes):
+            _,_,positions=robot.tree.sx_frames_fk(q)
+            return ca.vertcat(*[-ca.DM(planes[:,:2])@positions[fid][:2]-ca.DM(planes[:,2]) for fid in ids])
+        support_clearances.append(ClearanceSpec(bodies=('robot',),fn=finite_support,lb=-1e-7,
+            at='all',skip_first=False,skip_start_fixed=False))
     motion=MotionSpec(name=spec['name'],bodies=bodies,cost=cost,phases=(PhaseSpec(
-        name='observed_carry',n=n,T=(duration,duration),contacts=tuple(contacts),goals=tuple(goals)),))
+        name='observed_carry',n=n,T=(duration,duration),contacts=tuple(contacts),goals=tuple(goals),clearances=tuple(support_clearances)),))
     compiled=compile_motion(motion);phase=compiled.phases[0];nlp=compiled.nlp
     limits=json.loads((e/'required_force_ranges.json').read_text());apply_native_force_ranges(compiled,'robot',limits)
     for name in ('robot','object'):
@@ -153,7 +163,7 @@ def main():
         cut_reports.append(dict(key=row['key'],index=row['index'],**row['details'],
             **row['audit'](q,o,axes,offsets),minimum_full_support_gap_m=float(np.asarray(row['gap'](q,o,axes)).min())))
     save(out/'clearance_audit.json',cut_reports)
-    m.opt.disableflags=0;collisions=[];maximum=0.;max_grasp=0.;foot_history={};foot_plane=0.
+    m.opt.disableflags=0;collisions=[];maximum=0.;max_grasp=0.;foot_history={};foot_plane=0.;foot_polygon=0.
     for i,(q,o) in enumerate(zip(dense['Qrobot'],dense['Qobject'])):
         set_native_state(m,d,robot,q,o,h['registration']);mujoco.mj_forward(m,d)
         bad=[dict(pair=[m.geom(int(c.geom1)).name,m.geom(int(c.geom2)).name],gap_m=float(c.dist)) for c in d.contact if c.dist < -1e-6]
@@ -166,6 +176,8 @@ def main():
             else:
                 points=np.array([rp[fid] for fid in contact.frame_ids]);foot_history.setdefault(contact.name,[]).append(points)
                 foot_plane=max(foot_plane,float(np.max(abs((points-np.array(contact.plane_point))@np.array(contact.plane_normal)))))
+                planes=support_planes[contact.name]
+                foot_polygon=max(foot_polygon,float((points[:,:2]@planes[:,:2].T+planes[:,2]).max()))
     dynamics={}
     for name,r in (('robot',robot),('object',obj)):
         inv,names_f=compiled.inv_dyn_fns[0][name]
@@ -207,6 +219,8 @@ def main():
     report.update(status='solver_returned',solver=meta,wall_seconds=time.monotonic()-started,
         metrics=dict(maximum_penetration_m=maximum,collision_samples_failed=len(collisions),sampling_hz=120.,samples=len(dense['t']),
             maximum_grasp_point_gap_m=max_grasp,maximum_support_plane_error_m=foot_plane,
+            maximum_support_polygon_violation_m=foot_polygon,
+            maximum_joint_limit_violation_rad=float(np.maximum(np.maximum(robot.qlo[None,:]-dense['Qrobot'][:,robot.iq],dense['Qrobot'][:,robot.iq]-robot.qhi[None,:]),0).max()),
             maximum_foot_displacement_m=max(float(np.linalg.norm(np.array(v)-v[0],axis=2).max()) for v in foot_history.values()),
             maximum_joint_speed_rad_s=float(abs(dense['Vrobot'][:,robot.iv]).max()),maximum_joint_acceleration_rad_s2=float(abs(dense['Arobot'][:,robot.iv]).max()),
             maximum_omitted_vertex_violation_m=max(c['maximum_omitted_vertex_violation_m'] for c in cut_reports)),
