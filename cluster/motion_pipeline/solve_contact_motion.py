@@ -22,6 +22,7 @@ from .motion_contacts import build_contact_model
 from .native_separation import add_clearance, set_native_state
 from .actuator_bounds import apply_native_force_ranges
 from .motion_initialization import carry_guess
+from .constraint_diagnostics import inspect
 
 
 def save(path, value):
@@ -31,6 +32,7 @@ def save(path, value):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('spec',type=Path);parser.add_argument('output',type=Path)
+    parser.add_argument('--inspect-state',type=Path,help='Inspect a saved vector without optimizing or exporting a candidate')
     args=parser.parse_args();upstream()
     import casadi as ca
     from anyto.unified.spec import MotionSpec,PhaseSpec,DimensionlessCostCfg,RefTrackGoal,CustomKnotConstraint,BoxGoal,ClearanceSpec
@@ -103,6 +105,7 @@ def main():
         name='observed_carry',n=n,T=(duration,duration),contacts=tuple(contacts),goals=tuple(goals),clearances=tuple(support_clearances)),))
     compiled=compile_motion(motion);phase=compiled.phases[0];nlp=compiled.nlp
     limits=json.loads((e/'required_force_ranges.json').read_text());apply_native_force_ranges(compiled,'robot',limits)
+    groups=[(0,len(nlp.blocks),'AnyTO dynamics, integration, contacts, support and goals')]
     for name in ('robot','object'):
         b=phase['bodies'][name];margin=np.array([.2,.2,.3]) if name=='robot' else np.repeat(.1,3)
         lo=np.minimum(targets[name][:3].min(axis=1),state[name][:3,0])-margin
@@ -138,13 +141,16 @@ def main():
     supported={f['surface'] for f in h['feet']}
     surfaces={s['geom']:s['normal'] for name,s in h['surfaces'].items() if name in supported}
     clearance=[]
+    groups.append((groups[-1][1],len(nlp.blocks),'dense source evidence'))
     for key,count in (('Q',n+1),('Qm',n)):
         for j in range(count):
+            block_start=len(nlp.blocks)
             rq=phase['bodies']['robot'][key][:,j:j+1];oq=phase['bodies']['object'][key][:,j:j+1]
             result=add_clearance(nlp,robot,obj,m,d,h['registration'],rq,oq,x0[rq][:,0],x0[oq][:,0],surfaces)
             axis,axis0,offset,offset0,gap,audit,details=result
             x0=np.pad(x0,(0,nlp.nx-len(x0)));x0[axis]=axis0;x0[offset]=offset0
             clearance.append(dict(key=key,index=j,rq=rq,oq=oq,axis=axis,offset=offset,gap=gap,audit=audit,details=details))
+            groups.append((block_start,len(nlp.blocks),f'native clearance {key} {j}'))
             print('CLEARANCE_COMPILED',key,j,nlp.nx,flush=True)
     report.update(status='compiled',variables=nlp.nx,
         dense_image_landmarks=dense_rows,compile_seconds=time.monotonic()-started,
@@ -153,7 +159,17 @@ def main():
         static_seed_sha256=digest(seed),contact_mode=spec['contact_mode'],knots=n+1,
         solver_options={'ipopt.mu_strategy':'adaptive','ipopt.max_cpu_time':480.})
     save(out/'report.json',report)
+    save(out/'initial_constraint_diagnostics.json',inspect(nlp,x0,groups))
+    if args.inspect_state is not None:
+        state_path=args.inspect_state.expanduser()
+        saved=np.load(state_path)['x']
+        save(out/'saved_constraint_diagnostics.json',inspect(nlp,saved,groups))
+        report.update(status='inspection_complete',inspected_state_sha256=digest(state_path),
+                      motion_generated=False,solver_run=False)
+        save(out/'report.json',report)
+        return
     x,meta=run_ipopt_nlp(nlp,x0,tag=spec['name'],max_iter=1500,tol=1e-6,verbose=True,ipopt=report['solver_options'])
+    save(out/'final_constraint_diagnostics.json',inspect(nlp,x,groups))
     np.savez(out/'optimizer_state.npz',x=x);save(out/'solver_meta.json',meta)
     solution=unpack_motion(compiled,x);item=solution[0];flat=dict(T=item['T'],name=item['name'])
     body_specs=[];force_specs=[]
