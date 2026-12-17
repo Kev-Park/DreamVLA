@@ -9,6 +9,16 @@ source = root / 'motion_extractors/GEM'
 revision = '66b2c550b4b6a8d2e0ccd85263c172bc4330995a'
 expected = '1d15cbe2864d6de61a75e83fdbfe83bec3c7b183eee3d3dcdbd9107e4456454a'
 links = []
+for name in ['coco_aug_dict.pth', 'smplx2smpl_sparse.pt', 'smplx_verts437.pt',
+             'smpl_coco17_J_regressor.pt', 'smpl_neutral_J_regressor.pt']:
+    target = root / 'GVHMR/hmr4d/utils/body_model' / name
+    link = source / 'gem/utils/body_model' / name
+    assert target.is_file(), target
+    if not link.exists():
+        link.symlink_to(target)
+    assert link.resolve() == target.resolve(), link
+    links.append({'link': str(link), 'target': str(target),
+                  'sha256': hashlib.sha256(target.read_bytes()).hexdigest()})
 for name in ['body_models', 'vitpose', 'hmr2', 'yolo']:
     target = root / 'GVHMR/inputs/checkpoints' / name
     assert target.is_dir(), target
