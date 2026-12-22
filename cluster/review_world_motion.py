@@ -315,7 +315,7 @@ def run(clip,dest):
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
     meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Review shows projected collision hulls and bounds, approximate occlusion. Contacts report frames over 1 mm and peak mm.'
-    if len(sys.argv)>3 and sys.argv[3] in ('local','window'):
+    if len(sys.argv)>3 and sys.argv[3] in ('local','window','retry'):
         previous=base/('worldr8' if sys.argv[3]=='window' else 'worldr7')/clip
         rep=json.loads((previous/'report.json').read_text())
         assert rep['complete']
@@ -359,16 +359,20 @@ def run(clip,dest):
                         errors=hits(x)
                         break
                 if not errors:break
-        for step in range(14 if sys.argv[3]=='local' else 0):
+        for step in range(24 if sys.argv[3]!='window' else 0):
             if not errors:break
             start=max(errors,key=lambda e:e[1])[0]
             window=np.exp(-.5*((np.arange(len(x))-start)/5.)**2)
             seed=x.copy()
+            if sys.argv[3]=='retry':
+                window=np.exp(-.5*((np.arange(len(x))-start)/11.)**2)
             for side,sign in [('left',1),('right',-1)]:
                 for joint in ('shoulder_roll','shoulder_pitch','elbow'):
                     j=m.joint(side+'_'+joint+'_joint')
                     idx=j.qposadr[0]
                     amount=sign*.14 if step==0 and joint=='shoulder_roll' else rng.normal(0,.095)
+                    if sys.argv[3]=='retry':
+                        amount=0 if side=='right' else rng.uniform(-.32,.32)
                     seed[:,idx]=np.clip(seed[:,idx]+window*amount,*j.range)
             trial=avoid(seed,True)
             new=hits(trial)
