@@ -1,0 +1,206 @@
+"""Compare frozen JOSH/Pi3X -> Holosoma, floor placement and Kimodo in the registered room."""
+import hashlib, json, sys, subprocess
+from pathlib import Path
+import cv2
+import numpy as np
+import mujoco as mj
+from scipy.spatial.transform import Rotation as Rot
+from scipy.ndimage import gaussian_filter1d
+from kimodo.skeleton import G1Skeleton34
+from kimodo.exports.mujoco import MujocoQposConverter
+from kimodo.postprocess import post_process_motion
+
+base = Path.home()/'kevin/eval_videos'
+cv2.setNumThreads(1)
+
+def compose(q, R, t):
+    out=q.copy()
+    out[:,:3]=q[:,:3]@R.T+t
+    out[:,3:7]=Rot.from_matrix(R@Rot.from_quat(q[:,[4,5,6,3]]).as_matrix()).as_quat()[:,[3,0,1,2]]
+    for i in range(1,len(out)):
+        if out[i,3:7]@out[i-1,3:7]<0: out[i,3:7]*=-1
+    return out
+
+def correct(q, names):
+    s=G1Skeleton34()
+    converter=MujocoQposConverter(s)
+    idx=list(range(7))+[6+names.index(n.replace('_skel','_joint')) for n in converter._mujoco_joint_including_root_list[1:]]
+    assert len(set(idx))==36
+    x=q[:,idx].astype('float32')
+    motion=converter.qpos_to_motion_dict(x,30.)
+    back=converter.dict_to_qpos(motion).reshape(x.shape)
+    back[np.sum(back[:,3:7]*x[:,3:7],axis=1)<0,3:7]*=-1
+    error=float(abs(back-x).max())
+    assert error<.01,error
+    y=post_process_motion(motion['local_rot_mats'][None],motion['root_positions'][None],
+                          motion['foot_contacts'][None].float(),s)
+    result=q.copy()
+    result[:,idx]=converter.dict_to_qpos(y).reshape(x.shape)
+    return compose(result,np.eye(3),np.zeros(3)),error
+
+def run(clip,dest):
+    source=base/('demo_reconstruction_v12_'+('clip03_registered_collision_exact' if clip=='clip03' else 'registered_collision_remaining')+'_20261215')/clip
+    raw=base/'motion_extraction_20261217/holosoma_josh/review'/clip/'dreamcontrol_motion.npz'
+    audit=base/'motion_room_comparison_20261221/josh'/clip/'audit.json'
+    registration=json.loads(audit.read_text())
+    receipt=source/'collision_scene_receipt.json'
+    info=json.loads(receipt.read_text())
+    replay=next(Path(k) for k in info['input_sha256'] if 'replay_receipt' in k)
+    old=json.loads(replay.read_text())
+    def rt(d): return np.array(d['rotation']),np.array(d['translation'])
+    R,t=rt(old['rigid_transform'])
+    A,b=rt(registration['registration'])
+    obj=source/'object_motion.npz'
+    data=np.load(obj)
+    track=compose(np.c_[data['position'],data['quaternion_wxyz']],R,t)
+    g=np.load(raw)
+    q=compose(g['qpos'],A,b)
+    assert len(q)==len(track) and np.allclose(np.diff(data['time']),1/30,atol=.0001)
+    assert np.isfinite(track).all() and np.isclose(g['fps'],30)
+    camera=registration['camera']
+    for key in ['position','camera_to_world_rotation']:
+        assert np.allclose(camera[key],old['camera'][key],atol=1e-5),key
+    dest.mkdir(parents=True)
+    paths=[obj,raw,audit,receipt,replay,source/'scene.xml',Path(__file__)]
+    hashes={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+    np.savez(dest/'object_world.npz',position=track[:,:3],quaternion_wxyz=track[:,3:],time=data['time'])
+    meta=dict(clip=clip,input_sha256=hashes,object_transform=old['rigid_transform'],robot_transform=registration['registration'],
+              frame='Detailed room world, Z-up meters, per clip. Object body origin. Active wxyz rotation.',
+              source='Legacy video-guided object trajectory including inferred poses, independent of robot. No new pose estimator.',
+              pipeline='JOSH with Pi3X initialization -> Holosoma -> DreamControl G1',
+              stages={},accepted=False)
+    def save(): (dest/'report.json').write_text(json.dumps(meta,indent=2))
+    save()
+    m=mj.MjModel.from_xml_path(str(source/'scene.xml'))
+    m.opt.disableflags=0
+    d=mj.MjData(m)
+    names=[m.joint(i).name for i in range(m.njnt)]
+    assert names==list(g['joint_names'])
+    room={m.geom(r['geom_name']).id:r['node'] for r in info['parametric_room_proxy_coverage'] if r.get('geom_name')}
+    feet=[m.geom(side+'_ankle_roll_link').id for side in ('left','right')]
+    def verts(j):
+        mesh=m.geom_dataid[j]
+        start=m.mesh_vertadr[mesh]
+        return m.mesh_vert[start:start+m.mesh_vertnum[mesh]].astype(float)
+    foot_pts=[verts(j) for j in feet]
+    def set_pose(row,i):
+        d.qpos[:]=row
+        d.qpos[:3]=R.T@(row[:3]-t)
+        d.qpos[3:7]=Rot.from_matrix(R.T@Rot.from_quat(row[[4,5,6,3]]).as_matrix()).as_quat()[[3,0,1,2]]
+        d.mocap_pos[0]=data['position'][i]
+        d.mocap_quat[0]=data['quaternion_wxyz'][i]
+        mj.mj_kinematics(m,d)
+    def soles():
+        return np.array([(v@(R[2]@d.geom_xmat[j].reshape(3,3))+R[2]@d.geom_xpos[j]+t[2]).min() for j,v in zip(feet,foot_pts)])
+    def heights(x):
+        h=[]
+        for i,row in enumerate(x):
+            set_pose(row,i)
+            h.append(soles())
+        return np.array(h)
+    print('START',clip,len(q),flush=True)
+    objid=m.body('demo_object').id
+    def kind(j):
+        if j in room:return 'floor' if room[j]=='floor' else 'room'
+        body=m.geom_bodyid[j]
+        while body>0:
+            if body==objid:return 'object'
+            body=m.body_parentid[body]
+        return 'robot'
+    kinds=[kind(j) for j in range(m.ngeom)]
+    # Draw convex silhouettes of the measured collision geometry in both views.
+    draw={}
+    for j in range(m.ngeom):
+        if not (m.geom_contype[j] or m.geom_conaffinity[j]):continue
+        if j in room and not any(k in room[j].lower() for k in ('table','apron','leg','net')):continue
+        if m.geom_type[j]==7:
+            from scipy.spatial import ConvexHull
+            v=verts(j)
+            draw[j]=v[ConvexHull(v).vertices]
+        else:
+            from itertools import product
+            draw[j]=np.array(list(product([-1,1],repeat=3)))*m.geom_aabb[j,3:]+m.geom_aabb[j,:3]
+    C=np.array(camera['position'])
+    V=np.array(camera['camera_to_world_rotation'])
+    K=np.array(camera['intrinsics'],float)
+    K[:2]*=np.array([305/K[0,2],240/K[1,2]])[:,None]
+    alt=C+.85*V[:,0]+[0,0,.3]
+    z=q[:,:3].mean(0)-alt
+    z/=np.linalg.norm(z)
+    right=np.cross(z,[0,0,1])
+    right/=np.linalg.norm(right)
+    cameras=[(C,V),(alt,np.column_stack([right,np.cross(z,right),z]))]
+    def panel(cam):
+        pos,rot=cam
+        im=np.full((480,610,3),32,np.uint8)
+        shapes=[]
+        for j,v in draw.items():
+            p=((v@d.geom_xmat[j].reshape(3,3).T+d.geom_xpos[j])@R.T+t-pos)@rot
+            if p[:,2].min()<.03:continue
+            u=p@K.T
+            poly=cv2.convexHull(np.rint(u[:,:2]/u[:,2:]).astype('int32'))
+            color={'object':(30,175,250),'robot':(205,194,145),'room':(125,83,45)}[kinds[j]]
+            shapes.append((p[:,2].mean(),poly,color))
+        for _,poly,color in sorted(shapes,key=lambda x:-x[0]):
+            cv2.fillConvexPoly(im,poly,color)
+            cv2.polylines(im,[poly],True,(28,34,42),1)
+        return im
+    def review(stage,x):
+        assert np.isfinite(x).all()
+        h=heights(x)
+        frames={};pairs={};sheets=[];hands=[]
+        cap=cv2.VideoCapture(str(base.parent/'incoming/demo_vid'/f'{clip}.mov'))
+        proc=subprocess.Popen(['ffmpeg','-loglevel','error','-f','rawvideo','-pixel_format','bgr24','-video_size','1830x480','-framerate','30','-i','-','-threads','1','-c:v','libx264','-pix_fmt','yuv420p',str(dest/f'{stage}.mp4')],stdin=subprocess.PIPE)
+        try:
+            for i,row in enumerate(x):
+                set_pose(row,i)
+                mj.mj_fwdPosition(m,d)
+                for contact in d.contact:
+                    if contact.dist>=-1e-6:continue
+                    a1,a2=map(int,contact.geom)
+                    typ='/'.join(sorted([kinds[a1],kinds[a2]]))
+                    frames.setdefault(typ,np.zeros(len(x)))[i]=max(-contact.dist,frames[typ][i])
+                    key=' / '.join(room.get(j,m.geom(j).name) for j in (a1,a2))
+                    if -contact.dist>pairs.get(key,[0])[0]:pairs[key]=[float(-contact.dist),i]
+                ok,img=cap.read()
+                assert ok
+                panels=[cv2.resize(img,(610,480))]+[panel(cam) for cam in cameras]
+                for img,label in zip(panels,['Video','Collision geometry','Alternate']):
+                    cv2.rectangle(img,(0,0),(610,28),(0,0,0),-1)
+                    cv2.putText(img,f'{clip} {stage} | {i} | {label}',(5,20),0,.5,(255,255,255),1)
+                frame=np.hstack(panels)
+                proc.stdin.write(frame.tobytes())
+                if i in [0,len(x)//2,len(x)-1]:sheets.append(frame)
+        finally:
+            proc.stdin.close()
+            cap.release()
+            assert proc.wait()==0
+        cv2.imwrite(str(dest/f'{stage}.jpg'),np.vstack(sheets))
+        np.savez(dest/f'{stage}.npz',qpos=x,time=data['time'],joint_names=names,sole_min_z=h,**frames)
+        limited=np.where(m.jnt_limited)[0]
+        lo,hi=m.jnt_range[limited].T
+        angles=x[:,m.jnt_qposadr[limited]]
+        meta['stages'][stage]=dict(max_gap_mm=float(h.min(1).max()*1000),max_sink_mm=float(max(0,-h.min())*1000),
+            floating_frames_over_1mm=int(sum(h.min(1)>.001)),peak_joint_speed_rad_s=float(abs(np.diff(x[:,7:],axis=0)).max()*30),
+            peak_joint_acceleration_rad_s2=float(abs(np.diff(x[:,7:],n=2,axis=0)).max()*900),
+            peak_root_step_m=float(np.linalg.norm(np.diff(x[:,:3],axis=0),axis=1).max()),
+            limit_violation_rad=float(max(0,(angles-hi).max(),(lo-angles).max())),
+            contacts={k:[int(sum(v>.001)),float(v.max()*1000)] for k,v in frames.items()},worst_pairs_m_frame=pairs)
+        save()
+        print(stage,meta['stages'][stage]['contacts'],flush=True)
+    meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Review shows projected collision hulls and bounds, approximate occlusion. Contacts report frames over 1 mm and peak mm.'
+    review('raw',q)
+    grounded=q.copy()
+    dz=-np.median(heights(q).min(1))
+    grounded[:,2]+=dz
+    meta['constant_z_shift_m']=float(dz)
+    review('grounded',grounded)
+    candidate,meta['conversion_max_error']=correct(grounded,names)
+    review('kimodo',candidate)
+    meta['complete']=True
+    save()
+
+if __name__=='__main__':
+    for clip in sys.argv[2:]:
+        run(clip,base/sys.argv[1]/clip)
+

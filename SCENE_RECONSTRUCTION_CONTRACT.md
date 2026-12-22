@@ -209,6 +209,22 @@ separate until their joint alignment/contact checks are performed.
 
 ## EMBER workspace profile (not a requirement for other projects)
 
+Use JOSH with Pi3X scene initialization followed by Holosoma as the default
+kinematic pipeline. For every manipulated object, export a timestamped world
+position in meters and a unit quaternion (wxyz, object to world) in the same
+Z-up room as the robot. Specify the body origin, scale, camera registration,
+visibility, symmetry ambiguities and provenance of inferred intervals. Keep
+the object track independent of grasp assumptions. Validate its reprojection
+and support against the video. Replace any static duplicate in the replay.
+
+Preserve the raw baseline. A documented global translation for floor alignment
+is allowed before arm edits. Use trajectory optimization for localized contact
+errors, preserving scene anchors and the distinct interaction in each clip.
+Show the same three timestamps and camera views at every stage alongside the
+full comparison videos. Require foot support, joint and contact checks before
+dynamic tracking validation. Only a physically validated replay can be called
+executable. Kimodo motion correction is an experimental candidate.
+
 For the existing EMBER task, the target is G1 with DreamControl hands. The user
 authorized conditional initial root-position adjustment on 2026-12-14 under the
 restrictions above. This profile does not select an embodiment or grant trajectory
