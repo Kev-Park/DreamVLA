@@ -58,13 +58,17 @@ def run(clip,dest):
     assert len(q)==len(track) and np.allclose(np.diff(data['time']),1/30,atol=.0001)
     assert np.isfinite(track).all() and np.isclose(g['fps'],30)
     camera=registration['camera']
-    for key in ['position','camera_to_world_rotation']:
-        assert np.allclose(camera[key],old['camera'][key],atol=1e-5),key
+    prior=old['camera']
+    assert np.allclose(camera['intrinsics'],prior['intrinsics'])
+    delta=np.asarray(camera['camera_to_world_rotation'])@np.asarray(prior['camera_to_world_rotation']).T
+    offset=np.asarray(camera['position'])-delta@prior['position']
+    track=compose(track,delta,offset)
+    local=compose(track,R.T,-R.T@t)
     dest.mkdir(parents=True)
     paths=[obj,raw,audit,receipt,replay,source/'scene.xml',Path(__file__)]
     hashes={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     np.savez(dest/'object_world.npz',position=track[:,:3],quaternion_wxyz=track[:,3:],time=data['time'])
-    meta=dict(clip=clip,input_sha256=hashes,object_transform=old['rigid_transform'],robot_transform=registration['registration'],
+    meta=dict(clip=clip,input_sha256=hashes,object_transform=dict(rotation=(delta@R).tolist(),translation=(delta@t+offset).tolist()),robot_transform=registration['registration'],
               frame='Detailed room world, Z-up meters, per clip. Object body origin. Active wxyz rotation.',
               source='Legacy video-guided object trajectory including inferred poses, independent of robot. No new pose estimator.',
               pipeline='JOSH with Pi3X initialization -> Holosoma -> DreamControl G1',
@@ -87,8 +91,8 @@ def run(clip,dest):
         d.qpos[:]=row
         d.qpos[:3]=R.T@(row[:3]-t)
         d.qpos[3:7]=Rot.from_matrix(R.T@Rot.from_quat(row[[4,5,6,3]]).as_matrix()).as_quat()[[3,0,1,2]]
-        d.mocap_pos[0]=data['position'][i]
-        d.mocap_quat[0]=data['quaternion_wxyz'][i]
+        d.mocap_pos[0]=local[i,:3]
+        d.mocap_quat[0]=local[i,3:7]
         mj.mj_kinematics(m,d)
     def soles():
         return np.array([(v@(R[2]@d.geom_xmat[j].reshape(3,3))+R[2]@d.geom_xpos[j]+t[2]).min() for j,v in zip(feet,foot_pts)])
