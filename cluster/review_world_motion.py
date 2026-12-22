@@ -315,6 +315,43 @@ def run(clip,dest):
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
     meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Review shows projected collision hulls and bounds, approximate occlusion. Contacts report frames over 1 mm and peak mm.'
+    if len(sys.argv)>3 and sys.argv[3]=='bridge':
+        previous=base/'worldr7'/clip
+        rep=json.loads((previous/'report.json').read_text())
+        meta['parent']=str(previous)
+        fitted=np.load(previous/'object_world.npz')
+        track[:,:3]=fitted['position']
+        local[:]=compose(track,R.T,-R.T@t)
+        np.savez(dest/'object_world.npz',**dict(fitted))
+        meta['object_max_translation_change_m']=rep['object_max_translation_change_m']
+        x=np.load(previous/'refined.npz')['qpos']
+        assert clip=='clip05'
+        # Bridge the discontinuity in the left arm from its two clean flanks.
+        a,b=155,218
+        u=np.linspace(0,1,b-a+1)[:,None]
+        smooth=u*u*(3-2*u)
+        arm=slice(22,29)
+        center=(1-smooth)*x[a,arm]+smooth*x[b,arm]
+        bump=np.sin(u*np.pi)**2
+        best=(1e9,None)
+        for roll in [.1,.2,.3,.4,.5,.6,.8,1.]:
+            for pitch in [0.,-.2,.2,-.4,.4,-.6,.6]:
+                trial=x.copy()
+                trial[a:b+1,arm]=center+bump*np.array([pitch,roll,0.,0.,0.,0.,0.])
+                bad=0.
+                for i in range(a,b+1):
+                    set_pose(trial[i],i)
+                    mj.mj_fwdPosition(m,d)
+                    bad+=sum(ct.dist**2 for ct in d.contact if ct.dist<-.000001 and 'robot' in [kinds[g] for g in ct.geom])
+                if bad<best[0]:best=(bad,trial)
+                if bad==0:break
+            if best[0]==0:break
+        trial=best[1]
+        if best[0]>0:trial=avoid(trial,True)
+        review('refined',trial)
+        meta['complete']=True
+        save()
+        return
     if len(sys.argv)>3 and sys.argv[3] in ('local','window','retry'):
         previous=base/('worldr8' if sys.argv[3]=='window' else 'worldr7')/clip
         rep=json.loads((previous/'report.json').read_text())
