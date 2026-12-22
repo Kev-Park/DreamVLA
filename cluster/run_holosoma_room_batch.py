@@ -6,8 +6,10 @@ root=Path.home()/'kevin';scripts=Path(__file__).resolve().parent;out=root/'eval_
 jobs=[(m,f'clip{i:02d}') for i in range(1,7) for m in ['sam3d','gem','josh']][a.shard::4]
 state={'pid':os.getpid(),'gpu':a.gpu,'jobs':jobs,'complete':False,'done':[],'started':time.time()}
 def save():(out/f'shard{a.shard}.json').write_text(json.dumps(state,indent=2))
-save()
+save();reserved=False
 try:
+ gpu=subprocess.check_output(['python3',str(scripts/'gpu_slots.py'),'reserve','--owner',str(os.getpid()),'--count','1','--mb','8000','--gpu',str(a.gpu)],text=True).strip();assert gpu==str(a.gpu);reserved=True
+ os.environ['EMBER_ROOM_RENDER_RESERVATION_OWNER']=str(os.getpid())
  for method,clip in jobs:
   state['active']=[method,clip];save();dest=out/method/clip
   if not (dest/'audit.json').exists():
@@ -20,4 +22,6 @@ try:
   state['done'].append([method,clip]);save()
  state.update(complete=True,active=None)
 except Exception as e:state['error']=repr(e);raise
-finally:state['finished']=time.time();save()
+finally:
+ state['finished']=time.time();save()
+ if reserved:subprocess.run(['python3',str(scripts/'gpu_slots.py'),'release','--owner',str(os.getpid()),'--gpu',str(a.gpu)],check=True)

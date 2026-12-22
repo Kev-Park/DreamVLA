@@ -11,7 +11,11 @@ def main():
  def save():(out/'render_receipt.json').write_text(json.dumps(receipt,indent=2))
  save()
  try:
-  gpu=subprocess.check_output([sys.executable,str(scripts/'gpu_slots.py'),'reserve','--owner',str(owner),'--count','1','--mb','8000','--gpu',str(a.gpu)],text=True).strip();assert gpu==str(a.gpu);reserved=True
+  parent=os.environ.get('EMBER_ROOM_RENDER_RESERVATION_OWNER')
+  if parent:
+   slots=json.loads((Path.home()/'kevin/dline/gpu_slots.json').read_text());assert any(s['owner']==int(parent) and s['gpu']==a.gpu for s in slots)
+  else:
+   gpu=subprocess.check_output([sys.executable,str(scripts/'gpu_slots.py'),'reserve','--owner',str(owner),'--count','1','--mb','8000','--gpu',str(a.gpu)],text=True).strip();assert gpu==str(a.gpu);reserved=True
   os.environ.update(CUDA_VISIBLE_DEVICES=str(a.gpu),OMP_NUM_THREADS='1',OPENBLAS_NUM_THREADS='1')
   import bpy,cv2,numpy as np
   from mathutils import Matrix,Vector
