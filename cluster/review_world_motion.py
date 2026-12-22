@@ -166,7 +166,7 @@ def run(clip,dest):
                 row[2]+=dz
         return y
 
-    def avoid(x):
+    def avoid(x, refine=False):
         # Sequentially linearize native contact distances across the full clip.
         # Coupled second differences penalize abrupt changes in the correction.
         from scipy.sparse import diags,kron,eye,block_diag
@@ -181,7 +181,7 @@ def run(clip,dest):
         y=x.copy()
         jac=np.zeros((3,m.nv))
         best=None
-        for step in range(32):
+        for step in range(60 if refine else 32):
             blocks=[];rhs=[];worst=0.;count=0
             for i,row in enumerate(y):
                 set_pose(row,i)
@@ -193,7 +193,7 @@ def run(clip,dest):
                     a,b=map(int,ct.geom)
                     if 'robot' not in (kinds[a],kinds[b]):continue
                     u,w=int(m.geom_bodyid[a]),int(m.geom_bodyid[b])
-                    pair=tuple(sorted((u,w)))
+                    pair=tuple(sorted((a,b) if refine else (u,w)))
                     if pair in seen:continue
                     J=np.zeros(k)
                     for body,sign in [(u,-1),(w,1)]:
@@ -205,7 +205,7 @@ def run(clip,dest):
                     worst=max(worst,-ct.dist)
                     count+=1
                     H+=np.outer(J,J)
-                    v+=J*(.002-ct.dist)
+                    v+=J*((.0003 if refine else .002)-ct.dist)
                 blocks.append(H);rhs.append(v)
             print('CONTACT',step,count,round(worst,5),flush=True)
             score=(worst>.001,count,worst)
@@ -213,7 +213,7 @@ def run(clip,dest):
             if not count:break
             shift=y[:,cols]-x[:,cols]
             update=spsolve(block_diag(blocks,format='csr')+reg+eye(n*k)*.0005,
-                           np.ravel(rhs)-reg@shift.ravel()).reshape(n,k)
+                           np.ravel(rhs)-(0 if refine else reg@shift.ravel())).reshape(n,k)
             y[:,cols]=np.clip(y[:,cols]+np.clip(update,-.07,.07),low,high)
         return best[1]
     def review(stage,x):
@@ -262,6 +262,26 @@ def run(clip,dest):
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
     meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Review shows projected collision hulls and bounds, approximate occlusion. Contacts report frames over 1 mm and peak mm.'
+    parent=base/'worldr5'/clip
+    if dest!=parent and (parent/'optimized.npz').exists():
+        prior=json.loads((parent/'report.json').read_text())
+        assert prior['complete'] and all(hashes[k]==v for k,v in prior['input_sha256'].items() if not k.endswith('.py'))
+        meta['parent']=str(parent)
+        x=np.load(parent/'support.npz')['qpos']
+        offset={'clip05':[-.16,-.09],'clip06':[-.16,-.09],'clip02':[-.065,-.045]}.get(clip,[0,0])
+        meta['placement_xy_m']=offset
+        meta['reason']='Parent waist and arm correction left knee/crate or hand/table overlap. Back away in room XY, preserve object and cameras.'
+        x[:,:2]+=offset
+        x=place(x)
+        review('placed',x)
+        # Start with elbows out to escape the hand/hip overlap in the reference.
+        for side,sign in [('left',1),('right',-1)]:
+            col=int(m.joint(side+'_shoulder_roll_joint').qposadr[0])
+            x[:,col]+=sign*.16
+        review('refined',avoid(x,True))
+        meta['complete']=True
+        save()
+        return
     review('raw',q)
     grounded=q.copy()
     dz=-np.median(heights(q).min(1))
