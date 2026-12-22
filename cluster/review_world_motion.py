@@ -166,12 +166,64 @@ def run(clip,dest):
                 row[2]+=dz
         return y
 
-    def avoid(x, refine=False):
+    def fit_track():
+        from scipy.sparse import diags,eye,kron,block_diag
+        from scipy.sparse.linalg import spsolve
+        n=len(track)
+        D=diags([1.,-2.,1.],[0,1,2],shape=(n-2,n))
+        reg=kron(eye(n)*.001+.4*(D.T@D),eye(3),format='csr')
+        objs=np.array([j for j in range(m.ngeom) if kinds[j]=='object' and m.geom_contype[j]])
+        static=np.array(list(room))
+        start=track[:,:3].copy()
+        # Object pose is independent of the replayed robot. Use explicit signed
+        # distances because native filtering skips mocap vs. static collisions.
+        set_pose(q[0],0)
+        mj.mj_fwdPosition(m,d)
+        cache={}
+        for k in static:
+            axes=d.geom_xmat[k].reshape(3,3)
+            p=d.geom_xpos[k]+axes@m.geom_aabb[k,:3]
+            radius=abs(axes)@m.geom_aabb[k,3:]
+            cache[k]=(p-radius,p+radius)
+        low,high=np.asarray(list(cache.values())).transpose(1,0,2)
+        for iteration in range(18):
+            blocks=[];rhs=[];worst=0.
+            for i,row in enumerate(q):
+                set_pose(row,i)
+                mj.mj_kinematics(m,d)
+                H=np.zeros((3,3));v=np.zeros(3)
+                p=d.geom_xpos[objs]
+                radius=m.geom_rbound[objs,None]+.001
+                test=((p[:,None,:]+radius[:,None,:]>=low)&(p[:,None,:]-radius[:,None,:]<=high)).all(2)
+                for k in np.flatnonzero(test.any(0)):
+                    best=.00015;normal=None
+                    for j in objs[test[:,k]]:
+                        endpoints=np.zeros(6)
+                        dist=mj.mj_geomDistance(m,d,int(j),int(static[k]),.005,endpoints)
+                        if dist<best and abs(dist)>1e-10:
+                            best=dist
+                            normal=R@(endpoints[:3]-endpoints[3:])/dist
+                    if normal is not None:
+                        worst=max(worst,-best)
+                        H+=np.outer(normal,normal)
+                        v+=normal*(.00025-best)
+                blocks.append(H);rhs.append(v)
+            print('OBJECT',iteration,worst,flush=True)
+            if worst<1e-6:break
+            du=spsolve(block_diag(blocks,format='csr')+reg,np.ravel(rhs)).reshape(n,3)
+            track[:,:3]+=np.clip(du,-.02,.02)
+            local[:]=compose(track,R.T,-R.T@t)
+        meta['object_max_translation_change_m']=float(np.linalg.norm(track[:,:3]-start,axis=1).max())
+        meta['object_orientation_modified']=False
+        np.savez(dest/'object_world.npz',position=track[:,:3],quaternion_wxyz=track[:,3:],time=data['time'])
+    def avoid(x, refine=False, lower=False):
         # Sequentially linearize native contact distances across the full clip.
         # Coupled second differences penalize abrupt changes in the correction.
         from scipy.sparse import diags,kron,eye,block_diag
         from scipy.sparse.linalg import spsolve
         joints=[i for i,name in enumerate(names) if any(w in name for w in ('shoulder','elbow','wrist','waist'))]
+        if lower:
+            joints.extend(i for i,name in enumerate(names) if 'hip_' in name or 'ankle_' in name)
         cols=m.jnt_qposadr[joints]
         dof=m.jnt_dofadr[joints]
         low,high=m.jnt_range[joints].T
@@ -191,6 +243,7 @@ def run(clip,dest):
                 for ct in sorted(d.contact,key=lambda c:c.dist):
                     if ct.dist>=0:continue
                     a,b=map(int,ct.geom)
+                    if lower and any(room.get(j) in ('floor','rubber_mat') for j in (a,b)):continue
                     if 'robot' not in (kinds[a],kinds[b]):continue
                     u,w=int(m.geom_bodyid[a]),int(m.geom_bodyid[b])
                     pair=tuple(sorted((a,b) if refine else (u,w)))
@@ -262,8 +315,25 @@ def run(clip,dest):
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
     meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Review shows projected collision hulls and bounds, approximate occlusion. Contacts report frames over 1 mm and peak mm.'
+    if len(sys.argv)>3 and sys.argv[3]=='contact':
+        previous=base/'worldr6'/clip
+        assert json.loads((previous/'report.json').read_text())['complete']
+        meta['parent']=str(previous)
+        x=np.load(previous/'refined.npz')['qpos']
+        fit_track()
+        review('object_fit',x)
+        offset=[-.05,-.04] if clip in ('clip05','clip06') else [0.,0.]
+        meta['additional_placement_m']=offset
+        meta['reason']='Previous arm-only and placement trials left crate/hip and leg contacts.'
+        x[:,:2]+=offset
+        x[:,7:]=gaussian_filter1d(x[:,7:],1.6,axis=0)
+        y=place(avoid(x,True,True))
+        review('refined',y)
+        meta['complete']=True
+        save()
+        return
     parent=base/'worldr5'/clip
-    if dest!=parent and (parent/'optimized.npz').exists():
+    if len(sys.argv)>3 and sys.argv[3]=='placement':
         prior=json.loads((parent/'report.json').read_text())
         assert prior['complete'] and all(hashes[k]==v for k,v in prior['input_sha256'].items() if not k.endswith('.py'))
         meta['parent']=str(parent)
@@ -298,6 +368,5 @@ def run(clip,dest):
     save()
 
 if __name__=='__main__':
-    for clip in sys.argv[2:]:
-        run(clip,base/sys.argv[1]/clip)
+    run(sys.argv[2],base/sys.argv[1]/sys.argv[2])
 
