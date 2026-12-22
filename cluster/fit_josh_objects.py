@@ -183,6 +183,7 @@ def diagnostics(clip,dest,body,ctx):
         for r,val in zip(frames,ce):
             r[name+'_center_error_px']=float(val) if full[r['frame']] else None
     all_points=[]
+    fps=30
     proc=subprocess.Popen(['ffmpeg','-loglevel','error','-f','rawvideo','-pixel_format','bgr24','-video_size','1080x600',
         '-framerate',str(fps),'-i','-','-threads','1','-c:v','libx264','-crf','18','-pix_fmt','yuv420p','-movflags','+faststart',str(dest/'association.mp4')],stdin=subprocess.PIPE)
     colors=[(0,132,255),(255,215,5)]
