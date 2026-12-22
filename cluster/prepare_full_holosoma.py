@@ -8,7 +8,8 @@ from pathlib import Path
 import cv2,numpy as np,torch
 torch.set_num_threads(1)
 root=Path.home()/'kevin';study=root/'eval_videos/motion_extraction_20261217'
-method,name=sys.argv[1:3];source=study/f'{method}_full/{name}'
+method,name=('josh',sys.argv[1]) if len(sys.argv)==2 else sys.argv[1:3]
+source=study/f'{method}_full/{name}'
 report=json.loads((source/'numeric_validation.json').read_text());assert report['passed']
 out=study/f'holosoma_{method}';(out/'inputs').mkdir(parents=True,exist_ok=True)
 view=out/f'review/{name}';view.mkdir(parents=True,exist_ok=True)
