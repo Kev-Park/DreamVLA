@@ -165,7 +165,8 @@ def run(clip,dest):
                     if contact.dist>=-1e-6:continue
                     a1,a2=map(int,contact.geom)
                     typ='/'.join(sorted([kinds[a1],kinds[a2]]))
-                    frames.setdefault(typ,np.zeros(len(x)))[i]=max(-contact.dist,frames[typ][i])
+                    depths=frames.setdefault(typ,np.zeros(len(x)))
+                    depths[i]=max(-contact.dist,depths[i])
                     key=' / '.join(room.get(j,m.geom(j).name) for j in (a1,a2))
                     if -contact.dist>pairs.get(key,[0])[0]:pairs[key]=[float(-contact.dist),i]
                 ok,img=cap.read()
