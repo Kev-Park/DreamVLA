@@ -315,6 +315,26 @@ def run(clip,dest):
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
     meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Review shows projected collision hulls and bounds, approximate occlusion. Contacts report frames over 1 mm and peak mm.'
+    if len(sys.argv)>3 and sys.argv[3]=='object_depth':
+        from fit_josh_objects import calibrate, diagnostics
+        parent=base/('worldr11' if clip=='clip05' else 'worldr8')/clip
+        old_track=np.load(parent/'object_world.npz')
+        assert np.allclose(old_track['quaternion_wxyz'],track[:,3:])
+        frozen=np.load(parent/'refined.npz')
+        assert np.array_equal(frozen['joint_names'],names)
+        assert np.allclose(frozen['time'],data['time'])
+        x=frozen['qpos']
+        track[:,:3],context=calibrate(clip,parent,dest,base/sys.argv[4]/'evidence')
+        local[:]=compose(track,R.T,-R.T@t)
+        meta.update(parent=str(parent),source='Tracked SAM3 image masks plus JOSH optical depth in registered room. Translation only. Robot frozen.',
+                    parent_motion_sha256=hashlib.sha256((parent/'refined.npz').read_bytes()).hexdigest())
+        fit_track()
+        diagnostics(clip,dest,track[:,:3],context)
+        review('refined',x)
+        assert np.array_equal(np.load(dest/'refined.npz')['qpos'],x)
+        meta['complete']=True
+        save()
+        return
     if len(sys.argv)>3 and sys.argv[3]=='bridge':
         previous=base/'worldr7'/clip
         rep=json.loads((previous/'report.json').read_text())
