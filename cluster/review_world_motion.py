@@ -315,6 +315,48 @@ def run(clip,dest):
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
     meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Review shows projected collision hulls and bounds, approximate occlusion. Contacts report frames over 1 mm and peak mm.'
+    if len(sys.argv)>3 and sys.argv[3]=='local':
+        previous=base/'worldr7'/clip
+        rep=json.loads((previous/'report.json').read_text())
+        assert rep['complete']
+        meta['parent']=str(previous)
+        fitted=np.load(previous/'object_world.npz')
+        track[:,:3]=fitted['position']
+        local[:]=compose(track,R.T,-R.T@t)
+        np.savez(dest/'object_world.npz',**dict(fitted))
+        meta['object_max_translation_change_m']=rep['object_max_translation_change_m']
+        x=np.load(previous/'refined.npz')['qpos']
+        # Search smoothly windowed elbow-out seeds on unresolved frames.
+        def hits(arr):
+            bad=[]
+            for i,row in enumerate(arr):
+                set_pose(row,i)
+                mj.mj_fwdPosition(m,d)
+                for ct in d.contact:
+                    if ct.dist<-.000001 and 'robot' in [kinds[g] for g in ct.geom]:
+                        bad.append((i,float(-ct.dist)))
+            return bad
+        rng=np.random.default_rng(20261222)
+        errors=hits(x)
+        for step in range(14):
+            if not errors:break
+            start=max(errors,key=lambda e:e[1])[0]
+            window=np.exp(-.5*((np.arange(len(x))-start)/5.)**2)
+            seed=x.copy()
+            for side,sign in [('left',1),('right',-1)]:
+                for joint in ('shoulder_roll','shoulder_pitch','elbow'):
+                    j=m.joint(side+'_'+joint+'_joint')
+                    idx=j.qposadr[0]
+                    amount=sign*.14 if step==0 and joint=='shoulder_roll' else rng.normal(0,.095)
+                    seed[:,idx]=np.clip(seed[:,idx]+window*amount,*j.range)
+            trial=avoid(seed,True)
+            new=hits(trial)
+            if sum(v*v for i,v in new)<sum(v*v for i,v in errors):
+                x,errors=trial,new
+        review('refined',x)
+        meta['complete']=True
+        save()
+        return
     if len(sys.argv)>3 and sys.argv[3]=='contact':
         previous=base/'worldr6'/clip
         assert json.loads((previous/'report.json').read_text())['complete']
