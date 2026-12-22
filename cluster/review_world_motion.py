@@ -79,7 +79,9 @@ def run(clip,dest):
     m.opt.disableflags=0
     d=mj.MjData(m)
     names=[m.joint(i).name for i in range(m.njnt)]
-    assert names==list(g['joint_names'])
+    assert m.jnt_type[0]==mj.mjtJoint.mjJNT_FREE and m.jnt_bodyid[0]==m.body('pelvis').id
+    assert names[1:]==list(g['joint_names'][1:])
+    names[0]=str(g['joint_names'][0])
     room={m.geom(r['geom_name']).id:r['node'] for r in info['parametric_room_proxy_coverage'] if r.get('geom_name')}
     feet=[m.geom(side+'_ankle_roll_link').id for side in ('left','right')]
     def verts(j):
