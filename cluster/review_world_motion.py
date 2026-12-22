@@ -315,8 +315,8 @@ def run(clip,dest):
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
     meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Review shows projected collision hulls and bounds, approximate occlusion. Contacts report frames over 1 mm and peak mm.'
-    if len(sys.argv)>3 and sys.argv[3]=='local':
-        previous=base/'worldr7'/clip
+    if len(sys.argv)>3 and sys.argv[3] in ('local','window'):
+        previous=base/('worldr8' if sys.argv[3]=='window' else 'worldr7')/clip
         rep=json.loads((previous/'report.json').read_text())
         assert rep['complete']
         meta['parent']=str(previous)
@@ -338,7 +338,28 @@ def run(clip,dest):
             return bad
         rng=np.random.default_rng(20261222)
         errors=hits(x)
-        for step in range(14):
+        if sys.argv[3]=='window' and errors:
+            center=max(errors,key=lambda e:e[1])[0]
+            ids=np.arange(max(0,center-22),min(len(x),center+23))
+            weight=np.cos(np.pi*(ids-center)/46)**2
+            order=sorted(ids,key=lambda i:abs(i-center))
+            cols=[int(m.joint('left_'+name+'_joint').qposadr[0]) for name in
+                  ('shoulder_pitch','shoulder_roll','shoulder_yaw','elbow')]
+            for scale in [.05,.1,.15,.2,.25,.3,.4]:
+                for _ in range(250):
+                    trial=x.copy()
+                    trial[np.ix_(ids,cols)]+=weight[:,None]*rng.uniform(-scale,scale,4)
+                    if np.any(trial[:,cols]<m.jnt_range[np.array(cols)-6,0]) or np.any(trial[:,cols]>m.jnt_range[np.array(cols)-6,1]):continue
+                    for i in order:
+                        set_pose(trial[i],i)
+                        mj.mj_fwdPosition(m,d)
+                        if any(ct.dist<-.000001 and 'robot' in [kinds[g] for g in ct.geom] for ct in d.contact):break
+                    else:
+                        x=trial
+                        errors=hits(x)
+                        break
+                if not errors:break
+        for step in range(14 if sys.argv[3]=='local' else 0):
             if not errors:break
             start=max(errors,key=lambda e:e[1])[0]
             window=np.exp(-.5*((np.arange(len(x))-start)/5.)**2)
