@@ -31,11 +31,12 @@ def correct(q, names):
     back=converter.dict_to_qpos(motion).reshape(x.shape)
     back[np.sum(back[:,3:7]*x[:,3:7],axis=1)<0,3:7]*=-1
     error=float(abs(back-x).max())
-    assert error<.01,error
+    assert np.allclose(back[:,:7],x[:,:7],atol=1e-5) and error<.02,error
     y=post_process_motion(motion['local_rot_mats'][None],motion['root_positions'][None],
                           motion['foot_contacts'][None].float(),s)
     result=q.copy()
     result[:,idx]=converter.dict_to_qpos(y).reshape(x.shape)
+    result[:,idx[7:]]-=back[:,7:]-x[:,7:]
     return compose(result,np.eye(3),np.zeros(3)),error
 
 def run(clip,dest):
@@ -151,16 +152,81 @@ def run(clip,dest):
             cv2.fillConvexPoly(im,poly,color)
             cv2.polylines(im,[poly],True,(28,34,42),1)
         return im
+    support=[j for j,n in room.items() if n in ('floor','rubber_mat')]
+    pads=[j for j in range(m.ngeom) if m.geom_bodyid[j] in m.geom_bodyid[feet] and m.geom_contype[j]]
+    def gap():
+        return min(mj.mj_geomDistance(m,d,j,k,1.,None) for j in pads for k in support)
+    def place(x):
+        y=x.copy()
+        for i,row in enumerate(y):
+            for _ in range(3):
+                set_pose(row,i)
+                dz=.00005-gap()
+                if abs(dz)<1e-6:break
+                row[2]+=dz
+        return y
+
+    def avoid(x):
+        # Sequentially linearize native contact distances across the full clip.
+        # Coupled second differences penalize abrupt changes in the correction.
+        from scipy.sparse import diags,kron,eye,block_diag
+        from scipy.sparse.linalg import spsolve
+        joints=[i for i,name in enumerate(names) if any(w in name for w in ('shoulder','elbow','wrist','waist'))]
+        cols=m.jnt_qposadr[joints]
+        dof=m.jnt_dofadr[joints]
+        low,high=m.jnt_range[joints].T
+        n,k=len(x),len(cols)
+        D=diags([1.,-2.,1.],[0,1,2],shape=(n-2,n))
+        reg=kron(eye(n)*.00001+.003*(D.T@D),eye(k),format='csr')
+        y=x.copy()
+        jac=np.zeros((3,m.nv))
+        best=None
+        for step in range(32):
+            blocks=[];rhs=[];worst=0.;count=0
+            for i,row in enumerate(y):
+                set_pose(row,i)
+                mj.mj_fwdPosition(m,d)
+                H=np.zeros((k,k));v=np.zeros(k)
+                seen=set()
+                for ct in sorted(d.contact,key=lambda c:c.dist):
+                    if ct.dist>=0:continue
+                    a,b=map(int,ct.geom)
+                    if 'robot' not in (kinds[a],kinds[b]):continue
+                    u,w=int(m.geom_bodyid[a]),int(m.geom_bodyid[b])
+                    pair=tuple(sorted((u,w)))
+                    if pair in seen:continue
+                    J=np.zeros(k)
+                    for body,sign in [(u,-1),(w,1)]:
+                        if body:
+                            mj.mj_jac(m,d,jac,None,ct.pos,body)
+                            J+=sign*(ct.frame[:3]@jac[:,dof])
+                    if np.linalg.norm(J)<1e-6:continue
+                    seen.add(pair)
+                    worst=max(worst,-ct.dist)
+                    count+=1
+                    H+=np.outer(J,J)
+                    v+=J*(.002-ct.dist)
+                blocks.append(H);rhs.append(v)
+            print('CONTACT',step,count,round(worst,5),flush=True)
+            score=(worst>.001,count,worst)
+            if best is None or score<best[0]:best=(score,y.copy())
+            if not count:break
+            shift=y[:,cols]-x[:,cols]
+            update=spsolve(block_diag(blocks,format='csr')+reg+eye(n*k)*.0005,
+                           np.ravel(rhs)-reg@shift.ravel()).reshape(n,k)
+            y[:,cols]=np.clip(y[:,cols]+np.clip(update,-.07,.07),low,high)
+        return best[1]
     def review(stage,x):
         assert np.isfinite(x).all()
         h=heights(x)
-        frames={};pairs={};sheets=[];hands=[]
+        frames={};pairs={};sheets=[];gaps=[]
         cap=cv2.VideoCapture(str(base.parent/'incoming/demo_vid'/f'{clip}.mov'))
         proc=subprocess.Popen(['ffmpeg','-loglevel','error','-f','rawvideo','-pixel_format','bgr24','-video_size','1830x480','-framerate','30','-i','-','-threads','1','-c:v','libx264','-pix_fmt','yuv420p',str(dest/f'{stage}.mp4')],stdin=subprocess.PIPE)
         try:
             for i,row in enumerate(x):
                 set_pose(row,i)
                 mj.mj_fwdPosition(m,d)
+                gaps.append(gap())
                 for contact in d.contact:
                     if contact.dist>=-1e-6:continue
                     a1,a2=map(int,contact.geom)
@@ -187,7 +253,7 @@ def run(clip,dest):
         limited=np.where(m.jnt_limited)[0]
         lo,hi=m.jnt_range[limited].T
         angles=x[:,m.jnt_qposadr[limited]]
-        meta['stages'][stage]=dict(max_gap_mm=float(h.min(1).max()*1000),max_sink_mm=float(max(0,-h.min())*1000),
+        meta['stages'][stage]=dict(support_range_mm=[1000*min(gaps),1000*max(gaps)],max_gap_mm=float(h.min(1).max()*1000),max_sink_mm=float(max(0,-h.min())*1000),
             floating_frames_over_1mm=int(sum(h.min(1)>.001)),peak_joint_speed_rad_s=float(abs(np.diff(x[:,7:],axis=0)).max()*30),
             peak_joint_acceleration_rad_s2=float(abs(np.diff(x[:,7:],n=2,axis=0)).max()*900),
             peak_root_step_m=float(np.linalg.norm(np.diff(x[:,:3],axis=0),axis=1).max()),
@@ -204,6 +270,10 @@ def run(clip,dest):
     review('grounded',grounded)
     candidate,meta['conversion_max_error']=correct(grounded,names)
     review('kimodo',candidate)
+    meta['correction']='Apply Kimodo angle deltas to cancel converter offset. Separate contact solve from grounded baseline, vertical placement against floor and mat, then coupled arm and waist correction.'
+    fitted=place(grounded)
+    review('support',fitted)
+    review('optimized',avoid(fitted))
     meta['complete']=True
     save()
 
