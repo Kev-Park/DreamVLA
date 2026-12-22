@@ -78,12 +78,12 @@ criterion, MID hand config + 0.603 kg:
 
 | arm | success | 95% CI | vs reference |
 |---|---|---|---|
-| no jitter | 52/60 = 86.7% | [75.8, 93.1] | — |
-| ±3 cm x / ±5 cm y | 46/60 = 76.7% | [64.6, 85.6] | p=0.157 ns |
-| ±6 cm x / ±10 cm y | 33/60 = 55.0% | [42.5, 66.9] | p=0.0001 |
+| no jitter | 52/60 = 86.7% | [75.8, 93.1] | â€” |
+| Â±3 cm x / Â±5 cm y | 46/60 = 76.7% | [64.6, 85.6] | p=0.157 ns |
+| Â±6 cm x / Â±10 cm y | 33/60 = 55.0% | [42.5, 66.9] | p=0.0001 |
 
-Pooled over 180 episodes the logistic slope on displacement is −25.8/m (p<0.0001): odds of
-success ×0.77 per additional cm.
+Pooled over 180 episodes the logistic slope on displacement is âˆ’25.8/m (p<0.0001): odds of
+success Ã—0.77 per additional cm.
 
 **Gotcha that cost four relaunches:** the editable install resolves `isaaclab_tasks` to
 `~/kevin/DreamVLA`, NOT the worktree you `cd` into, and `PYTHONPATH` does not survive Isaac's
@@ -96,7 +96,7 @@ the expert takes over. All four signals are recorded by `--dagger-diagnostics`.
 
 | signal | jitter vs nominal | predicts failure | verdict |
 |---|---|---|---|
-| FSQ lattice residual | AUC 0.49 | 0.67 mean / 0.57 p90 | **dead** — aliased noise |
+| FSQ lattice residual | AUC 0.49 | 0.67 mean / 0.57 p90 | **dead** â€” aliased noise |
 | feature density (kNN cosine) | AUC 0.46 | 0.43 | **dead** |
 | feature density (Mahalanobis, LOO) | AUC 0.50 | 0.57 | **dead** |
 | root tracking deviation | AUC 0.50 | 0.49 (inverted at p90) | **dead** |
@@ -106,12 +106,12 @@ the expert takes over. All four signals are recorded by `--dagger-diagnostics`.
   so the residual aliases: 14.6% of frames sit at the 1/32 ceiling, dynamic range 1.6x.
 - Feature density scored AUC 0.935 until the covariance was fitted leave-one-EPISODE-out, after
   which it is 0.50. The pooled VLM embedding cannot see a 6-10 cm object shift.
-- Root deviation stays bounded (median 7.8 cm, p99 18 cm) because SONIC holds the reference —
+- Root deviation stays bounded (median 7.8 cm, p99 18 cm) because SONIC holds the reference â€”
   failures are in the hand/object interaction, not whole-body tracking.
 - Disagreement fires 3.4 s before termination in 22/25 early-terminated episodes.
 
 Two design facts found by measurement, both in `collect_sonic_adapter.py`:
-1. A fixed threshold cannot be calibrated offline — thresholding at the beta=0 median spent only
+1. A fixed threshold cannot be calibrated offline â€” thresholding at the beta=0 median spent only
    9.4% of frames on the expert once it drove, because intervening restores agreement. Hence
    `--dagger-trigger-budget`, which targets the budget and self-calibrates the threshold.
 2. Committing the decision every frame gave 79 control switches/episode vs ~31 for stochastic
@@ -122,7 +122,7 @@ Two design facts found by measurement, both in `collect_sonic_adapter.py`:
 Physics pinned to the expert's training config (`HS_OBJ_MASS=0.3 HS_HAND_STIFFNESS=5 HS_HAND_EFFORT=3
 HS_HAND_VELOCITY=1 HS_OBJ_MAX_ANGVEL=100`); student = `af60v2_run01/checkpoint-10000` (pass A failed on
 every motion, as expected from its 0/60 eval); `--dagger-rescue-box af60`, seed 0, one rollout per motion.
-Success rates here are a plumbing check, not a design result -- see DAGGER_REWORK.md.
+Success rates here are a plumbing check, not a design result -- see the [DAgger guide](../../docs/DAGGER.md).
 
 | arm | motions | rescued PASS | notes |
 |---|---|---|---|

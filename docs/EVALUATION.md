@@ -50,3 +50,13 @@ Use the same checkpoint, decoder, initialization, and horizon as evaluation.
 Inspect a recording's duration, frame count, framing, robot/object visibility,
 and synchronization. Use numeric task metrics for reported success rates.
 Record motion/reference IDs with clips so qualitative examples remain attributable.
+
+To summarize pick/walk trajectory dumps:
+
+```bash
+"$CONVERT_PY" cluster/mpjpe_report.py '/path/to/run/eval*_traj.npz' \
+  --output /path/to/run/mpjpe.json
+```
+
+Run from the repository root. This helper reports both world-coordinate and
+root-translation-aligned errors for the saved body-landmark mapping.

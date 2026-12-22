@@ -1,8 +1,7 @@
 """Reject machine-specific checkpoint strings in public runtime source.
 
-Historical study controllers in cluster/ retain experiment provenance and are
-outside the public runtime entry points checked here. Docstrings and tests are
-examples rather than executable model defaults.
+Checks maintained runtime entry points and workflow utilities. Docstrings and
+tests are examples rather than executable model defaults.
 """
 import ast
 import json
@@ -13,8 +12,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_ROOTS = ("src/", "contrib/drawer_button/dreamvla_drawer_button/",
-                "Training/scripts/", "Training/source/", "tools/")
-PRIVATE_ROOT = re.compile(r"(?:/(?:home|root|scratch|workspace|bluesclues-data)/|~[/\\]kevin[/\\]|[A-Za-z]:[/\\])")
+                "Training/scripts/", "Training/source/", "tools/", "cluster/")
+PRIVATE_ROOT = re.compile(r"(?:/(?:home|root|scratch|workspace|bluesclues-data)/|~[/\\]kevin[/\\]|(?<![A-Za-z0-9_])[A-Za-z]:[/\\])")
 MODEL_FILE = re.compile(r"(?:\.(?:pt|pth|onnx|safetensors|ckpt|engine|jit)\b|checkpoint-\d+)", re.I)
 
 
@@ -47,7 +46,7 @@ def main():
             if PRIVATE_ROOT.search(value) and MODEL_FILE.search(value):
                 hits.append({"path": name, "line": line, "value": value})
     print(json.dumps({"private_model_paths": hits, "parse_failures": failures,
-                     "scope": "Public runtime source; no historical-controller or data-payload certification"}, indent=2))
+                     "scope": "Public runtime source and workflow utilities; no data-payload certification"}, indent=2))
     return int(bool(hits or failures))
 
 

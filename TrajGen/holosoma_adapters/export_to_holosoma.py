@@ -55,7 +55,7 @@ def freeze_left_arm(gj):
 motion_idx = int(sys.argv[1]) if len(sys.argv) > 1 else 20
 results = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "sample", "Pick_sim", "results.npy")
-# argv[3] > $HS_INPUT_DIR > ~/kevin/hs_input (the shared drop gen_dataset.sh/grasp_batch.sh also use).
+# An explicit output directory takes precedence over HS_INPUT_DIR.
 out_dir = sys.argv[3] if len(sys.argv) > 3 else os.path.expanduser(
     os.environ.get("HS_INPUT_DIR", "~/kevin/hs_input"))
 os.makedirs(out_dir, exist_ok=True)
@@ -85,7 +85,7 @@ L_FOOT, R_FOOT = 10, 11         # SMPLX_DEMO_JOINTS foot indices (holosoma toe_n
 
 wrist = gj[:, R_WRIST, :].astype(np.float64)                       # (N, 3), rotated Z-up frame
 pelvis = gj[:, PELVIS, :].astype(np.float64)
-# Grab frame = MAX REACH TOWARD THE OBJECT (arm fully extended to pick up) — a semantically
+# Grab frame = MAX REACH TOWARD THE OBJECT (arm fully extended to pick up) â€” a semantically
 # equivalent point across trajectories. reach = horizontal projection of (wrist - pelvis) onto
 # the pelvis->pick_point direction; grab = its argmax over the first 140 frames. The object then
 # rests at the reach point, so the hand grabs at full extension rather than overshooting/returning.

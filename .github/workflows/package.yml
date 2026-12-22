@@ -12,6 +12,7 @@ on:
       - 'src/**'
       - 'tools/**'
       - 'checks/**'
+      - 'cluster/**'
       - 'contrib/drawer_button/**'
       - 'Training/**'
       - 'docs/**'
@@ -53,3 +54,13 @@ jobs:
         run: python tools/check_release_weights.py --history
       - run: python tools/check_release_paths.py
       - run: python -m pytest checks -q
+      - name: Check retained workflow helpers
+        run: >-
+          python -m pytest -q
+          cluster/test_app_gpu_routing.py
+          cluster/test_app_runtime_label.py
+          cluster/test_collector_initialization.py
+          cluster/test_merge_lerobot_catalog.py
+          cluster/test_motion_numpy_serialization.py
+          cluster/test_urdf_rest_poses.py
+          cluster/test_gpu_slots.py
