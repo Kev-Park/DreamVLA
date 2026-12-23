@@ -1,5 +1,47 @@
 # Video-conditioned motion pipeline
 
+## Default G1 refinement from December 23, 2026
+
+Start with Pi3X-initialized JOSH, Holosoma with DreamControl hands and the
+independently calibrated world object track. Version 2 of the runner consumes
+those exports directly. No previous IK output or seed directory is needed.
+Copy [the capture example](specs/clip03_kinematic.json) and replace each
+input path with the corresponding capture file. Paths can be relative to
+the specification. The scene directory contains `scene.xml`, its assets and
+`collision_scene_receipt.json`. Use the matching replay transform, registered
+camera audit and per-frame association receipt for that capture.
+
+From the repository root in the approved reconstruction environment, use a
+fresh output directory for each stage.
+
+```sh
+python -m cluster.motion_pipeline.run capture.json results/preflight --stage preflight
+python -m cluster.motion_pipeline.run capture.json results/check --stage verify
+python -m cluster.motion_pipeline.run capture.json results/candidate --stage refine
+```
+
+Preflight checks timing, joint mapping and camera agreement. Verify runs the
+numerical pass and saves diagnostics only. Refine also saves synchronized
+grounded and refined NPZ files, three-panel videos and matching frame sheets.
+The geometry views show collision proxies. They do not show the textured room.
+Every result starts unaccepted. Inspect `arm_trial.json`, `repair.json`,
+`source_view.json`, `report.json` and both videos before promoting a motion.
+Keep the full task and visual checks in the repository reconstruction contract.
+
+The current recipe supports 30 Hz, fixed-orientation objects with one active
+right hand for the bottle or both hands for the crate. The object position
+can move. A changing orientation requires rotating the reach targets too.
+The solver uses 64-frame windows, 20-frame overlap and 18 frames of padding.
+It tries arm motion with the root fixed before allowing a common XY translation
+for unresolved non-arm obstructions. It penalizes deviations progressively
+from hand through waist and legs, then checks interpolated poses at 240 Hz.
+Report the frames where an object moving faster than 5 cm/s is more than
+10 mm from **any required** hand or wrist. This proxy does not measure grip
+forces or establish physical executability. No simulator time steps or
+policy calls are part of these stages.
+
+## Earlier version 1 experiments
+
 User approval: December 16, 2026. One specification, runner and report format
 replace clip-specific optimizer variants. Scene visuals and source artifacts stay
 immutable. All six clips remain in scope; clips03/05 are initial integration cases.

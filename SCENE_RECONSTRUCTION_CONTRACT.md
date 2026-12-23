@@ -225,6 +225,24 @@ full comparison videos. Require foot support, joint and contact checks before
 dynamic tracking validation. Only a physically validated replay can be called
 executable. Kimodo motion correction is an experimental candidate.
 
+The approved G1 contact refinement from December 23, 2026 uses hierarchical
+inverse kinematics over overlapping windows. Start directly from registered
+Holosoma output, seat the soles vertically and freeze this parent. Preserve
+the source clock and independent world object track. Try the arms with the
+base and lower body locked. Record remaining rigid obstructions before allowing
+any coherent horizontal placement change and recheck both feet afterwards.
+Prefer local changes and increase the cost of deviation toward the shoulder,
+waist and legs. Regularize jerk and track the uninvolved limb in space.
+
+Use the version 2 capture specification in `cluster/motion_pipeline/README.md`.
+Compare the grounded and refined robot with JOSH in the original image, marking
+estimator uncertainty. Inspect the paired three-panel videos for approach
+direction, release, object support and posture. Check joint limits, continuity,
+support, penetrations at 240 Hz and each required hand separately. Report
+missed frames even when contact with the other hand persists. Nearness alone
+cannot establish a grasp. Keep the candidate separate from the approved
+method until all evidence has been reviewed.
+
 For the existing EMBER task, the target is G1 with DreamControl hands. The user
 authorized conditional initial root-position adjustment on 2026-12-14 under the
 restrictions above. This profile does not select an embodiment or grant trajectory
