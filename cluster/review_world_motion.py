@@ -137,21 +137,6 @@ def run(clip,dest):
     right=np.cross(z,[0,0,1])
     right/=np.linalg.norm(right)
     cameras=[(C,V),(alt,np.column_stack([right,np.cross(z,right),z]))]
-    def panel(cam):
-        pos,rot=cam
-        im=np.full((480,610,3),32,np.uint8)
-        shapes=[]
-        for j,v in draw.items():
-            p=((v@d.geom_xmat[j].reshape(3,3).T+d.geom_xpos[j])@R.T+t-pos)@rot
-            if p[:,2].min()<.03:continue
-            u=p@K.T
-            poly=cv2.convexHull(np.rint(u[:,:2]/u[:,2:]).astype('int32'))
-            color={'object':(30,175,250),'robot':(205,194,145),'room':(125,83,45)}[kinds[j]]
-            shapes.append((p[:,2].mean(),poly,color))
-        for _,poly,color in sorted(shapes,key=lambda x:-x[0]):
-            cv2.fillConvexPoly(im,poly,color)
-            cv2.polylines(im,[poly],True,(28,34,42),1)
-        return im
     support=[j for j,n in room.items() if n in ('floor','rubber_mat')]
     pads=[j for j in range(m.ngeom) if m.geom_bodyid[j] in m.geom_bodyid[feet] and m.geom_contype[j]]
     def gap():
@@ -270,9 +255,13 @@ def run(clip,dest):
             y[:,cols]=np.clip(y[:,cols]+np.clip(update,-.07,.07),low,high)
         return best[1]
     def review(stage,x):
+        import contact_depth_view as depth
+        module=Path(depth.__file__)
+        hashes[str(module)]=hashlib.sha256(module.read_bytes()).hexdigest()
         assert np.isfinite(x).all()
         h=heights(x)
         frames={};pairs={};sheets=[];gaps=[]
+        renderer=depth.ContactView(draw,kinds,room,m,d,R,t,K)
         cap=cv2.VideoCapture(str(base.parent/'incoming/demo_vid'/f'{clip}.mov'))
         proc=subprocess.Popen(['ffmpeg','-loglevel','error','-f','rawvideo','-pixel_format','bgr24','-video_size','1830x480','-framerate','30','-i','-','-threads','1','-c:v','libx264','-pix_fmt','yuv420p',str(dest/f'{stage}.mp4')],stdin=subprocess.PIPE)
         try:
@@ -290,7 +279,8 @@ def run(clip,dest):
                     if -contact.dist>pairs.get(key,[0])[0]:pairs[key]=[float(-contact.dist),i]
                 ok,img=cap.read()
                 assert ok
-                panels=[cv2.resize(img,(610,480))]+[panel(cam) for cam in cameras]
+                renderer.update()
+                panels=[cv2.resize(img,(610,480))]+[renderer.panel(cam) for cam in cameras]
                 for img,label in zip(panels,['Video','Collision geometry','Alternate']):
                     cv2.rectangle(img,(0,0),(610,28),(0,0,0),-1)
                     cv2.putText(img,f'{clip} {meta.get("method",stage)} | {i} | {label}',(5,20),0,.5,(255,255,255),1)
@@ -298,6 +288,7 @@ def run(clip,dest):
                 proc.stdin.write(frame.tobytes())
                 if i in [0,len(x)//2,len(x)-1]:sheets.append(frame)
         finally:
+            renderer.close()
             proc.stdin.close()
             cap.release()
             assert proc.wait()==0
@@ -307,6 +298,9 @@ def run(clip,dest):
         lo,hi=m.jnt_range[limited].T
         angles=x[:,m.jnt_qposadr[limited]]
         meta['stages'][stage]=dict(support_range_mm=[1000*min(gaps),1000*max(gaps)],max_gap_mm=float(h.min(1).max()*1000),max_sink_mm=float(max(0,-h.min())*1000),
+            tabletop=dict(geometry=m.geom(renderer.table).name,top_z_m=float(renderer.top),
+                          columns_m=['nearest tabletop distance','bottom height relative to top plane','minimum footprint margin inside edge'],
+                          samples=renderer.stats),
             floating_frames_over_1mm=int(sum(h.min(1)>.001)),peak_joint_speed_rad_s=float(abs(np.diff(x[:,7:],axis=0)).max()*30),
             peak_joint_acceleration_rad_s2=float(abs(np.diff(x[:,7:],n=2,axis=0)).max()*900),
             peak_root_step_m=float(np.linalg.norm(np.diff(x[:,:3],axis=0),axis=1).max()),
@@ -314,7 +308,31 @@ def run(clip,dest):
             contacts={k:[int(sum(v>.001)),float(v.max()*1000)] for k,v in frames.items()},worst_pairs_m_frame=pairs)
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
-    meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Review shows projected collision hulls and bounds, approximate occlusion. Contacts report frames over 1 mm and peak mm.'
+    meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Depth-tested convex collision hulls and primitive bounds. Contacts report frames over 1 mm and peak mm.'
+    if len(sys.argv)>3 and sys.argv[3]=='depth_replay':
+        previous=base/sys.argv[4]/clip
+        prior=json.loads((previous/'report.json').read_text())
+        assert prior['complete'] and prior['clip']==clip
+        for path in (source/'scene.xml',receipt,replay,audit,raw):
+            assert prior['input_sha256'][str(path)]==hashes[str(path)]
+        for path in (previous/'report.json',previous/'object_world.npz',previous/'refined.npz'):
+            hashes[str(path)]=hashlib.sha256(path.read_bytes()).hexdigest()
+        with np.load(previous/'object_world.npz') as obj:
+            assert np.array_equal(obj['time'],data['time'])
+            track[:]=np.c_[obj['position'],obj['quaternion_wxyz']]
+            local[:]=compose(track,R.T,-R.T@t)
+            np.savez(dest/'object_world.npz',**dict(obj))
+        meta.update(parent=str(previous),method=prior['method'],source='Depth-tested replay of fixed G1 and calibrated object poses.')
+        with np.load(previous/'refined.npz') as motion:
+            assert np.array_equal(motion['joint_names'],names) and np.array_equal(motion['time'],data['time'])
+            review('refined',motion['qpos'])
+            with np.load(dest/'refined.npz') as result:
+                assert set(result.files)==set(motion.files)
+                for key in result.files:
+                    assert np.array_equal(result[key],motion[key]),key
+        meta['complete']=True
+        save()
+        return
     if len(sys.argv)>3 and sys.argv[3]=='grounded_parent':
         # Compare to a frozen candidate without changing its actual optimization lineage.
         import window_contact_ik as wi
