@@ -52,6 +52,7 @@ def inspect(folder, destination):
                     joint_limit=report['stages'][key]['limit_violation_rad'],samples={})
         for r in arm['frames']:
             item['samples'][r['frame']]=dict(pair=r['pair'],near=r['near'],static=r['static'],
+                drift=round(1000*r['drift'],1),
                 mm={s:[round(1000*h[k],2) for k in ('thumb','index','middle')] for s,h in r['digits'].items()})
     trial=report.get('retry',{})
     row['xy']=[round(z*1000,1) for z in trial.get('constant_xy_m',[0,0])]
@@ -145,7 +146,7 @@ function choose(i){
 }
 function draw(f){
  frame=Math.max(0,Math.min(r.frames-1,f));s.value=frame;el('time').textContent=r.name+' / '+frame+' / '+(frame/30).toFixed(2)+' s';
- const a=r.refined.samples[frame];el('detail').textContent=a?Object.entries(a.mm).map(([side,v])=>side+' thumb, index, middle  '+v.join(' / ')+' mm').join('   |   ')+'   |   static screen '+(a.static?'passed':'failed'):'Outside the speed-based measurement interval';
+ const a=r.refined.samples[frame];el('detail').textContent=a?Object.entries(a.mm).map(([side,v])=>side+' thumb, index, middle  '+v.join(' / ')+' mm').join('   |   ')+'   |   static screen '+(a.static?'passed':'failed')+'   |   finger drift '+r.parent.samples[frame].drift+' → '+a.drift+' mm':'Outside the speed-based measurement interval';
 }
 function stop(){playing=false;q.pause();p.pause();el('play').textContent='Play'}
 function seek(f){stop();draw(f);p.currentTime=q.currentTime=(frame+.15)/30}
