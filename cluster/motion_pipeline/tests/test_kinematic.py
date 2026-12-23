@@ -35,6 +35,13 @@ class NormalTests(unittest.TestCase):
         bad[1:,4:]*=-1.
         self.assertGreater(np.linalg.norm(fn(bad)),np.linalg.norm(fn(z))+1.)
 
+    def test_height_cost_detects_a_high_thumb(self):
+        z=np.column_stack([np.full(3,.0004),self.p,self.n])
+        fn=normal_loss(z,np.full(3,.5),np.array([0.,0.,1.]),.04,axial=True)
+        high=z.copy()
+        high[0,3]+=.05
+        self.assertAlmostEqual(fn(high)[-1]-fn(z)[-1],7.)
+
 
 class GraspTests(unittest.TestCase):
     def test_single_tilt_sweep_and_low_tilt_fallback(self):

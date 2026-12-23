@@ -195,7 +195,7 @@ def optimize(s,grips,base):
     n=right-left
     D,J=temporal_cost(n)
     lo,hi=s.m.jnt_range[ids].T
-    w=np.tile([240,240,240,110,30,30,30,5,5,5,5,5,5,5],len(grips))
+    w=np.tile([240.,240,240,110,30,30,30,5,5,5,5,5,5,5],len(grips))
     bounds=np.tile([.045,.045,.045,.08,.17,.17,.17]+[.32]*7,len(grips))
     if s.axial:
         bounds=np.array([.18,.18,.18,.24,.70,.70,.70]+[.85]*7)
@@ -227,6 +227,14 @@ def optimize(s,grips,base):
     # allowing a large normal change. Never accept a new collision.
     if s.axial:
         grasp.project_pads(s,grips,x,polish=True)
+    if len(grips)==2:
+        # Leave a stable rail grasp alone away from the failing interval.
+        focus=np.zeros(s.N)
+        for i in range(a,b+1):
+            s.pose(base,i,0)
+            focus[i]=float(not grasp.wrench(s,grips)[0])
+        strength=gaussian_filter1d(maximum_filter1d(focus,9),2.)
+        x=base+strength[:,None]*(x-base)
     return safe_step(s,base,x,left,right)
 
 def trace(s,g,x,begin,end):
