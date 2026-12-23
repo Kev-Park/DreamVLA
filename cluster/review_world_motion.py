@@ -315,6 +315,38 @@ def run(clip,dest):
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
     meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Review shows projected collision hulls and bounds, approximate occlusion. Contacts report frames over 1 mm and peak mm.'
+    if len(sys.argv)>3 and sys.argv[3]=='contact_ik':
+        import window_contact_ik as wi
+        previous=base/'object_depth_20261222/fit2'/clip
+        parent_report=json.loads((previous/'report.json').read_text())
+        assert parent_report['complete']
+        with np.load(previous/'refined.npz') as frozen:
+            assert np.array_equal(frozen['joint_names'],names)
+            assert np.array_equal(frozen['time'],data['time'])
+            parent=frozen['qpos']
+        with np.load(previous/'object_world.npz') as fitted:
+            assert np.array_equal(fitted['time'],data['time'])
+            track[:]=np.c_[fitted['position'],fitted['quaternion_wxyz']]
+            local[:]=compose(track,R.T,-R.T@t)
+            np.savez(dest/'object_world.npz',**dict(fitted))
+        for p in [previous/'refined.npz',previous/'object_world.npz',previous/'report.json',Path(wi.__file__)]:
+            meta['input_sha256'][str(p)]=hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in [source/'scene.xml',receipt,replay,audit,raw]:
+            assert parent_report['input_sha256'][str(p)]==meta['input_sha256'][str(p)]
+        meta.update(parent=str(previous),method='Window IK',source='Calibrated JOSH object track held fixed. Local G1 contact repair.',
+                    object_max_translation_change_m=0.,object_orientation_modified=False,
+                    root_adaptation='Local translation only for lower-body contacts. The previous arm-only Kimodo tests left hip contacts in clips 3 and 4.',
+                    limitations='Robot contacts at 120 Hz on registered collision geometry. Object versus static room at 30 Hz. No continuous or dynamic certificate.')
+        solver=wi.WindowRepair(m,d,set_pose,kinds,R,local,parent,names)
+        x,log=solver.run()
+        log['comparison']=solver.compare(x,camera)
+        (dest/'repair.json').write_text(json.dumps(log,indent=2,allow_nan=False))
+        review('refined',x)
+        assert np.array_equal(np.load(dest/'refined.npz')['qpos'],x)
+        meta['complete']=True
+        save()
+        print('CONTACT_IK_COMPLETE',clip,log['residual']['peak_m'],flush=True)
+        return
     if len(sys.argv)>3 and sys.argv[3] in ('correction','diffusion'):
         method=sys.argv[3]
         previous=base/'object_depth_20261222/fit2'/clip

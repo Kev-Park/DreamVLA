@@ -5,7 +5,11 @@ import numpy as np
 import mujoco as mj
 from scipy.spatial.transform import Rotation
 base=Path.home()/'kevin/eval_videos'
-for folder in sorted((base/sys.argv[1]).glob('clip*')):
+folders=sorted((base/sys.argv[1]).glob('clip*'))
+if len(sys.argv)>2:
+    folders=[f for f in folders if f.name==sys.argv[2]]
+    assert len(folders)==1,sys.argv[2]
+for folder in folders:
     report=json.loads((folder/'report.json').read_text())
     assert report['complete']
     src=next(Path(p).parent for p in report['input_sha256'] if p.endswith('/scene.xml'))
