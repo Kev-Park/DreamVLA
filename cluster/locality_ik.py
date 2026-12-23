@@ -3,6 +3,7 @@ import numpy as np
 from scipy.linalg import solveh_banded
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from scipy.spatial.transform import Rotation
+from scipy.optimize import minimize
 from recover_projected_contacts import ContactRecovery
 
 
@@ -56,6 +57,129 @@ class LocalityIK(ContactRecovery):
 
     def body(self,g):
         return self.m.body(self.m.geom_bodyid[g]).name
+
+    def separate(self,x,stride,iteration):
+        """Minimum smooth correction for simultaneously active separating planes.
+
+        The temporal metric has the same banded structure as the windows.
+        Eliminate the primal increments before the inequality solve. Each row
+        touches at most two consecutive frames, even for a subframe contact.
+        """
+        events=self.scan(x,stride)
+        if not events:
+            return False
+        print('PLANES',stride,iteration,len(events),max(d for _,d,*_ in events),flush=True)
+        moved=False
+        for side in ('legs','left','right'):
+            leg=side=='legs'
+            if leg:
+                ids=[i for i,s in enumerate(self.names) if any(w in s for w in ('hip','knee','ankle'))]
+            else:
+                ids=[j for j,n in enumerate(self.names) if n.startswith(side+'_') and any(
+                    w in n for w in ('shoulder','elbow','wrist','hand'))]
+            self.dofs=self.m.jnt_dofadr[ids]
+            cols=self.m.jnt_qposadr[ids]
+            weight=np.array([1 if 'hand' in self.names[j] else 2 if 'wrist' in self.names[j]
+                             else 5 if 'elbow' in self.names[j] else 10 for j in ids])
+            chosen={}
+            for t,dep,u,v in events:
+                if leg:
+                    if self.arm(u) or self.arm(v) or self.kinds[u]!=self.kinds[v] or self.kinds[u]!='robot':
+                        continue
+                elif side not in (self.arm(u),self.arm(v)):
+                    continue
+                key=(int(t),self.kinds[u],self.kinds[v])
+                if key not in chosen or chosen[key][1]<dep:chosen[key]=(t,dep,u,v)
+            if not chosen:continue
+            rows=[];frames=[];loss=[]
+            for t,_,u,v in chosen.values():
+                i=int(t)
+                self.pose(x,i,t-i)
+                hit=self.contacts().get((u,v))
+                if not hit:continue
+                dep,p,normal=hit
+                A,B=map(int,self.m.geom_bodyid[[u,v]])
+                g=normal@(self.jac(B,p)-self.jac(A,p))
+                if leg:
+                    # Local minimum-displacement change, protecting both ankles.
+                    H=np.eye(len(ids))
+                    for ankle in self.feet:
+                        J=self.jac(ankle,self.d.xpos[ankle])
+                        H+=2000*J.T@J
+                    vec=np.linalg.solve(H,g)
+                    g=vec*((vec@g)/max(vec@vec,1e-18))
+                if np.linalg.norm(g)<1e-7:continue
+                rows.append(g)
+                frames.append(t)
+                loss.append(min(.035,dep+(.00015 if leg else .001)))
+            if not rows:continue
+            times=np.asarray(frames)
+            f=times.astype(int)
+            u=times-f
+            E=np.zeros((len(times),self.N))
+            E[np.arange(len(f)),f]=1-u
+            E[np.arange(len(f)),np.minimum(f+1,self.N-1)]+=u
+            K=self.kernel
+            A=np.stack(rows)/np.sqrt(weight)
+            AB=K@E.T
+            gram=(E@AB)*(A@A.T)
+            norm=np.sqrt(np.diag(gram)+1e-11)
+            gram=gram/norm[:,None]/norm[None,:]+np.eye(len(norm))*.002
+            b=np.asarray(loss)/norm
+            def objective(z):
+                y=gram@z
+                return .5*(z@y)-b@z,y-b
+            sol=minimize(objective,np.zeros(len(b)),jac=True,method='L-BFGS-B',
+                         bounds=[(0,None)]*len(b),options=dict(maxiter=90,gtol=1e-9,ftol=1e-13))
+            step=AB@((sol.x/norm)[:,None]*A)/np.sqrt(weight)
+            step*=min(1.,(.018 if leg else .145)/max(abs(step).max(),1e-10))
+            lower,upper=self.m.jnt_range[ids].T
+            x[:,cols]=np.clip(x[:,cols]+step,lower,upper)
+            moved=True
+        return moved
+
+    def reconcile(self,x,support,world_object,active,onset,seed):
+        self.support=support
+        self.geometry()
+        raw=self.parent
+        self.world_object=world_object
+        self.reach_targets(x,active,onset)
+        # Suppress high-frequency edits, retaining low-frequency task motion.
+        cols=np.flatnonzero(np.max(abs(x-raw),axis=0)>1.e-9)
+        cols=cols[cols>=7]
+        x[:,cols]=raw[:,cols]+gaussian_filter1d(x[:,cols]-raw[:,cols],3.3,axis=0,mode='nearest')
+        x[:,cols]=gaussian_filter1d(x[:,cols],1.05,axis=0,mode='nearest')
+        x[:,7:]=np.clip(x[:,7:],*self.m.jnt_range[1:].T)
+        # Give a non-task arm an outward initialization when the object
+        # intersects its elbow or hand. Do not change the task arm.
+        mask=np.zeros(self.N)
+        for t,dep,u,v in self.scan(x,1):
+            if ('left' not in active and 'left' in (self.arm(u),self.arm(v))
+                    and 'object' in (self.kinds[u],self.kinds[v])):
+                mask[int(t)]=1
+        j=self.m.joint('left_shoulder_roll_joint').id
+        col=self.m.jnt_qposadr[j]
+        x[:,col]=np.clip(x[:,col]+.48*gaussian_filter1d(maximum_filter1d(mask,29),7.),*self.m.jnt_range[j])
+        smooth,jerk=temporal_cost(self.N)
+        self.kernel=np.linalg.inv(smooth+jerk)
+        for stride,count in [(1,14),(2,6),(8,5)]:
+            for i in range(count):
+                if not self.separate(x,stride,i):break
+            for i in range(self.N):
+                self.pose(x,i,0)
+                x[i,2]+=.0001-self.support()
+        errors=np.zeros(self.N)
+        for t,d,a,b in self.scan(x,8):
+            if 'object' not in (self.kinds[a],self.kinds[b]) and any('ankle' in self.body(g) for g in (a,b)) and any(g in self.support_geoms for g in (a,b)):
+                errors=np.maximum(errors,(d+.00005)*np.exp(-.5*((np.arange(self.N)-t)/3.)**2))
+        if max(errors)<.001:x[:,2]+=errors
+        hits=self.scan(x,8)
+        print('SEPARATION',len(hits),self.stats(hits)['peak_m'],flush=True)
+        seed.update(residual=self.stats(self.scan(x,4)),final_240hz=self.stats(hits),
+                    initial_translation_m=(x[0,:3]-raw[0,:3]).tolist(),support_range_m=self.frame_support(x))
+        for s,values in self.record(x).items():
+            seed['contact_recovery'][s]['candidate_gap_m']=values
+        return x,seed
 
     def jac(self,body,p):
         j=np.zeros((3,self.m.nv))

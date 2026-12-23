@@ -419,7 +419,22 @@ def run(clip,dest):
                         root_adaptation='Rigid XY only for non-arm obstructions. Reseat feet in Z on measured support.')
             active=['right'] if int(clip[-2:])<=4 else ['left','right']
             solver=li.LocalityIK(m,d,set_pose,kinds,R,local,parent,names)
-            x,log=solver.run_local(gap,track[:,:3],active,json.loads(evidence.read_text())['summary']['onset'])
+            onset=json.loads(evidence.read_text())['summary']['onset']
+            if len(sys.argv)>4 and sys.argv[4]:
+                seed=base/sys.argv[4]/clip
+                rep=json.loads((seed/'report.json').read_text())
+                assert rep['complete'] and rep['method']=='Locality IK' and rep['parent']==str(previous)
+                for file in (seed/'refined.npz',seed/'report.json',seed/'repair.json',seed/'object_world.npz'):
+                    hashes[str(file)]=hashlib.sha256(file.read_bytes()).hexdigest()
+                with np.load(seed/'refined.npz') as z,np.load(seed/'object_world.npz') as o:
+                    assert np.array_equal(z['joint_names'],names) and np.array_equal(z['time'],data['time'])
+                    assert np.array_equal(np.c_[o['position'],o['quaternion_wxyz']],track)
+                    y=z['qpos']
+                solver.support_geoms=support
+                meta['seed']=str(seed)
+                x,log=solver.reconcile(y,gap,track[:,:3],active,onset,json.loads((seed/'repair.json').read_text()))
+            else:
+                x,log=solver.run_local(gap,track[:,:3],active,onset)
         elif sys.argv[3] in ('polish_ik','recover_ik'):
             import polish_contact_path as pol
             import project_contact_path as pc
