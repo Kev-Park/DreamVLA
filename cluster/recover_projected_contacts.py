@@ -77,10 +77,16 @@ class ContactRecovery(ArmPolish):
         sl=slice((first-a)*k,(end-a)*k)
         n=(end-first)*k
         base=metric(b-a,[.20,.20,.16,.16,.11,.11,.11])
+        # Penalize a fraction of absolute jerk as well as correction jerk.
+        # This gives already edited intervals an incentive to remove sharp
+        # changes inherited from the parent. Outside the edit keep q exact.
+        D=np.diff(np.eye(b-a),n=3,axis=0)
+        jerk=np.kron(D.T@D,np.eye(k))*.060
+        original_pose=self.parent[a:b,cols].ravel()
         orig=x[first:end,cols].copy()
         before=(x[a:b,cols]-self.parent[a:b,cols]).ravel()
-        H=base[sl,sl].toarray()
-        g=-(base@before)[sl]
+        H=base[sl,sl].toarray()+jerk[sl,sl]
+        g=-(base@before+jerk@(original_pose+before))[sl]
         # Regularize toward the current supported solution as well.
         H+=np.eye(n)*.025
         current=[]
@@ -99,19 +105,23 @@ class ContactRecovery(ArmPolish):
             H[p,p]+=3.*np.outer(grad,grad)
             g[p]+=3.*grad*min(.036,gap-.002)
             current.append((i,gap))
-        if not current:
+        edited=abs(orig-self.parent[first:end,cols]).max(axis=1)>1e-6
+        if not current and not edited.any():
             return False
         end_sample=min(end*8,(self.N-1)*8+1)
         steps=range((first-1)*8+1,end_sample)
         planes=[]
         low=np.maximum(lo-orig,-.145).ravel()
         high=np.minimum(hi-orig,.145).ravel()
+        if not current:
+            low[np.repeat(~edited,k)]=high[np.repeat(~edited,k)]=0.
         # Keep a stationary link at its limit when it cannot move farther.
         def candidate(update):
             x[first:end,cols]=orig+update.reshape(-1,k)
         def score():
             after=(x[a:b,cols]-self.parent[a:b,cols]).ravel()
-            total=after@(base@after)
+            pose=original_pose+after
+            total=after@(base@after)+pose@(jerk@pose)
             for i,_ in current:
                 self.pose(x,i,0)
                 total+=3.*max(0.,self.distance(side)[0]-.002)**2
@@ -162,7 +172,7 @@ class ContactRecovery(ArmPolish):
         x=seed.copy()
         assert not self.scan(x,8),'Contact recovery requires a clean seed'
         diagnostics={}
-        for side in active:
+        for side in ('left','right'):
             def gaps(y):
                 values=[]
                 for i in range(self.N):
@@ -170,10 +180,14 @@ class ContactRecovery(ArmPolish):
                     values.append(self.distance(side)[0])
                 return np.asarray(values)
             raw=gaps(self.parent)
-            contact=raw<=.010
+            contact=(raw<=.010) & (side in active)
+            # Do not pull an incidental collision of the unused hand toward
+            # the bottle. Still minimize the displacement of that arm.
+            changed=np.max(abs(seed[:,self.m.jnt_qposadr[self.arm_ids(side)]]-
+                               self.parent[:,self.m.jnt_qposadr[self.arm_ids(side)]]),axis=1)>.002
             start=gaps(x)
             count=0
-            groups=intervals(np.flatnonzero(contact),self.N,12)
+            groups=intervals(np.flatnonzero(contact|changed),self.N,12)
             for epoch in range(3):
                 for a,b in groups:
                     for i in range(a+12-epoch*5,b+9,22):
@@ -182,7 +196,7 @@ class ContactRecovery(ArmPolish):
                         if first<end and first>=1:
                             count+=int(self.patch(x,side,contact,first,end))
             stop=gaps(x)
-            diagnostics[side]=dict(patches=count,reference_near=int(sum(contact)),
+            diagnostics[side]=dict(patches=count,task_hand=side in active,reference_near=int(sum(contact)),
                 seed_near=int(sum(contact&(start<=.01))),repaired_near=int(sum(contact&(stop<=.01))),
                 reference_gap_m=raw.tolist(),seed_gap_m=start.tolist(),candidate_gap_m=stop.tolist())
             print('PROXIMITY',side,count,int(sum(contact)),int(sum(contact&(start<=.01))),int(sum(contact&(stop<=.01))),flush=True)
