@@ -98,6 +98,9 @@ input{display:block;width:100%;margin:3px 0 8px}strong{color:#9ce4ce}.note{color
 <p class="note">The strip covers frames where object speed exceeds 5 cm/s. Green indicates a positive static support screen and the digit pair within 2 mm. Blue means the pair is near. Orange indicates a missing digit pair. Pink indicates a hand farther than 10 mm.</p>
 <article><table><thead><tr><th>Motion</th><th>Near / moving</th><th>Digit pair / moving</th><th>Static / moving</th><th>Drift p95 (mm)</th><th>Jerk RMS (rad/s&sup3;)</th><th>Peak overlap (mm)</th></tr></thead><tbody id="numbers"></tbody></table></article>
 <p id="files"></p><p class="note" id="stance"></p><p class="note" id="wrist"></p>
+<h2>All candidates</h2>
+<p class="note" id="total"></p>
+<article><table><thead><tr><th>Clip</th><th>Moving</th><th>Near</th><th>Digit pair</th><th>Static</th><th>Drift p95 (mm)</th><th>Jerk RMS, parent → refined</th><th>Overlaps</th></tr></thead><tbody id="all"></tbody></table></article>
 <details><summary>Measurement definitions and limitations</summary>
 <p>Near requires all task hands within 10 mm of the object and includes the wrist. The digit check requires each active thumb and at least one index or middle finger within 2 mm. It does not establish force closure. Drift measures the largest displacement of a distal finger collider center in object coordinates since the first moving frame. Drift can include closure, rolling and release.</p>
 <p>The optimistic static screen treats digit gaps under 1 mm as possible contacts with a friction pyramid capped at 0.5 and a 50 N normal force budget per hand. It asks whether those contacts could balance the modeled weight and moment. It does not measure load, certify a grip or check dynamic balance. Collision checks sample enabled robot pairs at 240 Hz using the registered collision geometry. Unseen scene surfaces and object orientation remain inferred.</p>
@@ -105,6 +108,13 @@ input{display:block;width:100%;margin:3px 0 8px}strong{color:#9ce4ce}.note{color
 <script>
 const rows=__DATA__, el=k=>document.getElementById(k),p=el('p'),q=el('q'),s=el('slider');
 let r,frame=0,playing=false,version=0;
+const sum=(key,stage='refined')=>rows.reduce((n,x)=>n+x[stage][key],0);
+el('total').textContent='Across '+sum('moving')+' moving frames, the digit check went from '+sum('pair','parent')+' to '+sum('pair')+' and the static screen went from '+sum('static','parent')+' to '+sum('static')+'. Counts are per frame. A pass does not establish task success.';
+el('all').innerHTML=rows.map((x,i)=>{
+ const m=x.refined;
+ return '<tr><td><button onclick="choose('+i+');window.scrollTo(0,0)">'+x.name+'</button></td>'+
+ [m.moving,m.near,m.pair,m.static,m.p95_drift_mm,x.parent.jerk+' → '+m.jerk,m.hits].map(v=>'<td>'+v+'</td>').join('')+'</tr>';
+}).join('');
 function choose(i){
  stop();const v=++version;r=rows[i];s.max=r.frames-1;el('clips').replaceChildren(...rows.map((x,j)=>{
  const b=document.createElement('button');b.textContent=x.name+' / '+(Number(x.name.slice(-2))<5?'Bottle':'Crate');b.className=i===j?'chosen':'';b.onclick=()=>choose(j);return b}));
