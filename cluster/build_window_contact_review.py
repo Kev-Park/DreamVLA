@@ -39,6 +39,11 @@ for i in range(1,7):
         assert (v['width'],v['height'])==(1830,480)
         assert (src/'refined.jpg').stat().st_size>0
         obj=dict(np.load(src/'object_world.npz'))
+        moving=np.linalg.norm(np.gradient(obj['position'],axis=0)*30,axis=1)>.05
+        gap=np.asarray(g['distance_m'])[:,0]
+        assert moving.sum()==g['moving_frames']
+        assert (moving & (gap>.01)).sum()==g['moving_without_hand_within_1cm']
+        close_clear=int(np.count_nonzero(moving & (gap<=.01) & (gap>=-.001) & (overlap<=.001)))
         if not k:
             original=q
             orig_obj=obj
@@ -54,9 +59,16 @@ for i in range(1,7):
             clip['root']=aux['comparison']['max_root_delta_m']*1000
             clip['ankle']=aux['comparison']['foot_error_m_rad'][0]*1000
             clip['changed']=aux['comparison']['changed_frames']
+            clip['xy']=np.round(1000*(q[0,:2]-original[0,:2]),2).tolist()
+            clip['rms']=float(np.rad2deg(np.mean((q[:,7:]-original[:,7:])**2)**.5))
+            clip['peak_deg']=float(np.rad2deg(abs(q[:,7:]-original[:,7:]).max()))
+            clip['dense']=aux.get('final_240hz',{}).get('samples_over_1um')
+            clip['hands']={n:[round(1000*v,2) for v in r['candidate_gap_m']] for n,r in aux.get('contact_recovery',{}).items()}
+            clip['source_hands']={n:[round(1000*v,2) for v in r['reference_gap_m']] for n,r in aux.get('contact_recovery',{}).items()}
+            clip['jerk']=[aux['comparison'][v]['joint_jerk_rms_rad_s3'] for v in ('parent','candidate')]
         record=dict(count=int(sum(overlap>.001)),peak=float(overlap.max()*1000),speed=r['peak_joint_speed_rad_s'],
                     acc=r['peak_joint_acceleration_rad_s2'],limit=r['limit_violation_rad'],support=r['support_range_mm'],
-                    gap=g['moving_without_hand_within_1cm'],moving=g['moving_frames'],
+                    gap=g['moving_without_hand_within_1cm'],moving=g['moving_frames'],close_clear=close_clear,
                     frames=(np.column_stack([overlap,np.asarray(g['distance_m'])[:,0]])*1000).round(3).tolist())
         clip['tracks'].append(record)
     clips.append(clip)
@@ -78,15 +90,29 @@ canvas{width:100%;height:24px;cursor:pointer}summary{cursor:pointer}#status{font
 <video id="v" muted controls playsinline></video><canvas width="1300" height="24" id="heat"></canvas>
 <nav><button id="prev">−1</button><input id="s" type="range" min="0" aria-label="Frame"><button id="next">+1</button><button id="peak">Parent peak</button><button id="bad">Next overlap</button></nav>
 <div id="status"></div><p id="audit"></p>
+<p id="detail"></p>
 <nav id="files"></nav>
 <details><summary>Three synchronized timestamps for every available version</summary><div id="stills"></div></details>
 <h2>All six clips</h2>
-<div><table><thead><tr><th>Clip</th><th>Motion</th><th>Overlap frames</th><th>Peak mm</th><th>Far / moving</th><th>Peak rad/s</th><th>Peak rad/s²</th></tr></thead><tbody id="stats"></tbody></table></div>
+<p id="totals"></p>
+<div><table><thead><tr><th>Clip</th><th>Motion</th><th>Overlap frames</th><th>Peak mm</th><th>Far / moving</th><th>Near and clear / moving</th><th>Peak rad/s</th><th>Peak rad/s²</th></tr></thead><tbody id="stats"></tbody></table></div>
 <p>Overlaps count frames with more than 1 mm of robot penetration at 30 Hz. Red marks those frames on the timeline. The image shows the original video, the registered collision geometry in the source camera, and an alternate view. Distances use the nearest hand or wrist yaw geometry. Far means more than 1 cm away while object speed exceeds 5 cm/s. These checks cannot establish grasp or dynamic stability.</p>
+<p>Near and clear counts moving frames with a hand or wrist within 1 cm and no robot penetration over 1 mm anywhere. Frames with a nearby hand and a collision are excluded from both proximity columns.</p>
+<details open><summary>How to interpret these motions</summary>
+<p>The parent includes JOSH, Pi3X initialization, Holosoma retargeting and earlier floor and arm edits. All clips keep the same clock, camera and calibrated object path. The object moves independently of the G1. A visible gap means the hand has lost contact, even when the object continues to move.</p>
+<p>Contact normals guide a local IK solve over 64 frames with 20 frames of overlap. Window joins and smaller arm corrections are checked between frames. The solver can shift the entire stance when the hip obstructs the object. The XYZ position in each motion is in metres in the room frame, followed by a wxyz quaternion and the joint angles in radians. Each motion file includes times and joint names.</p>
+<p>The dense check uses registered collision shapes, interpolating translations and angles linearly with normalized quaternion interpolation. It checks the robot against itself, the room and the object. Static room versus object distances use 30 Hz. No continuous-time guarantee, full mesh clearance or balance test is implied.</p>
+<a href="../kimodo_validation/placement/index.html">View the independent object paths</a>
+</details>
 <script>
 const clips=DATA, g=id=>document.getElementById(id),video=g('v'),s=g('s'),bar=g('heat'),labels=['Parent','Window IK'];
 const total=clips.filter(c=>c.tracks.length>1).length;
-g('info').textContent=total?total+' of 6 repairs available. Switch versions at a fixed time.':'Baseline only. The collision repair has not run on these clips yet.';
+g('info').textContent=total?total+' of 6 repairs available. Switch versions at the same time. Use Parent peak to inspect the original collision.':'Baseline only. The collision repair has not run on these clips yet.';
+if(total===6&&clips.every(c=>Number.isInteger(c.dense))){
+ const sum=f=>clips.reduce((a,c)=>a+f(c),0);
+ const compare=field=>[0,1].map(k=>sum(c=>c.tracks[k][field])).join(' → ');
+ g('totals').textContent='Robot penetration over 1 mm occurred in '+compare('count')+' of '+sum(c=>c.frames)+' video frames. Across '+sum(c=>8*c.frames-7).toLocaleString()+' repaired poses sampled at 240 Hz, '+sum(c=>c.dense)+' exceeded 1 μm. During the '+sum(c=>c.tracks[1].moving)+' frames of object movement, the nearest hand or wrist was farther than 1 cm in '+compare('gap')+' frames. Near and clear frames changed from '+compare('close_clear')+'.';
+}
 let ci=2,ver=0,t=0;
 const path=k=>(k?'':'../josh_calibration/')+clips[ci].name+'/';
 function draw(f){
@@ -94,6 +120,8 @@ function draw(f){
  const ctx=bar.getContext('2d'),w=bar.width/c.frames;
  a.forEach((r,i)=>{ctx.fillStyle=r[0]>1?'#ec785d':'#2a5064';ctx.fillRect(i*w,0,Math.ceil(w),24)});ctx.fillStyle='white';ctx.fillRect(t*w,0,3,24);
  g('status').textContent=c.name+' · '+labels[ver]+' · Frame '+t+' / '+(c.frames-1)+' · '+(t/30).toFixed(2)+' s · Penetration '+a[t][0].toFixed(2)+' mm · Hand gap '+a[t][1].toFixed(1)+' mm';
+ const hands=ver?c.hands:c.source_hands;
+ if(hands?.right)g('status').textContent+=' · Right hand '+hands.right[t].toFixed(1)+' mm';
 }
 function jump(f){video.pause();draw(f);video.currentTime=(t+.1)/30}
 function btn(name,fn,on){const b=document.createElement('button');b.textContent=name;b.onclick=fn;b.classList.toggle('sel',on);return b}
@@ -103,16 +131,19 @@ function load(i,k,f){
  video.src=path(k)+'refined.mp4';video.load();draw(f);
  g('mode').replaceChildren(...c.tracks.map((_,j)=>btn(labels[j],()=>load(i,j,t),k==j)));
  g('menu').replaceChildren(...clips.map((cc,j)=>btn((j+1)+' · '+(j<2?'Table bottle':j<4?'Floor bottle':'Crate'),()=>load(j,cc.tracks.length-1,cc.peak),i==j)));
- g('files').innerHTML=['refined.mp4','refined.npz','report.json','distance.json',...(ver?['repair.json']:[])].map(x=>'<a href="'+path(k)+x+'">'+x+'</a>').join(' ');
+ g('files').innerHTML=['refined.mp4','refined.npz','object_world.npz','report.json','distance.json',...(ver?['repair.json']:[])].map((x,j)=>'<a href="'+path(k)+x+'">'+['Video','G1 motion','Object poses','Collision pairs','Gaps','Repair log'][j]+'</a>').join(' ');
+ g('bad').disabled=!c.tracks[k].count;
  g('audit').textContent=c.check?'At 120 Hz, '+c.check[0]+' → '+c.check[1]+' samples over 1 mm. '+c.changed+' poses changed. Peak root displacement '+c.root.toFixed(1)+' mm. Peak ankle change '+c.ankle.toFixed(2)+' mm.':'Parent only. Object calibration is fixed.';
  g('stills').innerHTML=c.tracks.map((_,j)=>'<p>'+labels[j]+'</p><img loading="lazy" alt="'+labels[j]+'" src="'+path(j)+'refined.jpg">').join('');
+ g('detail').textContent=c.xy?'Initial XY shift ['+c.xy.join(', ')+'] mm · Joint change '+c.rms.toFixed(2)+'° RMS, '+c.peak_deg.toFixed(1)+'° peak · Joint jerk RMS '+c.jerk.map(x=>x.toFixed(1)).join(' → ')+' rad/s³.':'';
 }
 s.oninput=()=>jump(+s.value);g('prev').onclick=()=>jump(t-1);g('next').onclick=()=>jump(t+1);
 g('peak').onclick=()=>jump(clips[ci].peak);
 g('bad').onclick=()=>{let a=clips[ci].tracks[ver].frames;for(let j=1;j<=a.length;j++){let f=(t+j)%a.length;if(a[f][0]>1){jump(f);break}}};
 bar.onclick=e=>jump(Math.floor(e.offsetX*clips[ci].frames/bar.clientWidth));
-g('stats').innerHTML=clips.map(c=>c.tracks.map((a,j)=>'<tr>'+[c.name,labels[j],a.count+' / '+c.frames,a.peak.toFixed(2),a.gap+' / '+a.moving,a.speed.toFixed(1),a.acc.toFixed(1)].map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')).join('');
+g('stats').innerHTML=clips.map(c=>c.tracks.map((a,j)=>'<tr>'+[c.name,labels[j],a.count+' / '+c.frames,a.peak.toFixed(2),a.gap+' / '+a.moving,a.close_clear+' / '+a.moving,a.speed.toFixed(1),a.acc.toFixed(1)].map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')).join('');
 load(ci,clips[ci].tracks.length-1,clips[ci].peak);
+if(video.requestVideoFrameCallback){function paint(now,v){if(!video.paused)draw(Math.round(v.mediaTime*30));video.requestVideoFrameCallback(paint)}video.requestVideoFrameCallback(paint)}
 </script></html>"""
 folder.mkdir(exist_ok=True)
 (folder/'index.html').write_text(html.replace('=DATA,','='+json.dumps(clips,allow_nan=False)+','),encoding='utf8')
