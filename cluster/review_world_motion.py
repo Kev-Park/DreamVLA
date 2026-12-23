@@ -293,7 +293,7 @@ def run(clip,dest):
                 panels=[cv2.resize(img,(610,480))]+[panel(cam) for cam in cameras]
                 for img,label in zip(panels,['Video','Collision geometry','Alternate']):
                     cv2.rectangle(img,(0,0),(610,28),(0,0,0),-1)
-                    cv2.putText(img,f'{clip} {stage} | {i} | {label}',(5,20),0,.5,(255,255,255),1)
+                    cv2.putText(img,f'{clip} {meta.get("method",stage)} | {i} | {label}',(5,20),0,.5,(255,255,255),1)
                 frame=np.hstack(panels)
                 proc.stdin.write(frame.tobytes())
                 if i in [0,len(x)//2,len(x)-1]:sheets.append(frame)
@@ -315,6 +315,61 @@ def run(clip,dest):
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
     meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Review shows projected collision hulls and bounds, approximate occlusion. Contacts report frames over 1 mm and peak mm.'
+    if len(sys.argv)>3 and sys.argv[3] in ('correction','diffusion'):
+        method=sys.argv[3]
+        previous=base/'object_depth_20261222/fit2'/clip
+        generated=base/sys.argv[4]/clip
+        spec=json.loads((generated/'constraints.json').read_text())
+        assert spec['complete'] and spec[method]['root_preserved']
+        parent=previous/'refined.npz'
+        fitted=np.load(previous/'object_world.npz')
+        prior_x=np.load(parent)['qpos']
+        candidate=generated/(method+'.npz')
+        output=np.load(candidate)
+        assert np.array_equal(output['joint_names'],names) and np.array_equal(output['time'],data['time'])
+        assert np.allclose(fitted['quaternion_wxyz'],track[:,3:]) and np.array_equal(fitted['time'],data['time'])
+        for path in [parent,previous/'object_world.npz',candidate,generated/'constraints.json',generated/'anchors.npz']:
+            digest=hashlib.sha256(path.read_bytes()).hexdigest()
+            if path.parent==previous:assert digest==spec['input_sha256'][str(path)]
+            meta['input_sha256'][str(path)]=digest
+        x=output['qpos']
+        selected=[6+j for j,nm in enumerate(names) if any(nm.startswith(side+'_'+part)
+                  for side in spec['active'] for part in ('shoulder','elbow','wrist'))]
+        assert len(selected)==7*len(spec['active'])
+        frozen=np.setdiff1d(np.arange(x.shape[1]),selected)
+        assert np.array_equal(x[:,frozen],prior_x[:,frozen])
+        track[:]=np.c_[fitted['position'],fitted['quaternion_wxyz']]
+        local[:]=compose(track,R.T,-R.T@t)
+        np.savez(dest/'object_world.npz',**dict(fitted))
+        meta.update(parent=str(previous),method=method,source='Frozen calibrated object. Kimodo active arm comparison.',
+                    fixed_non_arm_channels=True)
+        review('refined',x)
+        # Include half-frame queries for the moving object and both trajectories.
+        # Midpoints supplement the samples, not a continuous collision certificate.
+        def mid(z):
+            a=z[:-1];b=z[1:].copy()
+            b[np.sum(a[:,3:7]*b[:,3:7],axis=1)<0,3:7]*=-1
+            y=(a+b)/2
+            y[:,3:7]/=np.linalg.norm(y[:,3:7],axis=1)[:,None]
+            return y
+        mid_obj=mid(local)
+        def extra(y):
+            depths=np.zeros(len(y)-1)
+            for i,row in enumerate(mid(y)):
+                set_pose(row,i)
+                d.mocap_pos[0]=mid_obj[i,:3]
+                d.mocap_quat[0]=mid_obj[i,3:7]
+                mj.mj_fwdPosition(m,d)
+                for ct in d.contact:
+                    if 'robot' in [kinds[j] for j in ct.geom]:
+                        depths[i]=max(depths[i],-ct.dist)
+            vel=np.diff(y[:,selected],axis=0)*30
+            return dict(midpoint_overlap_gt_1mm=int(sum(depths>.001)),peak_midpoint_mm=float(depths.max()*1000),
+                        arm_peak_rad_s=float(abs(vel).max()),arm_peak_rad_s2=float(abs(np.diff(vel,axis=0)).max()*30))
+        meta['half_frame_and_arm_checks']={'parent':extra(prior_x),method:extra(x)}
+        meta['complete']=True
+        save()
+        return
     if len(sys.argv)>3 and sys.argv[3]=='object_depth':
         from fit_josh_objects import calibrate, diagnostics
         parent=base/('worldr11' if clip=='clip05' else 'worldr8')/clip
