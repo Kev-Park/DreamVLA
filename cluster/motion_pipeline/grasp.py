@@ -38,7 +38,7 @@ def driver():
     p.add_argument('association',type=Path)
     p.add_argument('video',type=Path)
     p.add_argument('output',type=Path)
-    p.add_argument('--probe',action='store_true',required=True)
+    p.add_argument('--probe',action='store_true')
     a=p.parse_args()
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
     import review_world_motion as rw
@@ -182,6 +182,11 @@ class Grip:
             return np.r_[np.minimum(0,g-.00021)*6000,(g[indices]-.00044)*1450,
                          bias*24,(v-start)*np.r_[12,12,np.ones(7)*.18]]
         fit=least_squares(residual,start,bounds=(lower,upper),max_nfev=42,diff_step=1e-4)
+        if fit.cost>1.:
+            opened=start.copy()
+            opened[3:]*=.4
+            other=least_squares(residual,opened,bounds=(lower,upper),max_nfev=60,diff_step=1e-4)
+            if other.cost<fit.cost:fit=other
         residual(fit.x)
         g=self.distances()
         v=fit.x
@@ -255,7 +260,7 @@ class Grip:
         for score,ang,flip,z,off,U,f,err in choices[:3]:
             print('GRIP',round(score,4),round(ang,2),flip,z,'mm',np.round(np.array(err)*1000,2),flush=True)
         best=np.inf
-        for score,ang,flip,z,basis,location,tilt,err in choices[:6]:
+        for score,ang,flip,z,basis,location,tilt,err in choices[:4]+[next(c for c in choices if c[6]==0.)]:
             c,f,gaps=self.shape(basis,location)
             penalty=max(0,-gaps.min())*40+10*max(gaps[self.hand.index(j)] for j in self.tip)
             print('FIT',round(score,3),round(ang,3),tilt,z,'gaps mm',np.round(gaps*1000,2),flush=True)
@@ -295,7 +300,202 @@ def solve(inputs,dest,meta,save,review,m,d,set_pose,kinds,R,local,names,gap,supp
         meta.update(complete=True,diagnostic_only=True)
         save()
         return
-    raise ValueError('Use --probe to measure reachability')
+    trajectory(inputs,grips,solver,dest,meta,save,review,camera,track,moving)
+
+
+def ramp(t):
+    u=np.clip(t,0.,1.)
+    return u**3*(10.+u*(-15.+6.*u))
+
+
+def optimize(s,grips):
+    """Banded temporal Gauss-Newton with overlapping contact windows."""
+    from locality_ik import temporal_cost,increment
+    m,d=s.m,s.d
+    x=s.parent.copy()
+    a,b=grips[0].start,grips[0].end
+    idx=np.arange(s.N)
+    margin=np.maximum(a-idx,idx-b)
+    reach=ramp(1.-margin/32.)
+    engage=ramp(1.-margin/14.)
+    ref=x.copy()
+    s.pull=engage
+    for g in grips:
+        # Open the opposing digits before the hand moves across the rim.
+        opened=g.f.copy()
+        opened[1:3]*=.38
+        opened[[3,5]]*=.42
+        opened[[4,6]]*=.25
+        f=opened+(g.f-opened)*engage[:,None]
+        ref[:,g.fc]+=reach[:,None]*(f-x[:,g.fc])
+        x[:,g.fc]=ref[:,g.fc]
+        g.goal=g.path+g.offset
+        g.goal_rot=np.zeros((s.N,3,3))
+        for i,row in enumerate(s.parent):
+            s.set_pose(row,i)
+            p,R=frame(m,d,g.wrist)
+            rel=Rot.from_matrix(g.U@R.T).as_rotvec()
+            g.goal_rot[i]=Rot.from_rotvec(reach[i]*rel).as_matrix()@R
+            g.goal[i]=p+reach[i]*(g.goal[i]-p)
+            if g.crate:
+                g.goal[i]+=.065*reach[i]*(1.-engage[i])*g.B[:,2]
+    arms=[j for g in grips for j in g.arm]
+    waist=[j for j,n in enumerate(s.names) if 'waist' in n]
+    fingers=[j for g in grips for j in g.fid]
+    spans=list(s.h.spans(max(0,a-48),min(s.N,b+49)))
+    for stage,(ids,iterations,strength,contact) in enumerate([
+            (arms,9,1.,0.),(waist+arms,12,3.,10.),(waist+arms,10,25.,150.),
+            (waist+arms+fingers,8,120.,4500.)]):
+        s.dofs=m.jnt_dofadr[ids]
+        cols=m.jnt_qposadr[ids]
+        k=len(ids)
+        lower,upper=m.jnt_range[ids].T
+        weights=np.array([.00045 if j in waist else .000025 if j in fingers else
+                          .00013 if 'shoulder' in s.names[j] else .000055 for j in ids])
+        for left,right,_ in (spans if stage%2==0 else reversed(spans)):
+            n=right-left
+            c,e=max(left-3,0),min(s.N,right+3)
+            D,J=temporal_cost(e-c)
+            sl=slice(left-c,right-c)
+            for it in range(iterations):
+                reg=(.00042 if stage==0 else .00012)*.79**it
+                H=np.tile(np.eye(k)*reg,(n,1,1))
+                q=x[c:e,cols]
+                rhs=-((D@(q-ref[c:e,cols])+J@q)*weights)[sl]
+                for row,i in enumerate(range(left,right)):
+                    s.pose(x,i,0)
+                    for g in grips:
+                        Jw=g.wrist_jac(s.dofs)
+                        delta=g.pose_error(g.goal[i],g.goal_rot[i])
+                        w=.042+engage[i]**3*strength
+                        H[row]+=w*Jw.T@Jw
+                        rhs[row]+=w*Jw.T@delta
+                    if stage==3:
+                        wf=.018+.6*engage[i]
+                        ni=len(fingers)
+                        H[row,-ni:,-ni:]+=np.eye(ni)*wf
+                        rhs[row,-ni:]+=wf*(ref[i,cols[-ni:]]-x[i,cols[-ni:]])
+                    if contact:
+                        for (u,v),(dep,p,normal) in s.contacts().items():
+                            grad=normal@(s.jac(int(m.geom_bodyid[v]),p)-s.jac(int(m.geom_bodyid[u]),p))
+                            if np.linalg.norm(grad)<1e-7:continue
+                            H[row]+=contact*np.outer(grad,grad)
+                            rhs[row]+=contact*grad*(dep+.00017)
+                pose=x[left:right,cols]
+                step=increment(H,rhs,D[sl,sl]+J[sl,sl],
+                               weights,lower-pose,upper-pose)
+                # Damping is common across the window so contact corrections
+                # cannot introduce an isolated step at the trust boundary.
+                scale=min(.9,.32/max(1e-9,np.abs(step).max()))
+                x[left:right,cols]=np.clip(pose+scale*step,lower,upper)
+                if abs(step).max()<1.e-5:break
+        err=[]
+        for i in range(a,b+1):
+            s.pose(x,i,0)
+            err.append(max(np.linalg.norm(g.pose_error(g.goal[i],g.U)) for g in grips))
+        print('SOLVE',stage,'mm',np.round(1000*np.percentile(err,[50,95,100]),2),s.stats(s.scan(x,1))['peak_m'],flush=True)
+    D,J=temporal_cost(s.N)
+    s.kernel=np.linalg.inv(D+J)
+    for stride,count in ((1,16),(2,8),(8,10)):
+        for iteration in range(count):
+            if not s.separate(x,stride,iteration+10):break
+    hits=s.scan(x,8)
+    for radius in (10,7,5,12,6):
+        if not hits:break
+        s.displace(x,hits,max(hits,key=lambda v:v[1]),8,radius)
+        hits=s.scan(x,8)
+    return x
+
+
+def wrench(s,grips):
+    """Optimistic static test. Project nearby pads to contact, never count a wrist."""
+    from scipy.optimize import linprog
+    m,d=s.m,s.d
+    oid=grips[0].oid
+    columns=[];which=[];records=[]
+    for j,g in enumerate(grips):
+        for a in sum(g.groups[:3],[]):
+            for b in s.obj:
+                witness=np.zeros(6)
+                gap=mj.mj_geomDistance(m,d,a,b,.001,witness)
+                if gap<1e-8 or gap>=.001:continue
+                normal=witness[3:]-witness[:3]
+                if abs(np.linalg.norm(normal)-gap)>1e-6:continue
+                normal=unit(normal)
+                if normal@(d.geom_xpos[b]-d.geom_xpos[a])<0:normal=-normal
+                point=(witness[:3]+witness[3:])/2
+                mu=min(.5,m.geom_friction[a,0],m.geom_friction[b,0])
+                t=unit(np.cross(normal,[0,0,1] if abs(normal[2])<.9 else [1,0,0]))
+                u=np.cross(normal,t)
+                for tangent in (t,-t,u,-u):
+                    force=normal+mu*tangent
+                    columns.append(np.r_[force,np.cross(point-d.xipos[oid],force)])
+                    which.append(j)
+                records.append([s.body(a),m.geom(b).name,float(gap),normal.tolist()])
+    if set(which)!=set(range(len(grips))):return False,records
+    cap=np.array([[float(z==j) for z in which] for j in range(len(grips))])
+    sol=linprog(np.ones(len(columns)),A_ub=cap,b_ub=np.full(len(grips),50.),
+                A_eq=np.array(columns).T,b_eq=np.r_[m.body_mass[oid]*9.81*s.R[2],np.zeros(3)],
+                method='highs',options={'threads':1})
+    return bool(sol.success),records
+
+
+def audit(s,grips,x,moving):
+    rows=[];slips=[];ref={}
+    for i in np.flatnonzero(moving):
+        s.pose(x,i,0)
+        near=True;pair=True;slip=0.;details={}
+        for g in grips:
+            gaps=g.distances()
+            by_group={name:float(min(gaps[g.hand.index(j)] for j in group))
+                      for name,group in zip((*g.digits,'other'),g.groups)}
+            relative=(s.d.geom_xpos[g.tip]-g.path[i])@g.B
+            ref.setdefault(g.side,relative)
+            slip=max(slip,float(np.linalg.norm(relative-ref[g.side],axis=1).max()))
+            near &= abs(min(by_group.values()))<=.01
+            pair &= abs(by_group['thumb'])<=.002 and min(abs(by_group[d]) for d in ('index','middle'))<=.002
+            details[g.side]=by_group
+        ok,contacts=wrench(s,grips)
+        slips.append(slip)
+        rows.append(dict(frame=int(i),near=near,pair=pair,static=ok,digits=details,contacts=contacts,drift=slip))
+    return dict(frames=rows,summary=dict(moving=len(rows),near=sum(r['near'] for r in rows),
+                pair=sum(r['pair'] for r in rows),static=sum(r['static'] for r in rows),
+                p95_drift_mm=round(float(np.percentile(slips,95)*1000),2)))
+
+
+def trajectory(inputs,grips,s,dest,meta,save,review,camera,track,moving):
+    from .source_view import compare
+    from locality_ik import __file__ as solver_path
+    for f in [Path(__file__),Path(solver_path),inputs['parent']/'refined.npz',
+              inputs['parent']/'report.json',inputs['parent']/'repair.json']:
+        meta['input_sha256'][str(f)]=digest(f)
+    meta.update(parent=str(inputs['parent']),complete=False,executable=False,
+                contact_interval=[grips[0].start,grips[0].end],hands={g.side:g.info for g in grips},
+                source='Frozen calibrated track. Selected hierarchical G1 as motion prior.',
+                static_test='Optimistic friction pyramid on gaps under 1 mm. 50 N per hand, mu capped at 0.5.',
+                mass_kg=float(s.m.body_mass[grips[0].oid]))
+    save()
+    x=optimize(s,grips)
+    np.testing.assert_array_equal(x[:,:19],s.parent[:,:19])
+    assert np.isfinite(x).all()
+    result=dict(comparison=s.compare(x,camera))
+    for key,q in [('parent',s.parent),('refined',x)]:
+        item=audit(s,grips,q,moving)
+        item['collision_240hz']=s.stats(s.scan(q,8))
+        item['support_range_m']=s.frame_support(q)
+        result[key]=item
+        print('REVIEW',key,item['summary'],'peak',item['collision_240hz']['peak_m'],flush=True)
+    (dest/'grasp.json').write_text(json.dumps(result,allow_nan=False,indent=2))
+    view=compare(s.m,inputs['human_view'],camera,s.parent,x,1220,960)
+    (dest/'source_view.json').write_text(json.dumps(view,allow_nan=False))
+    with np.load(inputs['object']) as o:
+        np.savez(dest/'object_world.npz',**dict(o))
+    for key,q in [('parent',s.parent),('refined',x)]:
+        review(key,q)
+    for path,sha in meta['input_sha256'].items():
+        if digest(path)!=sha:raise ValueError('Input changed: '+path)
+    meta['complete']=True
+    save()
 
 
 if __name__=='__main__':
