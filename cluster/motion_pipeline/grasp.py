@@ -39,8 +39,8 @@ def driver():
     p.add_argument('output',type=Path)
     p.add_argument('--probe',action='store_true')
     p.add_argument('--retry-from',type=Path,help='Completed grip audit with missed contacts on this same source')
-    p.add_argument('--grip',choices=('reach','centered'),default='reach',
-                   help='Compare the reach-first search to a less eccentric hold')
+    p.add_argument('--grip',choices=('reach','centered','balanced'),default='reach',
+                   help='Compare reach, centered grip and reduced wrist tilt on floor approaches')
     a=p.parse_args()
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
     import review_world_motion as rw
@@ -236,8 +236,9 @@ class Grip:
             options=[(angle,1,z*near,tilt) for angle in (0.,-.32,.32,-.62,.62)
                      for z in sites for tilt in (0.,.4,.78,1.08)]
         else:
+            inclinations=(.55,) if self.s.balanced and self.rel@self.axis>=.44 else (0.,.36,.75)
             options=[(angle,flip,z,tilt) for flip in (1,-1) for angle in np.arange(-1.5,1.51,.375)
-                     for z in ((.026,) if self.s.centered else (-.024,.026)) for tilt in (0.,.36,.75)]
+                     for z in ((.026,) if self.s.centered else (-.024,.026)) for tilt in inclinations]
         cache={}
         for angle,flip,z,tilt in options:
             basis=self.basis(angle,flip)
@@ -325,6 +326,13 @@ def retry_placement(s,inputs,meta,first,last):
             shift=np.clip(relative[-1,:2]-[.16,.14],-.14,.12)
         else:
             shift[1]=np.clip(relative[first,1],-.11,.11)
+    elif s.balanced:
+        # A late two-hand miss with a large residual indicates overextension
+        # during placement. Use the crate centerline in the floor plane.
+        frames=read(folder/'grasp.json')['refined']['frames']
+        if any(not r['near'] for r in frames[len(frames)//2:]) and history[-1]['peak_m']>.01:
+            ray=s.world_object[last,:2]-p[last,:2]
+            shift=unit(ray)*np.clip(np.linalg.norm(ray)-.65,0.,.11)
     p[:,:2]+=shift
     if np.any(shift):
         for i in range(len(p)):
@@ -357,7 +365,8 @@ def solve(inputs,dest,meta,save,review,m,d,set_pose,kinds,R,local,names,gap,supp
     np.testing.assert_allclose(abs(local[:,3:]@local[0,3:]),1.,atol=1e-5)
     solver.original=parent
     solver.retry=inputs['retry'] is not None
-    solver.centered=inputs['grip']=='centered'
+    solver.balanced=inputs['grip']=='balanced'
+    solver.centered=solver.balanced or inputs['grip']=='centered'
     meta['grip_search']=inputs['grip']
     if solver.retry:
         retry_placement(solver,inputs,meta,start,end)

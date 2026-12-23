@@ -40,6 +40,51 @@ Report the frames where an object moving faster than 5 cm/s is more than
 forces or establish physical executability. No simulator time steps or
 policy calls are part of these stages.
 
+## Experimental DreamControl grasp refinement
+
+Use an audited hierarchical motion as the parent. The source-view audit
+identifies the parent, registered camera and geometry by path and digest.
+The grasp stage uses a precomputed world track with fixed object orientation.
+It never attaches the object to the wrist. The input bottle must have the
+expected frustum or cylinder collision model. Crates use the two upper rails.
+The robot wrist and digits are initialized from the object geometry. JOSH
+remains a whole-body reference and its wrist reprojection error is diagnostic.
+
+Run in the reconstruction environment with the repo root on the Python path.
+Each command expects a fresh destination. Substitute the paths for your clip.
+
+```sh
+python -m cluster.motion_pipeline.grasp source_view/clip01.json calibration/clip01/association.json clip01.mov reach/clip01
+python -m cluster.motion_pipeline.grasp source_view/clip01.json calibration/clip01/association.json clip01.mov centered/clip01 --grip centered
+python -m cluster.motion_pipeline.grasp_review review centered/clip01 reach/clip02
+```
+
+The optional `--probe` stops after the isolated grip search. For a fully
+recorded failed reach, `--retry-from reach/clip01` checks the source hashes,
+arm-only residual and missed frames before allowing a fixed XY adjustment for
+a bottle or a wrist-preserving solution for crate rails. The `--grip balanced`
+variant tests intermediate wrist tilt on low bottles. For a documented late
+crate miss with residual above 1 cm, it can translate the robot up to 11 cm
+toward placement. The report records the shift and support-height corrections.
+A retry starts from
+the same hierarchical parent. It does not inherit the failed pose sequence.
+
+The solver first adjusts the arms, then the waist. A residual over 2 mm
+after the waist stage enables a pelvis pivot about the shared hip axis
+with compensating hip angles. The residual combines position and scaled
+angular error. Recheck both ankle frames, joint limits, jerk and 240 Hz
+penetrations. The grip interval is inferred from object speed. It can miss
+early touches, delayed lift or release. The 2 mm check requires a thumb
+and an index or middle finger on **each** required hand. The static check
+uses submillimeter digit gaps, approximate normals and a friction pyramid
+with coefficient at most 0.5 and 50 N normal budget per hand. It is an
+optimistic diagnostic for the modeled mass and center of mass. Neither
+metric establishes a load-bearing grasp, balance or dynamic feasibility.
+
+Copy completed directories to the same local drive before generating the
+offline page. It checks the videos with ffprobe and uses relative paths.
+Keep the videos, arrays, review directory and JSON files together.
+
 ## Earlier version 1 experiments
 
 User approval: December 16, 2026. One specification, runner and report format
