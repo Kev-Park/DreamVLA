@@ -10,6 +10,7 @@ import numpy as np
 folder=Path(sys.argv[1]).resolve()
 grounded=(folder/'grounded_parent').is_dir()
 parent=folder/'grounded_parent' if grounded else folder.parent/'josh_calibration'
+depth_view=(folder/'depth_view').is_dir()
 clips=[]
 def read(f):
     return json.loads(f.read_text(encoding='utf8'))
@@ -35,12 +36,33 @@ for i in range(1,7):
                     overlap=np.maximum(overlap,srcq[key])
         assert g['moving_frames']>=g['moving_without_hand_within_1cm']
         assert frames==len(g['distance_m'])
+        media=src.parent/'depth_view'/name if depth_view else src
         v=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',
-                                                str(src/'refined.mp4')]))['streams'][0]
+                                                str(media/'refined.mp4')]))['streams'][0]
         assert int(v['nb_frames'])==frames and v['r_frame_rate']=='30/1'
         assert (v['width'],v['height'])==(1830,480)
-        assert (src/'refined.jpg').stat().st_size>0
+        assert (media/'refined.jpg').stat().st_size>0
         obj=dict(np.load(src/'object_world.npz'))
+        if depth_view:
+            replay=read(media/'report.json')
+            assert replay['complete'] and replay['method']==report['method']
+            for filename in ('object_world.npz','refined.npz'):
+                with np.load(src/filename) as prior, np.load(media/filename) as output:
+                    assert set(output.files)==set(prior.files)
+                    assert all(np.array_equal(output[a],prior[a]) for a in prior.files)
+            samples=np.asarray(replay['stages']['refined']['tabletop']['samples'])
+            assert samples.shape==(frames,3)
+            if not k:
+                clip['table']=(samples*1000).round(3).tolist()
+                assoc=folder.parent/'josh_calibration'/name
+                with np.load(assoc/'object_world.npz') as check:
+                    assert all(np.array_equal(check[a],obj[a]) for a in obj)
+                evidence=read(assoc/'association.json')
+                clip['depth_pixels']=[f['depth_inliers'] for f in evidence['frames']]
+                assert len(clip['depth_pixels'])==frames
+                clip['onset']=evidence['summary']['onset']
+            else:
+                np.testing.assert_allclose(clip['table'],1000*samples,atol=.00051)
         moving=np.linalg.norm(np.gradient(obj['position'],axis=0)*30,axis=1)>.05
         gap=np.asarray(g['distance_m'])[:,0]
         assert moving.sum()==g['moving_frames']
@@ -100,7 +122,7 @@ canvas{width:100%;height:24px;cursor:pointer}summary{cursor:pointer}#status{font
 <nav id="mode"></nav>
 <video id="v" muted controls playsinline></video><canvas width="1300" height="24" id="heat"></canvas>
 <nav><button id="prev">−1</button><input id="s" type="range" min="0" aria-label="Frame"><button id="next">+1</button><button id="peak">Parent peak</button><button id="bad">Next overlap</button></nav>
-<div id="status"></div><p id="audit"></p>
+<div id="status"></div><div id="support"></div><nav id="inspect"></nav><p id="audit"></p>
 <p id="detail"></p>
 <nav id="files"></nav>
 <details><summary>Three synchronized timestamps for every available version</summary><div id="stills"></div></details>
@@ -129,7 +151,8 @@ if(total===6&&clips.every(c=>Number.isInteger(c.dense))){
  g('totals').textContent='Robot penetration over 1 mm occurred in '+compare('count')+' of '+sum(c=>c.frames)+' video frames. Across '+sum(c=>8*c.frames-7).toLocaleString()+' repaired poses sampled at 240 Hz, '+sum(c=>c.dense)+' exceeded 1 μm. During the '+sum(c=>c.tracks[1].moving)+' frames of object movement, the nearest hand or wrist was farther than 1 cm in '+compare('gap')+' frames. Near and clear frames changed from '+compare('close_clear')+'.';
 }
 let ci=2,ver=0,t=0;
-const path=k=>(k?'':grounded?'grounded_parent/':'../josh_calibration/')+clips[ci].name+'/';
+const path=(k,sub='')=>(k?'':grounded?'grounded_parent/':'../josh_calibration/')+sub+clips[ci].name+'/';
+const media=k=>path(k,clips[ci].table?'depth_view/':'');
 function draw(f){
  const c=clips[ci],a=c.tracks[ver].frames;t=Math.min(c.frames-1,Math.max(0,f));s.value=t;
  const ctx=bar.getContext('2d'),w=bar.width/c.frames;
@@ -137,20 +160,27 @@ function draw(f){
  g('status').textContent=c.name+' · '+labels[ver]+' · Frame '+t+' / '+(c.frames-1)+' · '+(t/30).toFixed(2)+' s · Penetration '+a[t][0].toFixed(2)+' mm · Hand gap '+a[t][1].toFixed(1)+' mm';
  const hands=ver?c.hands:c.source_hands;
  if(hands?.right)g('status').textContent+=' · Right hand '+hands.right[t].toFixed(1)+' mm';
+ if(c.table){
+   const [gap,z,margin]=c.table[t];
+   const edge=margin>=0?margin.toFixed(1)+' mm inside edge':(-margin).toFixed(1)+' mm beyond edge';
+   g('support').textContent='Object to tabletop '+gap.toFixed(2)+' mm · Base height relative to tabletop '+z.toFixed(2)+' mm · Footprint '+edge+' · '+(c.depth_pixels[t]?c.depth_pixels[t]+' JOSH depth pixels':'No direct JOSH depth on this frame');
+ }
 }
 function jump(f){video.pause();draw(f);video.currentTime=(t+.1)/30}
 function btn(name,fn,on){const b=document.createElement('button');b.textContent=name;b.onclick=fn;b.classList.toggle('sel',on);return b}
 function load(i,k,f){
  ci=i;ver=k;const c=clips[i];s.max=c.frames-1;video.pause();video.ontimeupdate=null;
  video.onloadedmetadata=()=>{jump(f);video.ontimeupdate=()=>draw(Math.floor(video.currentTime*30))};
- video.src=path(k)+'refined.mp4';video.load();draw(f);
+ video.src=media(k)+'refined.mp4';video.load();draw(f);
+ if(c.table)g('inspect').replaceChildren(btn('Start',()=>jump(0)),btn('Object motion onset',()=>jump(c.onset)),btn('Last frame',()=>jump(c.frames-1)));
  g('mode').replaceChildren(...c.tracks.map((_,j)=>btn(labels[j],()=>load(i,j,t),k==j)));
- g('menu').replaceChildren(...clips.map((cc,j)=>btn((j+1)+' · '+(j<2?'Table bottle':j<4?'Floor bottle':'Crate'),()=>load(j,grounded?k:cc.tracks.length-1,cc.peak),i==j)));
- g('files').innerHTML=['refined.mp4','refined.npz','object_world.npz','report.json','distance.json',...(ver?['repair.json']:[])].map((x,j)=>'<a href="'+path(k)+x+'">'+['Video','G1 motion','Object poses','Collision pairs','Gaps',grounded?'Original solver log':'Repair log'][j]+'</a>').join(' ');
+ g('menu').replaceChildren(...clips.map((cc,j)=>btn((j+1)+' · '+(j<2?'Table bottle':j<4?'Floor bottle':'Crate'),()=>load(j,grounded?k:cc.tracks.length-1,cc.table?0:cc.peak),i==j)));
+ g('files').innerHTML=['refined.mp4','refined.npz','object_world.npz','report.json','distance.json',...(ver?['repair.json']:[])].map((x,j)=>'<a href="'+(j===0?media(k):path(k))+x+'">'+['Video','G1 motion','Object poses','Collision pairs','Gaps',grounded?'Original solver log':'Repair log'][j]+'</a>').join(' ');
+ if(c.table)g('files').innerHTML+='<a href="'+media(k)+'report.json">Table distances</a><a href="../josh_calibration/'+c.name+'/association.mp4">Mask and depth evidence</a>';
  if(grounded)g('files').innerHTML+='<a href="'+path(0)+'comparison.json">Grounded comparison</a>';
  g('bad').disabled=!c.tracks[k].count;
  g('audit').textContent=c.check?'At 120 Hz, '+c.check[0]+' → '+c.check[1]+' samples over 1 mm. '+c.changed+' poses changed. Peak root displacement '+c.root.toFixed(1)+' mm. Peak ankle change '+c.ankle.toFixed(2)+' mm.':'Parent only. Object calibration is fixed.';
- g('stills').innerHTML=c.tracks.map((_,j)=>'<p>'+labels[j]+'</p><img loading="lazy" alt="'+labels[j]+'" src="'+path(j)+'refined.jpg">').join('');
+ g('stills').innerHTML=c.tracks.map((_,j)=>'<p>'+labels[j]+'</p><img loading="lazy" alt="'+labels[j]+'" src="'+media(j)+'refined.jpg">').join('');
  g('detail').textContent=c.xy?'Initial XY shift ['+c.xy.join(', ')+'] mm · Joint change '+c.rms.toFixed(2)+'° RMS, '+c.peak_deg.toFixed(1)+'° peak · Joint jerk RMS '+c.jerk.map(x=>x.toFixed(1)).join(' → ')+' rad/s³.':'';
 }
 s.oninput=()=>jump(+s.value);g('prev').onclick=()=>jump(t-1);g('next').onclick=()=>jump(t+1);
@@ -158,7 +188,8 @@ g('peak').onclick=()=>jump(clips[ci].peak);
 g('bad').onclick=()=>{let a=clips[ci].tracks[ver].frames;for(let j=1;j<=a.length;j++){let f=(t+j)%a.length;if(a[f][0]>1){jump(f);break}}};
 bar.onclick=e=>jump(Math.floor(e.offsetX*clips[ci].frames/bar.clientWidth));
 g('stats').innerHTML=clips.map(c=>c.tracks.map((a,j)=>'<tr>'+[c.name,labels[j],a.count+' / '+c.frames,a.peak.toFixed(2),a.gap+' / '+a.moving,a.close_clear+' / '+a.moving,a.speed.toFixed(1),a.acc.toFixed(1)].map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')).join('');
-load(ci,grounded?0:clips[ci].tracks.length-1,clips[ci].peak);
+if(clips[0].table)ci=0;
+load(ci,grounded?0:clips[ci].tracks.length-1,clips[ci].table?0:clips[ci].peak);
 if(video.requestVideoFrameCallback){function paint(now,v){if(!video.paused)draw(Math.round(v.mediaTime*30));video.requestVideoFrameCallback(paint)}video.requestVideoFrameCallback(paint)}
 </script></html>"""
 folder.mkdir(exist_ok=True)
