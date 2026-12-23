@@ -91,7 +91,7 @@ def normal_loss(z,mu,up,scale,axial=False):
         height=[]
         if axial:
             h=a[:,1:4]@up
-            height=[140*(h[0]-.25*h[1]-.75*h[2])]
+            height=[105*(h[0]-.12*h[1]-.88*h[2])]
         return np.r_[1800*(gaps-.0004),4800*np.minimum(0.,gaps-.00015),
                      1.4*opposition(a[:,1:4],a[:,4:]),8.*(matrix(a)@weights-target),height]
     return residual
@@ -202,7 +202,7 @@ def optimize(s,grips,base):
         w*=.20
     prior=base[left:right,cols]
     x=base.copy()
-    for it in range(24 if s.axial else 9):
+    for it in range(32 if s.axial else 9):
         pose=x[left:right,cols]
         rhs=-((D+J)@(pose-prior))*w
         H=np.tile(np.diag(.5*w+3.),(n,1,1))
@@ -221,12 +221,29 @@ def optimize(s,grips,base):
                 H[r]+=4.e7*np.outer(grad,grad)
                 rhs[r]+=4.e7*grad*(depth+.0002)
         delta=increment(H,rhs,D+J,w,np.maximum(lo,prior-bounds)-pose,np.minimum(hi,prior+bounds)-pose)
-        x[left:right,cols]=pose+delta*min(.66,.075/max(1.e-8,np.max(abs(delta))))
+        if s.axial:
+            # A single joint near its limit must not shrink the step of every
+            # other pose. Share the trust region over neighboring poses only.
+            size=maximum_filter1d(np.max(abs(delta),axis=1),9)
+            scale=np.minimum(.65,.056/np.maximum(size,1e-8))
+            x[left:right,cols]=pose+delta*scale[:,None]
+        else:
+            x[left:right,cols]=pose+delta*min(.66,.075/max(1.e-8,np.max(abs(delta))))
         print('NORMAL',it,len(costs),round(float(np.median(costs)),4) if costs else None,flush=True)
     # After reaching the new grasp, recover submillimetre gaps without
     # allowing a large normal change. Never accept a new collision.
     if s.axial:
         grasp.project_pads(s,grips,x,polish=True)
+        # Linear interpolation back to the parent can push a fingertip
+        # through the cylinder. First separate the new pose in its own frame.
+        s.kernel=np.linalg.inv(sum(temporal_cost(s.N)))
+        s.pull=np.ones(s.N)
+        for stride in (1,8):
+            for iteration in range(8):
+                if not s.separate(x,stride,iteration+10):break
+        keep=x[:,cols].copy()
+        x[:]=base
+        x[:,cols]=keep
     if len(grips)==2:
         # Leave a stable rail grasp alone away from the failing interval.
         focus=np.zeros(s.N)
@@ -337,13 +354,14 @@ def refine(inputs,s,dest,meta,save,review,camera,track,moving):
     save()
     grips=[grasp.Grip(s,side,*old['contact_interval']) for side in s.active]
     g=grips[0]
-    s.axial=len(grips)==1 and track[g.start,2]-s.parent[g.start,2]<-.30
+    s.axial=bool(len(grips)==1 and track[g.start,2]-s.parent[g.start,2]<-.30)
     meta['axial_balance']=s.axial
     if s.scan(s.parent,8):raise ValueError('Parent collision')
     x=optimize(s,grips,s.parent)
     if inputs['over_edge']:
         assert len(grips)==1
         x,meta['approach']=over_edge(s,grips[0],x)
+    save()
     np.testing.assert_array_equal(x[:,:22],s.parent[:,:22])
     assert np.isfinite(x).all()
     result=dict(comparison=s.compare(x,camera))

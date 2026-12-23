@@ -18,6 +18,16 @@ def inspect(folder, destination):
         clock=obj['time']
     row=dict(name=report['clip'],base=Path(os.path.relpath(folder,destination)).as_posix(),
              interval=report['contact_interval'],frames=len(clock),source=folder.parent.name)
+    if (folder/'normals.json').is_file():
+        normals=json.loads((folder/'normals.json').read_text())
+        row['degrees']=[round(normals[k]['median_deg'],2) if normals[k]['median_deg'] is not None
+                        else None for k in ('parent','refined')]
+        row['normal_frames']=[len(normals[k]['frames']) for k in ('parent','refined')]
+        if 'approach' in report:
+            approach=report['approach']
+            row['arc']={k:[round(approach[v][k],3) for v in ('parent','candidate')]
+                        for k in ('length_m','peak_speed')}
+            row['arc']['frames']=[approach['parent']['start'],approach['parent']['end']]
     for key in ('parent','refined'):
         with np.load(folder/(key+'.npz')) as f:
             np.testing.assert_array_equal(clock,f['time'])
@@ -86,15 +96,15 @@ input{display:block;width:100%;margin:3px 0 8px}strong{color:#9ce4ce}.note{color
 <h1>DreamControl &middot; articulated grasps</h1>
 <p>Paired kinematic candidates &middot; 30 fps &middot; independent object track &middot; no physics or policy playback</p>
 <nav id="clips"></nav>
-<section id="before"><label>Earlier hierarchical IK</label><video id="p" muted playsinline preload="auto"></video></section>
-<section><label>Object-relative grasp refinement</label><video id="q" muted playsinline preload="auto"></video></section>
+<section id="before"><label id="parentLabel">Earlier hierarchical IK</label><video id="p" muted playsinline preload="auto"></video></section>
+<section><label id="candidateLabel">Object-relative grasp refinement</label><video id="q" muted playsinline preload="auto"></video></section>
 <div id="bar"></div><input id="slider" type="range" min="0" value="0" aria-label="Video frame">
 <nav>
 <button id="play">Play</button><button id="back">Previous frame</button><button id="next">Next frame</button>
 <button id="grip">Target grip onset</button><button id="bad">Next digit gap</button><button id="weak">Next static miss</button><button id="end">Target hold end</button>
 <select id="speed" aria-label="Playback speed"><option value=".25">0.25x</option><option value=".5" selected>0.5x</option><option value="1">1x</option></select>
 <label><input id="both" type="checkbox" style="display:inline;width:auto" checked> Show parent</label><strong id="time"></strong></nav>
-<div id="detail"></div>
+<div id="detail"></div><p id="normal"></p><p id="route"></p>
 <p class="note">The strip covers frames where object speed exceeds 5 cm/s. Green indicates a positive static support screen and the digit pair within 2 mm. Blue means the pair is near. Orange indicates a missing digit pair. Pink indicates a hand farther than 10 mm.</p>
 <article><table><thead><tr><th>Motion</th><th>Near / moving</th><th>Digit pair / moving</th><th>Static / moving</th><th>Drift p95 (mm)</th><th>Jerk RMS (rad/s&sup3;)</th><th>Peak overlap (mm)</th></tr></thead><tbody id="numbers"></tbody></table></article>
 <p id="files"></p><p class="note" id="stance"></p><p class="note" id="wrist"></p>
@@ -119,11 +129,15 @@ function choose(i){
  stop();const v=++version;r=rows[i];s.max=r.frames-1;el('clips').replaceChildren(...rows.map((x,j)=>{
  const b=document.createElement('button');b.textContent=x.name+' / '+(Number(x.name.slice(-2))<5?'Bottle':'Crate');b.className=i===j?'chosen':'';b.onclick=()=>choose(j);return b}));
  const ready=[p,q].map((vid,j)=>new Promise(ok=>{vid.onloadedmetadata=ok;vid.src=r.base+'/'+['parent','refined'][j]+'.mp4';vid.load()}));
- Promise.all(ready).then(()=>{if(v===version)seek(+Object.keys(r.refined.samples)[0])});
+ Promise.all(ready).then(()=>{if(v===version)seek(r.arc?r.arc.frames[0]:+Object.keys(r.refined.samples)[0])});
  el('bar').innerHTML=Array.from({length:r.frames},(_,f)=>{const d=r.refined.samples[f];return '<span style="background:'+
  (!d?'#21333e':!d.near?'#ef8297':!d.pair?'#f1b86b':d.static?'#56ddae':'#72b8e9')+'"></span>'}).join('');
  el('numbers').innerHTML=['parent','refined'].map(k=>{const m=r[k];return '<tr><td>'+k+'</td>'+[m.near,m.pair,m.static].map(v=>'<td>'+v+' / '+m.moving+'</td>').join('')+'<td>'+m.p95_drift_mm+'</td><td>'+m.jerk+'</td><td class="'+(m.hits?'warn':'')+'">'+m.peak_mm.toFixed(4)+'</td></tr>'}).join('');
- el('files').innerHTML=['parent.mp4','refined.mp4','refined.npz','object_world.npz','grasp.json','report.json','source_view.json'].map(x=>'<a href="'+r.base+'/'+x+'">'+x+'</a>').join(' &nbsp; ');
+ el('parentLabel').textContent=r.degrees?'Previous articulated grasp':'Earlier hierarchical IK';
+ el('candidateLabel').textContent=r.degrees?'Contact-normal refinement':'Object-relative grasp refinement';
+ el('normal').textContent=r.degrees?'Median opposition error, parent → candidate, '+r.degrees.join('° → ')+'°. Measured on '+r.normal_frames.join(' / ')+' moving frames with all three digit surfaces within 9 mm. Smaller angles mean the thumb normal is more directly opposed to the average finger normal. For two hands the larger angle counts.':'';
+ el('route').textContent=r.arc?'Approach, frames '+r.arc.frames.join('–')+'. Wrist path relative to the bottle '+r.arc.length_m.join(' → ')+' m. Peak speed '+r.arc.peak_speed.join(' → ')+' m/s.':'';
+ el('files').innerHTML=['parent.mp4','refined.mp4','refined.npz','object_world.npz','grasp.json','report.json','source_view.json',...(r.degrees?['normals.json']:[])].map(x=>'<a href="'+r.base+'/'+x+'">'+x+'</a>').join(' &nbsp; ');
  el('stance').textContent=r.source+' | Fixed XY shift ['+r.xy.join(', ')+'] mm. Peak pelvis displacement '+r.peak_placement_mm.toFixed(1)+' mm. Peak ankle error after placement and reseating '+r.ankle_mm.toFixed(3)+' mm. Nearest sole gap '+r.refined.support_mm.join(' to ')+' mm. '+(r.refined.hits?'Review residual penetrations. ':'')+'Unverified candidate.';
  el('wrist').textContent='Median projected '+r.sides+' wrist difference from JOSH at source resolution, in pixels. Parent '+r.parent.wrist_px.join(' / ')+', refined '+r.refined.wrist_px.join(' / ')+'. Diagnostic only. Grip timing uses object motion as a proxy.';
  el('bad').disabled=r.refined.pair===r.refined.moving;
@@ -142,7 +156,7 @@ el('back').onclick=()=>seek(frame-1);el('next').onclick=()=>seek(frame+1);el('gr
 function jump(key){for(let i=1;i<=r.frames;i++){const f=(frame+i)%r.frames,d=r.refined.samples[f];if(d&&!d[key])return seek(f)}}
 el('bad').onclick=()=>jump('pair');el('weak').onclick=()=>jump('static');
 el('both').onchange=()=>el('before').hidden=!el('both').checked;q.onended=stop;s.oninput=()=>seek(+s.value);
-choose(0);
+choose(Math.max(0,rows.findIndex(x=>x.arc)));
 </script></html>"""
 
 
