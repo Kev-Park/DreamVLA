@@ -40,6 +40,8 @@ def driver():
     p.add_argument('output',type=Path)
     p.add_argument('--probe',action='store_true')
     p.add_argument('--retry-from',type=Path,help='Completed grip audit with missed contacts on this same source')
+    p.add_argument('--grip',choices=('reach','centered'),default='reach',
+                   help='Compare the reach-first search to a less eccentric hold')
     a=p.parse_args()
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
     import review_world_motion as rw
@@ -62,7 +64,7 @@ def driver():
     x=dict(scene=get('scene.xml').parent,replay=get('replay_receipt.json'),registration=get('audit.json'),
            holosoma=get('dreamcontrol_motion.npz'),human_view=view,object=parent/'object_world.npz',
            video=a.video,association=a.association,parent=parent,hands=active,mode='grasp',probe=a.probe,
-           retry=a.retry_from)
+           retry=a.retry_from,grip=a.grip)
     a.output.mkdir(parents=True,exist_ok=False)
     rw.run(doc['clip'],a.output,x)
 
@@ -230,8 +232,9 @@ class Grip:
         choices=[]
         if self.crate:
             near=np.sign(self.rel@self.axis)
+            sites=(.008,.022) if self.s.centered else (.065,.087)
             options=[(angle,1,z*near,tilt) for angle in (0.,-.32,.32,-.62,.62)
-                     for z in (.065,.087) for tilt in (0.,.4,.78,1.08)]
+                     for z in sites for tilt in (0.,.4,.78,1.08)]
         else:
             options=[(angle,flip,z,tilt) for flip in (1,-1) for angle in np.arange(-1.5,1.51,.375)
                      for z in (-.024,.026) for tilt in (0.,.36,.75)]
@@ -271,6 +274,11 @@ class Grip:
                 # reversal while the digits pass through the bottle.
                 if self.s.retry and self.rel@self.axis<.44:
                     score+=.08*(flip<0)+.04*abs(tilt-.36)
+                if self.s.centered:
+                    # Minimize axial separation of the finger and thumb on
+                    # the cylinder. Favor approach along the reach direction.
+                    score+=.15*(flip<0)+.07*abs(angle-.375)
+                    score+=.18*abs(tilt-(.36 if self.rel@self.axis<.44 else 0.))
             choices.append((score,angle,flip,z,basis,location,tilt,errors))
         choices.sort(key=lambda c:c[0])
         for score,ang,flip,z,off,U,f,err in choices[:3]:
@@ -347,6 +355,8 @@ def solve(inputs,dest,meta,save,review,m,d,set_pose,kinds,R,local,names,gap,supp
     np.testing.assert_allclose(abs(local[:,3:]@local[0,3:]),1.,atol=1e-5)
     solver.original=parent
     solver.retry=inputs['retry'] is not None
+    solver.centered=inputs['grip']=='centered'
+    meta['grip_search']=inputs['grip']
     if solver.retry:
         retry_placement(solver,inputs,meta,start,end)
     grips=[]
@@ -531,6 +541,8 @@ def optimize(s,grips):
             g.goal[i]=p+reach[i]*(g.goal[i]-p)
             retreat=g.B[:,2] if g.crate else unit(-g.U[:,1]-.25*g.U[:,0])
             g.goal[i]+=(.067 if g.crate else .082)*reach[i]*(1.-engage[i])*retreat
+            if s.centered and not g.crate and g.rel@g.axis<.44:
+                g.goal[i]+=.10*reach[i]*(1.-engage[i])*s.R[2]
         if s.retry and not g.crate and g.rel@g.axis<.44:
             # The near side of the bottle can admit two elbow branches.
             # Warm start the continuous fit from the reachability search.
