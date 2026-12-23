@@ -241,6 +241,17 @@ def optimize(s,grips,base):
         for stride in (1,8):
             for iteration in range(8):
                 if not s.separate(x,stride,iteration+10):break
+        if s.scan(x,8):
+            # A full separation step can alternate between the two sides
+            # of a narrow cylinder. Dampen corrections before any fallback.
+            for stride,count in ((1,18),(8,28)):
+                for iteration in range(count):
+                    before=x.copy()
+                    if not s.separate(x,stride,iteration+10):break
+                    x[:]=before+.29*(x-before)
+            if not s.scan(x,8):
+                s.centered=True
+                x=grasp.tighten(s,grips,x)
         keep=x[:,cols].copy()
         x[:]=base
         x[:,cols]=keep
@@ -252,7 +263,7 @@ def optimize(s,grips,base):
             focus[i]=float(not grasp.wrench(s,grips)[0])
         strength=gaussian_filter1d(maximum_filter1d(focus,9),2.)
         x=base+strength[:,None]*(x-base)
-    return safe_step(s,base,x,left,right)
+    return safe_step(s,base,x,0,s.N)
 
 def trace(s,g,x,begin,end):
     rows=[]
