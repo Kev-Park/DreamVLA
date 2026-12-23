@@ -292,6 +292,75 @@ class LocalityIK(ContactRecovery):
     def carry_floor(self,onset):
         return self.world_object[onset,2]<.35
 
+    def finish(self,x,support,world_object,active,onset,seed):
+        """Repair local residuals, then approach only with checked feasible steps."""
+        self.support=support
+        self.geometry()
+        raw=self.parent
+        self.world_object=world_object
+        self.reach_targets(x,active,onset)
+        def floor_clear(y):
+            errors=np.zeros(self.N)
+            for t,d,a,b in self.scan(y,8):
+                if (a in self.support_geoms or b in self.support_geoms) and any('ankle' in self.body(g) for g in (a,b)):
+                    errors=np.maximum(errors,(d+.000025)*np.exp(-.5*((np.arange(self.N)-t)/2.)**2))
+            return errors
+        errs=floor_clear(x)
+        if errs.max()>.0008:
+            # A subframe sole sweep can catch the edge of the mat. Try a few
+            # millimetres of rigid XY before allowing any vertical correction.
+            for delta in (.003,.007,.015):
+                for direction in ((1,0),(-1,0),(0,1),(0,-1)):
+                    y=x.copy()
+                    y[:,:2]+=delta*np.array(direction)
+                    for i in range(self.N):
+                        self.pose(y,i,0)
+                        y[i,2]+=.00008-self.support()
+                    if any(self.rigid_conflict(a,b) for _,_,a,b in self.scan(y,2)):
+                        continue
+                    dy=floor_clear(y)
+                    if dy.max()<.0008:
+                        x,errs=y,dy
+                        break
+                if errs.max()<.0008:break
+        if errs.max()<.0008:x[:,2]+=errs
+        hits=self.scan(x,8)
+        for radius in (12,18,8):
+            if not hits:break
+            event=max(hits,key=lambda h:h[1])
+            self.displace(x,hits,event,8,radius)
+            hits=self.scan(x,8)
+        print('CLEARANCE',len(hits),self.stats(hits)['peak_m'],flush=True)
+        gains={}
+        if not hits:
+            # A small secondary attraction toward the true parent prevents
+            # swing of untouched joints while refining the arm surface gap.
+            self.parent=.94*x+.06*raw
+            for s in active:
+                ids=self.arm_ids(s)
+                cols=self.m.jnt_qposadr[ids]
+                accepted=0
+                start,end=np.flatnonzero(self.carry)[[0,-1]]
+                for offset in (0,12,4):
+                    for i in range(start-12+offset,end+1,24):
+                        a,b=max(0,i),min(i+36,self.N)
+                        if b-a<5 or not self.carry[a:b].any():continue
+                        if self.patch(x,s,self.carry,a,b):accepted+=1
+                gains[s]=accepted
+            self.parent=raw
+        final=self.scan(x,8)
+        if not hits:assert not final
+        seed.update(residual=self.stats(self.scan(x,4)),final_240hz=self.stats(final),
+                    initial_translation_m=(x[0,:3]-raw[0,:3]).tolist(),support_range_m=self.frame_support(x),
+                    accepted_surface_steps=gains)
+        seed['placement']['offset_xy_m']=(x[0,:2]-raw[0,:2]).tolist()
+        seed['placement']['support_adjustment_m']=(x[:,2]-raw[:,2]).tolist()
+        seed['placement']['support_range_m']=seed['support_range_m']
+        for s,values in self.record(x).items():
+            seed['contact_recovery'][s]['candidate_gap_m']=values
+        print('VERIFIED',len(final),gains,flush=True)
+        return x,seed
+
     def jac(self,body,p):
         j=np.zeros((3,self.m.nv))
         self.mj.mj_jac(self.m,self.d,j,None,p,body)

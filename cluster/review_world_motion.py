@@ -432,7 +432,8 @@ def run(clip,dest):
                     y=z['qpos']
                 solver.support_geoms=support
                 meta['seed']=str(seed)
-                x,log=solver.reconcile(y,gap,track[:,:3],active,onset,json.loads((seed/'repair.json').read_text()))
+                solve=solver.finish if 'seed' in rep else solver.reconcile
+                x,log=solve(y,gap,track[:,:3],active,onset,json.loads((seed/'repair.json').read_text()))
             else:
                 x,log=solver.run_local(gap,track[:,:3],active,onset)
         elif sys.argv[3] in ('polish_ik','recover_ik'):
