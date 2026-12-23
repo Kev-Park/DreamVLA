@@ -40,7 +40,11 @@ class NormalTests(unittest.TestCase):
         fn=normal_loss(z,np.full(3,.5),np.array([0.,0.,1.]),.04,axial=True)
         high=z.copy()
         high[0,3]+=.05
-        self.assertAlmostEqual(fn(high)[-1]-fn(z)[-1],7.)
+        shifted=z.copy()
+        shifted[:,3]+=.05
+        self.assertAlmostEqual(fn(shifted)[-1],fn(z)[-1])
+        self.assertGreater(abs(fn(high)[-1]),abs(fn(z)[-1]))
+        self.assertAlmostEqual(fn(high)[-1]-fn(z)[-1],5.25)
 
 
 class GraspTests(unittest.TestCase):

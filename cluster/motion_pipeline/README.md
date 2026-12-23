@@ -85,6 +85,44 @@ Copy completed directories to the same local drive before generating the
 offline page. It checks the videos with ffprobe and uses relative paths.
 Keep the videos, arrays, review directory and JSON files together.
 
+### Contact normals and tabletop route comparison
+
+Start with a completed grasp folder in the original workspace. Use a new
+output directory. Each parent contains the previous articulated grasp,
+including its earlier placement and finger corrections.
+
+```sh
+python -m cluster.motion_pipeline.contact_normals reach/clip02 normals/clip02 --over-edge
+python -m cluster.motion_pipeline.contact_normals reach/clip03 normals/clip03
+python -m cluster.motion_pipeline.grasp_review normal_review normals/clip02 normals/clip03
+```
+
+The normal pass freezes the root, legs, waist, scene, object track and hold
+interval. For each task hand it chooses the closest primitive per finger
+and recomputes witness points and inward normals at each iterate. The loss
+aligns the thumb normal with the opposing fingers, penalizes gaps and
+balances estimated forces and moments around the modeled center of mass.
+The inner nonnegative least-squares solve uses reduced friction. It freezes
+load coefficients during each linearization. The outer banded solve couples
+neighboring arm and finger poses. On low bottle pickups a height residual
+discourages offset contact forces. On crate rails changes are concentrated
+around frames that fail the prior static screen. Subframe clearance checks
+can back off a change or return the parent.
+
+Use `--over-edge` only for a single-hand tabletop approach. It compares
+shoulder and elbow arcs into the open hand, repairs collisions, and requires
+a shorter wrist path relative to the object with no higher peak speed.
+The original parent remains available for comparison. The route search and
+normal objective are separate. The approach ends before the measured lift.
+
+`normals.json` stores contact points relative to the center of mass in scene
+axes, normals and signed gaps in meters. The reported angle is between the
+thumb normal and the negative mean direction of the two opposing fingers.
+The summary uses the larger error across hands on each measurable frame.
+Coverage requires three measurable digit contacts per task hand within 9 mm.
+Keep the original independent static check and review all frames, including
+approach and release. Smaller angles alone cannot establish load support.
+
 ## Earlier version 1 experiments
 
 User approval: December 16, 2026. One specification, runner and report format
