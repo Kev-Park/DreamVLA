@@ -315,6 +315,58 @@ def run(clip,dest):
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
     meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Review shows projected collision hulls and bounds, approximate occlusion. Contacts report frames over 1 mm and peak mm.'
+    if len(sys.argv)>3 and sys.argv[3]=='grounded_parent':
+        # Compare to a frozen candidate without changing its actual optimization lineage.
+        import window_contact_ik as wi
+        import recover_projected_contacts as proj
+        original=base/'worldr5'/clip
+        candidate=base/sys.argv[4]/clip
+        for folder in (original,candidate):
+            report=json.loads((folder/'report.json').read_text())
+            assert report['complete'] and report['clip']==clip
+            for path in (source/'scene.xml',receipt,replay,audit,raw):
+                assert report['input_sha256'][str(path)]==hashes[str(path)]
+        for path in (original/'support.npz',original/'report.json',candidate/'refined.npz',
+                     candidate/'report.json',candidate/'object_world.npz',Path(wi.__file__),Path(proj.__file__)):
+            hashes[str(path)]=hashlib.sha256(path.read_bytes()).hexdigest()
+        def motion(path):
+            with np.load(path) as f:
+                assert np.array_equal(f['time'],data['time']) and np.array_equal(f['joint_names'],names)
+                return f['qpos']
+        x=motion(original/'support.npz')
+        y=motion(candidate/'refined.npz')
+        # Registration is shared with the original extraction. Only world Z may differ.
+        assert np.array_equal(x[:,:2],q[:,:2]) and np.array_equal(x[:,3:],q[:,3:])
+        assert np.array_equal(x[:,7:],g['qpos'][:,7:])
+        with np.load(candidate/'object_world.npz') as fitted:
+            assert np.array_equal(fitted['time'],data['time'])
+            track[:]=np.c_[fitted['position'],fitted['quaternion_wxyz']]
+            local[:]=compose(track,R.T,-R.T@t)
+            np.savez(dest/'object_world.npz',**dict(fitted))
+        meta.update(parent=str(original/'support.npz'),method='Grounded parent',
+                    source='Registered Holosoma with per-frame root height only. Same calibrated object as the comparison motion.',
+                    comparison_motion=str(candidate/'refined.npz'),joint_angles_unchanged=True,
+                    root_z_correction_m=(x[:,2]-q[:,2]).tolist())
+        review('refined',x)
+        solver=proj.ContactRecovery(m,d,set_pose,kinds,R,local,x,names)
+        solver.geometry()
+        def gaps(z,side):
+            result=[]
+            for i in range(len(z)):
+                solver.pose(z,i,0)
+                result.append(float(solver.distance(side)[0]))
+            return result
+        comparison=dict(candidate_sha256=hashes[str(candidate/'refined.npz')],
+                        parent_sha256=hashlib.sha256((dest/'refined.npz').read_bytes()).hexdigest(),
+                        comparison=solver.compare(y,camera),initial_translation_m=(y[0,:3]-x[0,:3]).tolist(),
+                        original=solver.stats(solver.scan(x,4)),residual=solver.stats(solver.scan(y,4)),
+                        final_240hz=solver.stats(solver.scan(y,8)),
+                        contact_recovery={s:dict(reference_gap_m=gaps(x,s),candidate_gap_m=gaps(y,s))
+                                          for s in ('left','right')})
+        (dest/'comparison.json').write_text(json.dumps(comparison,indent=2,allow_nan=False))
+        meta['complete']=True
+        save()
+        return
     if len(sys.argv)>3 and sys.argv[3] in ('contact_ik','placed_ik','polish_ik','recover_ik'):
         import window_contact_ik as wi
         previous=base/'object_depth_20261222/fit2'/clip
