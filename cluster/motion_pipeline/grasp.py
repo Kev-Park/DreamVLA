@@ -113,9 +113,14 @@ class Grip:
             self.axis=unit(np.cross(self.inward,self.up))
             self.length=m.geom_size[self.rail,1-k]
         else:
-            a,b=[(d.geom_xpos[m.geom('fitted_bottle_frustum_'+str(i)).id]-self.o)@self.B for i in (0,39)]
-            self.axis=unit(b-a)
-            self.center=(a+b)/2
+            if all(m.geom_type[j]==mj.mjtGeom.mjGEOM_CYLINDER for j in self.obj):
+                j=max(self.obj,key=lambda j:m.geom_size[j,1])
+                self.axis=self.B.T@d.geom_xmat[j].reshape(3,3)[:,2]
+                self.center=m.geom_pos[j].copy()
+            else:
+                a,b=[(d.geom_xpos[m.geom('fitted_bottle_frustum_'+str(i)).id]-self.o)@self.B for i in (0,39)]
+                self.axis=unit(b-a)
+                self.center=(a+b)/2
             radial=self.center-self.rel
             self.inward=unit(radial-self.axis*(radial@self.axis))
         self.arms=set(self.arm.tolist())
@@ -217,18 +222,24 @@ class Grip:
     def find(self):
         choices=[]
         if self.crate:
-            options=[(angle,1,z) for angle in (0.,-.32,.32,-.62,.62) for z in (-.062,0.,.062)]
+            near=np.sign(self.rel@self.axis)
+            options=[(angle,1,z*near,tilt) for angle in (0.,-.32,.32,-.62,.62)
+                     for z in (.065,.087) for tilt in (0.,.4,.78,1.08)]
         else:
-            options=[(angle,flip,z) for flip in (1,-1) for angle in np.arange(-1.5,1.51,.3) for z in (-.036,.026)]
+            options=[(angle,flip,z,tilt) for flip in (1,-1) for angle in np.arange(-1.5,1.51,.375)
+                     for z in (-.024,.026) for tilt in (0.,.36,.75)]
         cache={}
-        for angle,flip,z in options:
+        for angle,flip,z,tilt in options:
             basis=self.basis(angle,flip)
             location=self.center+self.axis*z
-            key=(angle if self.crate else flip,z if not self.crate else 0.)
+            if self.crate:
+                basis=turn(self.inward,near*tilt)@basis
+            else:
+                basis=turn(basis[:,1],flip*tilt)@basis
+            key=(angle if self.crate else flip,tilt)
             if key not in cache:
-                cache[key]=self.shape(basis,location)
-                print('SHAPE',key,'center, digits, gaps mm',*(np.round(v,3) for v in cache[key][:2]),
-                      np.round(cache[key][2]*1000,2),flush=True)
+                seed=np.array([.104,.064]) if self.crate else np.array([.118,.057])
+                cache[key]=(np.r_[seed[0],seed[1]*self.sign,0.],None,np.zeros(1))
             c,f,g=cache[key]
             U=self.B@basis
             offset=self.B@location-U@c
@@ -239,13 +250,23 @@ class Grip:
                 errors.append(e)
                 costs.append(np.linalg.norm((row-seed)[self.ac]))
             score=np.mean(errors)+.62*max(errors)+.008*np.mean(costs)+max(-g.min(),0)*4
-            choices.append((score,angle,flip,z,offset,U,f,errors))
+            choices.append((score,angle,flip,z,basis,location,tilt,errors))
         choices.sort(key=lambda c:c[0])
         for score,ang,flip,z,off,U,f,err in choices[:3]:
             print('GRIP',round(score,4),round(ang,2),flip,z,'mm',np.round(np.array(err)*1000,2),flush=True)
-        score,ang,flip,z,self.offset,self.U,self.f,err=choices[0]
-        self.info=dict(angle=float(ang),flip=flip,location=z,position=self.offset.tolist(),rotation=self.U.tolist(),
-                       fingers=self.f.tolist(),sample_errors_m=np.asarray(err).tolist())
+        best=np.inf
+        for score,ang,flip,z,basis,location,tilt,err in choices[:6]:
+            c,f,gaps=self.shape(basis,location)
+            penalty=max(0,-gaps.min())*40+10*max(gaps[self.hand.index(j)] for j in self.tip)
+            print('FIT',round(score,3),round(ang,3),tilt,z,'gaps mm',np.round(gaps*1000,2),flush=True)
+            if score+penalty<best:
+                best=score+penalty
+                self.U=self.B@basis
+                self.offset=self.B@location-self.U@c
+                self.f=f
+                self.info=dict(angle=float(ang),flip=flip,tilt=tilt,location=z,position=self.offset.tolist(),
+                               rotation=self.U.tolist(),fingers=f.tolist(),sample_errors_m=np.asarray(err).tolist())
+            if penalty<.006:break
 
 
 def solve(inputs,dest,meta,save,review,m,d,set_pose,kinds,R,local,names,gap,support,track,camera):
