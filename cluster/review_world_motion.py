@@ -321,6 +321,10 @@ def run(clip,dest,inputs=None):
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
     meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Depth-tested convex collision hulls and primitive bounds. Contacts report frames over 1 mm and peak mm.'
+    if inputs and inputs['mode']=='grasp':
+        from cluster.motion_pipeline.grasp import solve
+        return solve(inputs,dest,meta,save,review,m,d,set_pose,kinds,R,local,
+                     names,gap,support,track,camera)
     if inputs:
         from cluster.motion_pipeline.kinematic import refine
         return refine(inputs,dest,meta,save,review,place(q),m,d,set_pose,kinds,R,local,
