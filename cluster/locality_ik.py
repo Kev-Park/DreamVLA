@@ -45,6 +45,35 @@ def temporal_cost(n):
 class LocalityIK(ContactRecovery):
     placement_step=.015
     placement_limit=.36
+    allow_translation=True
+
+    def arm_trial(self, support, world_object, active, onset):
+        """Test arms with the base, waist and lower body locked before any XY change."""
+        self.geometry()
+        self.support=support
+        self.world_object=world_object
+        x=self.parent.copy()
+        self.target=self.parent
+        self.reach_targets(x,active,onset)
+        original=self.scan(x,4)
+        for side in self.hand:
+            mask=self.pull>.001 if side in active else np.zeros(self.N,bool)
+            for t,_,a,b in original:
+                if side in (self.arm(a),self.arm(b)):
+                    mask[int(t)]=True
+            self.sweep_local(x,side,'chain',self.arm_ids(side),mask)
+        remaining=self.scan(x,8)
+        rigid=[e for e in remaining if self.rigid_conflict(*e[2:])]
+        self.allow_translation=bool(rigid)
+        return dict(original=self.stats(original),after_arms=self.stats(remaining),
+                    unresolved_rigid=self.stats(rigid),allow_translation=self.allow_translation,
+                    windows=list(self.logs))
+
+    def rigid_offset(self,x,events):
+        if self.allow_translation:
+            return super().rigid_offset(x,events)
+        self.placement_log=dict(offset_xy_m=[0.,0.])
+        return np.zeros(2)
 
     def rigid_conflict(self,a,b):
         if self.arm(a) or self.arm(b):
@@ -192,7 +221,7 @@ class LocalityIK(ContactRecovery):
         raw=self.parent
         self.world_object=world_object
         self.target=raw.copy()
-        if len(active)==2:
+        if self.allow_translation and len(active)==2:
             # A sideways retreat can put a forearm inside the crate. Prefer
             # stepping straight back, and verify every non-arm obstruction.
             direction=Rotation.from_quat(raw[onset,[4,5,6,3]]).as_matrix()[:2,0].copy()
@@ -216,7 +245,7 @@ class LocalityIK(ContactRecovery):
                         x[:,:2]=y[:,:2]
                         seed['placement']['offset_xy_m']=offset.tolist()
                         break
-        elif not self.carry_floor(onset) and any('room' in (self.kinds[a],self.kinds[b])
+        elif self.allow_translation and not self.carry_floor(onset) and any('room' in (self.kinds[a],self.kinds[b])
                 and not (self.arm(a) or self.arm(b)) and self.rigid_conflict(a,b)
                 for t,_,a,b in self.scan(raw,1)):
             # A hip intersecting the table also leaves the hanging hand
@@ -309,7 +338,7 @@ class LocalityIK(ContactRecovery):
                     errors=np.maximum(errors,(d+.000025)*np.exp(-.5*((np.arange(self.N)-t)/2.)**2))
             return errors
         errs=floor_clear(x)
-        if errs.max()>.0008:
+        if self.allow_translation and errs.max()>.0008:
             # A subframe sole sweep can catch the edge of the mat. Try a few
             # millimetres of rigid XY before allowing any vertical correction.
             for delta in (.003,.007,.015):

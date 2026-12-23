@@ -1,4 +1,4 @@
-"""One bounded entry point for preflight and AnyTO geometric refinement."""
+"""Bounded hierarchical kinematic refinement and legacy AnyTO studies."""
 import argparse
 import datetime
 import json
@@ -19,6 +19,9 @@ def save(path, value):
 
 def worker(spec_path, output, mode):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    if json.loads(spec_path.read_text()).get('schema_version') == 2:
+        from .kinematic import execute
+        return execute(spec_path, output, mode)
     import numpy as np
     from .runtime import upstream, make_problem, audit
     spec = load(spec_path)
@@ -78,11 +81,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('spec', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--stage', choices=('preflight','refine'), default='preflight')
+    parser.add_argument('--stage', choices=('preflight','verify','refine'), default='preflight')
     parser.add_argument('--worker', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(); args.output = args.output.expanduser().resolve()
     if args.worker: return worker(args.spec, args.output, args.stage)
-    spec = load(args.spec)
+    if json.loads(args.spec.read_text()).get('schema_version') == 2:
+        from .kinematic import resolve
+        spec = resolve(args.spec)
+    else:
+        if args.stage == 'verify':
+            parser.error('verify requires a version 2 motion specification')
+        spec = load(args.spec)
     args.output.mkdir(parents=True, exist_ok=False)
     # One ledger per study folder. Failed attempts count; no automatic retries.
     ledger = args.output.parent/'attempts.jsonl'

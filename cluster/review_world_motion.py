@@ -6,9 +6,6 @@ import numpy as np
 import mujoco as mj
 from scipy.spatial.transform import Rotation as Rot
 from scipy.ndimage import gaussian_filter1d
-from kimodo.skeleton import G1Skeleton34
-from kimodo.exports.mujoco import MujocoQposConverter
-from kimodo.postprocess import post_process_motion
 
 base = Path.home()/'kevin/eval_videos'
 cv2.setNumThreads(1)
@@ -22,6 +19,9 @@ def compose(q, R, t):
     return out
 
 def correct(q, names):
+    from kimodo.skeleton import G1Skeleton34
+    from kimodo.exports.mujoco import MujocoQposConverter
+    from kimodo.postprocess import post_process_motion
     s=G1Skeleton34()
     converter=MujocoQposConverter(s)
     idx=list(range(7))+[6+names.index(n.replace('_skel','_joint')) for n in converter._mujoco_joint_including_root_list[1:]]
@@ -39,19 +39,23 @@ def correct(q, names):
     result[:,idx[7:]]-=back[:,7:]-x[:,7:]
     return compose(result,np.eye(3),np.zeros(3)),error
 
-def run(clip,dest):
-    source=base/('demo_reconstruction_v12_'+('clip03_registered_collision_exact' if clip=='clip03' else 'registered_collision_remaining')+'_20261215')/clip
-    raw=base/'motion_extraction_20261217/holosoma_josh/review'/clip/'dreamcontrol_motion.npz'
-    audit=base/'motion_room_comparison_20261221/josh'/clip/'audit.json'
+def run(clip,dest,inputs=None):
+    if inputs is None:
+        source=base/('demo_reconstruction_v12_'+('clip03_registered_collision_exact' if clip=='clip03' else 'registered_collision_remaining')+'_20261215')/clip
+        raw=base/'motion_extraction_20261217/holosoma_josh/review'/clip/'dreamcontrol_motion.npz'
+        audit=base/'motion_room_comparison_20261221/josh'/clip/'audit.json'
+        video=base.parent/'incoming/demo_vid'/f'{clip}.mov'
+    else:
+        source,raw,audit,video=(inputs[k] for k in ('scene','holosoma','registration','video'))
     registration=json.loads(audit.read_text())
     receipt=source/'collision_scene_receipt.json'
     info=json.loads(receipt.read_text())
-    replay=next(Path(k) for k in info['input_sha256'] if 'replay_receipt' in k)
+    replay=inputs['replay'] if inputs else next(Path(k) for k in info['input_sha256'] if 'replay_receipt' in k)
     old=json.loads(replay.read_text())
     def rt(d): return np.array(d['rotation']),np.array(d['translation'])
     R,t=rt(old['rigid_transform'])
     A,b=rt(registration['registration'])
-    obj=source/'object_motion.npz'
+    obj=inputs['object'] if inputs else source/'object_motion.npz'
     data=np.load(obj)
     track=compose(np.c_[data['position'],data['quaternion_wxyz']],R,t)
     g=np.load(raw)
@@ -63,17 +67,25 @@ def run(clip,dest):
     assert np.allclose(camera['intrinsics'],prior['intrinsics'])
     delta=np.asarray(camera['camera_to_world_rotation'])@np.asarray(prior['camera_to_world_rotation']).T
     offset=np.asarray(camera['position'])-delta@prior['position']
-    track=compose(track,delta,offset)
+    if inputs:
+        # Already calibrated in the registered world. Never transform a second time.
+        track=np.c_[data['position'],data['quaternion_wxyz']]
+    else:
+        track=compose(track,delta,offset)
     local=compose(track,R.T,-R.T@t)
-    dest.mkdir(parents=True)
+    dest.mkdir(parents=True,exist_ok=inputs is not None)
     paths=[obj,raw,audit,receipt,replay,source/'scene.xml',Path(__file__)]
+    if inputs:paths.extend([video,inputs['human_view'],inputs['association']])
     hashes={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
-    np.savez(dest/'object_world.npz',position=track[:,:3],quaternion_wxyz=track[:,3:],time=data['time'])
+    if not inputs or inputs['mode']=='refine':
+        np.savez(dest/'object_world.npz',position=track[:,:3],quaternion_wxyz=track[:,3:],time=data['time'])
     meta=dict(clip=clip,input_sha256=hashes,object_transform=dict(rotation=(delta@R).tolist(),translation=(delta@t+offset).tolist()),robot_transform=registration['registration'],
               frame='Detailed room world, Z-up meters, per clip. Object body origin. Active wxyz rotation.',
               source='Legacy video-guided object trajectory including inferred poses, independent of robot. No new pose estimator.',
               pipeline='JOSH with Pi3X initialization -> Holosoma -> DreamControl G1',
               stages={},accepted=False)
+    if inputs:
+        meta.update(source="Fixed calibrated world track",object_transform=dict(rotation=np.eye(3).tolist(),translation=[0.,0.,0.]))
     def save(): (dest/'report.json').write_text(json.dumps(meta,indent=2))
     save()
     m=mj.MjModel.from_xml_path(str(source/'scene.xml'))
@@ -262,7 +274,7 @@ def run(clip,dest):
         h=heights(x)
         frames={};pairs={};sheets=[];gaps=[]
         renderer=depth.ContactView(draw,kinds,room,m,d,R,t,K)
-        cap=cv2.VideoCapture(str(base.parent/'incoming/demo_vid'/f'{clip}.mov'))
+        cap=cv2.VideoCapture(str(video))
         proc=subprocess.Popen(['ffmpeg','-loglevel','error','-f','rawvideo','-pixel_format','bgr24','-video_size','1830x480','-framerate','30','-i','-','-threads','1','-c:v','libx264','-pix_fmt','yuv420p',str(dest/f'{stage}.mp4')],stdin=subprocess.PIPE)
         try:
             for i,row in enumerate(x):
@@ -309,6 +321,10 @@ def run(clip,dest):
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
     meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Depth-tested convex collision hulls and primitive bounds. Contacts report frames over 1 mm and peak mm.'
+    if inputs:
+        from cluster.motion_pipeline.kinematic import refine
+        return refine(inputs,dest,meta,save,review,place(q),m,d,set_pose,kinds,R,local,
+                      names,gap,support,track,camera)
     if len(sys.argv)>3 and sys.argv[3]=='depth_replay':
         previous=base/sys.argv[4]/clip
         prior=json.loads((previous/'report.json').read_text())
