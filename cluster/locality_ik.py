@@ -58,6 +58,37 @@ class LocalityIK(ContactRecovery):
     def body(self,g):
         return self.m.body(self.m.geom_bodyid[g]).name
 
+    def close_gap(self,x,side):
+        """Track the moving object with the task hand, with a small positive gap.
+
+        Use a sequence of smooth increments on the arm only. The final exact
+        separation pass has priority over the requested proximity.
+        """
+        ids=self.arm_ids(side)
+        cols=self.m.jnt_qposadr[ids]
+        self.dofs=self.m.jnt_dofadr[ids]
+        low,high=self.m.jnt_range[ids].T
+        W=np.sqrt([10.,10.,10.,5.,2.,2.,2.])
+        frames=np.flatnonzero(self.carry)
+        for _ in range(8):
+            grad=[];res=[];ts=[]
+            for i in frames:
+                self.pose(x,i,0)
+                gap,pair=self.distance(side)
+                if pair is None or gap<.0001 or gap>.22:continue
+                g,p,q=pair
+                grad.append(((p-q)/gap)@self.jac(int(self.m.geom_bodyid[g]),p))
+                res.append(.003-gap)
+                ts.append(i)
+            if not ts:break
+            A=np.stack(grad)/W
+            G=self.kernel[np.ix_(ts,ts)]*(A@A.T)
+            z=np.linalg.solve(G+np.eye(len(G))*.00018,res)
+            delta=self.kernel[:,ts]@(z[:,None]*A)/W
+            if np.max(abs(delta))<.0003:break
+            delta*=min(.78,.095/np.max(abs(delta)))
+            x[:,cols]=np.clip(x[:,cols]+delta,low,high)
+
     def separate(self,x,stride,iteration):
         """Minimum smooth correction for simultaneously active separating planes.
 
@@ -99,6 +130,15 @@ class LocalityIK(ContactRecovery):
                 if not hit:continue
                 dep,p,normal=hit
                 A,B=map(int,self.m.geom_bodyid[[u,v]])
+                if stride==1 and iteration<8 and 'room' in (self.kinds[u],self.kinds[v]) and not leg:
+                    # Approach the table from the near side while the hand is
+                    # low, then over the lip. Never push through its underside.
+                    up=self.R[2]
+                    away=self.d.xpos[self.m.body('pelvis').id]-p
+                    away-=up*(away@up)
+                    away/=np.linalg.norm(away)+1.e-9
+                    direction=up if self.pull[i]>.05 else away
+                    normal=direction if self.arm(v) else -direction
                 if stride==1 and iteration<7 and len(self.active)==2 and 'object' in (self.kinds[u],self.kinds[v]):
                     # Escape through the open top rather than across a bar.
                     toward=self.R[2].copy()
@@ -158,16 +198,32 @@ class LocalityIK(ContactRecovery):
             direction=Rotation.from_quat(raw[onset,[4,5,6,3]]).as_matrix()[:2,0].copy()
             direction/=np.linalg.norm(direction)
             y=x.copy()
-            for dist in np.arange(.16,.321,.01):
-                y[:,:2]=raw[:,:2]-direction*dist
+            right=np.array([direction[1],-direction[0]])
+            choices=sorted((dist+.42*abs(lateral),dist,lateral)
+                           for dist in np.arange(.17,.381,.015)
+                           for lateral in (.0,.035,.07,.105,.14,.175))
+            for _,dist,lateral in choices:
+                offset=-direction*dist+right*lateral
+                y[:,:2]=raw[:,:2]+offset
                 for i in list(range(onset,self.N))+list(range(onset)):
                     self.pose(y,i,0)
                     if any(self.rigid_conflict(u,v) for u,v in self.contacts()):break
                 else:
                     if not any(self.rigid_conflict(u,v) for _,_,u,v in self.scan(y,4)):
                         x[:,:2]=y[:,:2]
-                        seed['placement']['offset_xy_m']=(-direction*dist).tolist()
+                        seed['placement']['offset_xy_m']=offset.tolist()
                         break
+        elif not self.carry_floor(onset) and any('room' in (self.kinds[a],self.kinds[b])
+                and not (self.arm(a) or self.arm(b)) and self.rigid_conflict(a,b)
+                for t,_,a,b in self.scan(raw,1)):
+            # A hip intersecting the table also leaves the hanging hand
+            # below the edge. Test clearance at a slightly larger retreat.
+            direction=Rotation.from_quat(raw[onset,[4,5,6,3]]).as_matrix()[:2,0].copy()
+            candidate=x.copy()
+            candidate[:,:2]-=.052*direction/np.linalg.norm(direction)
+            if not any(self.rigid_conflict(a,b) for _,_,a,b in self.scan(candidate,4)):
+                x=candidate
+                seed['placement']['offset_xy_m']=(x[0,:2]-raw[0,:2]).tolist()
         x[:,19:]=raw[:,19:]
         self.reach_targets(x,active,onset)
         # Warm-start the two arms independently, only including the waist if
@@ -212,7 +268,9 @@ class LocalityIK(ContactRecovery):
         x[:,col]=np.clip(x[:,col]+.48*gaussian_filter1d(maximum_filter1d(mask,29),7.),*self.m.jnt_range[j])
         smooth,jerk=temporal_cost(self.N)
         self.kernel=np.linalg.inv(smooth+jerk)
-        for stride,count in [(1,14),(2,6),(8,5)]:
+        for stride,count in [(1,16),(1,12),(2,7),(8,6)]:
+            if count==12:
+                for s in active:self.close_gap(x,s)
             for i in range(count):
                 if not self.separate(x,stride,i):break
             for i in range(self.N):
@@ -230,6 +288,9 @@ class LocalityIK(ContactRecovery):
         for s,values in self.record(x).items():
             seed['contact_recovery'][s]['candidate_gap_m']=values
         return x,seed
+
+    def carry_floor(self,onset):
+        return self.world_object[onset,2]<.35
 
     def jac(self,body,p):
         j=np.zeros((3,self.m.nv))
