@@ -352,7 +352,7 @@ class WindowRepair:
                     if cut<end:
                         u = np.linspace(0.,1.,end-cut)[:,None]
                         alpha = u**3*(10.-15.*u+6.*u**2)
-                        x[cut:end] += alpha*(self.parent[cut:end]-x[cut:end])
+                        x[cut:end] += alpha*(saved[cut-first:end-first]-x[cut:end])
                 after = self.scan(x,4,first-1,stop)
                 def score(events):
                     largest = {}

@@ -315,7 +315,7 @@ def run(clip,dest):
         save()
         print(stage,meta['stages'][stage]['contacts'],flush=True)
     meta['limitations']='Sampled native contacts, registered subset of convex room proxies, no swept or dynamics verification. Review shows projected collision hulls and bounds, approximate occlusion. Contacts report frames over 1 mm and peak mm.'
-    if len(sys.argv)>3 and sys.argv[3]=='contact_ik':
+    if len(sys.argv)>3 and sys.argv[3] in ('contact_ik','placed_ik'):
         import window_contact_ik as wi
         previous=base/'object_depth_20261222/fit2'/clip
         parent_report=json.loads((previous/'report.json').read_text())
@@ -337,8 +337,16 @@ def run(clip,dest):
                     object_max_translation_change_m=0.,object_orientation_modified=False,
                     root_adaptation='Local translation only for lower-body contacts. The previous arm-only Kimodo tests left hip contacts in clips 3 and 4.',
                     limitations='Robot contacts at 120 Hz on registered collision geometry. Object versus static room at 30 Hz. No continuous or dynamic certificate.')
-        solver=wi.WindowRepair(m,d,set_pose,kinds,R,local,parent,names)
-        x,log=solver.run()
+        if sys.argv[3]=='placed_ik':
+            import project_contact_path as pc
+            code=Path(pc.__file__)
+            meta['input_sha256'][str(code)]=hashlib.sha256(code.read_bytes()).hexdigest()
+            meta['root_adaptation']='Rigid placement where pelvis contacts remained in window_ik_20261223_v2. Submillimetre support interpolation correction if needed.'
+            solver=pc.PlacedRepair(m,d,set_pose,kinds,R,local,parent,names)
+            x,log=solver.run_placed(gap,track[:,:3])
+        else:
+            solver=wi.WindowRepair(m,d,set_pose,kinds,R,local,parent,names)
+            x,log=solver.run()
         log['comparison']=solver.compare(x,camera)
         (dest/'repair.json').write_text(json.dumps(log,indent=2,allow_nan=False))
         review('refined',x)

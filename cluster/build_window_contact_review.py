@@ -46,9 +46,10 @@ for i in range(1,7):
             clip['frames']=frames
             clip['peak']=int(np.argmax(overlap)) if overlap.max() else frames//2
         else:
-            assert np.array_equal(orig_t,t) and np.array_equal(original[0],q[0])
+            assert np.array_equal(orig_t,t) and np.array_equal(original[0,3:],q[0,3:])
             assert all(np.array_equal(obj[a],orig_obj[a]) for a in orig_obj)
             aux=read(src/'repair.json')
+            np.testing.assert_allclose(q[0,:3]-original[0,:3],aux.get('initial_translation_m',[0,0,0]),atol=1e-10)
             clip['check']=[aux[j]['samples_over_1mm'] for j in ('original','residual')]
             clip['root']=aux['comparison']['max_root_delta_m']*1000
             clip['ankle']=aux['comparison']['foot_error_m_rad'][0]*1000
