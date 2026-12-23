@@ -1,7 +1,7 @@
 """Synthesize object-relative DreamControl grips independently of human fingers.
 
-Inputs are frozen scene, calibrated object and audited robot kinematics. Only
-the hands and required arm chains are optimized. No simulated time steps.
+Inputs are frozen scene, calibrated object and audited robot kinematics. Solve
+hands, arms, then trunk. Preserve stance during hip pivots. No simulation.
 """
 import argparse
 import json
@@ -39,6 +39,7 @@ def driver():
     p.add_argument('video',type=Path)
     p.add_argument('output',type=Path)
     p.add_argument('--probe',action='store_true')
+    p.add_argument('--retry-from',type=Path,help='Completed grip audit with missed contacts on this same source')
     a=p.parse_args()
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
     import review_world_motion as rw
@@ -60,7 +61,8 @@ def driver():
     assert len(active) in (1,2) and doc['complete']
     x=dict(scene=get('scene.xml').parent,replay=get('replay_receipt.json'),registration=get('audit.json'),
            holosoma=get('dreamcontrol_motion.npz'),human_view=view,object=parent/'object_world.npz',
-           video=a.video,association=a.association,parent=parent,hands=active,mode='grasp',probe=a.probe)
+           video=a.video,association=a.association,parent=parent,hands=active,mode='grasp',probe=a.probe,
+           retry=a.retry_from)
     a.output.mkdir(parents=True,exist_ok=False)
     rw.run(doc['clip'],a.output,x)
 
@@ -283,6 +285,44 @@ class Grip:
             if penalty<.006:break
 
 
+def retry_placement(s,inputs,meta,first,last):
+    """Permit a small fixed offset only after a documented failed reach."""
+    folder=inputs['retry']
+    report=read(folder/'report.json')
+    prior=read(folder/'grasp.json')['refined']['summary']
+    if not report['complete'] or report['clip']!=meta['clip'] or prior['near']==prior['moving']:
+        raise ValueError('Expected a completed trial with missed hand proximity')
+    required=[inputs['parent']/'refined.npz',inputs['object'],inputs['scene']/'scene.xml',inputs['association']]
+    if any(report['input_sha256'][str(f)]!=digest(f) for f in required):
+        raise ValueError('Incompatible previous trial')
+    for name in ('report.json','grasp.json'):
+        meta['input_sha256'][str(folder/name)]=digest(folder/name)
+    history=report['pelvis_pivot']['history']
+    assert history[0]['arm_only'] and history[0]['peak_m']>.002
+    p=s.parent.copy()
+    shift=np.zeros(2)
+    if len(s.active)==1:
+        g=Grip(s,s.active[0],first,last)
+        relative=s.world_object+(s.R@g.B@g.center)-p[:,:3]
+        # Bring a carry that passes the torso in front of the abdomen.
+        # For a low pickup align laterally to avoid a cross-knee reach.
+        if relative[first,2]>-.30:
+            shift=np.clip(relative[-1,:2]-[.17,.10],-.15,.15)
+        else:
+            shift[1]=np.clip(relative[first,1],-.11,.11)
+    p[:,:2]+=shift
+    if np.any(shift):
+        for i in range(len(p)):
+            s.pose(p,i,0)
+            p[i,2]+=.00013-s.support()
+        if abs(p[:,2]-s.parent[:,2]).max()>.004:
+            raise ValueError('Placement crossed a support step')
+    meta['retry']=dict(evidence=str(folder),prior=prior,arm_only_peak_m=history[0]['peak_m'],
+                       constant_xy_m=shift.tolist(),support_dz_m=(p[:,2]-s.parent[:,2]).tolist())
+    print('RETRY',shift,s.frame_support(p),flush=True)
+    s.parent=p
+
+
 def solve(inputs,dest,meta,save,review,m,d,set_pose,kinds,R,local,names,gap,support,track,camera):
     from locality_ik import LocalityIK
     with np.load(inputs['parent']/'refined.npz') as file:
@@ -300,6 +340,10 @@ def solve(inputs,dest,meta,save,review,m,d,set_pose,kinds,R,local,names,gap,supp
     end=int(last)+1 if len(solver.active)==2 else len(parent)-1
     assert 0<start<end<len(parent)
     np.testing.assert_allclose(abs(local[:,3:]@local[0,3:]),1.,atol=1e-5)
+    solver.original=parent
+    solver.retry=inputs['retry'] is not None
+    if solver.retry:
+        retry_placement(solver,inputs,meta,start,end)
     grips=[]
     for side in solver.active:
         g=Grip(solver,side,start,end)
@@ -550,11 +594,14 @@ def optimize(s,grips):
     # checking the remaining gaps at the original 240 Hz collision resolution.
     transition=ramp((margin+4)/12.)[:,None]
     unlocked=m.jnt_qposadr[waist+arms+fingers]
-    smoothed=gaussian_filter1d(x[:,unlocked],2.6,axis=0,mode='nearest')
-    x[:,unlocked]+=(.75+.25*transition)*(smoothed-x[:,unlocked])
-    lean=gaussian_filter1d(lean,2.4,mode='nearest')
+    preserve_rail=s.retry and len(grips)==2
+    smoothed=gaussian_filter1d(x[:,unlocked],2.4 if preserve_rail else 2.6,axis=0,mode='nearest')
+    x[:,unlocked]+=(transition if preserve_rail else .75+.25*transition)*(smoothed-x[:,unlocked])
+    if not preserve_rail:
+        lean=gaussian_filter1d(lean,2.4,mode='nearest')
     secure_stance(s,x,hips,pivot,lean,waist)
-    project_pads(s,grips,x)
+    if not preserve_rail:
+        project_pads(s,grips,x)
     D,J=temporal_cost(s.N)
     s.kernel=np.linalg.inv(D+J)
     for stride,count in ((1,20),(2,9),(8,14)):
@@ -641,6 +688,13 @@ def trajectory(inputs,grips,s,dest,meta,save,review,camera,track,moving):
     np.testing.assert_allclose(x[0,:7],s.parent[0,:7],atol=1e-7)
     np.testing.assert_allclose(x[:,[8,9,10,11,12,14,15,16,17,18]],s.parent[:,[8,9,10,11,12,14,15,16,17,18]],atol=1e-8)
     assert np.isfinite(x).all()
+    if s.retry:
+        undo=x.copy()
+        undo[:,:3]-=s.parent[:,:3]-s.original[:,:3]
+        foot,rotation=s.foot_error(undo,0,s.N)
+        meta['retry'].update(ankle_residual_m=foot,ankle_rotation_rad=rotation)
+        assert foot<=.000751 and rotation<1.e-6
+        s.parent=s.original
     result=dict(comparison=s.compare(x,camera))
     for key,q in [('parent',s.parent),('refined',x)]:
         item=audit(s,grips,q,moving)
