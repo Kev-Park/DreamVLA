@@ -1,5 +1,5 @@
 """Paired Kimodo hand correction and constrained G1 diffusion on frozen JOSH replays."""
-import hashlib,json,sys,os,subprocess
+import hashlib,json,sys
 from pathlib import Path
 import numpy as np
 import torch
@@ -163,7 +163,7 @@ def load_generator():
     return model
 
 @torch.no_grad()
-def test(i,out,model,weight_sha):
+def generate(i,out,model,weight_sha,recheck=None):
     clip=f'clip{i:02}'
     folder=out/clip
     folder.mkdir(exist_ok=False,parents=True)
@@ -175,6 +175,10 @@ def test(i,out,model,weight_sha):
     q=source['qpos']
     print('ANCHORS',clip,flush=True)
     target,armcols,limits,info=make_targets(i,q,source,raw,read(parent/'association.json'),track,parts,read(parent/'report.json'))
+    if recheck:
+        previous=read(recheck/clip/'constraints.json')
+        assert previous['weights_sha256']==weight_sha
+        assert np.array_equal(np.load(recheck/clip/'anchors.npz')['qpos_reference'],target[info['hand_frames']])
     N=len(q);a,b=info['range_inclusive'];n=b-a+1
     sk=model.skeleton
     cv=MujocoQposConverter(sk)
@@ -232,14 +236,33 @@ def test(i,out,model,weight_sha):
             mean_wrist_target_error_m=float(wr.mean()),max_wrist_target_error_m=float(wr.max()),
             mean_parent_wrist_target_error_m=float(wrist_error(ref).mean()),
             max_adjustment_rad=float(abs(y-q).max()),window_frames=n)
-        np.savez(folder/(label+'.npz'),qpos=y,time=source['time'],joint_names=names)
+        # Measure the original proposal with its own root, torso and unprojected
+        # rotations, before mapping back to G1 hinge angles and blending.
+        _,native_fk,_=sk.fk(motion['local_rot_mats'],motion['root_positions'])
+        P=native_fk.reshape(n,-1,3)[hands][:,connections]
+        T=anchors['posed_joints'][hands][:,connections]
+        native_error=(P-T).norm(dim=-1)
+        shift=(motion['root_positions'].reshape(n,3)-ref['root_positions']).norm(dim=-1)
+        info[label].update(native_fk_target_error_m=float(native_error.mean()),
+                           native_peak_root_delta_m=float(shift.max()),
+                           wrist_samples=int(wr.size),
+                           projected_shoulder_elbow_max_delta_rad=float(abs(y[a:b+1,armcols.reshape(-1,7)[:,:4].ravel()]-
+                                          q[a:b+1,armcols.reshape(-1,7)[:,:4].ravel()]).max()))
+        if recheck:
+            prev=np.load(recheck/clip/(label+'.npz'))['qpos']
+            diff=float(abs(y-prev).max())
+            assert diff<1e-5,diff
+            info[label]['repeat_peak_qpos_difference']=diff
+        else:
+            np.savez(folder/(label+'.npz'),qpos=y,time=source['time'],joint_names=names)
         print('RESULT',clip,label,info[label],flush=True)
     info.update(method='Same selected wrist, foot, full-body and horizontal root constraints. Only active shoulder, elbow and wrist channels are integrated. Nine-frame smoothstep at cut boundaries, native joint limits. No finger editing.',
                 seed=62700+i,ddim_steps=30,guidance=[0.,2.],text='No prompt. Zero features and empty mask via the original sampler.',
                 checkpoint='nvidia/Kimodo-G1-RP-v1@3020ad8c419c244e0429d360163730c63c4ed011',weights_sha256=weight_sha,
                 input_sha256={str(p):sha(p) for p in [parent/'refined.npz',parent/'object_world.npz',parent/'association.json',base/'worldr5'/clip/'raw.npz',Path(__file__)]})
-    np.savez(folder/'anchors.npz',frames=info['hand_frames'],qpos_reference=target[info['hand_frames']],root_xz=ss.numpy(),
-             foot_frames=feet.numpy()+a,root_horiz_offset=origin[:2])
+    if not recheck:
+        np.savez(folder/'anchors.npz',frames=info['hand_frames'],qpos_reference=target[info['hand_frames']],root_xz=ss.numpy(),
+                 foot_frames=feet.numpy()+a,root_horiz_offset=origin[:2])
     corr=post_process_motion(ref['local_rot_mats'][None],ref['root_positions'][None],ref['foot_contacts'][None].float(),sk,conditions)
     integrate(corr,'correction')
     (folder/'constraints.json').write_text(json.dumps(info,indent=2))
@@ -260,6 +283,7 @@ if __name__=='__main__':
     model=load_generator()
     weight_sha=sha(weights/'model.safetensors')
     print('G1_READY',weight_sha,flush=True)
-    for index in map(int,sys.argv[2:]):
-        test(index,base/sys.argv[1],model,weight_sha)
+    recheck=base/sys.argv[3] if sys.argv[2]=='--recheck' else None
+    for index in map(int,sys.argv[4:] if recheck else sys.argv[2:]):
+        generate(index,base/sys.argv[1],model,weight_sha,recheck)
     print('METHODS_COMPLETE',flush=True)
