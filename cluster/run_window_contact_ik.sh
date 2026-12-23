@@ -12,7 +12,7 @@ py="$HOME/kevin/envs/kimodo/bin/python"
 for n in "$@"; do
   [[ "$n" =~ ^[1-6]$ ]]
   clip="clip0$n"
-  "$py" -u review_world_motion.py "$study" "$clip" "${REPAIR_MODE:-contact_ik}"
+  "$py" -u review_world_motion.py "$study" "$clip" "${REPAIR_MODE:-contact_ik}" "${SEED_STUDY:-}"
   "$py" -u audit_world_interaction.py "$study" "$clip"
 done
 echo REVIEW_COMPLETE "$study" "$@"
