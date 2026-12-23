@@ -60,6 +60,31 @@ def blend_row(a, b, alpha):
     return x
 
 
+def constrained_increment(lhs, rhs, lo, hi):
+    """Re-solve the coupled system when a joint reaches a stop.
+
+    Simply clipping a saturated ankle after IK invalidates the foot Jacobian.
+    Eliminate newly saturated variables and redistribute their motion.
+    """
+    free = np.ones(len(rhs),bool)
+    inc = np.zeros(len(rhs))
+    for _ in range(8):
+        if not free.any():
+            break
+        if free.all():
+            inc[:] = spsolve(lhs,rhs)
+        else:
+            ix = np.flatnonzero(free)
+            inc[free] = 0.
+            inc[free] = spsolve(lhs[ix][:,ix],(rhs-lhs@inc)[ix])
+        blocked = free & ((inc < lo-1e-9) | (inc > hi+1e-9))
+        if not blocked.any():
+            break
+        free[blocked] = False
+        np.clip(inc,lo,hi,out=inc)
+    return np.clip(inc,lo,hi)
+
+
 class WindowRepair:
     def __init__(self, model, data, set_pose, kinds, world_R, object_local, parent, names):
         import mujoco
@@ -127,11 +152,13 @@ class WindowRepair:
         # and both leg chains only if an actual lower-body pair calls for it.
         sides, lower = set(), False
         for _,_,a,b in hits:
+            limb_pair = any(self.kinds[g]=='robot' and any(w in self.m.body(self.m.geom_bodyid[g]).name
+                            for w in ('hand','wrist','elbow','shoulder')) for g in (a,b))
             for g in (a,b):
                 if self.kinds[g] != 'robot':
                     continue
                 body = self.m.body(self.m.geom_bodyid[g]).name
-                if any(w in body for w in ('hip','pelvis','knee','ankle')):
+                if not limb_pair and any(w in body for w in ('hip','pelvis','knee','ankle')):
                     lower = True
                 for side in ('left','right'):
                     if body.startswith(side+'_') and any(w in body for w in ('hand','wrist','elbow','shoulder')):
@@ -203,8 +230,8 @@ class WindowRepair:
                     diff = refpos[h]-self.d.xpos[body]
                     angle = Rotation.from_matrix(refrot[h]@self.d.xmat[body].reshape(3,3).T).as_rotvec()
                     foot_err = max(foot_err,np.linalg.norm(diff),.125*np.linalg.norm(angle))
-                    add(i,0,self.reduced(jp),diff,110.)
-                    add(i,0,self.reduced(jr),angle,15.)
+                    add(i,0,self.reduced(jp),diff,400.)
+                    add(i,0,self.reduced(jr),angle,70.)
             # A single robot link can hit many small convex parts of one object.
             # Limit duplicate targets with nearly parallel separating normals.
             directions = {}
@@ -275,7 +302,13 @@ class WindowRepair:
             damping = .016 if hits else .0001
             lhs = Hfree + A.T@A
             v = A.T@rhs - damping*(H@delta)[sl]
-            step = spsolve(lhs,v).reshape(end-start,self.k)
+            l = self.lo - x[start:end,joint]
+            h = self.hi - x[start:end,joint]
+            if root:
+                offset = orig[:,:3]-x[start:end,:3]
+                l = np.c_[offset+[-.15,-.15,-.08],l]
+                h = np.c_[offset+[.15,.15,.025],h]
+            step = constrained_increment(lhs,v,l.ravel(),h.ravel()).reshape(end-start,self.k)
             if not np.isfinite(step).all():
                 raise FloatingPointError('Nonfinite window IK update')
             step /= max(1.,float(np.max(abs(step)/cap)))

@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 import numpy as np
 from scipy.sparse import csr_matrix
-from window_contact_ik import Horizon, WindowRepair, blend_row, intervals, metric
+from window_contact_ik import Horizon, WindowRepair, blend_row, constrained_increment, intervals, metric
 
 
 class LinearContact(WindowRepair):
@@ -43,6 +43,11 @@ class LinearContact(WindowRepair):
 
 
 class WindowTests(unittest.TestCase):
+    def test_stop_redistributes_coupled_increment(self):
+        lhs=csr_matrix([[1.01,1.],[1.,1.01]])
+        x=constrained_increment(lhs,np.ones(2),np.array([-1.,-1.]),np.array([0.,2.]))
+        np.testing.assert_allclose(x,[0.,1/1.01])
+
     def test_overlaps(self):
         h=Horizon()
         for N in (2,64,65,127,297):
