@@ -31,6 +31,15 @@ def turn(axis,theta):
     return Rot.from_rotvec(axis*theta).as_matrix()
 
 
+def shortlist(choices):
+    """Keep a low-tilt fallback even when the sweep excludes zero tilt."""
+    if not choices:
+        raise ValueError('Empty grasp search')
+    best=sorted(choices,key=lambda c:c[0])
+    extra=min(range(len(best)),key=lambda i:abs(best[i][6]))
+    return best[:4]+([best[extra]] if extra>=4 else [])
+
+
 def driver():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('source_audit',type=Path)
@@ -287,7 +296,7 @@ class Grip:
         for score,ang,flip,z,off,U,f,err in choices[:3]:
             print('GRIP',round(score,4),round(ang,2),flip,z,'mm',np.round(np.array(err)*1000,2),flush=True)
         best=np.inf
-        for score,ang,flip,z,basis,location,tilt,err in choices[:4]+[next(c for c in choices if c[6]==0.)]:
+        for score,ang,flip,z,basis,location,tilt,err in shortlist(choices):
             c,f,gaps=self.shape(basis,location)
             penalty=max(0,-gaps.min())*40+10*max(gaps[self.hand.index(j)] for j in self.tip)
             print('FIT',round(score,3),round(ang,3),tilt,z,'gaps mm',np.round(gaps*1000,2),flush=True)
@@ -333,15 +342,28 @@ def retry_placement(s,inputs,meta,first,last):
         if any(not r['near'] for r in frames[len(frames)//2:]) and history[-1]['peak_m']>.01:
             ray=s.world_object[last,:2]-p[last,:2]
             shift=unit(ray)*np.clip(np.linalg.norm(ray)-.65,0.,.11)
-    p[:,:2]+=shift
-    if np.any(shift):
-        for i in range(len(p)):
-            s.pose(p,i,0)
-            p[i,2]+=.00013-s.support()
-        if abs(p[:,2]-s.parent[:,2]).max()>.004:
-            raise ValueError('Placement crossed a support step')
+    requested=shift.copy()
+    if np.any(requested):
+        # A common translation can hit the table or the crate at a different
+        # point in the video. The subsequent arm solve cannot fix this.
+        for factor in ([1.,.75,.5,.375,.25,.125,0.] if len(s.active)==2 else [1.]):
+            shift=requested*factor
+            p[:]=s.parent
+            if not factor:break
+            p[:,:2]+=shift
+            for i in range(len(p)):
+                s.pose(p,i,0)
+                p[i,2]+=.00013-s.support()
+            if abs(p[:,2]-s.parent[:,2]).max()>.004:
+                raise ValueError('Placement crossed a support step')
+            rigid=[h for h in s.scan(p,2) if s.rigid_conflict(*h[2:])]
+            if not rigid:break
+            print('REJECT PLACEMENT',shift,s.stats(rigid)['peak_m'],flush=True)
+        else:
+            raise ValueError('Rigid obstruction after placement')
     meta['retry']=dict(evidence=str(folder),prior=prior,arm_only_peak_m=history[0]['peak_m'],
-                       constant_xy_m=shift.tolist(),support_dz_m=(p[:,2]-s.parent[:,2]).tolist())
+                       requested_xy_m=requested.tolist(),constant_xy_m=shift.tolist(),
+                       support_dz_m=(p[:,2]-s.parent[:,2]).tolist())
     print('RETRY',shift,s.frame_support(p),flush=True)
     s.parent=p
 

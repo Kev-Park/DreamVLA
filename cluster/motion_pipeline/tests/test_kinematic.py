@@ -7,10 +7,18 @@ import numpy as np
 
 from cluster.motion_pipeline.kinematic import FILES, resolve, moving_frames
 from cluster.motion_pipeline.source_view import project
-from cluster.motion_pipeline.grasp import digit_pair, lean_about_hips, ramp
+from cluster.motion_pipeline.grasp import digit_pair, lean_about_hips, ramp, shortlist
 
 
 class GraspTests(unittest.TestCase):
+    def test_single_tilt_sweep_and_low_tilt_fallback(self):
+        rows=[(k,None,None,None,None,None,.55) for k in range(7)]
+        self.assertEqual(shortlist(rows[::-1]),rows[:4])
+        extra=(8,None,None,None,None,None,0.)
+        self.assertEqual(shortlist(rows+[extra]),rows[:4]+[extra])
+        with self.assertRaises(ValueError):
+            shortlist([])
+
     def test_wrist_and_single_digit_do_not_count(self):
         gaps=dict(other=.0001,thumb=.003,middle=.001,index=.005)
         self.assertFalse(digit_pair(gaps))
