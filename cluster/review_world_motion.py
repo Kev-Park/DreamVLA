@@ -385,9 +385,9 @@ def run(clip,dest):
         meta['complete']=True
         save()
         return
-    if len(sys.argv)>3 and sys.argv[3] in ('contact_ik','placed_ik','polish_ik','recover_ik'):
+    if len(sys.argv)>3 and sys.argv[3] in ('contact_ik','placed_ik','polish_ik','recover_ik','locality_ik'):
         import window_contact_ik as wi
-        previous=base/'object_depth_20261222/fit2'/clip
+        previous=base/('grounded_parent_20261223_v1' if sys.argv[3]=='locality_ik' else 'object_depth_20261222/fit2')/clip
         parent_report=json.loads((previous/'report.json').read_text())
         assert parent_report['complete']
         with np.load(previous/'refined.npz') as frozen:
@@ -407,7 +407,20 @@ def run(clip,dest):
                     object_max_translation_change_m=0.,object_orientation_modified=False,
                     root_adaptation='Local translation only for lower-body contacts. The previous arm-only Kimodo tests left hip contacts in clips 3 and 4.',
                     limitations='Robot contacts at 120 Hz on registered collision geometry. Object versus static room at 30 Hz. No continuous or dynamic certificate.')
-        if sys.argv[3] in ('polish_ik','recover_ik'):
+        if sys.argv[3]=='locality_ik':
+            import locality_ik as li
+            assert parent_report['joint_angles_unchanged'] and np.array_equal(q[:,3:],parent[:,3:])
+            assert np.array_equal(q[:,:2],parent[:,:2])
+            evidence=base/'object_depth_20261222/fit2'/clip/'association.json'
+            for file in [evidence,Path(li.__file__),Path(__file__).with_name('project_contact_path.py'),
+                         Path(__file__).with_name('recover_projected_contacts.py')]:
+                hashes[str(file)]=hashlib.sha256(file.read_bytes()).hexdigest()
+            meta.update(method='Locality IK',source='Grounded Holosoma. Fixed SAM3 and JOSH object. No earlier arm corrections.',
+                        root_adaptation='Rigid XY only for non-arm obstructions. Reseat feet in Z on measured support.')
+            active=['right'] if int(clip[-2:])<=4 else ['left','right']
+            solver=li.LocalityIK(m,d,set_pose,kinds,R,local,parent,names)
+            x,log=solver.run_local(gap,track[:,:3],active,json.loads(evidence.read_text())['summary']['onset'])
+        elif sys.argv[3] in ('polish_ik','recover_ik'):
             import polish_contact_path as pol
             import project_contact_path as pc
             seed=base/sys.argv[4]/clip

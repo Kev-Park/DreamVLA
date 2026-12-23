@@ -5,6 +5,8 @@ from window_contact_ik import WindowRepair
 ARM = ('shoulder','elbow','wrist','hand')
 
 class PlacedRepair(WindowRepair):
+    placement_step = .005
+    placement_limit = .15
     def arm(self,g):
         if self.kinds[g]!='robot':
             return None
@@ -43,13 +45,13 @@ class PlacedRepair(WindowRepair):
                 if full and k%4==0 and abs(self.support())>.0035:
                     return False
             return True
-        for length in np.arange(.005,.151,.005):
+        for length in np.arange(self.placement_step,self.placement_limit+.0001,self.placement_step):
             for phi in directions:
                 unit=np.array([np.cos(phi),np.sin(phi)])
                 shift=length*unit
                 if not ok(shift,False) or not ok(shift,True):
                     continue
-                lo,hi=length-.005,length
+                lo,hi=length-self.placement_step,length
                 for _ in range(3):
                     mid=(lo+hi)/2
                     if ok(mid*unit,False):

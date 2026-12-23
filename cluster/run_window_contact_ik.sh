@@ -3,6 +3,7 @@
 # A study is append-only. Each worker runs a disjoint clip list in a fresh folder.
 set -euo pipefail
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=-1
+export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa LP_NUM_THREADS=1
 cd "$HOME/kevin/wt/demo-reconstruction/cluster"
 study="${1:?supply an output name}"
 [[ "$study" =~ ^[[:alnum:]_-]+$ ]]
