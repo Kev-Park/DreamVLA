@@ -6,6 +6,7 @@ from scipy.spatial import ConvexHull
 cv2.setNumThreads(1)
 base=Path.home()/'kevin/eval_videos'
 folder=base/sys.argv[1]
+control=sys.argv[2]=='--depth-comparison'
 study=base/'object_depth_20261222'
 W,H=732,576
 
@@ -27,7 +28,7 @@ def render(i):
     clip=f'clip{i:02}'
     images=base/'motion_extraction_20261217/josh_full'/clip/'rgb'
     cache=folder/'cache'/clip
-    out=folder/'placement'/clip
+    out=folder/('depth_effect' if control else 'placement')/clip
     out.mkdir(parents=True,exist_ok=False)
     meta=json.loads((cache/'cameras.json').read_text())
     room=np.load(cache/'room_geometry.npz')
@@ -41,6 +42,7 @@ def render(i):
     lo=v.min(0);hi=v.max(0);mid=(lo+hi)/2
     dynamic=rayscene(v,np.vstack(fs))
     prior=base/('worldr11' if i==5 else 'worldr8')/clip/'object_world.npz'
+    if control:prior=folder/'no_object_depth'/clip/'object_world.npz'
     fitted=study/'fit2'/clip/'object_world.npz'
     audit=json.loads((fitted.parent/'association.json').read_text())
     obj=np.load(fitted)
@@ -111,7 +113,7 @@ def render(i):
             video=caption(cv2.resize(img,(W,H),interpolation=cv2.INTER_AREA),f'Video   /   {clip}    frame {f:03d}    {f/30:.2f} s',(252,252,252))
             panels=[];counts=[]
             for j,label in enumerate(['Source camera','Side camera']):
-                for p,title,col in [(p0,'Earlier',(78,185,255)),(p1,'Calibrated',(201,239,82))]:
+                for p,title,col in [(p0,'Masks only' if control else 'Earlier',(78,185,255)),(p1,'Masks + depth' if control else 'Calibrated',(201,239,82))]:
                     im,visible=panel(p,j)
                     panels.append(caption(im,title+'   /   '+label,col))
                     counts.append(visible)
@@ -142,4 +144,4 @@ def render(i):
     (out/'placement.json').write_text(json.dumps(data))
     print('PLACEMENT_COMPLETE',clip,np.min(shown,axis=0),flush=True)
 
-for i in map(int,sys.argv[2:]):render(i)
+for i in map(int,sys.argv[3:] if control else sys.argv[2:]):render(i)

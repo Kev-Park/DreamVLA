@@ -16,7 +16,7 @@ from scipy.spatial.transform import Rotation
 def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
-def calibrate(clip,parent,dest,observations):
+def calibrate(clip,parent,dest,observations,*,depth_control=False):
     src=observations/clip
     raw=json.loads((src/'observations.json').read_text())
     frames=raw['frames']
@@ -149,7 +149,7 @@ def calibrate(clip,parent,dest,observations):
         if iteration>=5:
             delta,inliers=measure(x)
             if iteration==5:visual=x.copy()
-            for f in inliers:
+            for f in (() if depth_control else inliers):
                 w=1/(.029 if bottle else .052)**2
                 w*=min(1.,.09/(abs(delta[f])+1e-8))
                 H[f]+=w*np.outer(R[:,2],R[:,2])

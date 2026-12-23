@@ -370,7 +370,7 @@ def run(clip,dest):
         meta['complete']=True
         save()
         return
-    if len(sys.argv)>3 and sys.argv[3]=='object_depth':
+    if len(sys.argv)>3 and sys.argv[3] in ('object_depth','object_depth_control'):
         from fit_josh_objects import calibrate, diagnostics
         parent=base/('worldr11' if clip=='clip05' else 'worldr8')/clip
         old_track=np.load(parent/'object_world.npz')
@@ -379,12 +379,21 @@ def run(clip,dest):
         assert np.array_equal(frozen['joint_names'],names)
         assert np.allclose(frozen['time'],data['time'])
         x=frozen['qpos']
-        track[:,:3],context=calibrate(clip,parent,dest,base/sys.argv[4]/'evidence')
+        control=sys.argv[3]=='object_depth_control'
+        track[:,:3],context=calibrate(clip,parent,dest,base/sys.argv[4]/'evidence',depth_control=control)
         local[:]=compose(track,R.T,-R.T@t)
         meta.update(parent=str(parent),source='Tracked SAM3 image masks plus JOSH optical depth in registered room. Translation only. Robot frozen.',
                     parent_motion_sha256=hashlib.sha256((parent/'refined.npz').read_bytes()).hexdigest())
         fit_track()
-        diagnostics(clip,dest,track[:,:3],context)
+        if control:
+            meta.update(method='No object depth',source='Matched control. No JOSH object depth residual. Same masks, room, support, prior, iterations and contact solver.')
+            fit=track[:,:3]+context['origin']
+            bounds=context['bounds'](fit)
+            delta=bounds-context['observed']
+            err=np.linalg.norm((delta[:,:2]+delta[:,2:])/2,axis=1)
+            meta['center_px']=[float(e) if f else None for e,f in zip(err,context['full'])]
+        else:
+            diagnostics(clip,dest,track[:,:3],context)
         review('refined',x)
         assert np.array_equal(np.load(dest/'refined.npz')['qpos'],x)
         meta['complete']=True
