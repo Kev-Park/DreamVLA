@@ -266,6 +266,11 @@ class Grip:
             score=np.mean(errors)+.62*max(errors)+.008*np.mean(costs)+max(-g.min(),0)*4
             if clashes:
                 score+=1.5*max(clashes)+2*np.mean(clashes)
+                # Prefer a thumb-up reach on a table. An inverted grasp can
+                # have excellent pointwise reachability but require a wrist
+                # reversal while the digits pass through the bottle.
+                if self.s.retry and self.rel@self.axis<.44:
+                    score+=.08*(flip<0)+.04*abs(tilt-.36)
             choices.append((score,angle,flip,z,basis,location,tilt,errors))
         choices.sort(key=lambda c:c[0])
         for score,ang,flip,z,off,U,f,err in choices[:3]:
@@ -307,7 +312,7 @@ def retry_placement(s,inputs,meta,first,last):
         # Bring a carry that passes the torso in front of the abdomen.
         # For a low pickup align laterally to avoid a cross-knee reach.
         if relative[first,2]>-.30:
-            shift=np.clip(relative[-1,:2]-[.17,.10],-.15,.15)
+            shift=np.clip(relative[-1,:2]-[.16,.14],-.14,.12)
         else:
             shift[1]=np.clip(relative[first,1],-.11,.11)
     p[:,:2]+=shift
@@ -374,7 +379,7 @@ def lean_about_hips(x,base,angles,hip_ids,pivot):
     x[:,hip_ids]=base[:,hip_ids]-angles[:,None]
 
 
-def project_pads(s,grips,x):
+def project_pads(s,grips,x,polish=False):
     """Correct each digit separately in a temporally regularized arm window."""
     from locality_ik import temporal_cost,increment
     m,d=s.m,s.d
@@ -382,13 +387,17 @@ def project_pads(s,grips,x):
     n=right-left
     D,J=temporal_cost(n)
     for g in grips:
-        ids=np.r_[g.arm,g.fid]
+        ids=g.fid if polish else np.r_[g.arm,g.fid]
         qa=m.jnt_qposadr[ids]
         s.dofs=m.jnt_dofadr[ids]
         prior=x[left:right,qa].copy()
         lo,hi=m.jnt_range[ids].T
         w=np.array([.016,.016,.016,.009,.003,.003,.003]+[.0009]*7)
-        for it in range(11):
+        if polish:
+            w=w[-7:]
+            lo=np.maximum(lo,prior-.09)
+            hi=np.minimum(hi,prior+.09)
+        for it in range(6 if polish else 11):
             pose=x[left:right,qa]
             rhs=-(D@(pose-prior)+J@pose)*w
             H=np.tile(np.diag(.009*w+.0004),(n,1,1))
@@ -413,7 +422,7 @@ def project_pads(s,grips,x):
                                 if gap<best:
                                     best=gap
                                     hit=(a,b,pts)
-                        if hit is None or best<.000005:continue
+                        if hit is None or best<.000005 or (polish and best>.008):continue
                         a,b,pts=hit
                         normal=pts[:3]-pts[3:]
                         if abs(np.linalg.norm(normal)-best)>.000001:continue
@@ -421,7 +430,7 @@ def project_pads(s,grips,x):
                         # The two endpoint orders differ for some mesh/box pairs.
                         if normal@(d.geom_xpos[a]-d.geom_xpos[b])<0:normal=-normal
                         grad=normal@s.jac(int(m.geom_bodyid[a]),.5*(pts[:3]+pts[3:]))
-                        add(grad,np.clip(.00040-best,-.012,.001),120. if it<6 else 480.)
+                        add(grad,np.clip(.00040-best,-.012,.001),600. if polish else 120. if it<6 else 480.)
                 for (u,v),(dep,p,normal) in s.contacts().items():
                     if g.side not in (s.arm(u),s.arm(v)):continue
                     grad=normal@(s.jac(int(m.geom_bodyid[v]),p)-s.jac(int(m.geom_bodyid[u]),p))
@@ -429,6 +438,32 @@ def project_pads(s,grips,x):
                         add(grad,dep+.00028,3200.)
             step=increment(H,rhs,D+J,w,lo-pose,hi-pose)
             x[left:right,qa]=np.clip(pose+np.clip(.78*step,-.075,.075),lo,hi)
+
+
+def tighten(s,grips,x):
+    """Backtrack a bounded digit adjustment against full subframe clearance."""
+    original=x.copy()
+    def score(q):
+        cost=0.
+        for i in range(grips[0].start,grips[0].end+1):
+            s.pose(q,i,0)
+            for g in grips:
+                gaps=g.distances()
+                for group in g.groups[:3]:
+                    z=min(gaps[g.hand.index(j)] for j in group)
+                    cost+=min(abs(z-.0004),.01)
+        return cost
+    base=score(original)
+    project_pads(s,grips,x,polish=True)
+    delta=x-original
+    for alpha in (1.,.7,.45,.25,.12,.05):
+        q=original+alpha*delta
+        if not s.scan(q,8):
+            cost=score(q)
+            if cost<base:
+                print('TIGHTEN',alpha,base,cost,flush=True)
+                return q
+    return original
 
 
 def secure_stance(s,x,hips,pivot,lean,waist):
@@ -496,6 +531,14 @@ def optimize(s,grips):
             g.goal[i]=p+reach[i]*(g.goal[i]-p)
             retreat=g.B[:,2] if g.crate else unit(-g.U[:,1]-.25*g.U[:,0])
             g.goal[i]+=(.067 if g.crate else .082)*reach[i]*(1.-engage[i])*retreat
+        if s.retry and not g.crate and g.rel@g.axis<.44:
+            # The near side of the bottle can admit two elbow branches.
+            # Warm start the continuous fit from the reachability search.
+            seed=x[:,g.ac].copy()
+            for i in np.flatnonzero(reach>.05):
+                row,err=g.seek(x[i],i,g.goal[i],g.goal_rot[i],16)
+                seed[i]+=reach[i]*(row[g.ac]-seed[i])
+            x[:,g.ac]=gaussian_filter1d(seed,2.,axis=0,mode='nearest')
     arms=[j for g in grips for j in g.arm]
     waist=[j for j,n in enumerate(s.names) if 'waist' in n]
     fingers=[j for g in grips for j in g.fid]
@@ -612,7 +655,7 @@ def optimize(s,grips):
         if not hits:break
         s.displace(x,hits,max(hits,key=lambda v:v[1]),8,radius)
         hits=s.scan(x,8)
-    return x
+    return x if hits else tighten(s,grips,x)
 
 
 def wrench(s,grips):
@@ -685,7 +728,9 @@ def trajectory(inputs,grips,s,dest,meta,save,review,camera,track,moving):
     save()
     x=optimize(s,grips)
     meta['pelvis_pivot']=s.lean_report
-    np.testing.assert_allclose(x[0,:7],s.parent[0,:7],atol=1e-7)
+    initial=s.parent[0,:7].copy()
+    initial[2]+=s.lean_report['sole_lift_m'][0]
+    np.testing.assert_allclose(x[0,:7],initial,atol=1e-7)
     np.testing.assert_allclose(x[:,[8,9,10,11,12,14,15,16,17,18]],s.parent[:,[8,9,10,11,12,14,15,16,17,18]],atol=1e-8)
     assert np.isfinite(x).all()
     if s.retry:
