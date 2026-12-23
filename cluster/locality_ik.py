@@ -199,9 +199,12 @@ class LocalityIK(ContactRecovery):
             direction/=np.linalg.norm(direction)
             y=x.copy()
             right=np.array([direction[1],-direction[0]])
-            choices=sorted((dist+.42*abs(lateral),dist,lateral)
-                           for dist in np.arange(.17,.381,.015)
-                           for lateral in (.0,.035,.07,.105,.14,.175))
+            # Centre a bimanual load between the shoulders during transport.
+            moving=np.linalg.norm(np.gradient(world_object,axis=0)*30,axis=1)>.05
+            center=np.median((world_object[moving]-raw[moving,:3])[:,:2]@right)
+            choices=sorted((dist+1.7*abs(lateral-center),dist,lateral)
+                           for dist in np.arange(.19,.441,.015)
+                           for lateral in np.arange(-.21,.176,.035))
             for _,dist,lateral in choices:
                 offset=-direction*dist+right*lateral
                 y[:,:2]=raw[:,:2]+offset
@@ -325,9 +328,10 @@ class LocalityIK(ContactRecovery):
                 if errs.max()<.0008:break
         if errs.max()<.0008:x[:,2]+=errs
         hits=self.scan(x,8)
-        for radius in (12,18,8):
+        for radius in (12,18,8,14,10,6,12,18,8,5,14,9):
             if not hits:break
             event=max(hits,key=lambda h:h[1])
+            if not (self.arm(event[2]) or self.arm(event[3])):break
             self.displace(x,hits,event,8,radius)
             hits=self.scan(x,8)
         print('CLEARANCE',len(hits),self.stats(hits)['peak_m'],flush=True)
