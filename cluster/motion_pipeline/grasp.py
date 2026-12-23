@@ -380,6 +380,9 @@ def solve(inputs,dest,meta,save,review,m,d,set_pose,kinds,R,local,names,gap,supp
     solver.support_geoms=support
     solver.world_object=track[:,:3]
     moving=moving_frames(track[:,:3])
+    if inputs.get('normal_pass'):
+        from .contact_normals import refine
+        return refine(inputs,solver,dest,meta,save,review,camera,track,moving)
     first,last=np.flatnonzero(moving)[[0,-1]]
     start=int(first)-6
     end=int(last)+1 if len(solver.active)==2 else len(parent)-1
