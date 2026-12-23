@@ -40,7 +40,7 @@ class PlacedRepair(WindowRepair):
                         if k not in instants:
                             instants.insert(0,k)
                         return False
-                if full and k%4==0 and abs(self.support())>.00085:
+                if full and k%4==0 and abs(self.support())>.0035:
                     return False
             return True
         for length in np.arange(.005,.151,.005):
@@ -75,6 +75,18 @@ class PlacedRepair(WindowRepair):
         # Keep the accepted geometry and camera fixed. Translate the entire
         # robot path once if the pelvis intersects the manipulated object.
         x[:,:2]+=self.rigid_offset(x,events)
+        # A shifted step can cross the 2.4 mm mat edge. Re-seat the planted
+        # sole against the fixed surfaces before checking between-frame gaps.
+        dz = np.zeros(len(x))
+        for i in range(len(x)):
+            self.pose(x,i,0)
+            gap = self.support()
+            if abs(gap-.00005)>.00018:
+                dz[i] = .00005-gap
+        if np.max(abs(dz))>.0036:
+            raise RuntimeError('Unsupported change of floor level')
+        x[:,2]+=dz
+        self.placement_log['support_adjustment_m']=dz.tolist()
         hits=self.scan(x,4)
         floor=[]
         for t,d,a,b in hits:
