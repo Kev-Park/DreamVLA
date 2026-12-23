@@ -99,6 +99,14 @@ class LocalityIK(ContactRecovery):
                 if not hit:continue
                 dep,p,normal=hit
                 A,B=map(int,self.m.geom_bodyid[[u,v]])
+                if stride==1 and iteration<7 and len(self.active)==2 and 'object' in (self.kinds[u],self.kinds[v]):
+                    # Escape through the open top rather than across a bar.
+                    toward=self.R[2].copy()
+                    if 'elbow' in self.body(u)+self.body(v) or 'shoulder' in self.body(u)+self.body(v):
+                        toward=self.d.xpos[self.m.body('pelvis').id]-self.d.mocap_pos[0]
+                        toward[2]=0.
+                        toward/=np.linalg.norm(toward)+1.e-9
+                    normal=toward if self.arm(v) else -toward
                 g=normal@(self.jac(B,p)-self.jac(A,p))
                 if leg:
                     # Local minimum-displacement change, protecting both ankles.
@@ -143,7 +151,49 @@ class LocalityIK(ContactRecovery):
         self.geometry()
         raw=self.parent
         self.world_object=world_object
+        self.target=raw.copy()
+        if len(active)==2:
+            # A sideways retreat can put a forearm inside the crate. Prefer
+            # stepping straight back, and verify every non-arm obstruction.
+            direction=Rotation.from_quat(raw[onset,[4,5,6,3]]).as_matrix()[:2,0].copy()
+            direction/=np.linalg.norm(direction)
+            y=x.copy()
+            for dist in np.arange(.16,.321,.01):
+                y[:,:2]=raw[:,:2]-direction*dist
+                for i in list(range(onset,self.N))+list(range(onset)):
+                    self.pose(y,i,0)
+                    if any(self.rigid_conflict(u,v) for u,v in self.contacts()):break
+                else:
+                    if not any(self.rigid_conflict(u,v) for _,_,u,v in self.scan(y,4)):
+                        x[:,:2]=y[:,:2]
+                        seed['placement']['offset_xy_m']=(-direction*dist).tolist()
+                        break
+        x[:,19:]=raw[:,19:]
         self.reach_targets(x,active,onset)
+        # Warm-start the two arms independently, only including the waist if
+        # a task target still cannot be reached. Avoid the old window edits.
+        for s in self.hand:
+            if s in active:
+                self.sweep_local(x,s,'aim',self.arm_ids(s),self.pull>.001)
+                ids=self.landmarks[s][0]
+                unlock=np.zeros(self.N,bool)
+                for i in np.flatnonzero(self.carry):
+                    self.set_pose(x[i],i)
+                    unlock[i]=np.linalg.norm(self.d.xpos[ids[-1]]-self.goals[s][i])>.035
+                if unlock.any():
+                    extended=list(self.arm_ids(s))+[j for j,n in enumerate(self.names) if 'waist' in n]
+                    self.sweep_local(x,s,'aim_torso',extended,unlock)
+        # If a hand is inside the hip, move it to the anatomically outward
+        # side first. Restrict this seed to the affected time interval.
+        for side in self.hand:
+            mask=np.zeros(self.N)
+            for t,dep,u,v in self.scan(x,1):
+                if side in (self.arm(u),self.arm(v)) and self.kinds[u]==self.kinds[v]=='robot':
+                    mask[int(t)]=max(mask[int(t)],min(.22,dep*4))
+            j=self.m.joint(side+'_shoulder_roll_joint').id
+            col=self.m.jnt_qposadr[j]
+            roll=gaussian_filter1d(maximum_filter1d(mask,13),5.)
+            x[:,col]=np.clip(x[:,col]+(1 if side=='left' else -1)*roll,*self.m.jnt_range[j])
         # Suppress high-frequency edits, retaining low-frequency task motion.
         cols=np.flatnonzero(np.max(abs(x-raw),axis=0)>1.e-9)
         cols=cols[cols>=7]
@@ -233,11 +283,11 @@ class LocalityIK(ContactRecovery):
             across=vec*np.sign(vec@across)
             across[2]=0
             across/=np.linalg.norm(across)
-            center[2]=hi[2]-.023
+            center[2]=hi[2]+.032
         for s in active:
             direction=across*(1 if s=='left' else -1)
             extent=np.max((pts-center)@direction)
-            offset=center+direction*(extent+.020)
+            offset=center+direction*(extent+(.002 if len(active)==2 else .022))
             self.goals[s]=self.track[:,:3]+offset@self.R
         self.landmarks={}
         for s in self.hand:
@@ -262,7 +312,7 @@ class LocalityIK(ContactRecovery):
                          else 10 if 'shoulder' in j else 30 if 'waist' in j else 100 for j in names])*.004
         lower,upper=self.m.jnt_range[ids].T
         ref=self.target[a:b,cols]
-        early=stage=='reach'
+        early=stage in ('reach','aim','aim_torso')
         leg=stage=='stance'
         iterations=9 if early else 13
         for it in range(iterations):
@@ -288,7 +338,7 @@ class LocalityIK(ContactRecovery):
                 else:
                     for s,(bodies,reference) in self.landmarks.items():
                         # A locked opposite limb still moves in space if the waist turns.
-                        if s!=side and stage!='torso':
+                        if s!=side and stage not in ('torso','aim_torso'):
                             continue
                         for j,body in enumerate(bodies):
                             p=self.d.xpos[body]
@@ -304,6 +354,7 @@ class LocalityIK(ContactRecovery):
                                     normal=(pt-ob)/max(np.linalg.norm(pt-ob),1e-9)
                                     grad=normal@self.jac(int(self.m.geom_bodyid[geom]),pt)
                                     add(grad[None,:],.0015-gap,130)
+                if stage.startswith('aim'):continue
                 directions={}
                 for (u,v),(dep,p,normal) in sorted(self.contacts().items(),key=lambda z:-z[1][0]):
                     arms={self.arm(u),self.arm(v)}
