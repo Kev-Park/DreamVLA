@@ -287,7 +287,7 @@ def solve(inputs,dest,meta,save,review,m,d,set_pose,kinds,R,local,names,gap,supp
     solver.world_object=track[:,:3]
     moving=moving_frames(track[:,:3])
     first,last=np.flatnonzero(moving)[[0,-1]]
-    start=int(first)-2
+    start=int(first)-6
     end=int(last)+1 if len(solver.active)==2 else len(parent)-1
     assert 0<start<end<len(parent)
     np.testing.assert_allclose(abs(local[:,3:]@local[0,3:]),1.,atol=1e-5)
@@ -308,22 +308,37 @@ def ramp(t):
     return u**3*(10.+u*(-15.+6.*u))
 
 
+def lean_about_hips(x,base,angles,hip_ids,pivot):
+    """Rotate the upper body about the common lateral hip axis.
+
+    Compensate both hip joints exactly. Hip origins, legs, feet and world
+    stance are invariant at all recorded frames, including single support.
+    """
+    Q=Rot.from_quat(base[:,[4,5,6,3]])
+    new=Q*Rot.from_rotvec(angles[:,None]*[0.,1.,0.])
+    x[:,:3]=base[:,:3]+Q.apply(pivot)-new.apply(pivot)
+    x[:,3:7]=new.as_quat()[:,[3,0,1,2]]
+    x[:,hip_ids]=base[:,hip_ids]-angles[:,None]
+
+
 def optimize(s,grips):
     """Banded temporal Gauss-Newton with overlapping contact windows."""
     from locality_ik import temporal_cost,increment
+    from scipy.ndimage import gaussian_filter1d
     m,d=s.m,s.d
     x=s.parent.copy()
     a,b=grips[0].start,grips[0].end
     idx=np.arange(s.N)
-    margin=np.maximum(a-idx,idx-b)
-    reach=ramp(1.-margin/32.)
-    engage=ramp(1.-margin/14.)
+    margin=np.maximum(a-idx,idx-b if b<s.N-1 else -s.N)
+    reach=ramp(1.-(margin-10)/38.)
+    engage=ramp(1.-margin/18.)
     ref=x.copy()
     s.pull=engage
     for g in grips:
         # Open the opposing digits before the hand moves across the rim.
         opened=g.f.copy()
-        opened[1:3]*=.38
+        opened[1:3]*=.32
+        opened[1]+=.18*g.sign
         opened[[3,5]]*=.42
         opened[[4,6]]*=.25
         f=opened+(g.f-opened)*engage[:,None]
@@ -337,21 +352,52 @@ def optimize(s,grips):
             rel=Rot.from_matrix(g.U@R.T).as_rotvec()
             g.goal_rot[i]=Rot.from_rotvec(reach[i]*rel).as_matrix()@R
             g.goal[i]=p+reach[i]*(g.goal[i]-p)
-            if g.crate:
-                g.goal[i]+=.065*reach[i]*(1.-engage[i])*g.B[:,2]
+            retreat=g.B[:,2] if g.crate else unit(-g.U[:,1]-.25*g.U[:,0])
+            g.goal[i]+=(.067 if g.crate else .082)*reach[i]*(1.-engage[i])*retreat
     arms=[j for g in grips for j in g.arm]
     waist=[j for j,n in enumerate(s.names) if 'waist' in n]
     fingers=[j for g in grips for j in g.fid]
-    spans=list(s.h.spans(max(0,a-48),min(s.N,b+49)))
+    hips=[m.joint(side+'_hip_pitch_joint').id for side in ('left','right')]
+    hcols=m.jnt_qposadr[hips]
+    pivot=m.body('left_hip_pitch_link').pos.copy()
+    pivot[1]=0.
+    for j in hips:
+        np.testing.assert_allclose(m.jnt_axis[j],[0,1,0])
+        np.testing.assert_allclose(m.body(m.jnt_bodyid[j]).pos[[0,2]],pivot[[0,2]])
+    lean=np.zeros(s.N)
+    spans=list(s.h.spans(max(0,a-64),min(s.N,b+64)))
+    history=[]
     for stage,(ids,iterations,strength,contact) in enumerate([
-            (arms,9,1.,0.),(waist+arms,12,3.,10.),(waist+arms,10,25.,150.),
-            (waist+arms+fingers,8,120.,4500.)]):
+            (arms,9,1.,0.),(waist+arms,10,3.,1.),(waist+arms,14,8.,6.),
+            (waist+arms,9,30.,120.),(waist+arms,7,220.,550.)]):
+        use_lean=stage>=2 and history[1]['peak_m']>.002
+        if use_lean:
+            ids=[hips[0]]+ids
         s.dofs=m.jnt_dofadr[ids]
         cols=m.jnt_qposadr[ids]
         k=len(ids)
         lower,upper=m.jnt_range[ids].T
         weights=np.array([.00045 if j in waist else .000025 if j in fingers else
                           .00013 if 'shoulder' in s.names[j] else .000055 for j in ids])
+        state=x[:,cols].copy()
+        target=ref[:,cols].copy()
+        lo=np.broadcast_to(lower,state.shape).copy()
+        hi=np.broadcast_to(upper,state.shape).copy()
+        if use_lean:
+            weights[0]=.0018
+            state[:,0]=lean
+            target[:,0]=0.
+            lo[:,0]=np.maximum(-.17,np.max(ref[:,hcols]-m.jnt_range[hips,1],axis=1))
+            hi[:,0]=np.minimum(.50,np.min(ref[:,hcols]-m.jnt_range[hips,0],axis=1))
+        if stage>=3:
+            state[:]=gaussian_filter1d(state,2.3 if stage==3 else 1.5,axis=0,mode='nearest')
+            state[:]=np.clip(state,lo,hi)
+        def apply():
+            x[:,cols]=state
+            if use_lean:
+                lean[:]=state[:,0]
+                lean_about_hips(x,ref,lean,hcols,pivot)
+        apply()
         for left,right,_ in (spans if stage%2==0 else reversed(spans)):
             n=right-left
             c,e=max(left-3,0),min(s.N,right+3)
@@ -360,40 +406,54 @@ def optimize(s,grips):
             for it in range(iterations):
                 reg=(.00042 if stage==0 else .00012)*.79**it
                 H=np.tile(np.eye(k)*reg,(n,1,1))
-                q=x[c:e,cols]
-                rhs=-((D@(q-ref[c:e,cols])+J@q)*weights)[sl]
+                q=state[c:e]
+                rhs=-((D@(q-target[c:e])+J@q)*weights)[sl]
                 for row,i in enumerate(range(left,right)):
                     s.pose(x,i,0)
+                    if use_lean:
+                        axis=d.xaxis[hips[0]]
+                        origin=d.xanchor[hips[0]]
                     for g in grips:
                         Jw=g.wrist_jac(s.dofs)
+                        if use_lean:
+                            Jw[:,0]=np.r_[np.cross(axis,d.xpos[g.wrist]-origin),.105*axis]
                         delta=g.pose_error(g.goal[i],g.goal_rot[i])
-                        w=.042+engage[i]**3*strength
+                        w=.012+engage[i]**8*strength
                         H[row]+=w*Jw.T@Jw
                         rhs[row]+=w*Jw.T@delta
-                    if stage==3:
-                        wf=.018+.6*engage[i]
-                        ni=len(fingers)
-                        H[row,-ni:,-ni:]+=np.eye(ni)*wf
-                        rhs[row,-ni:]+=wf*(ref[i,cols[-ni:]]-x[i,cols[-ni:]])
                     if contact:
                         for (u,v),(dep,p,normal) in s.contacts().items():
                             grad=normal@(s.jac(int(m.geom_bodyid[v]),p)-s.jac(int(m.geom_bodyid[u]),p))
+                            if use_lean:
+                                def upper_body(geom):
+                                    return s.kinds[geom]=='robot' and not any(
+                                        name in s.body(geom) for name in ('hip','ankle','knee'))
+                                grad[0]=(int(upper_body(v))-int(upper_body(u)))*(normal@np.cross(axis,p-origin))
                             if np.linalg.norm(grad)<1e-7:continue
                             H[row]+=contact*np.outer(grad,grad)
                             rhs[row]+=contact*grad*(dep+.00017)
-                pose=x[left:right,cols]
+                pose=state[left:right]
                 step=increment(H,rhs,D[sl,sl]+J[sl,sl],
-                               weights,lower-pose,upper-pose)
+                               weights,lo[left:right]-pose,hi[left:right]-pose)
                 # Damping is common across the window so contact corrections
                 # cannot introduce an isolated step at the trust boundary.
                 scale=min(.9,.32/max(1e-9,np.abs(step).max()))
-                x[left:right,cols]=np.clip(pose+scale*step,lower,upper)
+                state[left:right]=np.clip(pose+scale*step,lo[left:right],hi[left:right])
+                apply()
                 if abs(step).max()<1.e-5:break
         err=[]
         for i in range(a,b+1):
             s.pose(x,i,0)
             err.append(max(np.linalg.norm(g.pose_error(g.goal[i],g.U)) for g in grips))
+        history.append(dict(arm_only=stage==0,with_hip_pivot=use_lean,peak_m=float(max(err))))
         print('SOLVE',stage,'mm',np.round(1000*np.percentile(err,[50,95,100]),2),s.stats(s.scan(x,1))['peak_m'],flush=True)
+    s.lean_report=dict(history=history,angle_rad=lean.tolist(),peak_m=float(np.max(np.linalg.norm(x[:,:3]-ref[:,:3],axis=1))))
+    # Preserve the seated-foot invariant. Smooth the entry and release before
+    # checking the remaining gaps at the original 240 Hz collision resolution.
+    transition=ramp((margin+4)/12.)[:,None]
+    unlocked=m.jnt_qposadr[waist+arms+fingers]
+    smoothed=gaussian_filter1d(x[:,unlocked],2.4,axis=0,mode='nearest')
+    x[:,unlocked]+=transition*(smoothed-x[:,unlocked])
     D,J=temporal_cost(s.N)
     s.kernel=np.linalg.inv(D+J)
     for stride,count in ((1,16),(2,8),(8,10)):
@@ -476,7 +536,9 @@ def trajectory(inputs,grips,s,dest,meta,save,review,camera,track,moving):
                 mass_kg=float(s.m.body_mass[grips[0].oid]))
     save()
     x=optimize(s,grips)
-    np.testing.assert_array_equal(x[:,:19],s.parent[:,:19])
+    meta['pelvis_pivot']=s.lean_report
+    np.testing.assert_allclose(x[0,:7],s.parent[0,:7],atol=1e-7)
+    np.testing.assert_allclose(x[:,[8,9,10,11,12,14,15,16,17,18]],s.parent[:,[8,9,10,11,12,14,15,16,17,18]],atol=1e-8)
     assert np.isfinite(x).all()
     result=dict(comparison=s.compare(x,camera))
     for key,q in [('parent',s.parent),('refined',x)]:
