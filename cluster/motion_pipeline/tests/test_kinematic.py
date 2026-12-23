@@ -7,6 +7,43 @@ import numpy as np
 
 from cluster.motion_pipeline.kinematic import FILES, resolve, moving_frames
 from cluster.motion_pipeline.source_view import project
+from cluster.motion_pipeline.grasp import digit_pair, lean_about_hips, ramp
+
+
+class GraspTests(unittest.TestCase):
+    def test_wrist_and_single_digit_do_not_count(self):
+        gaps=dict(other=.0001,thumb=.003,middle=.001,index=.005)
+        self.assertFalse(digit_pair(gaps))
+        gaps['thumb']=.002
+        self.assertTrue(digit_pair(gaps))
+        gaps['middle']=.003
+        self.assertFalse(digit_pair(gaps))
+        gaps['index']=.001
+        self.assertTrue(digit_pair(gaps))
+
+    def test_entry_is_bounded_and_monotone(self):
+        y=ramp(np.linspace(-1,2,100))
+        self.assertEqual(y[0],0.)
+        self.assertEqual(y[-1],1.)
+        self.assertTrue(np.all(np.diff(y)>=-1.e-12))
+
+    def test_hip_pivot_preserves_both_leg_frames(self):
+        from scipy.spatial.transform import Rotation
+        a=np.array([-.14,0.,.17])
+        base=np.zeros((len(a),9))
+        base[:,[4,5,6,3]]=Rotation.from_euler('xyz',[.1,.3,.8]).as_quat()
+        base[:,7:]=[-.2,.04]
+        base[:,:3]=[.34,.2,.7]
+        pivot=np.array([.05,0.,-.1])
+        corrected=base.copy()
+        lean_about_hips(corrected,base,a,[7,8],pivot)
+        def leg_pose(q,j):
+            R=Rotation.from_quat(q[:,[4,5,6,3]])
+            origin=q[:,:3]+R.apply(pivot+[0.,.10 if j==7 else -.10,0.])
+            rotation=R*Rotation.from_euler('y',q[:,j])
+            return np.column_stack([origin,rotation.as_rotvec()])
+        for j in [7,8]:
+            np.testing.assert_allclose(leg_pose(base,j),leg_pose(corrected,j),atol=1e-12)
 
 
 class CaptureTests(unittest.TestCase):

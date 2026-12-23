@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 import sys
 
-import mujoco as mj
 import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation as Rot
@@ -78,6 +77,7 @@ class Grip:
 
     def __init__(self,solver,side,start,end):
         self.s=solver
+        self.mj=solver.mj
         m,d=self.m,self.d=solver.m,solver.d
         self.side=side
         self.sign=1 if side=='right' else -1
@@ -117,7 +117,7 @@ class Grip:
             self.axis=unit(np.cross(self.inward,self.up))
             self.length=m.geom_size[self.rail,1-k]
         else:
-            if all(m.geom_type[j]==mj.mjtGeom.mjGEOM_CYLINDER for j in self.obj):
+            if all(m.geom_type[j]==self.mj.mjtGeom.mjGEOM_CYLINDER for j in self.obj):
                 j=max(self.obj,key=lambda j:m.geom_size[j,1])
                 self.axis=self.B.T@d.geom_xmat[j].reshape(3,3)[:,2]
                 self.center=m.geom_pos[j].copy()
@@ -151,7 +151,7 @@ class Grip:
             for k in np.argsort(bounds[i]):
                 if bounds[i,k]>gaps[i]:
                     break
-                gaps[i]=min(gaps[i],mj.mj_geomDistance(m,d,j,self.obj[k],.35,None))
+                gaps[i]=min(gaps[i],self.mj.mj_geomDistance(m,d,j,self.obj[k],.35,None))
         return gaps
 
     def shape(self,basis,location):
@@ -172,7 +172,7 @@ class Grip:
             c=np.array([v[0],v[1]*sign,0])
             d.qpos[self.fc]=v[2:]
             d.mocap_pos[self.mc]=W+U@c-V@location
-            mj.mj_fwdPosition(m,d)
+            self.mj.mj_fwdPosition(m,d)
             g=self.distances()
             xyz=(d.geom_xpos[self.tip]-W)@U-c
             # Thumb and opposing fingers must straddle the section, including
@@ -202,7 +202,7 @@ class Grip:
 
     def wrist_jac(self,dofs):
         P,A=np.empty((2,3,self.m.nv))
-        mj.mj_jacBody(self.m,self.d,P,A,self.wrist)
+        self.mj.mj_jacBody(self.m,self.d,P,A,self.wrist)
         return np.vstack([P[:,dofs],.105*A[:,dofs]])
 
     def seek(self,initial,i,p,U,iters):
@@ -212,7 +212,7 @@ class Grip:
         lo,hi=self.m.jnt_range[ids].T
         for k in range(iters):
             self.s.set_pose(row,i)
-            mj.mj_comPos(self.m,self.d)
+            self.mj.mj_comPos(self.m,self.d)
             e=self.pose_error(p,U)
             if np.linalg.norm(e)<4e-5:break
             A=self.wrist_jac(self.m.jnt_dofadr[ids])
@@ -237,7 +237,7 @@ class Grip:
                      for z in sites for tilt in (0.,.4,.78,1.08)]
         else:
             options=[(angle,flip,z,tilt) for flip in (1,-1) for angle in np.arange(-1.5,1.51,.375)
-                     for z in (-.024,.026) for tilt in (0.,.36,.75)]
+                     for z in ((.026,) if self.s.centered else (-.024,.026)) for tilt in (0.,.36,.75)]
         cache={}
         for angle,flip,z,tilt in options:
             basis=self.basis(angle,flip)
@@ -262,11 +262,13 @@ class Grip:
                 if not self.crate:
                     row[self.fc]=[0.,0.,-.58,.4,.75,.4,.75]
                     self.s.set_pose(row,i)
-                    mj.mj_fwdPosition(self.m,self.d)
+                    self.mj.mj_fwdPosition(self.m,self.d)
                     clashes.append(max([depth for (a,b),(depth,_,_) in self.s.contacts().items()
                                         if self.side in (self.s.arm(a),self.s.arm(b)) and
                                         'object' not in (self.s.kinds[a],self.s.kinds[b])]+[0.]))
             score=np.mean(errors)+.62*max(errors)+.008*np.mean(costs)+max(-g.min(),0)*4
+            if self.s.centered and self.crate:
+                score+=.12*abs(tilt-.78)
             if clashes:
                 score+=1.5*max(clashes)+2*np.mean(clashes)
                 # Prefer a thumb-up reach on a table. An inverted grasp can
@@ -278,7 +280,7 @@ class Grip:
                     # Minimize axial separation of the finger and thumb on
                     # the cylinder. Favor approach along the reach direction.
                     score+=.15*(flip<0)+.07*abs(angle-.375)
-                    score+=.18*abs(tilt-(.36 if self.rel@self.axis<.44 else 0.))
+                    score+=.18*abs(tilt-(.36 if self.rel@self.axis<.44 else .75))
             choices.append((score,angle,flip,z,basis,location,tilt,errors))
         choices.sort(key=lambda c:c[0])
         for score,ang,flip,z,off,U,f,err in choices[:3]:
@@ -359,6 +361,11 @@ def solve(inputs,dest,meta,save,review,m,d,set_pose,kinds,R,local,names,gap,supp
     meta['grip_search']=inputs['grip']
     if solver.retry:
         retry_placement(solver,inputs,meta,start,end)
+    if solver.centered:
+        # Give the fingers more time to settle before lifting a crate or a
+        # bottle from the table. Never retime the object or the input video.
+        if len(solver.active)==2 or track[first,2]-parent[first,2]>-.30:
+            start=max(1,int(first)-13)
     grips=[]
     for side in solver.active:
         g=Grip(solver,side,start,end)
@@ -428,7 +435,7 @@ def project_pads(s,grips,x,polish=False):
                                 if bounds[k]>best:break
                                 b=g.obj[k]
                                 pts=np.zeros(6)
-                                gap=mj.mj_geomDistance(m,d,a,b,.10,pts)
+                                gap=s.mj.mj_geomDistance(m,d,a,b,.10,pts)
                                 if gap<best:
                                     best=gap
                                     hit=(a,b,pts)
@@ -466,6 +473,26 @@ def tighten(s,grips,x):
     base=score(original)
     project_pads(s,grips,x,polish=True)
     delta=x-original
+    if s.centered:
+        # One collision on approach need not open the fingers for the whole
+        # carry. Back off only around affected times and recheck subframes.
+        from scipy.ndimage import gaussian_filter1d,maximum_filter1d
+        strength=np.ones(s.N)
+        for attempt in range(8):
+            q=original+strength[:,None]*delta
+            events=s.scan(q,8)
+            if not events:
+                cost=score(q)
+                if cost<base:
+                    print('LOCAL TIGHTEN',strength.mean(),base,cost,flush=True)
+                    return q
+                break
+            mask=np.zeros(s.N)
+            for t,*_ in events:
+                mask[int(t):int(t)+2]=1.
+            reduction=gaussian_filter1d(maximum_filter1d(mask,13),2.)
+            strength*=1.-reduction*(.5 if attempt<5 else 1.)
+            strength[strength<.001]=0.
     for alpha in (1.,.7,.45,.25,.12,.05):
         q=original+alpha*delta
         if not s.scan(q,8):
@@ -680,7 +707,7 @@ def wrench(s,grips):
         for a in sum(g.groups[:3],[]):
             for b in s.obj:
                 witness=np.zeros(6)
-                gap=mj.mj_geomDistance(m,d,a,b,.001,witness)
+                gap=s.mj.mj_geomDistance(m,d,a,b,.001,witness)
                 if gap<1e-8 or gap>=.001:continue
                 normal=witness[3:]-witness[:3]
                 if abs(np.linalg.norm(normal)-gap)>1e-6:continue
@@ -703,6 +730,10 @@ def wrench(s,grips):
     return bool(sol.success),records
 
 
+def digit_pair(gaps):
+    return abs(gaps['thumb'])<=.002 and min(abs(gaps[d]) for d in ('index','middle'))<=.002
+
+
 def audit(s,grips,x,moving):
     rows=[];slips=[];ref={}
     for i in np.flatnonzero(moving):
@@ -716,7 +747,7 @@ def audit(s,grips,x,moving):
             ref.setdefault(g.side,relative)
             slip=max(slip,float(np.linalg.norm(relative-ref[g.side],axis=1).max()))
             near &= abs(min(by_group.values()))<=.01
-            pair &= abs(by_group['thumb'])<=.002 and min(abs(by_group[d]) for d in ('index','middle'))<=.002
+            pair &= digit_pair(by_group)
             details[g.side]=by_group
         ok,contacts=wrench(s,grips)
         slips.append(slip)
