@@ -248,13 +248,22 @@ class Grip:
             c,f,g=cache[key]
             U=self.B@basis
             offset=self.B@location-U@c
-            errors=[];costs=[]
+            errors=[];costs=[];clashes=[]
             for i in self.sample:
                 seed=self.s.parent[i]
                 row,e=self.seek(seed,i,self.path[i]+offset,U,13)
                 errors.append(e)
                 costs.append(np.linalg.norm((row-seed)[self.ac]))
+                if not self.crate:
+                    row[self.fc]=[0.,0.,-.58,.4,.75,.4,.75]
+                    self.s.set_pose(row,i)
+                    mj.mj_fwdPosition(self.m,self.d)
+                    clashes.append(max([depth for (a,b),(depth,_,_) in self.s.contacts().items()
+                                        if self.side in (self.s.arm(a),self.s.arm(b)) and
+                                        'object' not in (self.s.kinds[a],self.s.kinds[b])]+[0.]))
             score=np.mean(errors)+.62*max(errors)+.008*np.mean(costs)+max(-g.min(),0)*4
+            if clashes:
+                score+=1.5*max(clashes)+2*np.mean(clashes)
             choices.append((score,angle,flip,z,basis,location,tilt,errors))
         choices.sort(key=lambda c:c[0])
         for score,ang,flip,z,off,U,f,err in choices[:3]:
@@ -319,6 +328,95 @@ def lean_about_hips(x,base,angles,hip_ids,pivot):
     x[:,:3]=base[:,:3]+Q.apply(pivot)-new.apply(pivot)
     x[:,3:7]=new.as_quat()[:,[3,0,1,2]]
     x[:,hip_ids]=base[:,hip_ids]-angles[:,None]
+
+
+def project_pads(s,grips,x):
+    """Correct each digit separately in a temporally regularized arm window."""
+    from locality_ik import temporal_cost,increment
+    m,d=s.m,s.d
+    left,right=max(0,grips[0].start-20),min(s.N,grips[0].end+21)
+    n=right-left
+    D,J=temporal_cost(n)
+    for g in grips:
+        ids=np.r_[g.arm,g.fid]
+        qa=m.jnt_qposadr[ids]
+        s.dofs=m.jnt_dofadr[ids]
+        prior=x[left:right,qa].copy()
+        lo,hi=m.jnt_range[ids].T
+        w=np.array([.016,.016,.016,.009,.003,.003,.003]+[.0009]*7)
+        for it in range(11):
+            pose=x[left:right,qa]
+            rhs=-(D@(pose-prior)+J@pose)*w
+            H=np.tile(np.diag(.009*w+.0004),(n,1,1))
+            for i in range(left,right):
+                s.pose(x,i,0)
+                r=i-left
+                def add(v,amount,strength):
+                    H[r]+=strength*np.outer(v,v)
+                    rhs[r]+=strength*v*amount
+                if g.start<=i<=g.end:
+                    for group in g.groups[:3]:
+                        best=.09
+                        hit=None
+                        for a in group:
+                            bounds=np.linalg.norm(d.geom_xpos[g.obj]-d.geom_xpos[a],axis=1)
+                            bounds-=m.geom_rbound[g.obj]+m.geom_rbound[a]
+                            for k in np.argsort(bounds):
+                                if bounds[k]>best:break
+                                b=g.obj[k]
+                                pts=np.zeros(6)
+                                gap=mj.mj_geomDistance(m,d,a,b,.10,pts)
+                                if gap<best:
+                                    best=gap
+                                    hit=(a,b,pts)
+                        if hit is None or best<.000005:continue
+                        a,b,pts=hit
+                        normal=pts[:3]-pts[3:]
+                        if abs(np.linalg.norm(normal)-best)>.000001:continue
+                        normal/=best
+                        # The two endpoint orders differ for some mesh/box pairs.
+                        if normal@(d.geom_xpos[a]-d.geom_xpos[b])<0:normal=-normal
+                        grad=normal@s.jac(int(m.geom_bodyid[a]),.5*(pts[:3]+pts[3:]))
+                        add(grad,np.clip(.00040-best,-.012,.001),120. if it<6 else 480.)
+                for (u,v),(dep,p,normal) in s.contacts().items():
+                    if g.side not in (s.arm(u),s.arm(v)):continue
+                    grad=normal@(s.jac(int(m.geom_bodyid[v]),p)-s.jac(int(m.geom_bodyid[u]),p))
+                    if np.linalg.norm(grad)>.00001:
+                        add(grad,dep+.00028,3200.)
+            step=increment(H,rhs,D+J,w,lo-pose,hi-pose)
+            x[left:right,qa]=np.clip(pose+np.clip(.78*step,-.075,.075),lo,hi)
+
+
+def secure_stance(s,x,hips,pivot,lean,waist):
+    """Back off a hip pivot if the pelvis would touch thighs or the object."""
+    from scipy.ndimage import gaussian_filter1d,maximum_filter1d
+    m=s.m
+    hcols=m.jnt_qposadr[hips]
+    wc=m.jnt_qposadr[waist]
+    for trial in range(8):
+        lean_about_hips(x,s.parent,lean,hcols,pivot)
+        bad=np.zeros(s.N)
+        for t,dep,a,b in s.scan(x,4):
+            if s.arm(a) or s.arm(b):continue
+            if any('ankle' in s.body(g) for g in (a,b)):continue
+            bad[int(t)]=1.
+        if not bad.any():break
+        amount=np.clip(gaussian_filter1d(maximum_filter1d(bad,15),2)*(.18+.14*trial),0.,1.)
+        lean*=1.-amount
+        x[:,wc]+=amount[:,None]*(s.parent[:,wc]-x[:,wc])
+    lean_about_hips(x,s.parent,lean,hcols,pivot)
+    # The serialized poses interpolate the pelvis linearly between samples.
+    # Compensate a possible tiny subframe deviation at the mat edge.
+    lift=np.zeros(s.N)
+    for t,dep,a,b in s.scan(x,8):
+        if any(g in s.support_geoms for g in (a,b)) and any('ankle' in s.body(g) for g in (a,b)):
+            lift=np.maximum(lift,(dep+.000018)*np.exp(-.5*((np.arange(s.N)-t)/2.5)**2))
+    if lift.max()<=.00075:
+        x[:,2]+=lift
+    else:
+        raise ValueError('Excessive subframe sole sweep')
+    s.lean_report.update(angle_rad=lean.tolist(),sole_lift_m=lift.tolist(),
+                         peak_m=float(np.max(np.linalg.norm(x[:,:3]-s.parent[:,:3],axis=1))))
 
 
 def optimize(s,grips):
@@ -447,16 +545,19 @@ def optimize(s,grips):
             err.append(max(np.linalg.norm(g.pose_error(g.goal[i],g.U)) for g in grips))
         history.append(dict(arm_only=stage==0,with_hip_pivot=use_lean,peak_m=float(max(err))))
         print('SOLVE',stage,'mm',np.round(1000*np.percentile(err,[50,95,100]),2),s.stats(s.scan(x,1))['peak_m'],flush=True)
-    s.lean_report=dict(history=history,angle_rad=lean.tolist(),peak_m=float(np.max(np.linalg.norm(x[:,:3]-ref[:,:3],axis=1))))
+    s.lean_report=dict(history=history)
     # Preserve the seated-foot invariant. Smooth the entry and release before
     # checking the remaining gaps at the original 240 Hz collision resolution.
     transition=ramp((margin+4)/12.)[:,None]
     unlocked=m.jnt_qposadr[waist+arms+fingers]
-    smoothed=gaussian_filter1d(x[:,unlocked],2.4,axis=0,mode='nearest')
-    x[:,unlocked]+=transition*(smoothed-x[:,unlocked])
+    smoothed=gaussian_filter1d(x[:,unlocked],2.6,axis=0,mode='nearest')
+    x[:,unlocked]+=(.75+.25*transition)*(smoothed-x[:,unlocked])
+    lean=gaussian_filter1d(lean,2.4,mode='nearest')
+    secure_stance(s,x,hips,pivot,lean,waist)
+    project_pads(s,grips,x)
     D,J=temporal_cost(s.N)
     s.kernel=np.linalg.inv(D+J)
-    for stride,count in ((1,16),(2,8),(8,10)):
+    for stride,count in ((1,20),(2,9),(8,14)):
         for iteration in range(count):
             if not s.separate(x,stride,iteration+10):break
     hits=s.scan(x,8)
