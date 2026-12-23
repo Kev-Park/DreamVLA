@@ -8,6 +8,32 @@ import numpy as np
 from cluster.motion_pipeline.kinematic import FILES, resolve, moving_frames
 from cluster.motion_pipeline.source_view import project
 from cluster.motion_pipeline.grasp import digit_pair, lean_about_hips, ramp, shortlist
+from cluster.motion_pipeline.contact_normals import opposition, force_map, normal_loss
+
+
+class NormalTests(unittest.TestCase):
+    def setUp(self):
+        self.p=np.array([[-.04,0.,0.],[.04,0.,.01],[.04,0.,-.01]])
+        self.n=np.array([[1.,0.,0.],[-1.,0.,0.],[-1.,0.,0.]])
+
+    def test_opposed_contacts_have_zero_error(self):
+        np.testing.assert_allclose(opposition(self.p,self.n),0.)
+        n=self.n.copy()
+        n[1]=[0.,0.,1.]
+        self.assertAlmostEqual(np.linalg.norm(opposition(self.p,n)),1.)
+
+    def test_offsets_change_moment(self):
+        jac=force_map(self.p,self.n,np.full(3,.5),.04)
+        self.assertEqual(jac.shape,(6,12))
+        np.testing.assert_allclose(jac[:3,:4].mean(axis=1),self.n[0])
+        np.testing.assert_allclose(jac[3:,4:8].mean(axis=1),[0.,-.25,0.])
+
+    def test_force_balance_sensitive_to_contact_direction(self):
+        z=np.column_stack([np.full(3,.0004),self.p,self.n])
+        fn=normal_loss(z,np.full(3,.5),np.array([0.,0.,1.]),.04)
+        bad=z.copy()
+        bad[1:,4:]*=-1.
+        self.assertGreater(np.linalg.norm(fn(bad)),np.linalg.norm(fn(z))+1.)
 
 
 class GraspTests(unittest.TestCase):

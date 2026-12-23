@@ -72,7 +72,7 @@ def force_map(points,normals,mu,scale):
     return np.concatenate([force,torque],axis=2).reshape(-1,6).T
 
 
-def normal_loss(z,mu,up,scale):
+def normal_loss(z,mu,up,scale,axial=False):
     """Fit nonnegative contact loads, then linearize at fixed loads.
 
     The slower independent static check still enforces exact balance and force
@@ -86,8 +86,14 @@ def normal_loss(z,mu,up,scale):
                  np.r_[target,np.zeros(B.shape[1])],maxiter=300)[0]
     def residual(a):
         gaps=a[:,0]
+        # A bottle grasp needs the thumb at a height spanned by the fingers.
+        # Bias toward the nearest opposing digit while retaining load sharing.
+        height=[]
+        if axial:
+            h=a[:,1:4]@up
+            height=[140*(h[0]-.25*h[1]-.75*h[2])]
         return np.r_[1800*(gaps-.0004),4800*np.minimum(0.,gaps-.00015),
-                     1.4*opposition(a[:,1:4],a[:,4:]),8.*(matrix(a)@weights-target)]
+                     1.4*opposition(a[:,1:4],a[:,4:]),8.*(matrix(a)@weights-target),height]
     return residual
 
 
@@ -133,7 +139,7 @@ def linearize(s,grips,x,i,cols):
     if item is None:return None
     pairs,z=item
     mu=np.array([min(.5,s.m.geom_friction[a,0],s.m.geom_friction[b,0]) for a,b in pairs])
-    fn=normal_loss(z,mu,s.R[2],.045 if len(grips)==1 else .14)
+    fn=normal_loss(z,mu,s.R[2],.045 if len(grips)==1 else .14,s.axial)
     r=fn(z)
     J=np.zeros((len(r),len(cols)))
     # Compute the Jacobian of the small residual in the contact frame first.
@@ -191,9 +197,12 @@ def optimize(s,grips,base):
     lo,hi=s.m.jnt_range[ids].T
     w=np.tile([240,240,240,110,30,30,30,5,5,5,5,5,5,5],len(grips))
     bounds=np.tile([.045,.045,.045,.08,.17,.17,.17]+[.32]*7,len(grips))
+    if s.axial:
+        bounds=np.array([.18,.18,.18,.24,.70,.70,.70]+[.85]*7)
+        w*=.20
     prior=base[left:right,cols]
     x=base.copy()
-    for it in range(9):
+    for it in range(24 if s.axial else 9):
         pose=x[left:right,cols]
         rhs=-((D+J)@(pose-prior))*w
         H=np.tile(np.diag(.5*w+3.),(n,1,1))
@@ -212,8 +221,12 @@ def optimize(s,grips,base):
                 H[r]+=4.e7*np.outer(grad,grad)
                 rhs[r]+=4.e7*grad*(depth+.0002)
         delta=increment(H,rhs,D+J,w,np.maximum(lo,prior-bounds)-pose,np.minimum(hi,prior+bounds)-pose)
-        x[left:right,cols]=pose+delta*min(.66,.055/max(1.e-8,np.max(abs(delta))))
+        x[left:right,cols]=pose+delta*min(.66,.075/max(1.e-8,np.max(abs(delta))))
         print('NORMAL',it,len(costs),round(float(np.median(costs)),4) if costs else None,flush=True)
+    # After reaching the new grasp, recover submillimetre gaps without
+    # allowing a large normal change. Never accept a new collision.
+    if s.axial:
+        grasp.project_pads(s,grips,x,polish=True)
     return safe_step(s,base,x,left,right)
 
 def trace(s,g,x,begin,end):
@@ -240,25 +253,49 @@ def over_edge(s,g,x):
     best=old['length_m']
     chosen=x
     info=dict(parent=old,tested=0,clear=0)
-    for length in (68,85,97):
-        t=np.clip((np.arange(s.N)-left)/length,0.,1.)
-        blend=grasp.ramp(t)
-        close=grasp.ramp((np.arange(s.N)-right+15)/15.)
-        for shoulder,flex in ((.25,-.32),(.45,-.45),(.40,0.),(.60,-.6),(.15,-.75),(.60,0.)):
+    # Blend from the recorded early reach directly into the open hand, so
+    # the previously repaired lateral excursion cannot seed this segment.
+    from locality_ik import temporal_cost
+    s.kernel=np.linalg.inv(sum(temporal_cost(s.N)))
+    s.pull=np.ones(s.N)
+    pool=[]
+    for length in (57,76,89):
+        for shoulder,flex in ((.20,-.35),(.35,-.35),(.16,0.),(.0,-.5),(.1,-.75),(.26,-.08)):
             q=x.copy()
-            q[:,cols]+=(1.-close[:,None])*blend[:,None]*(x[right,cols]-q[:,cols])
+            t=np.clip((np.arange(s.N)-left)/length,0.,1.)
+            blend=grasp.ramp(t)
+            early=grasp.ramp((np.arange(s.N)-left)/16.)
+            close=grasp.ramp((np.arange(s.N)-right+10)/10.)
+            weight=(early*(1.-close))[:,None]
+            interp=(1.-blend[:,None])*x[left,cols]+blend[:,None]*x[right,cols]
+            q[:,cols]+=weight*(interp-q[:,cols])
             lift=16*(t*(1-t))**2*(1.-close)
             q[:,pitch]-=shoulder*lift
             q[:,elbow]+=flex*lift
             q[:,cols]=np.clip(q[:,cols],lo,hi)
             info['tested']+=1
-            if s.scan(q,1,left,right+1):continue
+            hits=s.scan(q,1,left,right+1)
             new=trace(s,g,q,left,a)
-            if new['length_m']>=best or s.scan(q,8,left-1,right+1):continue
-            info['clear']+=1
-            chosen=q
-            best=new['length_m']
-            info.update(length=length,shoulder=shoulder,elbow=flex)
+            depth=max([h[1] for h in hits]+[0.])
+            rank=new['length_m']+depth*10+.001*len(hits)+.08*new['peak_speed']
+            pool.append((rank,q,length,shoulder,flex,depth))
+    for rank,q,length,shoulder,flex,depth in sorted(pool,key=lambda z:z[0])[:6]:
+        for stride in (1,8):
+            for k in range(10):
+                if not s.separate(q,stride,k+10):break
+        # Enforce the frozen grasp and torso, including other joints that
+        # might be touched by a general robot separation routine.
+        mix=grasp.ramp((np.arange(s.N)-left)/9.)*grasp.ramp((a-np.arange(s.N))/7.)
+        path=x.copy()
+        path[:,cols]+=mix[:,None]*(q[:,cols]-x[:,cols])
+        new=trace(s,g,path,left,a)
+        hits=s.scan(path,8,left-1,a+1)
+        print('ARC',length,shoulder,flex,depth,new['length_m'],new['peak_speed'],len(hits),flush=True)
+        if hits or new['length_m']>=best or new['peak_speed']>old['peak_speed']:continue
+        chosen=path
+        best=new['length_m']
+        info['clear']+=1
+        info.update(length=length,shoulder=shoulder,elbow=flex)
     info['candidate']=trace(s,g,chosen,left,a)
     print('APPROACH',info['clear'],old['length_m'],best,flush=True)
     return chosen,info
@@ -291,6 +328,9 @@ def refine(inputs,s,dest,meta,save,review,camera,track,moving):
                 source='Fixed approved scene, recorded object and previous G1 grip',mass_kg=old['mass_kg'])
     save()
     grips=[grasp.Grip(s,side,*old['contact_interval']) for side in s.active]
+    g=grips[0]
+    s.axial=len(grips)==1 and track[g.start,2]-s.parent[g.start,2]<-.30
+    meta['axial_balance']=s.axial
     if s.scan(s.parent,8):raise ValueError('Parent collision')
     x=optimize(s,grips,s.parent)
     if inputs['over_edge']:
