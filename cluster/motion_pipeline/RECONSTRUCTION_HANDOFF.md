@@ -239,6 +239,12 @@ and resumed after IK) produced identical final robot and object NPZ files,
 grasp reports, normals and source-view diagnostics for all six clips in
 the December 24 comparison. See `D/combined_review/index.html` locally.
 
+The subsequent [regression study](REGRESSION_STUDY.md) adds supported-grasp
+retry eligibility and selection among complete trajectories. Its artifacts
+are in `D/combined_20261224_quality` and `D/quality_review`. The original
+approved and unified runs remain separate. Use the manifest's selected
+`result`, which can be a grasp parent after rejecting a normal proposal.
+
 **Historical capture boundary.** As of `c327fdd2`, [the v2 runner](kinematic.py)
 writes a projection-only `source_view.json`. The grasp CLI expects a
 separate audit containing `clip` and `input_sha256` with a unique

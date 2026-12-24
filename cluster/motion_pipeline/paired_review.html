@@ -135,7 +135,8 @@ function choose(i){
   el('pose').textContent='RMS change from approved motion across the clip · pelvis translation '+r.changes.root_mm+
     ' mm · body joints '+r.changes.body_deg+'° · fingers '+r.changes.digits_deg+'°';
   el('hierarchy').textContent='After hierarchical IK, '+r.ik.nearby_hand_missing_frames.length+' moving frames had a hand gap over 10 mm. The selected '+r.selection+
-    ' provided the input to the normal pass.'+(r.tabletop?' The runner also tested an elevated approach.':'');
+    ' was chosen as the grip. Final export '+(r.result||'final')+
+    '.'+(r.tabletop?' The runner also tested an elevated approach.':'');
   el('trials').innerHTML=r.stages.map(s=>tableRow([s.name,s.mode,s.pair,s.static,s.p95_drift_mm,s.jerk,s.hits])).join('');
   el('provenance').innerHTML=['Runner '+r.revision,'Approved SHA-256 '+r.hashes[0],'Unified SHA-256 '+r.hashes[1]].join('<br>');
   el('changes').textContent=r.gain.length+' gained · '+r.loss.length+' lost · '+(r.a.static-r.loss.length)+' passed both';
@@ -143,7 +144,9 @@ function choose(i){
   streams=[['approved','final','Approved','Unified'],['grounded','ik','Grounded','Hierarchical IK'],
     ['ik','grasp','Hierarchical IK','First grasp']];
   if(r.selection==='retry'||media[r.clip].retry)streams.push(['ik','retry','Hierarchical IK','Retry']);
-  streams.push([r.selection,'final','Selected grasp','Normal pass']);
+  streams.push(['grasp','normal_proposal','First grasp','Normal proposal']);
+  if(media[r.clip].retry_normal)streams.push(['retry','retry_normal','Retry grasp','Retry normal proposal']);
+  streams.push(['ik','final','Hierarchical IK','Selected export']);
   el('stage').innerHTML=streams.map((s,j)=>'<option value="'+j+'">'+s[2]+' vs. '+s[3]+'</option>').join('');
   seek.max=r.frames-1;frame=0;loadStage();
 }

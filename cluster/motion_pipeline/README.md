@@ -28,15 +28,28 @@ combined trial already exists. All trajectories remain candidates.
 
 The runner checks initial object clearance against the tabletop over five
 frames. A supported single-hand bottle uses the reach search and tests the
-elevated approach. Other objects start with centered grips. A missed 10 mm
-hand proximity check plus a documented arm-only residual over 2 mm enables
-one retry from IK, using centered for table pickups and balanced otherwise.
-Choose a clear, within-limit grasp first, then compare digit pair counts,
-static support, hand proximity and lower drift in order. Keep the initial
-attempt on a tie. A grasp with all hands close can still lack support.
-The normal pass runs on the selected grasp. It can change static metrics
-in either direction. A penetrative or out-of-limit final result stops the
-run. Visual and dynamic checks remain separate.
+elevated approach. Other objects start with centered grips. Run the normal
+pass, then compare its whole trajectory with its grasp parent. Require
+sampled clearance and joint limits first. Rank the number of frames passing
+both digit and static support checks, digit pairs, static support, hand
+proximity, lower drift and lower jerk in that order. Keep the earlier result
+on a tie.
+
+If the better trajectory still misses proximity, digit contact or static
+support, documented arm-only residual above 2 mm permits one retry from IK.
+Use centered for table pickups and balanced otherwise, then run its normal
+pass too. A single-hand placement shift additionally requires residual above
+2 mm after the torso solve. A two-hand shift uses late grasp failures and
+residual above 1 cm. Existing shift bounds, fixed scene/object checks and
+foot-support checks still apply. Select the best complete trajectory among
+these at most four candidates. Read `pipeline.json → result` for the chosen
+folder. The folder named `final` contains the first normal proposal and may
+be rejected. All trials and their comparisons remain available.
+
+This selection rule prioritizes supported contact. Other metrics can still
+trade off when that count improves. Visual and dynamic checks remain separate.
+See the [six-clip regression study](REGRESSION_STUDY.md) for the diagnosis,
+paired results and remaining limitations.
 
 To compare locally, copy each complete clip folder and its stage reports.
 The following command reads the original review manifest and produces

@@ -34,7 +34,8 @@ def summarize(folder, clock, hands):
     if not report["complete"] or list(report["hands"]) != hands:
         raise ValueError("Incomplete stage or mismatched hands")
     audit = read(folder / "grasp.json")
-    normals = read(folder / "normals.json")["refined"]
+    normals = (read(folder / "normals.json")["refined"]
+               if (folder / "normals.json").exists() else dict(median_deg=None, frames=[]))
     view = read(folder / "source_view.json")
     result = audit["refined"]
     counts = result["summary"].copy()
@@ -112,10 +113,11 @@ def compare(approved, candidate, manifest):
                            hits=step["collision_240hz"]["samples_over_1um"],
                            jerk=round(step["jerk"], 1), **step["summary"]))
     return dict(clip=doc["clip"], frames=n, moving=clock, hands=hands,
-                tabletop=doc["tabletop"], selection=doc["selected_grip"],
+                tabletop=doc["tabletop"], selection=doc["selected_grip"], result=doc["result"],
                 revision=doc["revision"], changes=changes, stages=stages, ik=doc["ik"],
                 a=before, b=after, gain=gain, loss=loss,
-                hashes=[manifest["sha256"]["refined.npz"], doc["stages"][-1]["sha256"]["refined.npz"]])
+                hashes=[manifest["sha256"]["refined.npz"],
+                        next(s for s in doc["stages"] if s["folder"] == doc["result"])["sha256"]["refined.npz"]])
 
 
 def main():
@@ -135,6 +137,9 @@ def main():
         media = dict(approved=approved / "refined.mp4", grounded=candidate / "ik/grounded.mp4",
                      ik=candidate / "ik/refined.mp4")
         media.update({s["name"]: candidate / s["name"] / "refined.mp4" for s in row["stages"]})
+        if "final" in media:
+            media["normal_proposal"] = media["final"]
+        media["final"] = candidate / row["result"] / "refined.mp4"
         videos[clip] = {k: movie(f, row["frames"]) for k, f in media.items()}
         print(clip, row["a"]["static"], row["b"]["static"], row["changes"])
     if not rows or len(rows) != len(videos):
