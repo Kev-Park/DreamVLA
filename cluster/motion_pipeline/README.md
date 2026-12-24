@@ -1,5 +1,10 @@
 # Video-conditioned motion pipeline
 
+For the reviewed December 2026 G1 clips, start with the
+[six-clip reconstruction handoff](RECONSTRUCTION_HANDOFF.md).
+It records the original scene and motion inputs, selected trials, paired
+exports, integrity checks and remaining work before physics tracking.
+
 ## Default G1 refinement from December 23, 2026
 
 Start with Pi3X-initialized JOSH, Holosoma with DreamControl hands and the
@@ -41,6 +46,12 @@ forces or establish physical executability. No simulator time steps or
 policy calls are part of these stages.
 
 ## Experimental DreamControl grasp refinement
+
+The historical `source_view/clip01.json` in the example below is a separate
+audit produced by [source_view.py](source_view.py) from two saved stages.
+The v2 runner's `source_view.json` contains projection diagnostics only.
+See the [input requirements](RECONSTRUCTION_HANDOFF.md#replaying-the-last-stages-from-existing-evidence)
+before using the grasp CLI with a new capture.
 
 Use an audited hierarchical motion as the parent. The source-view audit
 identifies the parent, registered camera and geometry by path and digest.

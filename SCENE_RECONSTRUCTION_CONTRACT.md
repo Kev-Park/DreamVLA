@@ -209,6 +209,12 @@ separate until their joint alignment/contact checks are performed.
 
 ## EMBER workspace profile (not a requirement for other projects)
 
+For the six December 2026 G1 clips, use the
+[reconstruction handoff](cluster/motion_pipeline/RECONSTRUCTION_HANDOFF.md)
+to identify the reviewed robot and object pairs, matching room assets,
+selection history and checks before tracking. It records which steps still
+depend on saved evidence or manual choices.
+
 Use JOSH with Pi3X scene initialization followed by Holosoma as the default
 kinematic pipeline. For every manipulated object, export a timestamped world
 position in meters and a unit quaternion (wxyz, object to world) in the same
