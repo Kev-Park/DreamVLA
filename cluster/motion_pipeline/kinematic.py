@@ -120,7 +120,6 @@ def refine(inputs,dest,meta,save,review,parent,m,d,set_pose,kinds,R,local,names,
         np.testing.assert_allclose(delta,0.,atol=1e-9)
     log['comparison'] = solver.compare(x,camera)
     audit = compare(m,inputs['human_view'],camera,parent,x,pre['width'],pre['height'])
-    (dest/'source_view.json').write_text(json.dumps(audit,allow_nan=False))
     (dest/'repair.json').write_text(json.dumps(log,indent=2,allow_nan=False))
     ids = np.where(m.jnt_limited)[0]
     lo,hi = m.jnt_range[ids].T
@@ -135,6 +134,12 @@ def refine(inputs,dest,meta,save,review,parent,m,d,set_pose,kinds,R,local,names,
     if inputs['mode'] == 'refine':
         review('grounded',parent)
         review('refined',x)
+        # Keep the legacy source audit interface for the articulated grasp CLI.
+        paths = [dest / f for f in ('grounded.npz', 'refined.npz', 'object_world.npz',
+                                    'arm_trial.json', 'repair.json')]
+        paths += [inputs['human_view'], inputs['scene']/'scene.xml', inputs['registration']]
+        audit.update(clip=inputs['clip'], input_sha256={str(p):digest(p) for p in paths})
+    (dest/'source_view.json').write_text(json.dumps(audit,allow_nan=False))
     for filename,expected in meta['input_sha256'].items():
         if digest(filename) != expected:
             raise ValueError('Input changed during refinement: '+filename)

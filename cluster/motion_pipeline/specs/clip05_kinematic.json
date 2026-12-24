@@ -1,0 +1,17 @@
+{
+  "schema_version": 2,
+  "name": "clip05_grounded_hierarchical",
+  "clip": "clip05",
+  "hands": [
+    "left",
+    "right"
+  ],
+  "scene": "~/kevin/eval_videos/demo_reconstruction_v12_registered_collision_remaining_20261215/clip05",
+  "replay": "~/kevin/eval_videos/demo_reconstruction_v12_clip05_observed_crate_retry_review_20261215/clip05/replay/replay_receipt.json",
+  "registration": "~/kevin/eval_videos/motion_room_comparison_20261221/josh/clip05/audit.json",
+  "holosoma": "~/kevin/eval_videos/motion_extraction_20261217/holosoma_josh/review/clip05/dreamcontrol_motion.npz",
+  "human_view": "~/kevin/eval_videos/motion_extraction_20261217/holosoma_josh/review/clip05/view_inputs.npz",
+  "object": "~/kevin/eval_videos/object_depth_20261222/fit2/clip05/object_world.npz",
+  "association": "~/kevin/eval_videos/object_depth_20261222/fit2/clip05/association.json",
+  "video": "~/kevin/incoming/demo_vid/clip05.mov"
+}
