@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>G1 motion review · Approved and unified</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f6f2;color:#172632;font:15px/1.5 system-ui,Segoe UI,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1480px;margin:auto;padding:24px 3.5vw 60px}
+header,.row,nav,.tags,.controls,.legend{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+header{font-size:12px;font-weight:700;letter-spacing:1.3px;text-transform:uppercase}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,3vw,44px);font-weight:630;letter-spacing:-.04em;line-height:1.2;margin:10px 0}
+h2{font-size:21px;letter-spacing:-.02em}h3{font-size:15px}
+.sub,small,.legend{color:#526371;font-size:13px}.sub{max-width:95ch}
+button,select{font:inherit;cursor:pointer;color:inherit;border:1px solid #cbd1d1;background:white;border-radius:7px;padding:6px 12px}
+button:hover,select:hover{border-color:#248477;background:#ecf6f2}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #29988c}
+button.on,#play{background:#153b42;color:white;border-color:#153b42}
+.totals{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:20px 0}
+.tile{padding:12px 16px;background:#fff;border:1px solid #d9dedb;border-radius:10px}
+.tile b{font-size:clamp(19px,2.1vw,29px);font-weight:610;letter-spacing:-.03em;display:block}
+.mark{color:#087364}.badge{padding:4px 10px;border:1px solid #9abeb5;border-radius:4px;color:#126859}
+.box{padding:16px;border-radius:13px;border:1px solid #d9dedb;background:#fff;margin-top:16px}
+nav{gap:6px}nav button{font-weight:600}#picks{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.film{background:#10212d;color:white;border-radius:10px;overflow:hidden;margin:12px 0 10px}
+.labels{display:grid;grid-template-columns:repeat(3,1fr);align-items:center;padding:8px 0;font-size:14px;text-align:center;font-weight:620}
+.labels span:last-child{color:#94edd4}.labels span:first-child{color:#c0ced6}
+canvas{display:block;width:100%;height:auto}video{display:none}
+.controls{gap:7px}.controls button,.controls select{font-size:14px}#play{min-width:80px}
+input{accent-color:#107568;min-width:100px;flex:1}output{min-width:112px;text-align:center}
+.strip{display:grid;grid-template-columns:100px 1fr;align-items:center;gap:6px;font-size:12px;margin-top:10px}
+.strip div{height:14px;position:relative;cursor:pointer;background:#e6e9e6;border-radius:3px;overflow:hidden}
+.strip i,.strip u{height:100%;position:absolute;display:block}.strip u{width:2px;background:#111e33;z-index:2}
+.legend{margin-top:8px;justify-content:space-between}.key{width:10px;height:10px;display:inline-block;margin-right:5px;border-radius:2px}
+.pass{background:#128270}.fail{background:#db8142}.neutral{background:#e6e9e6}
+#readout{margin-top:12px;min-height:23px;font-size:14px}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px;margin:10px 0}
+td,th{text-align:right;padding:9px 11px;border-bottom:1px solid #e1e6e2}
+th{font-size:12px;font-weight:600;color:#4f6369;background:#f3f6f3}
+td:first-child,th:first-child{text-align:left}
+td button{padding:2px 8px;font-size:13px}tr.selected{background:#e4f5ee}
+.up{color:#03715f}.down{color:#ad4814}.up,.down{font-weight:650}
+details{padding:12px 0;border-bottom:1px solid #e1e6e2}summary{cursor:pointer;font-weight:600}details p{margin:8px 0;max-width:110ch}
+.mono{font:12px/1.7 ui-monospace,monospace;overflow-wrap:anywhere}
+#shots{display:grid;gap:13px}#shots figure{margin:0}#shots img{display:block;width:100%}
+@media(max-width:850px){main{padding:16px 10px}.totals{grid-template-columns:1fr 1fr}.box{padding:10px}.labels{font-size:12px}.tile{padding:8px}nav button{padding:5px 9px}#seek{flex-basis:100%}}
+</style>
+<main>
+<header><span>EMBER &nbsp; / &nbsp; DreamControl G1</span><span class="badge">Kinematic review · 30 Hz</span></header>
+<h1>Approved vs. unified refinement</h1>
+<p class="sub">Same source capture, room, Holosoma motion and calibrated object. The unified run selects its own grasp from the fresh IK result. Values run from approved to unified.</p>
+<div class="totals" id="totals"></div>
+<section class="box">
+  <div class="row"><nav id="clips" aria-label="Clips"></nav>
+    <div id="picks"><select id="stage" aria-label="Comparison"></select>
+    <select id="camera" aria-label="Reconstruction camera"><option value="1">Source camera</option><option value="2">Alternate camera</option></select></div>
+  </div>
+  <div class="film"><div class="labels"><span>Source video</span><span id="left">Approved</span><span id="right">Unified</span></div>
+    <canvas id="screen" width="1830" height="452" aria-label="Original video and two aligned robot replays"></canvas>
+  </div>
+  <video id="a" muted playsinline></video><video id="b" muted playsinline></video>
+  <div class="controls">
+    <button id="play">Play</button><button id="prev" aria-label="Previous frame">−1</button><button id="next" aria-label="Next frame">+1</button>
+    <select id="speed" aria-label="Playback speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option></select>
+    <input id="seek" type="range" min="0" value="0" step="1" aria-label="Frame">
+    <output id="counter"></output><button id="lift">First movement</button><button id="delta">Next difference</button>
+  </div>
+  <div id="readout" aria-live="off"></div>
+  <div id="scans">
+    <div class="strip"><span>Approved</span><div id="barA"></div><span>Unified</span><div id="barB"></div></div>
+    <div class="legend"><div class="tags"><b>Static support</b><span><i class="key pass"></i>Pass</span><span><i class="key fail"></i>Miss</span><span><i class="key neutral"></i>Outside movement</span></div><span id="changes"></span></div>
+  </div>
+  <p class="sub" style="margin-top:10px">Use space to play or pause and the arrow keys to step. Select either strip to inspect a frame. The scene views show collision proxies.</p>
+  <details id="triples"><summary>Three matched frames · source, source camera and alternate camera</summary><div id="shots"></div></details>
+</section>
+<section class="box">
+ <div class="row"><h2>All clips</h2><small>Approved → Unified &nbsp; · &nbsp; Select a clip to inspect</small></div>
+ <div class="scroll"><table><thead><tr><th>Clip / object</th><th>Moving</th><th>Digit pair</th><th>Static support</th><th>Net frames</th><th>p95 drift, mm</th><th>RMS jerk, rad/s³</th><th>Penetrations</th></tr></thead><tbody id="results"></tbody></table></div>
+ <p class="sub">Digit proximity and static support count moving frames. Lower drift and jerk are preferable. Every sampled contact check includes the robot. The static test estimates possible support under gravity.</p>
+</section>
+<section class="box">
+ <div class="row"><h2 id="name"></h2><small id="task"></small></div>
+ <div class="scroll"><table><thead><tr><th>Trajectory</th><th>Grip interval</th><th>Wrist error, px</th><th>Support gap, mm</th><th>Normal error</th><th>Peak speed, rad/s</th><th>Limit excess, rad</th></tr></thead><tbody id="detail"></tbody></table></div>
+ <p id="pose"></p>
+ <details open><summary>Unified stage results</summary><p id="hierarchy"></p><div class="scroll"><table><thead><tr><th>Stage</th><th>Search</th><th>Digit pair</th><th>Static support</th><th>p95 drift, mm</th><th>RMS jerk, rad/s³</th><th>Penetrations</th></tr></thead><tbody id="trials"></tbody></table></div></details>
+ <details><summary>Interpretation and provenance</summary>
+ <p>The approved reference is the visually reviewed December 23 selection. The unified run begins with the same registered Holosoma and JOSH inputs and the frozen object track. A tabletop start enables an approach search. No approved pose is used as a seed. These six clips were used during development.</p>
+ <p>Moving frames have object speed above 5 cm/s. Digit proximity requires a thumb and an index or middle finger within 2 mm on each task hand. The static test projects gaps under 1 mm to contact and tests equilibrium with four friction directions, friction capped at 0.5 and a 50 N normal budget per hand.</p>
+ <p>Drift is the largest fingertip center displacement relative to the object from the first moving frame. The table gives its 95th percentile. Jerk is the RMS third derivative of joint angles. Wrist error gives median displacement from projected JOSH estimates for each task wrist. Normal error gives the median opposition angle and measured frame count.</p>
+ <p>The 240 Hz scan counts enabled robot contact samples deeper than 1 µm. The support gap uses the nearest foot pad and supporting surface. Contact and continuity checks do not establish balance, load-bearing grasp, task success or dynamic feasibility. Both trajectories remain kinematic.</p>
+ <div class="mono" id="provenance"></div>
+ </details>
+</section>
+</main>
+<script>
+const rows=__ROWS__, media=__MOVIES__;
+const el=id=>document.getElementById(id);
+const a=el('a'),b=el('b'),ctx=el('screen').getContext('2d'),seek=el('seek');
+const total=(k,side)=>rows.reduce((sum,r)=>sum+r[side][k],0);
+const frameCount=total('moving','a'),clipTotal=rows.reduce((s,r)=>s+r.frames,0);
+const titles=['Moving frames','Digit pair','Static support','Penetration samples'];
+const pct=n=>(100*n/frameCount).toFixed(1)+'%';
+const stat=(i,number,desc)=>'<div class="tile"><small>'+titles[i]+'</small><b>'+number+'</b><small>'+desc+'</small></div>';
+const pair=(x,y)=>x+' → <span class="mark">'+y+'</span>';
+const sumPair=k=>pair(total(k,'a'),total(k,'b'));
+const delta=number=>'<span class="'+(number<0?'down':number>0?'up':'')+'">'+(number>0?'+':'')+number+'</span>';
+const tableRow=arr=>'<tr>'+arr.map(v=>'<td>'+v+'</td>').join('')+'</tr>';
+const object=r=>r.hands.length>1?'Crate':r.tabletop?'Table bottle':'Low bottle';
+el('totals').innerHTML=stat(0,frameCount+' / '+clipTotal,rows.length+' paired clips')+
+  stat(1,sumPair('pair'),pct(total('pair','a'))+' → '+pct(total('pair','b')))+
+  stat(2,sumPair('static'),pct(total('static','a'))+' → '+pct(total('static','b')))+
+  stat(3,sumPair('hits'),'Robot contacts at 240 Hz');
+el('results').innerHTML=rows.map((r,i)=>tableRow(['<button data-i="'+i+'">'+r.clip.slice(-2)+' · '+object(r)+'</button>',
+  r.a.moving,pair(r.a.pair,r.b.pair),pair(r.a.static,r.b.static),delta(r.b.static-r.a.static),
+  ...['p95_drift_mm','jerk','hits'].map(k=>pair(r.a[k],r.b[k]))])).join('');
+el('clips').innerHTML=rows.map((r,i)=>'<button data-i="'+i+'">'+r.clip.slice(-2)+'</button>').join('');
+for(const btn of document.querySelectorAll('[data-i]'))btn.onclick=()=>{choose(+btn.dataset.i);el('clips').scrollIntoView({block:'nearest'})};
+let current,frame=0,playing=false,streams=[],epoch=0,sides=[],urls=[];
+function markFrames(id,stats){
+  const bar=el(id), passed=new Set(stats.staticFrames), step=100/current.frames;
+  bar.innerHTML=current.moving.map(t=>'<i class="'+(passed.has(t)?'pass':'fail')+'" style="left:'+t*step+'%;width:'+(step+.035)+'%"></i>').join('')+'<u></u>';
+  bar.onclick=e=>{const rect=bar.getBoundingClientRect();jump(Math.floor((e.clientX-rect.left)*current.frames/rect.width))};
+}
+function choose(i){
+  const r=current=rows[i];
+  for(const btn of document.querySelectorAll('#clips button'))btn.classList.toggle('on',+btn.dataset.i===i);
+  Array.from(el('results').rows).forEach((tr,n)=>tr.classList.toggle('selected',n===i));
+  el('name').textContent=r.clip+' · '+object(r);
+  el('task').textContent=r.frames+' frames · '+r.hands.join(' + ')+' hand'+(r.hands.length===2?'s':'');
+  el('detail').innerHTML=['a','b'].map(k=>{
+    const x=r[k];
+    return tableRow([k==='a'?'Approved':'Unified',x.interval.join('–'),x.wrist.join(' / '),x.support.join(' to '),
+      x.normals==null?'—':x.normals.toFixed(1)+'° ('+x.coverage+' frames)',x.maxSpeed,x.limit]);
+  }).join('');
+  el('pose').textContent='RMS change from approved motion across the clip · pelvis translation '+r.changes.root_mm+
+    ' mm · body joints '+r.changes.body_deg+'° · fingers '+r.changes.digits_deg+'°';
+  el('hierarchy').textContent='After hierarchical IK, '+r.ik.nearby_hand_missing_frames.length+' moving frames had a hand gap over 10 mm. The selected '+r.selection+
+    ' provided the input to the normal pass.'+(r.tabletop?' The runner also tested an elevated approach.':'');
+  el('trials').innerHTML=r.stages.map(s=>tableRow([s.name,s.mode,s.pair,s.static,s.p95_drift_mm,s.jerk,s.hits])).join('');
+  el('provenance').innerHTML=['Runner '+r.revision,'Approved SHA-256 '+r.hashes[0],'Unified SHA-256 '+r.hashes[1]].join('<br>');
+  el('changes').textContent=r.gain.length+' gained · '+r.loss.length+' lost · '+(r.a.static-r.loss.length)+' passed both';
+  markFrames('barA',r.a);markFrames('barB',r.b);
+  streams=[['approved','final','Approved','Unified'],['grounded','ik','Grounded','Hierarchical IK'],
+    ['ik','grasp','Hierarchical IK','First grasp']];
+  if(r.selection==='retry'||media[r.clip].retry)streams.push(['ik','retry','Hierarchical IK','Retry']);
+  streams.push([r.selection,'final','Selected grasp','Normal pass']);
+  el('stage').innerHTML=streams.map((s,j)=>'<option value="'+j+'">'+s[2]+' vs. '+s[3]+'</option>').join('');
+  seek.max=r.frames-1;frame=0;loadStage();
+}
+function urlFor(encoded){
+  const s=atob(encoded),bytes=new Uint8Array(s.length);
+  for(let i=0;i<s.length;i++)bytes[i]=s.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes],{type:'video/mp4'}));
+}
+function loadStage(){
+  pause();epoch++;
+  el('shots').replaceChildren();el('triples').open=false;
+  sides=streams[+el('stage').value];
+  el('left').textContent=sides[2];el('right').textContent=sides[3];
+  el('scans').hidden=+el('stage').value!==0;
+  el('delta').disabled=el('scans').hidden||!current.gain.length&&!current.loss.length;
+  const t=frame,token=epoch;
+  urls.forEach(url=>URL.revokeObjectURL(url));urls=[];
+  ctx.clearRect(0,0,1830,452);
+  el('readout').textContent='Loading paired videos…';
+  [a,b].forEach((v,i)=>{
+    v.onloadeddata=()=>{if(epoch===token && a.readyState>=2 && b.readyState>=2)jump(t)};
+    v.onerror=()=>{el('readout').textContent='Video decoding failed. Open this file in a browser with H.264 playback.'};
+    const u=urlFor(media[current.clip][sides[i]]);
+    urls.push(u);v.src=u;v.playbackRate=+el('speed').value;v.load();
+  });
+}
+function draw(){
+  if(a.readyState<2||b.readyState<2||a.seeking||b.seeking)return;
+  const shift=610*Number(el('camera').value);
+  for(const [v,x,to] of [[a,0,0],[a,shift,610],[b,shift,1220]])
+    ctx.drawImage(v,x,28,610,452,to,0,610,452);
+  frame=Math.max(0,Math.min(current.frames-1,Math.floor(a.currentTime*30+.0001)));
+  seek.value=frame;
+  el('counter').textContent='F '+frame+' / '+(current.frames-1)+' · '+(frame/30).toFixed(2)+' s';
+  document.querySelectorAll('.strip u').forEach(x=>x.style.left=(frame/current.frames*100)+'%');
+  const j=current.moving.indexOf(frame);
+  const support=x=>x.staticFrames.includes(frame)?'pass':'miss';
+  const digit=x=>x.pairFrames.includes(frame)?'yes':'no';
+  el('readout').textContent=el('scans').hidden?'Intermediate stage comparison · final metrics below':
+    j<0?'Outside the moving-frame test · object speed at or below 5 cm/s':
+    'Support '+support(current.a)+' → '+support(current.b)+'    ·    digit pair '+digit(current.a)+' → '+digit(current.b)+
+    '    ·    drift '+current.a.drift[j]+' → '+current.b.drift[j]+' mm';
+}
+function pause(){playing=false;a.pause();b.pause();el('play').textContent='Play'}
+function jump(t){
+  pause();frame=Math.max(0,Math.min(current.frames-1,t));seek.value=frame;
+  a.currentTime=b.currentTime=(frame+.1)/30;
+  draw();
+}
+function tick(){
+  if(!playing)return;
+  if(a.ended||b.ended){jump(current.frames-1);return}
+  if(!b.seeking&&Math.abs(a.currentTime-b.currentTime)>.025)b.currentTime=a.currentTime;
+  draw();requestAnimationFrame(tick);
+}
+async function play(){
+  if(playing){jump(frame);return}
+  if(frame===current.frames-1)jump(0);
+  playing=true;el('play').textContent='Pause';
+  try{await Promise.all([a.play(),b.play()]);tick()}catch(err){pause();el('readout').textContent='Playback paused. Press Play to retry.'}
+}
+a.onseeked=b.onseeked=draw;
+el('play').onclick=play;
+el('prev').onclick=()=>jump(frame-1);el('next').onclick=()=>jump(frame+1);
+el('lift').onclick=()=>jump(current.moving[0]);
+el('delta').onclick=()=>{const f=current.gain.concat(current.loss).sort((x,y)=>x-y);if(f.length)jump(f.find(t=>t>frame)??f[0])};
+seek.oninput=()=>jump(+seek.value);
+el('camera').onchange=draw;el('stage').onchange=loadStage;
+el('speed').onchange=()=>a.playbackRate=b.playbackRate=+el('speed').value;
+document.onkeydown=e=>{
+  if(e.target.tagName==='SELECT'||e.target.tagName==='INPUT'||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.code==='Space'){e.preventDefault();play()}
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();jump(frame+(e.key==='ArrowRight'?1:-1))}
+};
+el('triples').ontoggle=async()=>{
+  const holder=el('shots'),token=epoch;
+  if(!el('triples').open||holder.childElementCount)return;
+  pause();
+  const times=[current.moving[0],current.moving[Math.floor(current.moving.length/2)],current.moving.at(-1)];
+  const copies=urls.map(url=>{const v=document.createElement('video');v.muted=true;v.preload='auto';v.src=url;return v});
+  for(const t of times){
+    for(const [i,v] of copies.entries()){
+      if(token!==epoch)return;
+      await new Promise(resolve=>{v.onseeked=resolve;v.currentTime=(t+.1)/30});
+      if(token!==epoch)return;
+      const fig=document.createElement('figure'),cap=document.createElement('figcaption'),canvas=document.createElement('canvas');
+      cap.textContent='Frame '+t+' · '+sides[2+i];canvas.width=1830;canvas.height=452;
+      canvas.getContext('2d').drawImage(v,0,28,1830,452,0,0,1830,452);
+      fig.append(cap,canvas);holder.append(fig);
+    }
+  }
+};
+choose(0);
+</script>
+</html>

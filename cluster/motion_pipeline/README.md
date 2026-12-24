@@ -5,6 +5,49 @@ For the reviewed December 2026 G1 clips, start with the
 It records the original scene and motion inputs, selected trials, paired
 exports, integrity checks and remaining work before physics tracking.
 
+## Unified G1 refinement
+
+From the repository root, supply one version 2 capture and a fresh output
+directory. Use the same headless environment as in the handoff. This stage
+starts at the calibrated capture boundary. It needs no selected IK seeds,
+grasp trials, previous robot references or clip-specific overrides.
+
+```sh
+export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa CUDA_VISIBLE_DEVICES=-1
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=1
+python -m cluster.motion_pipeline.run cluster/motion_pipeline/specs/clip03_kinematic.json results/clip03 --stage combined
+```
+
+The same command accepts the other five capture specifications. Each output
+contains the grounded and hierarchical trajectories in `ik/`, a first
+`grasp/`, an optional `retry/`, the normal pass in `final/` and the
+selection record in `pipeline.json`. A prior standalone `--stage refine`
+in the output's `ik/` is reusable after checking completion, capture paths,
+SHA-256 digests and the frozen object arrays. Use a new output root if a
+combined trial already exists. All trajectories remain candidates.
+
+The runner checks initial object clearance against the tabletop over five
+frames. A supported single-hand bottle uses the reach search and tests the
+elevated approach. Other objects start with centered grips. A missed 10 mm
+hand proximity check plus a documented arm-only residual over 2 mm enables
+one retry from IK, using centered for table pickups and balanced otherwise.
+Choose a clear, within-limit grasp first, then compare digit pair counts,
+static support, hand proximity and lower drift in order. Keep the initial
+attempt on a tie. A grasp with all hands close can still lack support.
+The normal pass runs on the selected grasp. It can change static metrics
+in either direction. A penetrative or out-of-limit final result stops the
+run. Visual and dynamic checks remain separate.
+
+To compare locally, copy each complete clip folder and its stage reports.
+The following command reads the original review manifest and produces
+`index.html` with embedded videos plus `comparison.json`. It checks capture
+identity, file hashes, frame alignment and object equality before comparison.
+
+```sh
+D="../out/demo_vid/world_motion_20261222"
+python -B cluster/motion_pipeline/paired_review.py "$D/normal_review/comparison.json" "$D/combined_20261224_a" "$D/combined_review"
+```
+
 ## Default G1 refinement from December 23, 2026
 
 Start with Pi3X-initialized JOSH, Holosoma with DreamControl hands and the
@@ -49,7 +92,8 @@ policy calls are part of these stages.
 
 The historical `source_view/clip01.json` in the example below is a separate
 audit produced by [source_view.py](source_view.py) from two saved stages.
-The v2 runner's `source_view.json` contains projection diagnostics only.
+Current v2 `refine` exports include a compatible `source_view.json` with
+hashes. The numerical-only `verify` stage does not export trajectories.
 See the [input requirements](RECONSTRUCTION_HANDOFF.md#replaying-the-last-stages-from-existing-evidence)
 before using the grasp CLI with a new capture.
 

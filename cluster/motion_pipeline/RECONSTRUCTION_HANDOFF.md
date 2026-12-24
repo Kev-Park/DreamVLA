@@ -231,14 +231,22 @@ a fresh output folder named for the clip. Apply the mode and retry evidence
 in the table. For clip06, grip 7 used grip 3 as evidence and grip 9 used
 grip 7. A new run with current code is a new candidate.
 
-**Fresh capture boundary.** As of `c327fdd2`, [the v2 runner](kinematic.py)
+**December 24 update.** [Unified refinement](README.md#unified-g1-refinement)
+now handles the transition between stages. It preserves independent
+calibration and makes automatic choices from the current run. Keep the
+December 23 references as the reviewed baseline. Both run modes (fresh
+and resumed after IK) produced identical final robot and object NPZ files,
+grasp reports, normals and source-view diagnostics for all six clips in
+the December 24 comparison. See `D/combined_review/index.html` locally.
+
+**Historical capture boundary.** As of `c327fdd2`, [the v2 runner](kinematic.py)
 writes a projection-only `source_view.json`. The grasp CLI expects a
 separate audit containing `clip` and `input_sha256` with a unique
 `refined.npz` next to `repair.json` plus `view_inputs.npz`. The historical
 `source_view.audit_saved` also expects a separate parent directory referenced
 by the IK report. V2 embeds `grounded.npz` in the candidate directory and
-uses a textual parent label. A new capture needs an audited adapter here.
-Renaming the projection report will fail. Keep the saved source audits
+uses a textual parent label. For those older runs, renaming the projection
+report will fail. Keep the saved source audits
 for the six existing clips.
 
 After copying the complete result directories locally, run the following
