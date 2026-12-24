@@ -316,8 +316,9 @@ def retry_placement(s,inputs,meta,first,last):
     folder=inputs['retry']
     report=read(folder/'report.json')
     prior=read(folder/'grasp.json')['refined']['summary']
-    if not report['complete'] or report['clip']!=meta['clip'] or prior['near']==prior['moving']:
-        raise ValueError('Expected a completed trial with missed hand proximity')
+    from .quality import retry_evidence
+    if not report['complete'] or report['clip']!=meta['clip'] or not retry_evidence(report,prior):
+        raise ValueError('Expected a completed trial with grasp or reach deficiencies')
     required=[inputs['parent']/'refined.npz',inputs['object'],inputs['scene']/'scene.xml',inputs['association']]
     if any(report['input_sha256'][str(f)]!=digest(f) for f in required):
         raise ValueError('Incompatible previous trial')
@@ -327,7 +328,9 @@ def retry_placement(s,inputs,meta,first,last):
     assert history[0]['arm_only'] and history[0]['peak_m']>.002
     p=s.parent.copy()
     shift=np.zeros(2)
-    if len(s.active)==1:
+    # Only adjust placement when a residual remains after the torso solve.
+    # A different grasp search is still available after a successful reach.
+    if len(s.active)==1 and history[-1]['peak_m']>.002:
         g=Grip(s,s.active[0],first,last)
         relative=s.world_object+(s.R@g.B@g.center)-p[:,:3]
         # Bring a carry that passes the torso in front of the abdomen.
@@ -340,7 +343,8 @@ def retry_placement(s,inputs,meta,first,last):
         # A late two-hand miss with a large residual indicates overextension
         # during placement. Use the crate centerline in the floor plane.
         frames=read(folder/'grasp.json')['refined']['frames']
-        if any(not r['near'] for r in frames[len(frames)//2:]) and history[-1]['peak_m']>.01:
+        if any(not (r['near'] and r['pair'] and r['static'])
+               for r in frames[len(frames)//2:]) and history[-1]['peak_m']>.01:
             ray=s.world_object[last,:2]-p[last,:2]
             shift=unit(ray)*np.clip(np.linalg.norm(ray)-.65,0.,.11)
     requested=shift.copy()

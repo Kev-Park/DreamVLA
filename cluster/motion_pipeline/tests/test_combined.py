@@ -21,15 +21,26 @@ class CombinedTests(unittest.TestCase):
     def test_retry_requires_a_miss_and_arm_residual(self):
         arm = dict(arm_only=True, peak_m=.03)
         r = dict(pelvis_pivot=dict(history=[arm]))
-        self.assertFalse(needs_retry(r, dict(near=12, moving=12)))
-        self.assertTrue(needs_retry(r, dict(near=11, moving=12)))
+        self.assertFalse(needs_retry(r, dict(near=12, pair=12, static=12, moving=12)))
+        self.assertTrue(needs_retry(r, dict(near=11, pair=11, static=8, moving=12)))
+        self.assertTrue(needs_retry(r, dict(near=12, pair=12, static=8, moving=12)))
         arm['peak_m'] = .001
-        self.assertFalse(needs_retry(r, dict(near=11, moving=12)))
+        self.assertFalse(needs_retry(r, dict(near=11, pair=11, static=8, moving=12)))
 
     def test_collisions_disqualify_a_better_contact_score(self):
         def attempt(clear, pair):
             return dict(clear=clear, summary=dict(pair=pair, static=10, near=11, p95_drift_mm=1.))
         self.assertGreater(score(attempt(True, 10)), score(attempt(False, 11)))
+
+    def test_supported_digit_pairs_outrank_nearby_fingers(self):
+        def item(pair, static, supported, drift):
+            return dict(clear=True, supported_pairs=supported, jerk=10,
+                        summary=dict(pair=pair, static=static, near=12, p95_drift_mm=drift))
+        old = item(12, 10, 10, 8)
+        self.assertGreater(score(old), score(item(12, 9, 9, 2)))
+        self.assertGreater(score(item(11, 11, 11, 9)), score(old))
+        self.assertGreater(score(old), score(item(12, 10, 10, 20)))
+        self.assertEqual(max([old, dict(old)], key=score), old)
 
     def test_changed_object_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

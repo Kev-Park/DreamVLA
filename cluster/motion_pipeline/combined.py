@@ -10,6 +10,7 @@ import numpy as np
 from .kinematic import resolve
 from .run import save
 from .spec import digest
+from .quality import retry_evidence, score
 
 
 def read(path):
@@ -57,14 +58,7 @@ def is_tabletop(ik):
 
 
 def needs_retry(report, summary):
-    arm = report["pelvis_pivot"]["history"][0]
-    return (summary["near"] < summary["moving"]
-            and arm["arm_only"] and arm["peak_m"] > .002)
-
-
-def score(item):
-    s = item["summary"]
-    return (item["clear"], s["pair"], s["static"], s["near"], -s["p95_drift_mm"])
+    return retry_evidence(report, summary)
 
 
 def checked_result(folder, parent, inputs):
@@ -85,6 +79,7 @@ def checked_result(folder, parent, inputs):
     contacts = stats["collision_240hz"]
     limit = report["stages"]["refined"]["limit_violation_rad"]
     return dict(folder=folder.name, parent=parent.name, summary=stats["summary"],
+                supported_pairs=sum(r["pair"] and r["static"] for r in stats["frames"]),
                 collision_240hz=contacts, limit_violation_rad=limit,
                 support_range_m=stats["support_range_m"],
                 jerk=audit["comparison"]["candidate"]["joint_jerk_rms_rad_s3"],
@@ -139,18 +134,24 @@ def execute(spec, output):
             return result
 
         first = stage("grasp", ik, grip="reach" if table else "centered", retry=None)
-        trials = [first]
-        if needs_retry(read(output / "grasp" / "report.json"), first["summary"]):
-            trials.append(stage("retry", ik, grip="centered" if table else "balanced",
-                                retry=output / "grasp"))
-        selected = max(trials, key=score)
-        manifest["selected_grip"] = selected["folder"]
-        if not selected["clear"]:
+        if not first["clear"]:
             raise ValueError("No grasp cleared the sampled penetration and joint-limit checks")
-        final = stage("final", output / selected["folder"], normal_pass=True, over_edge=table)
-        if not final["clear"]:
-            raise ValueError("Final penetration or joint-limit check failed")
-        manifest.update(complete=True, status="review", result="final")
+        normal = stage("final", output / "grasp", normal_pass=True, over_edge=table)
+        trials = [first, normal]
+        selected = max(trials, key=score)
+        # Use the complete post-normal audit. A nearby hand can still lack support.
+        if needs_retry(read(output / "grasp" / "report.json"), selected["summary"]):
+            second = stage("retry", ik, grip="centered" if table else "balanced",
+                           retry=output / "grasp")
+            trials.append(second)
+            if second["clear"]:
+                trials.append(stage("retry_normal", output / "retry",
+                                    normal_pass=True, over_edge=table))
+        selected = max(trials, key=score)
+        manifest.update(complete=True, status="review", result=selected["folder"],
+                        selected_grip="retry" if selected["folder"].startswith("retry") else "grasp",
+                        selection_policy="clear, supported digit pairs, pair, static, near, drift, jerk",
+                        selection_scores={t["folder"]: list(score(t)) for t in trials})
         record("review")
     except Exception as exc:
         manifest.update(status="failed", error=f"{type(exc).__name__}: {exc}")
