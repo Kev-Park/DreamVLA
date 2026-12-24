@@ -81,9 +81,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('spec', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--stage', choices=('preflight','verify','refine'), default='preflight')
+    parser.add_argument('--stage', choices=('preflight','verify','refine','combined'), default='preflight')
     parser.add_argument('--worker', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(); args.output = args.output.expanduser().resolve()
+    if args.stage == 'combined':
+        from .combined import execute
+        return execute(args.spec, args.output)
     if args.worker: return worker(args.spec, args.output, args.stage)
     if json.loads(args.spec.read_text()).get('schema_version') == 2:
         from .kinematic import resolve

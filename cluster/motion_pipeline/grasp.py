@@ -6,6 +6,7 @@ hands, arms, then trunk. Preserve stance during hip pivots. No simulation.
 import argparse
 import json
 from pathlib import Path
+import shutil
 import sys
 
 import numpy as np
@@ -829,8 +830,18 @@ def trajectory(inputs,grips,s,dest,meta,save,review,camera,track,moving):
     (dest/'source_view.json').write_text(json.dumps(view,allow_nan=False))
     with np.load(inputs['object']) as o:
         np.savez(dest/'object_world.npz',**dict(o))
-    for key,q in [('parent',s.parent),('refined',x)]:
-        review(key,q)
+    if inputs.get('reuse_ik_review'):
+        folder=inputs['parent']
+        with np.load(folder/'refined.npz') as prior:
+            np.testing.assert_array_equal(s.parent,prior['qpos'])
+        for ext in ('npz','mp4','jpg'):
+            src=folder/('refined.'+ext)
+            meta['input_sha256'][str(src)]=digest(src)
+            shutil.copyfile(src,dest/('parent.'+ext))
+        meta['stages']['parent']=read(folder/'report.json')['stages']['refined']
+    else:
+        review('parent',s.parent)
+    review('refined',x)
     for path,sha in meta['input_sha256'].items():
         if digest(path)!=sha:raise ValueError('Input changed: '+path)
     meta['complete']=True
