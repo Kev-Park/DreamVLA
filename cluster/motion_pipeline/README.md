@@ -5,6 +5,26 @@ For the reviewed December 2026 G1 clips, start with the
 It records the original scene and motion inputs, selected trials, paired
 exports, integrity checks and remaining work before physics tracking.
 
+## Residual tracker preparation
+
+The [six-motion tracker proposal](TRACKER_TRAINING_PROPOSAL.md) records the
+policy, hand control, scene integration, rewards and PPO recipe for review.
+Its new bilateral policy interface requires experimental approval under
+the workspace agreement. Training has not started.
+
+Prepare the explicit body, finger and object arrays from the selected
+reconstruction stages with the following command.
+
+```sh
+python -m cluster.motion_pipeline.prepare_tracker capture_run tracker_references
+```
+
+This verifies the source stage digests, joint mapping and clock. It exports
+29 body and 14 finger joint positions by name, plus room-world root/object
+poses and timestamps. The manifest preserves provenance and per-clip scene
+inputs. This bundle needs the reconstruction simulator loader described in
+the proposal. It cannot be passed to the legacy pick PKL loader directly.
+
 ## Unified G1 refinement
 
 From the repository root, supply one version 2 capture and a fresh output
