@@ -2,7 +2,8 @@
 
 The user approved reference-centered, per-finger commands and soft hand/object
 reward balancing on December 28, 2026. The six-scene simulator import and
-two-update PPO smoke test passed. The production allocation is the next stage.
+two-update PPO smoke test passed. The production run train_b is active on
+Bluesclues GPU 3 with 768 environments, seed 0 and a 5,000-update target.
 The reference bundle is prepared from the revised unified pipeline.
 It contains all six clips, 1,590 source frames and both articulated hands.
 
@@ -129,3 +130,22 @@ Local import report: out/demo_vid/residual_tracker6_20261227/preflight_g/index.h
 Remote receipts: ~/kevin/eval_videos/residual_tracker6_20261227/{preflight_g,pilot_a}.
 Private checkpoints remain under Training/logs/rsl_rl/
 reconstruction6_per_digit_sonic_adapter and must not be published.
+
+The production receipt is ~/kevin/eval_videos/residual_tracker6_20261227/train_b/
+job.json. Its worker PID and start identity are authoritative there. The tmux
+session is train_tracker6_kevin. The run loaded revision c336ff39 and writes to
+Training/logs/rsl_rl/reconstruction6_per_digit_sonic_adapter/
+2026-12-28_08-35-53_reconstruction6_perdigit_train. It saved model_initial.pt
+before learning, then completed its first 12 updates without a reported error.
+The initial observed update time was about four seconds. This is an early runtime
+sample. All observed account GPU contexts were on device 3, about 3.8 GiB used;
+the full-account CPU sample was 1.56 percent. Resource use needs rechecking during
+the run. The first full-size launch train_a failed before any update while the
+baseline exporter accessed an uninitialized RSL logger. That export was corrected,
+the failed process was retired with an ownership receipt, and train_b starts fresh.
+
+The baseline and later-checkpoint review rollouts listed above still need to be
+generated. Checkpoint saving is active every 250 updates. The job controller
+records the worker's exit status and releases its owned GPU reservation on exit;
+it is not an automatic behavior evaluator or a policy-quality monitor. No trained
+task-success result is established by the import checks or short PPO smoke test.
