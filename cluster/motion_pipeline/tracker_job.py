@@ -8,12 +8,13 @@ import sys
 import time
 
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument("mode",choices=("preflight","pilot","train","evaluate"))
+parser.add_argument("mode",choices=("preflight","pilot","train","evaluate","support-check","render"))
 parser.add_argument("output",type=Path)
 parser.add_argument("--gpu",type=int,required=True)
 parser.add_argument("--sonic",type=Path)
 parser.add_argument("--run-dir",type=Path)
 parser.add_argument("--previous-results",type=Path)
+parser.add_argument("--evaluation-dir",type=Path)
 parser.add_argument("--num-envs",type=int,default=768)
 args=parser.parse_args()
 repo=Path(__file__).resolve().parents[2]
@@ -56,7 +57,18 @@ try:
     env["PYTHONPATH"]=os.pathsep.join(map(str,packages))
     common=["--headless","--device","cuda:0","--kit_args",
             f"--/renderer/activeGpu={args.gpu} --/renderer/multiGpu/enabled=false --/renderer/multiGpu/autoEnable=false"]
-    if args.mode=="preflight":
+    if args.mode=="support-check":
+        command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_support.py"),
+                 "--assets",str(assets),"--output",str(args.output/"support"),*common]
+    elif args.mode=="render":
+        if args.evaluation_dir is None:
+            raise ValueError("Rendering requires an existing evaluation directory")
+        env.update(MUJOCO_GL="egl",MUJOCO_EGL_DEVICE_ID=str(args.gpu))
+        command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_render.py"),
+                 "--evaluation",str(args.evaluation_dir),
+                 "--references",json.loads(assets.read_text())["reference_dir"],
+                 "--output",str(args.output/"videos")]
+    elif args.mode=="preflight":
         command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_preflight.py"),
                  "--assets",str(assets),"--output",str(args.output/"review"),*common]
     elif args.mode=="evaluate":
@@ -85,6 +97,10 @@ try:
         result=process.wait()
     if args.mode=="preflight" and result==0:
         receipt=args.output/"review/report.json"
+        if not receipt.is_file() or not json.loads(receipt.read_text()).get("complete"):
+            result=1
+    if args.mode in ("support-check","render") and result==0:
+        receipt=args.output/("support/report.json" if args.mode=="support-check" else "videos/render.json")
         if not receipt.is_file() or not json.loads(receipt.read_text()).get("complete"):
             result=1
     if args.mode=="evaluate" and result==0:
