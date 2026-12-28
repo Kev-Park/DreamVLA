@@ -1,0 +1,82 @@
+"""Owned GPU reservation and terminal receipt for reconstruction tracker jobs."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument("mode",choices=("preflight","pilot","train"))
+parser.add_argument("output",type=Path)
+parser.add_argument("--gpu",type=int,required=True)
+parser.add_argument("--sonic",type=Path)
+parser.add_argument("--num-envs",type=int,default=768)
+args=parser.parse_args()
+repo=Path(__file__).resolve().parents[2]
+args.output=args.output.expanduser().resolve()
+args.output.mkdir(parents=True,exist_ok=False)
+assets=Path.home()/"kevin/eval_videos/residual_tracker6_20261227/scenes/bundle.json"
+state=dict(pid=os.getpid(),mode=args.mode,gpu=args.gpu,started=time.time(),status="reserving",
+           boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+           start_ticks=Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(")",1)[1].split()[19],
+           revision=subprocess.check_output(["git","rev-parse","HEAD"],cwd=repo,text=True).strip())
+def save():
+    f=args.output/"job.json"
+    t=f.with_suffix(".tmp")
+    t.write_text(json.dumps(state,indent=2))
+    t.replace(f)
+save()
+slots=repo/"cluster/gpu_slots.py"
+reserve=[sys.executable,str(slots),"reserve","--owner",str(os.getpid()),
+         "--count","1","--mb",str(32000 if args.mode=="train" else 12000),"--gpu",str(args.gpu)]
+selected=subprocess.check_output(reserve,text=True).strip()
+if selected!=str(args.gpu):
+    state.update(status="no_reservation",finished=time.time())
+    save()
+    raise SystemExit(4)
+try:
+    env=os.environ.copy()
+    env.update(CUDA_VISIBLE_DEVICES=str(args.gpu),XLA_PYTHON_CLIENT_PREALLOCATE="false",
+               OPENBLAS_NUM_THREADS="1",OMP_NUM_THREADS="1",MKL_NUM_THREADS="1",
+               PYTHONUNBUFFERED="1",PYTHONDONTWRITEBYTECODE="1",
+               HS_RECONSTRUCTION_ASSETS=str(assets))
+    for k in ("HS_OBJ_MASS","HS_HAND_STIFFNESS","HS_HAND_DAMPING","HS_HAND_EFFORT","HS_HAND_VELOCITY"):
+        env.pop(k,None)
+    cache=Path.home()/"kevin/.cache"
+    env.update(XDG_CACHE_HOME=str(cache),XDG_CONFIG_HOME=str(cache/"config"),
+               XDG_DATA_HOME=str(cache/"data"),CUDA_CACHE_PATH=str(cache/"cuda"),
+               TRITON_CACHE_DIR=str(cache/"triton"))
+    packages=[repo/"Training/source"/p for p in
+              ("isaaclab","isaaclab_tasks","isaaclab_assets","isaaclab_rl")]
+    packages.append(repo/"Training/scripts/reinforcement_learning/rsl_rl")
+    env["PYTHONPATH"]=os.pathsep.join(map(str,packages))
+    common=["--headless","--device","cuda:0","--kit_args",
+            f"--/renderer/activeGpu={args.gpu} --/renderer/multiGpu/enabled=false --/renderer/multiGpu/autoEnable=false"]
+    if args.mode=="preflight":
+        command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_preflight.py"),
+                 "--assets",str(assets),"--output",str(args.output/"review"),*common]
+    else:
+        if args.sonic is None or not args.sonic.is_file():
+            raise ValueError("An existing frozen SONIC checkpoint must be supplied")
+        command=[sys.executable,str(repo/"Training/scripts/reinforcement_learning/rsl_rl/train_sonic_adapter.py"),
+                 "--task","Isaac-Motion-Tracking-Reconstruction-v0","--waist-dof","29",
+                 "--num_envs",str(6 if args.mode=="pilot" else args.num_envs),
+                 "--max_iterations",str(2 if args.mode=="pilot" else 5000),
+                 "--sonic-pt",str(args.sonic),"--residual-transform","additive_free",
+                 "--residual-scale","0.1","--logger","tensorboard","--seed","0",
+                 "--run_name","reconstruction6_perdigit_"+args.mode,*common]
+    with (args.output/"worker.log").open("w") as log:
+        process=subprocess.Popen(command,cwd=repo/"Training",env=env,stdout=log,stderr=subprocess.STDOUT)
+        state.update(status="running",child_pid=process.pid,command=command)
+        save()
+        result=process.wait()
+    state.update(status="complete" if result==0 else "failed",exit_code=result,finished=time.time())
+    save()
+except Exception as error:
+    state.update(status="failed",error=f"{type(error).__name__}: {error}",finished=time.time())
+    save()
+    raise
+finally:
+    subprocess.run([sys.executable,str(slots),"release","--owner",str(os.getpid())],check=True)

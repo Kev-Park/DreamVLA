@@ -79,8 +79,20 @@ def reset_reconstruction(env, env_ids):
         return
     if env.num_envs%6:
         raise ValueError("Equal six-scene training requires an environment count divisible by six")
+    if not hasattr(env,"_reconstruction_assignment"):
+        names=[c["clip"] for c in env.motion_lib.manifest["clips"]]
+        assignments=[]
+        for i in range(env.num_envs):
+            tags=[env.scene.stage.GetPrimAtPath(f"/World/envs/env_{i}/{asset}").GetAttribute(
+                "reconstruction:clip").Get() for asset in ("Kitchen","Object")]
+            if tags[0]!=tags[1] or tags[0] not in names:
+                raise ValueError("Room and object reference bindings differ")
+            assignments.append(names.index(tags[0]))
+        if any(assignments.count(i)!=env.num_envs//6 for i in range(6)):
+            raise ValueError("The six scene assignments are not equally represented")
+        env._reconstruction_assignment=torch.tensor(assignments,device=env.device)
     robot, obj=env.scene["robot"], env.scene["object"]
-    env.motion_ids[env_ids]=env_ids%6
+    env.motion_ids[env_ids]=env._reconstruction_assignment[env_ids]
     env.start_motion_times[env_ids]=0.
     ids=env.motion_ids[env_ids]
     zero=torch.zeros(len(ids),device=env.device)
