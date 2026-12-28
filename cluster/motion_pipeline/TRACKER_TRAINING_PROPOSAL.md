@@ -144,8 +144,42 @@ the run. The first full-size launch train_a failed before any update while the
 baseline exporter accessed an uninitialized RSL logger. That export was corrected,
 the failed process was retired with an ownership receipt, and train_b starts fresh.
 
-The baseline and later-checkpoint review rollouts listed above still need to be
-generated. Checkpoint saving is active every 250 updates. The job controller
+The baseline and later-checkpoint review rollouts listed above were not generated
+during training. Checkpoint saving was active every 250 updates. The job controller
 records the worker's exit status and releases its owned GPU reservation on exit;
 it is not an automatic behavior evaluator or a policy-quality monitor. No trained
 task-success result is established by the import checks or short PPO smoke test.
+
+## Post-training comparison
+
+train_b finished all 5,000 updates and 92,160,000 transitions on December 28,
+2026 at 09:53:42 Eastern, exit code zero. Its owned processes and GPU reservation
+were verified absent. The final checkpoint is model_4999.pt, with optimizer state.
+
+The first paired evaluation is eval_a under the same remote study directory,
+launched in eval_tracker6_kevin on GPU 9. tracker_job.py evaluate requires a
+private --run-dir and --sonic checkpoint. It first runs tracker_evaluate.py,
+then tracker_render.py, preserving their separate logs and terminal receipts.
+Training configuration and terminations are retained. Observational noise is
+disabled for deterministic actor-mean inference, using loaded normalization.
+One first episode is measured for each of the six clips for both model_initial.pt
+and model_4999.pt. This measures the six training motions and is not a held-out
+generalization study or a statistical robustness estimate.
+
+An Isaac recorder captures measured root, all 43 joints and the free object at
+50 Hz, including the terminal post-control state before automatic reset. No object
+poses are assigned after episode initialization. Reported numerical metrics are
+world and pelvis-translation-aligned body MPJPE, independent object position and
+orientation error, finger angle MAE, duration and native termination names. No new
+success threshold is defined and no task success is inferred automatically.
+
+Rendering replays these measured states in the original immutable parametric
+rooms, at 30 Hz with interpolated positions/joints and quaternion SLERP. It runs
+no additional dynamics and applies no pose correction. Source video and fixed
+source/alternate camera panels are synchronized. Videos end at the recorded
+episode or source-video boundary. Native MuJoCo replay contact depths are a
+geometry diagnostic, include intentional contacts, and are not complete PhysX
+collision certification. Dashboard proxies are encoded remotely, then pulled
+with the originals to local out/. The existing eval-report dashboard provides
+the paired video and numeric review; trained-policy behavior remains for the
+user to assess.
