@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import subprocess
 import traceback
 from pathlib import Path
 
@@ -90,7 +91,6 @@ try:
         Kscaled[:2,:]*=.5
         camera.set_intrinsic_matrices(Kscaled[None].astype(float),
                                        focal_length=focal,env_ids=ids)
-        cap=cv2.VideoCapture(str(video))
         rows=[]
         total=clip["frames"]
         alt=C+.85*V[:,0]+[0,0,.3]
@@ -114,9 +114,12 @@ try:
             op[:,:3]+=env.scene.env_origins[ids]
             obj.write_root_pose_to_sim(op,env_ids=ids)
             env.sim.forward()
-            cap.set(cv2.CAP_PROP_POS_FRAMES,frame)
-            ok,image=cap.read()
-            if not ok:
+            encoded=subprocess.check_output([
+                "ffmpeg","-v","error","-threads","1","-i",str(video),
+                "-vf",f"select=eq(n\\,{frame})","-frames:v","1","-threads","1",
+                "-f","image2pipe","-vcodec","png","-"],timeout=30)
+            image=cv2.imdecode(np.frombuffer(encoded,np.uint8),cv2.IMREAD_COLOR)
+            if image is None:
                 raise ValueError("Missing source frame")
             panels=[cv2.resize(image,(610,480))]
             for pos,rot in ((C,V),(alt,altV)):
@@ -133,7 +136,6 @@ try:
                     raise ValueError("Reconstruction camera is blank")
                 panels.append(cv2.cvtColor(rgb,cv2.COLOR_RGB2BGR))
             rows.append(np.hstack(panels))
-        cap.release()
         cv2.imwrite(str(args.output/(clip["clip"]+".jpg")),np.vstack(rows))
         report["checks"].append(dict(clip=clip["clip"],frames=[0,total//2,total-1],source=str(audit)))
         save()
