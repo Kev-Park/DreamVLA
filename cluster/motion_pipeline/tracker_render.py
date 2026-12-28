@@ -34,6 +34,7 @@ def main():
     references=json.loads((args.references/"manifest.json").read_text())
     args.output.mkdir(parents=True,exist_ok=False)
     receipt=dict(complete=False,started=time.time(),videos=[],evaluation_sha256=digest(args.evaluation/"report.json"),
+        renderer_source_sha256=digest(__file__),
         method="Measured Isaac states replayed with joint interpolation and quaternion SLERP for 30-Hz visualization only",
         scene="Original parametric room geometry/materials; no trajectory correction or additional dynamics",
         success_assessed=False)
@@ -122,12 +123,20 @@ def main():
             result=process.wait(timeout=60)
         if result:
             raise RuntimeError("Video encoder failed")
+        proxies=args.output/"proxies"
+        proxies.mkdir(exist_ok=True)
+        proxy=proxies/(name+".high.mp4")
+        subprocess.run(["ffmpeg","-v","error","-threads","1","-i",str(video),
+            "-filter_threads","1","-vf","scale=1280:-2","-threads","1","-c:v","libx264",
+            "-preset","veryfast","-crf","23","-pix_fmt","yuv420p","-movflags","+faststart",str(proxy)],
+            check=True,timeout=120)
         cv2.imwrite(str(args.output/(name+".jpg")),np.vstack(sheets))
         probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
             "-show_entries","stream=nb_frames,width,height,r_frame_rate","-of","json",str(video)]))["streams"][0]
         assert (probe["width"],probe["height"],int(probe["nb_frames"]),probe["r_frame_rate"])==(1830,480,len(clock),"30/1")
         velocity=np.diff(q[:,7:],axis=0)/np.diff(times)[:,None]
         receipt["videos"].append(dict(clip=clip,label=label,file=video.name,frames=len(clock),sha256=digest(video),
+            proxy=str(proxy.relative_to(args.output)),proxy_sha256=digest(proxy),
             source_scene_sha256=digest(scene),raw_state_sha256=case["data_sha256"],
             peak_joint_speed_rad_s=float(np.abs(velocity).max()),
             peak_native_replay_contact_depth_mm=float(max(depth)*1000),
