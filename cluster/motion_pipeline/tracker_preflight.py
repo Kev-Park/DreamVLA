@@ -88,7 +88,7 @@ try:
         focal=float(K[0,0]/(K[0,2]*2)*20.955)
         Kscaled=K.copy()
         Kscaled[:2,:]*=.5
-        camera.set_intrinsic_matrices(torch.tensor(Kscaled[None],device=env.device,dtype=torch.float32),
+        camera.set_intrinsic_matrices(Kscaled[None].astype(float),
                                        focal_length=focal,env_ids=ids)
         cap=cv2.VideoCapture(str(video))
         rows=[]
