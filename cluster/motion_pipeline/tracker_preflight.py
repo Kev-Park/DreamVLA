@@ -29,6 +29,8 @@ try:
     from isaaclab.sensors import CameraCfg
     from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
     from vla_sonic.digit_control import FINGER_NAMES, closure_residual_targets
+    from vla_sonic.physics_overrides import apply_sonic_physics_overrides, apply_hand_gain_override
+    from vla_sonic.robot_29dof import apply_29dof_waist_override
     from isaaclab_tasks.manager_based.interactive_motion_tracking.g1.reconstruction_env import reference
 
     args.output.mkdir(parents=True,exist_ok=False)
@@ -37,7 +39,11 @@ try:
         (args.output/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False))
     save()
     cfg=parse_env_cfg("Isaac-Motion-Tracking-Reconstruction-v0",device=args.device,num_envs=6)
-    cfg.scene.camera=CameraCfg(prim_path="/World/ReviewCamera",height=480,width=610,
+    cfg.seed=0
+    apply_sonic_physics_overrides(cfg)
+    apply_hand_gain_override(cfg)
+    apply_29dof_waist_override(cfg)
+    cfg.scene.camera=CameraCfg(prim_path="{ENV_REGEX_NS}/ReviewCamera",height=480,width=610,
         spawn=sim.PinholeCameraCfg(focal_length=26.6,horizontal_aperture=20.955,
                                   clipping_range=(.025,30.)),update_period=0.)
     env=gym.make("Isaac-Motion-Tracking-Reconstruction-v0",cfg=cfg).unwrapped
@@ -71,6 +77,7 @@ try:
     save()
     for i,clip in enumerate(env.motion_lib.manifest["clips"]):
         env_id=int((env.motion_ids==i).nonzero()[0,0])
+        ids=torch.tensor([env_id],device=env.device)
         sources=clip["capture_inputs"]
         audit,=[Path(f) for f in sources if Path(f).name=="audit.json"]
         video,=[Path(f) for f in sources if Path(f).name==clip["clip"]+".mov"]
@@ -82,7 +89,7 @@ try:
         Kscaled=K.copy()
         Kscaled[:2,:]*=.5
         camera.set_intrinsic_matrices(torch.tensor(Kscaled[None],device=env.device,dtype=torch.float32),
-                                       focal_length=focal)
+                                       focal_length=focal,env_ids=ids)
         cap=cv2.VideoCapture(str(video))
         rows=[]
         total=clip["frames"]
@@ -117,11 +124,11 @@ try:
                 quat=Rotation.from_matrix(rot@np.diag([1,-1,-1])).as_quat()[[3,0,1,2]]
                 camera.set_world_poses(torch.tensor(xyz[None],device=env.device,dtype=torch.float32),
                                       torch.tensor(quat[None],device=env.device,dtype=torch.float32),
-                                      convention="opengl")
+                                      convention="opengl",env_ids=ids)
                 env.sim.render()
                 env.sim.render()
                 camera.update(0.,force_recompute=True)
-                rgb=camera.data.output["rgb"][0,:,:,:3].cpu().numpy()
+                rgb=camera.data.output["rgb"][env_id,:,:,:3].cpu().numpy()
                 if np.std(rgb)<1:
                     raise ValueError("Reconstruction camera is blank")
                 panels.append(cv2.cvtColor(rgb,cv2.COLOR_RGB2BGR))
