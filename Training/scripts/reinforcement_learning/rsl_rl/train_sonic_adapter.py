@@ -556,7 +556,12 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # Randomizing only the episode clock would desynchronize that state and its target.
     fixed_scene=bool(getattr(getattr(env.unwrapped,"motion_lib",None),"fixed_scene_references",False))
     if fixed_scene and not agent_cfg.resume:
-        runner.save(os.path.join(log_dir,"model_initial.pt"))
+        # Export the native checkpoint data before learn() initializes its log
+        # writer. OnPolicyRunner.save also uploads through that writer.
+        torch.save({"model_state_dict":runner.alg.policy.state_dict(),
+                    "optimizer_state_dict":runner.alg.optimizer.state_dict(),
+                    "iter":-1,"infos":{"stage":"untrained_zero_residual"}},
+                   os.path.join(log_dir,"model_initial.pt"))
     runner.learn(num_learning_iterations=remaining_iterations, init_at_random_ep_len=not fixed_scene)
 
     # close the simulator
