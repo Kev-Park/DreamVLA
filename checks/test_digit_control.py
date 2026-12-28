@@ -51,8 +51,10 @@ class DigitControlTests(unittest.TestCase):
         self.assertTrue(bool(((value>0)&(value<1)).all()))
 
     def test_zero_initialized_actor_has_zero_body_and_digit_means(self):
-        head=torch.nn.Linear(128,70)
-        torch.nn.init.zeros_(head.weight)
-        torch.nn.init.zeros_(head.bias)
-        out=head(torch.randn(3,128))
+        from tensordict import TensorDict
+        from vla_sonic.adapter_actor_critic import AdapterActorCritic
+        obs=TensorDict({"policy":torch.randn(3,788)},batch_size=[3])
+        policy=AdapterActorCritic(obs,{"policy":["policy"],"critic":["policy"]},70,
+                                 actor_hidden_dims=[256,128],critic_hidden_dims=[512,256,256])
+        out=policy.act_inference(obs)
         torch.testing.assert_close(out,torch.zeros(3,70),rtol=0,atol=0)
