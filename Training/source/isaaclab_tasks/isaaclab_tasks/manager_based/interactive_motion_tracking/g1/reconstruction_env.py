@@ -165,6 +165,9 @@ class G1ReconstructionEnvCfg(G1PickContinuousFingersEnvCfg):
 
     def __post_init__(self):
         super().__post_init__()
+        # Kit resolves USD references as asset URLs. Give the existing robot an
+        # absolute filesystem path rather than a working-directory-relative URL.
+        self.scene.robot.spawn.usd_path=str(Path(self.scene.robot.spawn.usd_path).resolve())
         file=os.environ.get("HS_RECONSTRUCTION_ASSETS","")
         if not file:
             raise ValueError("Set HS_RECONSTRUCTION_ASSETS to the exported bundle.json")
