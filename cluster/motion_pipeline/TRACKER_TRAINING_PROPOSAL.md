@@ -1,7 +1,8 @@
 # Six-motion residual tracker proposal
 
 The user approved reference-centered, per-finger commands and soft hand/object
-reward balancing on December 28, 2026. PPO training has not started.
+reward balancing on December 28, 2026. The six-scene simulator import and
+two-update PPO smoke test passed. The production allocation is the next stage.
 The reference bundle is prepared from the revised unified pipeline.
 It contains all six clips, 1,590 source frames and both articulated hands.
 
@@ -109,5 +110,22 @@ The prepared local inputs are under
 out/demo_vid/residual_tracker6_20261227/references. Their manifest includes
 source and output SHA-256 values, selected stage identities, transforms,
 contact intervals and modeled object masses. It is a data preparation
-bundle. The new simulator task and policy interface are undergoing technical
-validation before the first training allocation.
+bundle. On Bluesclues, preflight_g verified all six room/object/reference
+bindings, 29 body and 14 finger reset positions, robot/object world placement,
+native 30-Hz timing, per-object masses and zero-residual hand targets. It also
+saved synchronized first/middle/last source, source-camera and alternate-camera
+images. This is a kinematic import check, not dynamic feasibility validation.
+
+Six CPU unit tests passed in the approved Isaac 6.2 environment, including the
+actual AdapterActorCritic with 788 observations and 70 zero-initialized outputs.
+pilot_a completed two PPO updates on six environments and saved its checkpoint.
+Those 288 transitions are a control-path smoke test, not a task performance result.
+Its episode rewards are zero because no episode had ended in the 0.96 simulated
+seconds per environment. Training episodes begin at measured frame zero without
+randomizing the episode clock. Fresh production runs preserve model_initial.pt
+before any PPO update for baseline review.
+
+Local import report: out/demo_vid/residual_tracker6_20261227/preflight_g/index.html.
+Remote receipts: ~/kevin/eval_videos/residual_tracker6_20261227/{preflight_g,pilot_a}.
+Private checkpoints remain under Training/logs/rsl_rl/
+reconstruction6_per_digit_sonic_adapter and must not be published.

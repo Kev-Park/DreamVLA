@@ -555,6 +555,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # Registered reconstruction scenes start at their measured frame-zero state.
     # Randomizing only the episode clock would desynchronize that state and its target.
     fixed_scene=bool(getattr(getattr(env.unwrapped,"motion_lib",None),"fixed_scene_references",False))
+    if fixed_scene and not agent_cfg.resume:
+        runner.save(os.path.join(log_dir,"model_initial.pt"))
     runner.learn(num_learning_iterations=remaining_iterations, init_at_random_ep_len=not fixed_scene)
 
     # close the simulator
