@@ -183,3 +183,23 @@ collision certification. Dashboard proxies are encoded remotely, then pulled
 with the originals to local out/. The existing eval-report dashboard provides
 the paired video and numeric review; trained-policy behavior remains for the
 user to assess.
+
+The completed comparison is eval_b. eval_a preserved all six baseline episodes
+but encountered an inference-tensor reset error before final-policy stepping.
+The reset now runs under inference mode. eval_b verified and reused the six
+baseline NPZ hashes through symlinks, measured the six final-policy episodes,
+and completed all 12 videos and remote dashboard proxies, exit code zero.
+Its processes and GPU reservation were verified released. No baseline episode
+was rerun for recovery.
+
+Local review: out/reports/dashboard.html, selecting tracker6_initial and
+tracker6_final. Each video contains the source, source-camera replay and
+alternate-camera replay. Original videos are out/tracker6_{initial,final}_mN.mp4;
+three-time comparison sheets, raw states, reports, logs and metrics.csv are under
+out/demo_vid/residual_tracker6_20261227/eval_b/. All 12 original videos, proxies
+and raw state files passed checksum verification. Frame counts, dimensions,
+frame rates, finite arrays and monotonic state clocks were checked. Paired
+initial states, training/eval reward settings, termination thresholds and action
+configurations matched. These are technical checks. Trained behavior and task
+success remain unscored for user review. The dashboard treats absent success
+labels as "not scored" and retains the recorded termination names.
