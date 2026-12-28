@@ -28,6 +28,47 @@ def pose_at(time,poses,clock):
     rotation=Slerp(time,Rotation.from_quat(poses[:,[4,5,6,3]]))(clock).as_quat()[:,[3,0,1,2]]
     return np.c_[position,rotation]
 
+def overlay_reference(image,model,data,R,t,position,axes,K):
+    """X-ray joint-chain overlay, projected from the registered reference FK."""
+    root=model.body("pelvis").id
+    def belongs(body,owner):
+        while body:
+            if body==owner:return True
+            body=int(model.body_parentid[body])
+        return False
+    points=data.xpos@R.T+t
+    camera=(points-position)@axes
+    def project(point):
+        if point[2]<=.025:return None
+        uv=K@point;return tuple(np.clip(np.rint(uv[:2]/uv[2]*.5),-100000,100000).astype(int))
+    layer=image.copy()
+    def line(a,b,color):
+        u,v=project(a),project(b)
+        if u is not None and v is not None:
+            ok,u,v=cv2.clipLine((0,0,610,480),u,v)
+            if ok:cv2.line(layer,u,v,color,2,cv2.LINE_AA)
+    for body in range(1,model.nbody):
+        parent=int(model.body_parentid[body])
+        if belongs(body,root) and belongs(parent,root):line(camera[parent],camera[body],(40,245,60))
+    # A reference-oriented object bounding box, distinct from the measured object.
+    owner=model.body("demo_object").id
+    geoms=[g for g in range(model.ngeom) if belongs(int(model.geom_bodyid[g]),owner) and (model.geom_contype[g] or model.geom_conaffinity[g])]
+    from itertools import product
+    signs=np.array(list(product((-1.,1.),repeat=3)))
+    vertices=[];A=data.xmat[owner].reshape(3,3)
+    for g in geoms:
+        local=signs*model.geom_aabb[g,3:]+model.geom_aabb[g,:3]
+        world=local@data.geom_xmat[g].reshape(3,3).T+data.geom_xpos[g]
+        vertices.extend((world-data.xpos[owner])@A)
+    vertices=np.array(vertices);low,high=vertices.min(0),vertices.max(0)
+    box=(signs+1)/2*(high-low)+low
+    box=(box@A.T+data.xpos[owner])@R.T+t
+    box=(box-position)@axes
+    for i in range(8):
+        for j in range(i+1,8):
+            if np.count_nonzero(signs[i]!=signs[j])==1:line(box[i],box[j],(255,220,30))
+    return cv2.addWeighted(image,.35,layer,.65,0)
+
 def main():
     report=json.loads((args.evaluation/"report.json").read_text())
     assert report["complete"] and len(report["cases"])==12
@@ -37,6 +78,7 @@ def main():
         renderer_source_sha256=digest(__file__),
         method="Measured Isaac states replayed with joint interpolation and quaternion SLERP for 30-Hz visualization only",
         scene="Original parametric room geometry/materials; no trajectory correction or additional dynamics",
+        overlay="Green x-ray joint chains: exact G1 training reference. Cyan box: reference object bounds. Solid geometry: recorded policy state.",
         success_assessed=False)
     def save():
         (args.output/"render.json").write_text(json.dumps(receipt,indent=2,allow_nan=False))
@@ -67,8 +109,18 @@ def main():
         obj[:,:3]=(obj[:,:3]-t)@R
         for pose in (root,obj):
             pose[:,3:]=Rotation.from_matrix(R.T@Rotation.from_quat(pose[:,[4,5,6,3]]).as_matrix()).as_quat()[:,[3,0,1,2]]
-        with np.load(args.references/source["reference"]) as z:
+        reference_file=args.references/source["reference"]
+        assert digest(reference_file)==source["reference_sha256"]
+        with np.load(reference_file) as z:
             aim=z["root_pose_wxyz"][:,:3].mean(0)
+            refroot=pose_at(z["time"],z["root_pose_wxyz"],clock)
+            refobj=pose_at(z["time"],z["object_pose_wxyz"],clock)
+            refnames=z["body_joint_names"].tolist()+z["finger_joint_names"].tolist()
+            refvalues=np.c_[z["body_joint_positions"],z["finger_joint_positions"]]
+            refjoints=np.stack([np.interp(clock,z["time"],refvalues[:,refnames.index(n)]) for n in joint_names],-1)
+        for pose in (refroot,refobj):
+            pose[:,:3]=(pose[:,:3]-t)@R
+            pose[:,3:]=Rotation.from_matrix(R.T@Rotation.from_quat(pose[:,[4,5,6,3]]).as_matrix()).as_quat()[:,[3,0,1,2]]
         alternate=C+.85*V[:,0]+[0,0,.3]
         direction=aim-alternate;direction/=np.linalg.norm(direction)
         right=np.cross(direction,[0,0,1.]);right/=np.linalg.norm(right)
@@ -78,12 +130,12 @@ def main():
             "-threads","1","-f","rawvideo","-pix_fmt","bgr24","-"],timeout=120)
         originals=np.frombuffer(raw,np.uint8).reshape(-1,480,610,3)
         assert len(originals)==len(clock)
-        m=mj.MjModel.from_xml_path(str(scene));d=mj.MjData(m)
+        m=mj.MjModel.from_xml_path(str(scene));d=mj.MjData(m);reference=mj.MjData(m)
         m.vis.global_.offwidth=610;m.vis.global_.offheight=480
         indices=[int(m.jnt_qposadr[m.joint(n).id]) for n in joint_names]
         oid=int(m.body_mocapid[m.body("demo_object").id]);assert oid>=0
         renderer=mj.Renderer(m,height=480,width=610)
-        name=f"tracker6_{label}_m{case['motion']}"
+        name=f"tracker6_{label}_overlay_m{case['motion']}"
         video=args.output/(name+".mp4")
         process=subprocess.Popen(["ffmpeg","-v","error","-f","rawvideo","-pixel_format","bgr24",
             "-video_size","1830x480","-framerate","30","-i","-","-threads","1",
@@ -95,6 +147,9 @@ def main():
                 d.qpos[:7]=root[i];d.qpos[indices]=joints[i]
                 d.mocap_pos[oid]=obj[i,:3];d.mocap_quat[oid]=obj[i,3:]
                 mj.mj_forward(m,d)
+                reference.qpos[:7]=refroot[i];reference.qpos[indices]=refjoints[i]
+                reference.mocap_pos[oid]=refobj[i,:3];reference.mocap_quat[oid]=refobj[i,3:]
+                mj.mj_kinematics(m,reference)
                 depth.append(max([0.]+[-float(c.dist) for c in d.contact]))
                 panels=[originals[i].copy()]
                 for position,rotation in cameras:
@@ -111,8 +166,8 @@ def main():
                     image=renderer.render().copy()
                     if float(image.std())<1:
                         raise ValueError("Blank reconstruction panel")
-                    panels.append(cv2.cvtColor(image,cv2.COLOR_RGB2BGR))
-                for panel,text in zip(panels,("Source video","Isaac-state replay","Alternate camera")):
+                    panels.append(overlay_reference(cv2.cvtColor(image,cv2.COLOR_RGB2BGR),m,reference,R,t,position,rotation,K))
+                for panel,text in zip(panels,("Source video","Replay + green G1 reference","Alternate + reference")):
                     cv2.rectangle(panel,(0,0),(610,27),(0,0,0),-1)
                     cv2.putText(panel,f"{clip} {label} | {stamp:.2f}s | {text}",(5,19),0,.45,(255,255,255),1)
                 frame=np.hstack(panels)
@@ -138,6 +193,7 @@ def main():
         receipt["videos"].append(dict(clip=clip,label=label,file=video.name,frames=len(clock),sha256=digest(video),
             proxy=str(proxy.relative_to(args.output)),proxy_sha256=digest(proxy),
             source_scene_sha256=digest(scene),raw_state_sha256=case["data_sha256"],
+            reference_sha256=digest(reference_file),
             peak_joint_speed_rad_s=float(np.abs(velocity).max()),
             peak_native_replay_contact_depth_mm=float(max(depth)*1000),
             contact_limitations="MuJoCo native replay contacts include intended foot/grasp contacts and do not certify complete collision coverage",
