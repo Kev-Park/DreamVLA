@@ -1,0 +1,88 @@
+"""Explicit-time reconstruction references in their registered room frame."""
+import json
+from pathlib import Path
+
+import numpy as np
+import pytorch_kinematics as pk
+import torch
+
+from .motion_lib_base import MotionLibBase, JointNamesOrder, quaternion_to_matrix
+
+
+class ReconstructionMotionLib(MotionLibBase):
+    fixed_scene_references = True
+
+    def __init__(self, num_envs, device, motion_file):
+        self.num_envs, self._device = num_envs, device
+        self._sim_fps, self._motion_fps = 50, 30
+        self.has_action, self.mesh_parsers = False, None
+        self.path = Path(motion_file)
+        self.manifest = json.loads((self.path / "manifest.json").read_text())
+        self._motion_data_list = []
+        import hashlib
+        for item in self.manifest["clips"]:
+            file = self.path / item["reference"]
+            if hashlib.sha256(file.read_bytes()).hexdigest() != item["reference_sha256"]:
+                raise ValueError("Changed reconstruction reference " + str(file))
+            with np.load(file) as z:
+                self._motion_data_list.append(dict(z))
+        self._num_unique_motions = len(self._motion_data_list)
+        if self._num_unique_motions != 6:
+            raise ValueError("Expected the six registered reconstruction scenes")
+        self.setup_constants(fix_height=False, multi_thread=False)
+
+    def load_motions(self):
+        chain = pk.build_chain_from_urdf(Path("HumanoidVerse/humanoidverse/data/robots/g1/g1_29dof.urdf").read_text())
+        self.joint_names = list(JointNamesOrder)
+        fields = {k: [] for k in ("transl", "quats", "dof_pos", "finger_pos", "local_keypts",
+                                  "global_keypts", "global_keypts_vel", "body_ang_vel", "object_poses")}
+        lengths, starts, ends = [], [], []
+        for source, meta in zip(self._motion_data_list, self.manifest["clips"]):
+            if list(source["body_joint_names"]) != self.joint_names:
+                raise ValueError("Body joint order differs from the reconstruction export")
+            time = source["time"]
+            np.testing.assert_allclose(time, np.arange(len(time))/30, atol=1e-5)
+            q = torch.as_tensor(source["body_joint_positions"], dtype=torch.float32)
+            root = torch.as_tensor(source["root_pose_wxyz"], dtype=torch.float32)
+            local = self.get_keypts(q, self.joint_names, chain)
+            world = self.transform_keypts(local, root[:, 3:], root[:, :3])
+            rotation = quaternion_to_matrix(root[:, 3:]).unsqueeze(1) @ self.get_link_rots(q, self.joint_names, chain)
+            av = torch.zeros((*rotation.shape[:2], 3), dtype=torch.float32)
+            av[:-1] = self._matrix_to_axisangle(rotation[1:] @ rotation[:-1].transpose(-1, -2)) * 30
+            av[-1] = av[-2]
+            values = dict(transl=root[:, :3], quats=root[:, 3:], dof_pos=q,
+                          finger_pos=torch.as_tensor(source["finger_joint_positions"], dtype=torch.float32),
+                          local_keypts=local, global_keypts=world,
+                          global_keypts_vel=torch.gradient(world, spacing=(1/30,), dim=(0,))[0],
+                          body_ang_vel=av,
+                          object_poses=torch.as_tensor(source["object_pose_wxyz"], dtype=torch.float32))
+            for key in fields:
+                fields[key].append(values[key])
+            lengths.append(len(time))
+            start, end = meta["contact_interval"]
+            starts.append(start)
+            ends.append(end)
+        count = max(lengths)
+        for key, seq in fields.items():
+            padded = [torch.cat([v, v[-1:].expand(count-len(v), *v.shape[1:])]) for v in seq]
+            setattr(self, key, torch.stack(padded).to(self._device))
+        self._motion_num_frames = torch.tensor(lengths, device=self._device, dtype=torch.int32)
+        self._motion_dt = torch.full((6,), 1/30, device=self._device)
+        self._motion_lengths = (self._motion_num_frames-1) * self._motion_dt
+        self.switch_idxs = torch.tensor(starts, device=self._device, dtype=torch.float32)
+        self.release_idxs = torch.tensor(ends, device=self._device, dtype=torch.float32)
+        self.offsets = torch.zeros((6, 3), device=self._device)
+        self.grab_pos = self.object_poses[torch.arange(6, device=self._device),
+                                        self.switch_idxs.long(), :3].clone()
+        self._num_motions = 6
+        print("[reconstruction] six explicit 30-Hz references, 14 fingers, fixed room placement")
+
+    def get_motion_state(self, motion_ids, motion_times):
+        result = super().get_motion_state(motion_ids, motion_times)
+        i, j, t = self._calc_frame_blend(motion_times, self._motion_lengths[motion_ids],
+                                       self._motion_num_frames[motion_ids], self._motion_dt[motion_ids])
+        result["finger_pos"] = torch.lerp(self.finger_pos[motion_ids, i],
+                                          self.finger_pos[motion_ids, j], t.unsqueeze(-1))
+        frame = motion_times / self._motion_dt[motion_ids]
+        result["is_closed"] = (frame >= self.switch_idxs[motion_ids]) & (frame <= self.release_idxs[motion_ids])
+        return result

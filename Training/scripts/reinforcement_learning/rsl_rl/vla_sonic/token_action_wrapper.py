@@ -189,8 +189,11 @@ class TokenActionDecoderVecEnvWrapper(RslRlVecEnvWrapper):
         self._dev = self.device
 
         self.token_total_dim = TOKEN_TOTAL_DIM
-        self.policy_action_dim = POLICY_ACTION_DIM   # 64 (body token) + 14 (fingers)
-        self.num_actions = self.policy_action_dim    # OVERRIDE: actor emits 78-D latent
+        self._per_digit_fingers = getattr(self.unwrapped.cfg, "hand_control", None) == "per_digit_reference"
+        self._finger_slots = 14 if self._per_digit_fingers else ENV_FINGER_SLOTS
+        self._policy_finger_dim = 6 if self._per_digit_fingers else TOTAL_FINGER_DIM
+        self.policy_action_dim = TOKEN_TOTAL_DIM + self._policy_finger_dim
+        self.num_actions = self.policy_action_dim
 
         # FSQ quantizer for the body-token portion of the latent (frozen — no params).
         self.fsq = FSQ(FSQ_LEVEL_LIST).to(self._dev)
@@ -257,11 +260,11 @@ class TokenActionDecoderVecEnvWrapper(RslRlVecEnvWrapper):
         # actual 1-D → 7-D joint expansion via open/close_command_expr — the wrapper never
         # touches individual finger joints. This is exactly the train.py contract.
         self._env_action_dim = self.unwrapped.action_manager.total_action_dim
-        self._n_body_env = self._env_action_dim - ENV_FINGER_SLOTS  # 27 (welded) or 29 (waist-actuated)
+        self._n_body_env = self._env_action_dim - self._finger_slots
         self._is_29dof = (self._n_body_env == N_BODY_JOINTS)        # 29
         assert self._n_body_env in (27, N_BODY_JOINTS), (
             f"env body action dim {self._n_body_env} (= total {self._env_action_dim} - "
-            f"{ENV_FINGER_SLOTS} finger slots) must be 27 (BinaryFingers welded-waist) or 29 "
+            f"{self._finger_slots} finger slots) must be 27 (BinaryFingers welded-waist) or 29 "
             f"(apply_29dof_waist_override). Got total={self._env_action_dim}."
         )
         print(f"[token-wrapper] env body DOF = {self._n_body_env} "
@@ -294,6 +297,16 @@ class TokenActionDecoderVecEnvWrapper(RslRlVecEnvWrapper):
                   f"{'(appended-waist layout)' if _agree else '(INTERLEAVED layout — hand _perm29 would MIS-ROUTE; using name-matched)'}")
 
         self._left_open_scalar = torch.tensor(_LEFT_HAND_OPEN_SCALAR, device=self._dev, dtype=torch.float32)
+        if self._per_digit_fingers:
+            from .digit_control import FINGER_NAMES
+            action_names = sum((list(self.unwrapped.action_manager.get_term(s + "_hand_action")._joint_names)
+                                for s in ("left", "right")), [])
+            if len(action_names) != 14 or set(action_names) != set(FINGER_NAMES):
+                raise ValueError("Per-digit control requires all 14 continuous finger joint targets")
+            self._finger_action_perm = torch.tensor([FINGER_NAMES.index(n) for n in action_names],
+                                                    device=self._dev, dtype=torch.long)
+            self._finger_robot_ids = torch.tensor([name_to_idx[n] for n in FINGER_NAMES],
+                                                  device=self._dev, dtype=torch.long)
 
         # ---- batched decoder history (oldest at index 0) ----
         N = self.num_envs
@@ -306,7 +319,7 @@ class TokenActionDecoderVecEnvWrapper(RslRlVecEnvWrapper):
 
         self._seed_history(torch.ones(N, dtype=torch.bool, device=self._dev))
         print(f"[token-wrapper] ready: num_actions={self.num_actions} (= {TOKEN_TOTAL_DIM} body token + "
-              f"{TOTAL_FINGER_DIM} right-hand binary scalar; left hand held open at +{_LEFT_HAND_OPEN_SCALAR}; "
+              f"{self._policy_finger_dim} finger commands; per_digit={self._per_digit_fingers}; "
               f"FSQ levels=[{FSQ_LEVEL_LIST[0]}]*{len(FSQ_LEVEL_LIST)}), "
               f"env_action_dim={self._env_action_dim}, num_envs={N}")
 
@@ -445,6 +458,14 @@ class TokenActionDecoderVecEnvWrapper(RslRlVecEnvWrapper):
         → open. Output layout: ``[1 left | 1 right]`` after the 27 body slots, matching
         BinaryFingersActionsCfg in motion_tracking_pick_env.py.
         """
+        if self._per_digit_fingers:
+            from .digit_control import closure_residual_targets
+            env = self.unwrapped
+            time = env.episode_length_buf * env.step_dt + env.start_motion_times
+            ref = env.motion_lib.get_motion_state(env.motion_ids, time)["finger_pos"]
+            limits = env.scene["robot"].data.joint_pos_limits[:, self._finger_robot_ids]
+            targets = closure_residual_targets(ref, finger_latent, limits[..., 0], limits[..., 1])
+            return targets.index_select(-1, self._finger_action_perm)
         N = finger_latent.shape[0]
         right = finger_latent[:, :1]                                                  # (N, 1)
         left = self._left_open_scalar.expand(N, 1)                                    # (N, 1)
@@ -459,7 +480,7 @@ class TokenActionDecoderVecEnvWrapper(RslRlVecEnvWrapper):
         env_body = q_target.index_select(1, self._sonic_to_env_body)
         act = torch.empty(N, self._env_action_dim, device=self._dev, dtype=env_body.dtype)
         act[:, : self._n_body_env] = env_body
-        act[:, self._n_body_env : self._n_body_env + ENV_FINGER_SLOTS] = finger_cmds
+        act[:, self._n_body_env : self._n_body_env + self._finger_slots] = finger_cmds
         return act
 
     # ---------- vec-env API ----------

@@ -229,7 +229,7 @@ class TokenAdapterVecEnvWrapper(TokenActionDecoderVecEnvWrapper):
             f"[token-adapter] frozen-encoder residual adapter ready: residual_scale={self.residual_scale}, "
             f"residual_transform={self.residual_transform}, "
             f"base_token appended to obs (+{TOKEN_TOTAL_DIM} dims), policy action = "
-            f"{TOKEN_TOTAL_DIM} residual + 1 finger scalar"
+            f"{TOKEN_TOTAL_DIM} residual + {self._policy_finger_dim} finger commands"
         )
 
     # ---------- token quantization (lattice snap, NOT full FSQ) ----------
