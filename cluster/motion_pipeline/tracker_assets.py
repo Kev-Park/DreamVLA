@@ -10,7 +10,7 @@ from scipy.spatial.transform import Rotation
 
 
 def export(references, output):
-    from pxr import Gf, PhysxSchema, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
+    from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
     references, output = references.resolve(), output.resolve()
     manifest = json.loads((references/"manifest.json").read_text())
     output.mkdir(parents=True, exist_ok=False)
@@ -117,9 +117,12 @@ def export(references, output):
                 if typ == mj.mjtGeom.mjGEOM_BOX:
                     xf.AddScaleOp().Set(Gf.Vec3f(*map(float,size)))
                 UsdPhysics.CollisionAPI.Apply(shape.GetPrim())
-                skin=PhysxSchema.PhysxCollisionAPI.Apply(shape.GetPrim())
-                skin.CreateContactOffsetAttr(.001)
-                skin.CreateRestOffsetAttr(0.)
+                # Author PhysX metadata in USD. Kit registers these extension
+                # schemas when loading the asset; exporting does not start Kit.
+                prim=shape.GetPrim()
+                prim.AddAppliedSchema("PhysxCollisionAPI")
+                prim.CreateAttribute("physxCollision:contactOffset",Sdf.ValueTypeNames.Float).Set(.001)
+                prim.CreateAttribute("physxCollision:restOffset",Sdf.ValueTypeNames.Float).Set(0.)
                 shape.CreateDisplayColorAttr([(1.,.65,.11) if kind=="object" else (.24,.43,.68)])
                 material = UsdShade.Material.Define(stage, f"/Asset/Materials/M{g}")
                 physics = UsdPhysics.MaterialAPI.Apply(material.GetPrim())
@@ -127,7 +130,9 @@ def export(references, output):
                 physics.CreateStaticFrictionAttr(friction)
                 physics.CreateDynamicFrictionAttr(friction)
                 physics.CreateRestitutionAttr(0.)
-                PhysxSchema.PhysxMaterialAPI.Apply(material.GetPrim()).CreateFrictionCombineModeAttr("max")
+                material.GetPrim().AddAppliedSchema("PhysxMaterialAPI")
+                material.GetPrim().CreateAttribute("physxMaterial:frictionCombineMode",
+                                                   Sdf.ValueTypeNames.Token).Set("max")
                 UsdShade.MaterialBindingAPI.Apply(shape.GetPrim()).Bind(material, materialPurpose="physics")
                 chosen.append(dict(name=model.geom(g).name, type=int(typ), friction=friction,
                                    position=position.tolist(), rotation=rotation.tolist()))
