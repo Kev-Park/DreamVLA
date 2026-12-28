@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import traceback
 from pathlib import Path
 
 from isaaclab.app import AppLauncher
@@ -132,6 +133,13 @@ try:
     report["complete"]=True
     report["physics_validation"]=False
     save()
+except BaseException:
+    error=traceback.format_exc()
+    print(error,flush=True)
+    if "report" in globals():
+        report["error"]=error
+        save()
+    raise
 finally:
     if env is not None:
         env.close()

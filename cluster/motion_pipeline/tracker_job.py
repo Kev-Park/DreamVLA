@@ -72,6 +72,10 @@ try:
         state.update(status="running",child_pid=process.pid,command=command)
         save()
         result=process.wait()
+    if args.mode=="preflight" and result==0:
+        receipt=args.output/"review/report.json"
+        if not receipt.is_file() or not json.loads(receipt.read_text()).get("complete"):
+            result=1
     state.update(status="complete" if result==0 else "failed",exit_code=result,finished=time.time())
     save()
 except Exception as error:
@@ -79,4 +83,7 @@ except Exception as error:
     save()
     raise
 finally:
-    subprocess.run([sys.executable,str(slots),"release","--owner",str(os.getpid())],check=True)
+    subprocess.run([sys.executable,str(slots),"release","--owner",str(os.getpid()),
+                    "--gpu",str(args.gpu)],check=True)
+if state.get("exit_code",0):
+    raise SystemExit(state["exit_code"])
