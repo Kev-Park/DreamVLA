@@ -552,7 +552,10 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         remaining_iterations -= completed_updates
         if remaining_iterations <= 0:
             raise ValueError("Resume checkpoint already reached the requested total update count")
-    runner.learn(num_learning_iterations=remaining_iterations, init_at_random_ep_len=True)
+    # Registered reconstruction scenes start at their measured frame-zero state.
+    # Randomizing only the episode clock would desynchronize that state and its target.
+    fixed_scene=bool(getattr(getattr(env.unwrapped,"motion_lib",None),"fixed_scene_references",False))
+    runner.learn(num_learning_iterations=remaining_iterations, init_at_random_ep_len=not fixed_scene)
 
     # close the simulator
     env.close()

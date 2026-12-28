@@ -24,6 +24,11 @@ class ReconstructionPPORunnerCfg(G1FlatPPORunnerCfg):
     save_interval=250
     experiment_name="reconstruction6_per_digit"
 
+    def __post_init__(self):
+        super().__post_init__()
+        self.save_interval=250
+        self.experiment_name="reconstruction6_per_digit"
+
 
 def reference(env, offset=0.):
     time=env.episode_length_buf*env.step_dt+env.start_motion_times+offset
