@@ -8,10 +8,11 @@ import sys
 import time
 
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument("mode",choices=("preflight","pilot","train"))
+parser.add_argument("mode",choices=("preflight","pilot","train","evaluate"))
 parser.add_argument("output",type=Path)
 parser.add_argument("--gpu",type=int,required=True)
 parser.add_argument("--sonic",type=Path)
+parser.add_argument("--run-dir",type=Path)
 parser.add_argument("--num-envs",type=int,default=768)
 args=parser.parse_args()
 repo=Path(__file__).resolve().parents[2]
@@ -57,6 +58,12 @@ try:
     if args.mode=="preflight":
         command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_preflight.py"),
                  "--assets",str(assets),"--output",str(args.output/"review"),*common]
+    elif args.mode=="evaluate":
+        if args.sonic is None or not args.sonic.is_file() or args.run_dir is None:
+            raise ValueError("Evaluation requires an existing SONIC file and training run directory")
+        command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_evaluate.py"),
+                 "--assets",str(assets),"--output",str(args.output/"results"),
+                 "--sonic",str(args.sonic),"--run-dir",str(args.run_dir),*common]
     else:
         if args.sonic is None or not args.sonic.is_file():
             raise ValueError("An existing frozen SONIC checkpoint must be supplied")
@@ -69,13 +76,32 @@ try:
                  "--run_name","reconstruction6_perdigit_"+args.mode,*common]
     with (args.output/"worker.log").open("w") as log:
         process=subprocess.Popen(command,cwd=repo/"Training",env=env,stdout=log,stderr=subprocess.STDOUT)
-        state.update(status="running",child_pid=process.pid,command=command)
+        state.update(status="running",stage="rollouts" if args.mode=="evaluate" else args.mode,
+                     child_pid=process.pid,command=command)
         save()
         result=process.wait()
     if args.mode=="preflight" and result==0:
         receipt=args.output/"review/report.json"
         if not receipt.is_file() or not json.loads(receipt.read_text()).get("complete"):
             result=1
+    if args.mode=="evaluate" and result==0:
+        receipt=args.output/"results/report.json"
+        if not receipt.is_file() or not json.loads(receipt.read_text()).get("complete"):
+            result=1
+        else:
+            env.update(MUJOCO_GL="egl",MUJOCO_EGL_DEVICE_ID=str(args.gpu))
+            render_command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_render.py"),
+                "--evaluation",str(args.output/"results"),
+                "--references",json.loads(assets.read_text())["reference_dir"],
+                "--output",str(args.output/"videos")]
+            with (args.output/"render.log").open("w") as log:
+                process=subprocess.Popen(render_command,cwd=repo/"Training",env=env,stdout=log,stderr=subprocess.STDOUT)
+                state.update(stage="rendering",rollouts_complete=True,child_pid=process.pid,render_command=render_command)
+                save()
+                result=process.wait()
+            receipt=args.output/"videos/render.json"
+            if result==0 and (not receipt.is_file() or not json.loads(receipt.read_text()).get("complete")):
+                result=1
     state.update(status="complete" if result==0 else "failed",exit_code=result,finished=time.time())
     save()
 except Exception as error:
