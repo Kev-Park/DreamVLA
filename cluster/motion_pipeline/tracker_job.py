@@ -13,6 +13,7 @@ parser.add_argument("output",type=Path)
 parser.add_argument("--gpu",type=int,required=True)
 parser.add_argument("--sonic",type=Path)
 parser.add_argument("--run-dir",type=Path)
+parser.add_argument("--previous-results",type=Path)
 parser.add_argument("--num-envs",type=int,default=768)
 args=parser.parse_args()
 repo=Path(__file__).resolve().parents[2]
@@ -64,6 +65,8 @@ try:
         command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_evaluate.py"),
                  "--assets",str(assets),"--output",str(args.output/"results"),
                  "--sonic",str(args.sonic),"--run-dir",str(args.run_dir),*common]
+        if args.previous_results is not None:
+            command.extend(["--previous-results",str(args.previous_results)])
     else:
         if args.sonic is None or not args.sonic.is_file():
             raise ValueError("An existing frozen SONIC checkpoint must be supplied")

@@ -14,6 +14,7 @@ parser.add_argument("--assets",type=Path,required=True)
 parser.add_argument("--run-dir",type=Path,required=True)
 parser.add_argument("--sonic",type=Path,required=True)
 parser.add_argument("--output",type=Path,required=True)
+parser.add_argument("--previous-results",type=Path)
 AppLauncher.add_app_launcher_args(parser)
 args=parser.parse_args()
 os.environ["HS_RECONSTRUCTION_ASSETS"]=str(args.assets.resolve())
@@ -97,14 +98,40 @@ try:
         observation_noise=False,policy="actor mean, checkpoint normalization, no exploration noise",
         body_names=list(HOI_BODY_NAMES),root_alignment="pelvis translation only",
         source_run=str(args.run_dir),assets_sha256=digest(args.assets),sonic_sha256=digest(args.sonic))
+    if args.previous_results is not None:
+        previous=args.previous_results.resolve()
+        old=json.loads((previous/"report.json").read_text())
+        for key in ("task","seed","episode_protocol","sampling","observation_noise","policy",
+                    "body_names","root_alignment","source_run","assets_sha256","sonic_sha256"):
+            if old[key]!=report[key]:
+                raise ValueError("Prior evaluation differs: "+key)
+        for label in ("initial","final"):
+            cases=[c for c in old["cases"] if c["label"]==label]
+            if not cases:
+                continue
+            assert len(cases)==6 and {c["motion"] for c in cases}==set(range(1,7))
+            ckpt=old["checkpoints"][label]
+            assert digest(ckpt["path"])==ckpt["sha256"]
+            for case in cases:
+                assert Path(case["data"]).name==case["data"]
+                origin=previous/case["data"]
+                assert digest(origin)==case["data_sha256"]
+                (args.output/case["data"]).symlink_to(origin.resolve())
+            report["cases"].extend(cases)
+            report.setdefault("checkpoints",{})[label]=ckpt
+        report["resumed_from"]=dict(path=str(previous),report_sha256=digest(previous/"report.json"))
     save()
     for label,checkpoint_name in (("initial","model_initial.pt"),("final","model_4999.pt")):
+        if sum(c["label"]==label for c in report["cases"])==6:
+            print("REUSED_VERIFIED_EPISODES",label,6,flush=True)
+            continue
         checkpoint=args.run_dir/checkpoint_name
         runner.load(str(checkpoint),load_optimizer=False)
         policy=runner.get_inference_policy(device=args.device)
         torch.manual_seed(0)
         raw._tracker_review_observer=None
-        obs,_=env.reset()
+        with torch.inference_mode():
+            obs,_=env.reset()
         active=np.ones(6,dtype=bool)
         rows=[[] for _ in range(6)]
         motion_ids=raw.motion_ids.cpu().tolist()
