@@ -19,7 +19,10 @@ class Problem:
  def __init__(self,model,parent,seed,objects,names,targets):
   self.model=model;self.m,self.d=model.m,model.d;self.parent=parent;self.seed=seed;self.objects=objects;self.names=names
   self.targets=targets
-  selected=[i for i,n in enumerate(names) if i<29 or not any(n.startswith(s+'_hand_') for s in model.clip['active_hands'])]
+  # Contact clearance may require small finger changes too. Freezing the task
+  # fingers preserved abrupt corrections in older seeds and forced the body to
+  # compensate. Keep their source pose as a soft target instead.
+  selected=list(range(len(names)))
   self.indices=np.r_[0,1,2,7+np.array(selected)];self.k=len(self.indices)
   self.joints=np.array([self.m.joint(names[i]).id for i in selected])
   self.dofs=self.m.jnt_dofadr[self.joints];self.pairs=set()
@@ -30,16 +33,23 @@ class Problem:
   for s,b in model.ankles.items():self.anchor[b]=(self.d.xpos[b].copy(),self.d.xmat[b].reshape(3,3).copy())
   self.reg=np.r_[.003,.003,.003,[.00003 if '_hand_' in names[i] else .0015 if 'waist' in names[i] or any(t in names[i] for t in ['hip','knee','ankle']) else .0003 for i in selected]]
   self.reg*=.2
+  self.fingers=np.array(['_hand_' in names[i] for i in selected])
+  self.reg[3:][self.fingers]=.003
   self.clock=np.arange(len(parent))/30
   self.rootrot=Slerp(self.clock,Rotation.from_quat(seed[:,[4,5,6,3]]))
   self.objrot=Slerp(self.clock,Rotation.from_quat(objects[:,[4,5,6,3]]))
   self.dense=set()
   scale=np.r_[np.full(3,10.),np.ones(self.k-3)]
   self.temporal=[]
-  for order,amount in [(1,.0001),(2,.001),(3,.01)]:
+  self.derivatives=[]
+  for order,amount in [(1,.01),(2,.04),(3,.08)]:
    coeff=np.diff(np.eye(order+1),n=order,axis=0)[0]
    D=diags(coeff,np.arange(order+1),shape=(len(parent)-order,len(parent)))
    self.temporal.append((kron(D,diags(scale),format='csr')*amount,order))
+   if order<3:
+    self.derivatives.append(kron(D,eye(self.k),format='csr')*30**order)
+  self.velocity_limit=np.r_[np.full(3,.6),np.where(self.fingers,3.,8.)]
+  self.acceleration_limit=np.r_[np.full(3,10.),np.where(self.fingers,90.,250.)]
 
  def pose(self,v,i):
   q=self.seed[i].copy();q[self.indices]=v;self.model.pose(q,self.objects[i],self.names,collisions=False);return q
@@ -56,7 +66,10 @@ class Problem:
   bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in [ga,gb]]
   if 'room' in kinds and any('ankle' in n for n in bodies):return .00015
   if 'object' in kinds and any(any(n.startswith(s+'_') and ('hand' in n or 'wrist' in n) for s in self.model.clip['active_hands']) for n in bodies):return .00015
-  return .002
+  # A 2 mm margin at articulated self-contact pairs proved incompatible with
+  # otherwise valid support poses. Use a positive 0.15 mm clearance and audit
+  # the entire interpolation independently, without disabling any collider.
+  return .00015
 
  def value(self,v,i,jacobian=False):
   self.pose(v,i);rows=[];jac=[]
@@ -67,7 +80,9 @@ class Problem:
    b=self.m.body(side+'_wrist_yaw_link').id;p,B=self.targets[side][i];P,A=self.spatial(b)
    w=2. if side in self.model.clip['active_hands'] else .2
    rows.extend([w*(p-self.d.xpos[b]),w*.1*Rotation.from_matrix(B@self.d.xmat[b].reshape(3,3).T).as_rotvec()]);jac.extend([-w*P,-w*.1*A])
-  rows.append(self.reg*(v-self.seed[i,self.indices]));jac.append(np.diag(self.reg))
+  target=self.seed[i,self.indices].copy()
+  target[3:][self.fingers]=self.parent[i,self.indices][3:][self.fingers]
+  rows.append(self.reg*(v-target));jac.append(np.diag(self.reg))
   for ga,gb in sorted(self.pairs):
    points=np.zeros(6);gap=mj.mj_geomDistance(self.m,self.d,ga,gb,.04,points)
    margin=self.margin(ga,gb);rows.append(np.array([100*min(0.,gap-margin)]))
@@ -122,8 +137,11 @@ class Problem:
    gradients.append(grad)
   if not jacobian:
    rows=[np.concatenate(frame),np.asarray(gaps)]
-   seed=self.seed[:,self.indices].ravel()
+   seed=self.parent[:,self.indices].ravel()
    for T,order in self.temporal:rows.append(T@(v-seed if order<3 else v))
+   for D,limit,weight in zip(self.derivatives,[self.velocity_limit,self.acceleration_limit],[.05,.0005]):
+    dv=D@v;limits=np.tile(limit,len(dv)//self.k)
+    rows.append(weight*np.sign(dv)*np.maximum(abs(dv)-limits,0.))
    return np.concatenate(rows)
   J=block_diag(frame,format='csr');count=len(dense)
   if count:
@@ -132,13 +150,17 @@ class Problem:
    values=(gradients*(1-u[:,None])).ravel();rr=np.r_[rr,rr];cc=np.r_[cc,cc+self.k];values=np.r_[values,(gradients*u[:,None]).ravel()]
    collision=coo_matrix((values,(rr,cc)),shape=(count,len(v))).tocsr()
   else:collision=coo_matrix((0,len(v))).tocsr()
-  return vstack([J,collision,*[T for T,_ in self.temporal]],format='csr')
+  rate_rows=[]
+  for D,limit,weight in zip(self.derivatives,[self.velocity_limit,self.acceleration_limit],[.05,.0005]):
+   dv=D@v;limits=np.tile(limit,len(dv)//self.k)
+   rate_rows.append(diags(weight*(abs(dv)>limits))@D)
+  return vstack([J,collision,*[T for T,_ in self.temporal],*rate_rows],format='csr')
 
  def global_refine(self,Q,history):
   for outer in range(4):
    added=self.add_dense(Q)
    print('GLOBAL_CONTACT_SET',outer,'ROWS',len(self.dense),'NEW',added,flush=True)
-   if not self.dense:break
+   # Still refine continuity when a seed has no geometric penetrations.
    start=np.clip(Q[:,self.indices],self.low+1e-12,self.high-1e-12).ravel()
    fit=least_squares(lambda v:self.global_value(v,Q),start,jac=lambda v:self.global_value(v,Q,True),
       bounds=(self.low.ravel(),self.high.ravel()),method='trf',tr_solver='lsmr',x_scale='jac',
