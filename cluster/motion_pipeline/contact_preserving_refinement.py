@@ -9,6 +9,7 @@ from scipy.sparse import diags,kron
 from scipy.spatial.transform import Rotation
 from .coupled_support_clearance import Problem,main
 from .repair_reference_support import wrists
+from .reference_diagnostics import digest
 
 
 class ContactProblem(Problem):
@@ -34,6 +35,18 @@ class ContactProblem(Problem):
         self.velocity_limit=np.where(self.fingers,2.6,7.2)
         self.acceleration_limit=np.where(self.fingers,80.,220.)
         self.rate_weights=[.2,.001]
+        self.posture_target=self.seed[:,self.indices].copy();self.wrist_weight=2.;self.orientation_weight=.2;self.plan_guess=None
+        spec=model.clip.get('grasp_motion_targets')
+        if spec:
+            assert digest(spec['path'])==spec['sha256']
+            with np.load(spec['path']) as z:
+                np.testing.assert_array_equal(z['time'],self.clock)
+                self.plan_guess=z['initial_joint_guess'][:,self.indices-7].copy()
+                self.posture_target[:,self.fingers]=z['finger_physical_target'][:,np.array(selected)[self.fingers]-29]
+                for side in model.clip['active_hands']:
+                    p=z[side+'_position_world'];B=z[side+'_rotation_world']
+                    self.targets[side]=[(model.R.T@(point-model.t),model.R.T@rotation) for point,rotation in zip(p,B)]
+            self.reg[self.fingers]=.06;self.wrist_weight=20.;self.orientation_weight=.8
 
     def spatial(self,body,point=None):
         P,A=np.zeros((2,3,self.m.nv))
@@ -67,8 +80,8 @@ class ContactProblem(Problem):
         self.pose(v,i);rows=[];jac=[]
         for side in self.model.clip['active_hands']:
             b=self.m.body(side+'_wrist_yaw_link').id;p,B=self.targets[side][i];P,A=self.spatial(b)
-            rows.extend([2*(p-self.d.xpos[b]),.2*Rotation.from_matrix(B@self.d.xmat[b].reshape(3,3).T).as_rotvec()]);jac.extend([-2*P,-.2*A])
-        rows.append(self.reg*(v-self.seed[i,self.indices]));jac.append(np.diag(self.reg))
+            rows.extend([self.wrist_weight*(p-self.d.xpos[b]),self.orientation_weight*Rotation.from_matrix(B@self.d.xmat[b].reshape(3,3).T).as_rotvec()]);jac.extend([-self.wrist_weight*P,-self.orientation_weight*A])
+        rows.append(self.reg*(v-self.posture_target[i]));jac.append(np.diag(self.reg))
         for ga,gb in sorted(self.pairs):
             gap,grad=self.gap_gradient(ga,gb);margin=self.margin(ga,gb)
             rows.append(np.array([100*min(0.,gap-margin)]));jac.append((100*grad if gap<margin else np.zeros(self.k))[None,:])
@@ -76,6 +89,21 @@ class ContactProblem(Problem):
             gap,grad=self.gap_gradient(ga,gb)
             rows.append(np.array([65*max(0.,gap-.001)]));jac.append((65*grad if gap>.001 else np.zeros(self.k))[None,:])
         return np.vstack(jac) if jacobian else np.concatenate(rows)
+
+    def global_refine(self,Q,history):
+        if self.plan_guess is not None:
+            from scipy.optimize import least_squares
+            for i in range(len(Q)):
+                guess=self.plan_guess[i].copy();guess[self.fingers]=self.posture_target[i,self.fingers]
+                choices=[guess]
+                if i:choices.append(Q[i-1,self.indices])
+                starts=[np.clip(v,self.low[i]+1e-9,self.high[i]-1e-9) for v in choices]
+                start=min(starts,key=lambda v:np.linalg.norm(self.value(v,i)))
+                fit=least_squares(lambda v:self.value(v,i),start,jac=lambda v:self.value(v,i,True),bounds=(self.low[i],self.high[i]),max_nfev=70,ftol=1e-9,xtol=1e-9,gtol=1e-9)
+                Q[i,self.indices]=fit.x
+                if i%30==0:print('DENSE_GRASP_INITIALIZATION',i,len(Q),flush=True)
+            self.parent=Q.copy();history.append(dict(dense_retarget_and_native_grip_initialization=True))
+        return super().global_refine(Q,history)
 
 
 if __name__=='__main__':main(ContactProblem)
