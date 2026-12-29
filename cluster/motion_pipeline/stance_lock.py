@@ -22,13 +22,21 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from locality_ik import increment, temporal_cost
 
 
-def solve(model,clock,parent,objects,names,anchors_override=None):
+def solve(model,clock,parent,objects,names,anchors_override=None,root_height_bounds=None):
     m,d=model.m,model.d
     legs=[i for i,n in enumerate(names) if any(k in n for k in ('hip_','knee_','ankle_'))]
     assert len(legs)==12
     joints=np.array([m.joint(names[i]).id for i in legs])
     dofs=m.jnt_dofadr[joints];cols=7+np.array(legs)
     low,high=m.jnt_range[joints].T
+    free_height=root_height_bounds is not None
+    if free_height:
+        cols=np.r_[2,cols]
+        low=np.c_[root_height_bounds[0],np.tile(low,(len(clock),1))]
+        high=np.c_[root_height_bounds[1],np.tile(high,(len(clock),1))]
+    else:
+        low=np.tile(low,(len(clock),1));high=np.tile(high,(len(clock),1))
+    count=len(cols)
     model.pose(parent[0],objects[0],names)
     anchors=anchors_override or {s:(d.xpos[b].copy(),d.xmat[b].reshape(3,3).copy()) for s,b in model.ankles.items()}
     n=len(clock);metric,jerk=temporal_cost(n)
@@ -43,12 +51,13 @@ def solve(model,clock,parent,objects,names,anchors_override=None):
             for s,b in model.ankles.items():
                 p,B=anchors[s]
                 error.extend([p-d.xpos[b],.10*Rotation.from_matrix(B@d.xmat[b].reshape(3,3).T).as_rotvec()])
-            return np.r_[np.concatenate(error),1e-5*(v-parent[i,cols])]
-        fit=least_squares(residual,np.clip(parent[i,cols],low+1e-10,high-1e-10),bounds=(low,high),
+            reg=np.r_[.003,np.full(12,1e-4)] if free_height else np.full(12,1e-5)
+            return np.r_[np.concatenate(error),reg*(v-parent[i,cols])]
+        fit=least_squares(residual,np.clip(parent[i,cols],low[i]+1e-10,high[i]-1e-10),bounds=(low[i],high[i]),
                           max_nfev=60,ftol=1e-11,xtol=1e-11,gtol=1e-11)
         x[i,cols]=fit.x
     for iteration in range(8):
-        blocks=np.zeros((n,12,12));rhs=np.zeros((n,12));worst=0.
+        blocks=np.zeros((n,count,count));rhs=np.zeros((n,count));worst=0.
         for i in range(n):
             model.pose(x[i],objects[i],names,collisions=False)
             jac=[];err=[]
@@ -56,12 +65,15 @@ def solve(model,clock,parent,objects,names,anchors_override=None):
                 P,A=np.zeros((2,3,m.nv));mj.mj_jacBody(m,d,P,A,b)
                 p,B=anchors[s]
                 delta=p-d.xpos[b];worst=max(worst,float(np.linalg.norm(delta)))
-                jac.extend([P[:,dofs],.10*A[:,dofs]])
+                jp,ja=P[:,dofs],.10*A[:,dofs]
+                if free_height:
+                    jp=np.column_stack([model.R.T[:,2],jp]);ja=np.column_stack([np.zeros(3),ja])
+                jac.extend([jp,ja])
                 err.extend([delta,.10*Rotation.from_matrix(B@d.xmat[b].reshape(3,3).T).as_rotvec()])
             J=np.vstack(jac);e=np.concatenate(err)
-            blocks[i]=J.T@J+np.eye(12)*1e-7
+            blocks[i]=J.T@J+np.eye(count)*1e-7
             rhs[i]=J.T@e+1e-7*(parent[i,cols]-x[i,cols])
-        weight=np.full(12,2e-10)
+        weight=np.r_[2e-8,np.full(12,2e-10)] if free_height else np.full(12,2e-10)
         rhs-=smooth@x[:,cols]*weight
         step=increment(blocks,rhs,smooth,weight,np.maximum(low-x[:,cols],-.15),np.minimum(high-x[:,cols],.15))
         # The window update must also improve the nonlinear foot residual.

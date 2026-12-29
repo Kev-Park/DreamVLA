@@ -34,6 +34,27 @@ def support_height(model,footprint,sole_height):
     return max(options)
 
 
+def pelvis_height_bounds(model,q,objects,names):
+    """Protect source torso/head clearances while allowing foot-support adaptation."""
+    lower=q[:,2]-.06;upper=q[:,2]+.01
+    rigid=[g for g,k in enumerate(model.kinds) if k=='robot' and model.enabled(g)
+           and model.m.body(model.m.geom_bodyid[g]).name in ['pelvis','torso_link']]
+    scene=np.array([g for g,k in enumerate(model.kinds) if k in ['room','object'] and model.enabled(g)])
+    for i,row in enumerate(q):
+        model.pose(row,objects[i],names,collisions=False)
+        for g in rigid:
+            bounds=np.linalg.norm(model.d.geom_xpos[scene]-model.d.geom_xpos[g],axis=1)-model.m.geom_rbound[scene]-model.m.geom_rbound[g]
+            for other in scene[bounds<.06]:
+                points=np.zeros(6);gap=mj.mj_geomDistance(model.m,model.d,int(g),int(other),.06,points)
+                if gap<=1e-7 or gap>=.06:continue
+                normal=model.R@((points[3:]-points[:3])/gap)
+                margin=min(.0002,gap*.5)
+                if normal[2]<-.2:lower[i]=max(lower[i],row[2]+(margin-gap)/(-normal[2]))
+                elif normal[2]>.2:upper[i]=min(upper[i],row[2]+(gap-margin)/normal[2])
+    assert (upper-lower>1e-8).all()
+    return lower,upper
+
+
 def wrists(model,q,objects,names):
     result={s:[] for s in ['left','right']}
     for i,row in enumerate(q):
@@ -177,10 +198,12 @@ def main():
             supports[s]=dict(height_m=height,geom=geom)
             pos[2]+=height+.0005-float(flat[:,2].min())
             anchors[s]=(model.R.T@(pos-model.t),model.R.T@W)
-        dz=-max(feet[s]['min_z_m']-supports[s]['height_m'] for s in feet)-.010
-        grounded=parent.copy();grounded[:,2]+=dz
+        # A uniform downward shift can push the head under a tabletop during
+        # a floor reach. Adapt pelvis height locally, with temporal regularity
+        # and explicit original torso/head clearance bounds instead.
+        bounds=pelvis_height_bounds(model,parent,objects,names)
         print('REPAIR_STAGE',clip['clip'],'bounded leg IK',flush=True)
-        result,history,_=solve(model,clock,grounded,objects,names,anchors)
+        result,history,_=solve(model,clock,parent,objects,names,anchors,bounds)
         print('REPAIR_STAGE',clip['clip'],'restore wrists',flush=True)
         result=restore_wrists(model,result,objects,names,targets)
         print('REPAIR_STAGE',clip['clip'],'dense arm clearance',flush=True)
@@ -199,7 +222,8 @@ def main():
                 height,geom=support_height(model,v[:,:2],float(v[:,2].min())+.01)
                 pos=model.R@model.d.xpos[b]+model.t;pos[2]+=height+.0005-float(v[:,2].min())
                 newanchors[s]=(model.R.T@(pos-model.t),model.d.xmat[b].reshape(3,3).copy())
-            result,_,_=solve(model,clock,result,objects,names,newanchors)
+            bounds=pelvis_height_bounds(model,result,objects,names)
+            result,_,_=solve(model,clock,result,objects,names,newanchors,bounds)
             result=restore_wrists(model,result,objects,names,targets)
             result,extra=clear_arms(model,result,objects,names);clearance.extend(extra)
         print('REPAIR_STAGE',clip['clip'],'independent audit',flush=True)
@@ -220,6 +244,7 @@ def main():
         first,last=clip['contact_interval']
         grasp_deviations={s:float(max(np.linalg.norm(targets[s][i][0]-after[s][i][0]) for i in range(first,last+1))) for s in clip['active_hands']}
         report['clips'].append(dict(clip=clip['clip'],root_translation_world_m=(result[0,:3]-parent[0,:3]).tolist(),rigid_placement_trials=placement,
+             root_vertical_delta_range_m=[float((result[:,2]-parent[:,2]).min()),float((result[:,2]-parent[:,2]).max())],
              original_initial_sole_height_m={s:v['min_z_m'] for s,v in feet.items()},
              supports=supports,maximum_grasp_interval_wrist_deviation_m=grasp_deviations,
              kinematic_calibration_changes=model.calibration_changes,leg_ik_history=history,arm_clearance_history=clearance,
