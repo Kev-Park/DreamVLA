@@ -77,7 +77,7 @@ def main():
     receipt=dict(complete=False,started=time.time(),videos=[],evaluation_sha256=digest(args.evaluation/"report.json"),
         renderer_source_sha256=digest(__file__),
         method="Measured Isaac states replayed with joint interpolation and quaternion SLERP for 30-Hz visualization only",
-        scene="Original parametric room geometry/materials; no trajectory correction or additional dynamics",
+        scene="Authoritative parametric-room display cache; legacy XML static visuals removed. No trajectory correction or additional dynamics.",
         overlay="Green x-ray joint chains: exact G1 training reference. Cyan box: reference object bounds. Solid geometry: recorded policy state.",
         success_assessed=False)
     def save():
@@ -105,10 +105,6 @@ def main():
         root=pose_at(times,q[:,:7],clock)
         obj=pose_at(times,objects,clock)
         joints=np.stack([np.interp(clock,times,q[:,i]) for i in range(7,q.shape[1])],-1)
-        root[:,:3]=(root[:,:3]-t)@R
-        obj[:,:3]=(obj[:,:3]-t)@R
-        for pose in (root,obj):
-            pose[:,3:]=Rotation.from_matrix(R.T@Rotation.from_quat(pose[:,[4,5,6,3]]).as_matrix()).as_quat()[:,[3,0,1,2]]
         reference_file=args.references/source["reference"]
         assert digest(reference_file)==source["reference_sha256"]
         with np.load(reference_file) as z:
@@ -118,9 +114,6 @@ def main():
             refnames=z["body_joint_names"].tolist()+z["finger_joint_names"].tolist()
             refvalues=np.c_[z["body_joint_positions"],z["finger_joint_positions"]]
             refjoints=np.stack([np.interp(clock,z["time"],refvalues[:,refnames.index(n)]) for n in joint_names],-1)
-        for pose in (refroot,refobj):
-            pose[:,:3]=(pose[:,:3]-t)@R
-            pose[:,3:]=Rotation.from_matrix(R.T@Rotation.from_quat(pose[:,[4,5,6,3]]).as_matrix()).as_quat()[:,[3,0,1,2]]
         alternate=C+.85*V[:,0]+[0,0,.3]
         direction=aim-alternate;direction/=np.linalg.norm(direction)
         right=np.cross(direction,[0,0,1.]);right/=np.linalg.norm(right)
@@ -130,7 +123,16 @@ def main():
             "-threads","1","-f","rawvideo","-pix_fmt","bgr24","-"],timeout=120)
         originals=np.frombuffer(raw,np.uint8).reshape(-1,480,610,3)
         assert len(originals)==len(clock)
-        m=mj.MjModel.from_xml_path(str(scene));d=mj.MjData(m);reference=mj.MjData(m)
+        from tracker_visual_scene import build
+        cache=args.output/"visual_cache"/clip
+        if cache.exists():
+            m=mj.MjModel.from_xml_path(str(cache/'scene.xml'))
+            visual=json.loads((cache/'visual.json').read_text())
+        else:
+            m,visual=build(scene,scene.parent/'collision_scene_receipt.json',cache)
+            (cache/'visual.json').write_text(json.dumps(visual,indent=2))
+        R,t=np.eye(3),np.zeros(3)
+        d=mj.MjData(m);reference=mj.MjData(m)
         m.vis.global_.offwidth=610;m.vis.global_.offheight=480
         indices=[int(m.jnt_qposadr[m.joint(n).id]) for n in joint_names]
         oid=int(m.body_mocapid[m.body("demo_object").id]);assert oid>=0
@@ -194,9 +196,10 @@ def main():
             proxy=str(proxy.relative_to(args.output)),proxy_sha256=digest(proxy),
             source_scene_sha256=digest(scene),raw_state_sha256=case["data_sha256"],
             reference_sha256=digest(reference_file),
+            visual_scene=visual,
             peak_joint_speed_rad_s=float(np.abs(velocity).max()),
-            peak_native_replay_contact_depth_mm=float(max(depth)*1000),
-            contact_limitations="MuJoCo native replay contacts include intended foot/grasp contacts and do not certify complete collision coverage",
+            peak_native_replay_contact_depth_mm=None,
+            contact_limitations="Display-only room rebuilt from authoritative visual geometry. Physical contact diagnostics are reported separately; no replay collision certificate.",
             termination=case["termination"]))
         save()
         print("VIDEO_COMPLETE",name,len(clock),flush=True)
