@@ -80,6 +80,7 @@ def clear_arms(model,q,objects,names):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--references',type=Path,required=True)
     p.add_argument('--native-audit',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--clip',choices=[f'clip{i:02}' for i in range(1,7)],help='Independent clip shard for bounded parallel fitting')
     a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
     manifest=json.loads((a.references/'manifest.json').read_text());candidate=copy.deepcopy(manifest)
     refs=a.output/'references';states=a.output/'states';refs.mkdir();states.mkdir()
@@ -92,6 +93,8 @@ def main():
     def save():(a.output/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
     save()
     for k,clip in enumerate(manifest['clips']):
+        if a.clip and clip['clip']!=a.clip:continue
+        print('REPAIR_STAGE',clip['clip'],'load',flush=True)
         original=RegisteredModel(a.references,clip);clock,parent,objects,names=original.load()
         targets=wrists(original,parent,objects,names)
         amended=copy.deepcopy(clip);amended['kinematic_calibration']=calibration;model=RegisteredModel(a.references,amended)
@@ -108,9 +111,13 @@ def main():
             anchors[s]=(model.R.T@(pos-model.t),model.R.T@W)
         dz=-max(feet[s]['min_z_m']-supports[s]['height_m'] for s in feet)-.010
         grounded=parent.copy();grounded[:,2]+=dz
+        print('REPAIR_STAGE',clip['clip'],'bounded leg IK',flush=True)
         result,history,_=solve(model,clock,grounded,objects,names,anchors)
+        print('REPAIR_STAGE',clip['clip'],'restore wrists',flush=True)
         result=restore_wrists(model,result,objects,names,targets)
+        print('REPAIR_STAGE',clip['clip'],'dense arm clearance',flush=True)
         result,clearance=clear_arms(model,result,objects,names)
+        print('REPAIR_STAGE',clip['clip'],'independent audit',flush=True)
         metrics={}
         for label,q,which in [('parent',parent,original),('candidate',result,model)]:
             metrics[label]=audit(which,clock,q,objects,names,True)
@@ -135,6 +142,7 @@ def main():
         save();print('SUPPORT_REPAIR',clip['clip'],json.dumps(report['clips'][-1]),flush=True)
     candidate.update(status='support_repair_candidate_pending_review',training_started=False,
                      parent_manifest_sha256=report['parent_manifest_sha256'])
+    if a.clip:candidate['clips']=[c for c in candidate['clips'] if c['clip']==a.clip]
     (refs/'manifest.json').write_text(json.dumps(candidate,indent=2,allow_nan=False))
     rendering['complete']=True;(states/'report.json').write_text(json.dumps(rendering,indent=2))
     report.update(complete=True,finished=time.time());save()
