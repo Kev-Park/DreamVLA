@@ -38,6 +38,29 @@ try:
  import isaaclab.utils.math as math_utils
  cfg=parse_env_cfg('Isaac-Motion-Tracking-Reconstruction-v0',device=a.device,num_envs=6)
  cfg.seed=0;apply_sonic_physics_overrides(cfg);apply_hand_gain_override(cfg);apply_29dof_waist_override(cfg)
+ if a.protocol=='hold':
+  # Isolate grasp mechanics from approach and preexisting torso/leg overlap.
+  # The free object may contact only the two hands; this is never training physics.
+  from pxr import Usd,UsdPhysics
+  import omni.usd
+  original_spawn=cfg.scene.object.spawn.func
+  def spawn_isolated(prim_path,cfg,translation=None,orientation=None,**kwargs):
+   result=original_spawn(prim_path,cfg,translation=translation,orientation=orientation,**kwargs)
+   stage=omni.usd.get_context().get_stage();filtered=[]
+   for i in range(6):
+    root=f'/World/envs/env_{i}';objprim=stage.GetPrimAtPath(root+'/Object');robotprim=stage.GetPrimAtPath(root+'/Robot')
+    if not objprim.IsValid() or not robotprim.IsValid():continue
+    bodies=[p for p in Usd.PrimRange(robotprim,Usd.TraverseInstanceProxies()) if p.HasAPI(UsdPhysics.RigidBodyAPI)]
+    assert len(bodies)>20,'Robot body filter traversal incomplete'
+    targets=[p.GetPath() for p in bodies if '_hand_' not in p.GetName() and not p.GetName().endswith('_wrist_yaw_link')]
+    room=stage.GetPrimAtPath(root+'/Kitchen')
+    if room.IsValid():targets += [p.GetPath() for p in Usd.PrimRange(room,Usd.TraverseInstanceProxies()) if p.HasAPI(UsdPhysics.CollisionAPI)]
+    UsdPhysics.FilteredPairsAPI.Apply(objprim).CreateFilteredPairsRel().SetTargets(targets)
+    filtered.append(dict(env=i,excluded_pairs=len(targets)))
+   r['object_hand_isolation_filters']=filtered;print('HOLD_FILTERS',filtered,flush=True)
+   return result
+  cfg.scene.object.spawn.func=spawn_isolated
+  r['limitations'].append('Hold fixture filters object contacts with non-hand robot bodies and room. This is an externally supported hand-only diagnostic, not a task execution test.')
  env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped
  env.reset();robot,obj=env.scene['robot'],env.scene['object']
  body_names=list(env.motion_lib.joint_names);names=body_names+list(FINGER_NAMES)
