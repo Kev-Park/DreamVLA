@@ -135,7 +135,8 @@ def main():
         reference_model=mj.MjModel.from_xml_path(str(cache/'scene.xml'))
         from reference_diagnostics import calibrate_model
         if source.get('kinematic_calibration'):calibrate_model(reference_model,source['kinematic_calibration'])
-        if case.get('kinematic_calibration'):calibrate_model(m,case['kinematic_calibration'])
+        calibration=case.get('kinematic_calibration',source.get('kinematic_calibration'))
+        if calibration:calibrate_model(m,calibration)
         d=mj.MjData(m);reference=mj.MjData(reference_model)
         m.vis.global_.offwidth=610;m.vis.global_.offheight=480
         indices=[int(m.jnt_qposadr[m.joint(n).id]) for n in joint_names]
@@ -209,6 +210,7 @@ def main():
             source_scene_sha256=digest(scene),raw_state_sha256=case["data_sha256"],
             reference_sha256=digest(reference_file),
             visual_scene=visual,
+            robot_kinematic_calibration=calibration,
             peak_joint_speed_rad_s=float(np.abs(velocity).max()),
             peak_native_replay_contact_depth_mm=None,
             contact_limitations="Display-only room rebuilt from authoritative visual geometry. Physical contact diagnostics are reported separately; no replay collision certificate.",

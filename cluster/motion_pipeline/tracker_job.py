@@ -8,7 +8,7 @@ import sys
 import time
 
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument("mode",choices=("preflight","pilot","train","evaluate","support-check","grasp-check","kinematics-check","render"))
+parser.add_argument("mode",choices=("preflight","pilot","train","evaluate","support-check","grasp-check","grasp-hold","kinematics-check","render"))
 parser.add_argument("output",type=Path)
 parser.add_argument("--gpu",type=int,required=True)
 parser.add_argument("--sonic",type=Path)
@@ -61,9 +61,10 @@ try:
     if args.mode=="support-check":
         command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_support.py"),
                  "--assets",str(assets),"--output",str(args.output/"support"),*common]
-    elif args.mode=="grasp-check":
+    elif args.mode in ("grasp-check","grasp-hold"):
         command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_grasp_fixture.py"),
-                 "--assets",str(assets),"--output",str(args.output/"grasp"),*common]
+                 "--assets",str(assets),"--output",str(args.output/"grasp"),
+                 "--protocol","hold" if args.mode=="grasp-hold" else "moving",*common]
     elif args.mode=="kinematics-check":
         command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_fk_audit.py"),
                  "--assets",str(assets),"--output",str(args.output/"kinematics"),*common]
@@ -106,8 +107,8 @@ try:
         receipt=args.output/"review/report.json"
         if not receipt.is_file() or not json.loads(receipt.read_text()).get("complete"):
             result=1
-    if args.mode in ("support-check","grasp-check","kinematics-check","render") and result==0:
-        receipt=args.output/({"support-check":"support/report.json","grasp-check":"grasp/report.json","kinematics-check":"kinematics/report.json","render":"videos/render.json"}[args.mode])
+    if args.mode in ("support-check","grasp-check","grasp-hold","kinematics-check","render") and result==0:
+        receipt=args.output/({"support-check":"support/report.json","grasp-check":"grasp/report.json","grasp-hold":"grasp/report.json","kinematics-check":"kinematics/report.json","render":"videos/render.json"}[args.mode])
         if not receipt.is_file() or not json.loads(receipt.read_text()).get("complete"):
             result=1
     if args.mode=="evaluate" and result==0:

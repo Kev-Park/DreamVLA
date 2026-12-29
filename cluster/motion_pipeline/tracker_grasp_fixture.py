@@ -16,13 +16,14 @@ from isaaclab.app import AppLauncher
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--assets',type=Path,required=True)
 p.add_argument('--output',type=Path,required=True)
+p.add_argument('--protocol',choices=['moving','hold'],default='moving')
 AppLauncher.add_app_launcher_args(p)
 a=p.parse_args();os.environ['HS_RECONSTRUCTION_ASSETS']=str(a.assets.resolve())
 launcher=AppLauncher(a);app=launcher.app;env=None
 a.output.mkdir(parents=True,exist_ok=False)
 r=dict(complete=False,started=time.time(),cases=[],success_assessed=False,
     assets_path=str(a.assets.resolve()),assets_sha256=hashlib.sha256(a.assets.read_bytes()).hexdigest(),
-    purpose=__doc__,closure_biases_rad=[0.,.05,.10,.20],
+    purpose=__doc__,protocol=a.protocol,closure_biases_rad=[0.,.05,.10,.20],
     limitations=['Root and 29 body joints are externally prescribed at each physics step.',
                  'Finger net contact forces include the room and other bodies, not object-only forces.',
                  'A failed fixture requires debugging before inferring synthesis or policy limitations.'])
@@ -46,16 +47,27 @@ try:
  manifest=env.motion_lib.manifest;lengths=torch.tensor([c['last_timestamp_s'] for c in manifest['clips']],device=env.device)[env.motion_ids]
  ids=torch.arange(6,device=env.device);dt=env.physics_dt
  maxsteps=int((lengths.max().item()+.5)/dt)
+ if a.protocol=='hold':maxsteps=int(1.2/dt)
+ hold_times=torch.tensor([(c['contact_interval'][0]+c['contact_interval'][1])/60 for c in manifest['clips']],device=env.device)[env.motion_ids]
  sensor=env.scene['contact_forces']
  contactids=[i for i,n in enumerate(sensor.body_names) if 'hand_' in n]
  r['finger_dof_properties']={k:getattr(robot.data,k)[:,fingers].cpu().tolist() for k in ['joint_stiffness','joint_damping','joint_effort_limits']}
  r['joint_names']=names;r['body_force_source']='External state prescription; reactions not accounted for.';save()
  for bias in r['closure_biases_rad']:
   env.reset();frames=[]
+  if a.protocol=='hold':
+   initial=env.motion_lib.get_motion_state(env.motion_ids,hold_times)
+   robot.write_root_pose_to_sim(torch.cat([initial['root_pos']+env.scene.env_origins,initial['root_rot']],dim=-1))
+   robot.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
+   joints=torch.cat([initial['dof_pos'],initial['finger_pos']],dim=-1)
+   robot.write_joint_state_to_sim(joints,torch.zeros_like(joints),joint_ids=allidx)
+   object_pose=initial['object_poses'].clone();object_pose[:,:3]+=env.scene.env_origins
+   obj.write_root_pose_to_sim(object_pose);obj.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
+   env.sim.forward();env.scene.update(dt=dt)
   for step in range(maxsteps+1):
-   stamp=step*dt;clock=torch.minimum(torch.full((6,),stamp,device=env.device),lengths)
+   stamp=step*dt;clock=hold_times if a.protocol=='hold' else torch.minimum(torch.full((6,),stamp,device=env.device),lengths)
    state=env.motion_lib.get_motion_state(env.motion_ids,clock)
-   later=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+dt,lengths))
+   later=state if a.protocol=='hold' else env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+dt,lengths))
    close=torch.full((6,6),float(np.arctanh(bias/.25)) if bias else 0.,device=env.device)
    target=closure_residual_targets(state['finger_pos'],close,lower,upper)
    if step%4==0:
@@ -74,14 +86,15 @@ try:
    env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
    if step%400==0:print('FIXTURE_PROGRESS',bias,step,maxsteps,flush=True)
   for i,clip in enumerate(manifest['clips']):
-   eid=int((env.motion_ids==i).nonzero()[0,0]);end=clip['last_timestamp_s']+.4
+   eid=int((env.motion_ids==i).nonzero()[0,0]);end=1.2 if a.protocol=='hold' else clip['last_timestamp_s']+.4
    data={k:np.stack([x[k][eid] for x in frames if x['time']<=end]) for k in frames[0] if k!='time'}
    data['time']=np.array([x['time'] for x in frames if x['time']<=end]);data['joint_names']=np.array(names)
    path=a.output/(clip['clip']+'_closure_'+str(bias).replace('.','p')+'.npz');np.savez(path,**data)
-   mask=(data['time']>=clip['contact_interval'][0]/30)&(data['time']<=clip['last_timestamp_s'])
+   mask=data['time']>=.2 if a.protocol=='hold' else (data['time']>=clip['contact_interval'][0]/30)&(data['time']<=clip['last_timestamp_s'])
    errors=np.linalg.norm(data['object_pose_wxyz'][:,:3]-data['reference_object'][:,:3],axis=1)
    row=dict(clip=clip['clip'],closure_bias_rad=bias,data=path.name,sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
        maximum_object_lift_from_initial_m=float(data['object_pose_wxyz'][:,2].max()-data['object_pose_wxyz'][0,2]),
+       maximum_object_drop_from_initial_m=float(data['object_pose_wxyz'][0,2]-data['object_pose_wxyz'][:,2].min()),
        mean_object_error_during_contact_m=float(errors[mask].mean()),final_object_error_m=float(errors[-1]),
        maximum_finger_torque_Nm=float(abs(data['finger_torque']).max()),
        mean_target_finger_error_during_contact_rad=float(abs(data['finger_actual'][mask]-data['finger_target'][mask]).mean()),
