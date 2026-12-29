@@ -48,6 +48,13 @@ class Problem:
   root=self.model.R.T if self.model.belongs(body,self.model.root) else np.zeros((3,3))
   return np.c_[root,P[:,self.dofs]],np.c_[np.zeros((3,3)),A[:,self.dofs]]
 
+ def margin(self,ga,gb):
+  kinds=[self.model.kinds[g] for g in [ga,gb]]
+  bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in [ga,gb]]
+  if 'room' in kinds and any('ankle' in n for n in bodies):return .00015
+  if 'object' in kinds and any(any(n.startswith(s+'_') and ('hand' in n or 'wrist' in n) for s in self.model.clip['active_hands']) for n in bodies):return .00015
+  return .002
+
  def value(self,v,i,jacobian=False):
   self.pose(v,i);rows=[];jac=[]
   for b,(p,B) in self.anchor.items():
@@ -60,12 +67,12 @@ class Problem:
   rows.append(self.reg*(v-self.seed[i,self.indices]));jac.append(np.diag(self.reg))
   for ga,gb in sorted(self.pairs):
    points=np.zeros(6);gap=mj.mj_geomDistance(self.m,self.d,ga,gb,.04,points)
-   rows.append(np.array([8*min(0.,gap-.00012)]))
+   margin=self.margin(ga,gb);rows.append(np.array([100*min(0.,gap-margin)]))
    grad=np.zeros(32)
-   if gap<.00012 and abs(gap)>1e-9:
+   if gap<margin and abs(gap)>1e-9:
     n=(points[3:]-points[:3])/gap
     if n@(self.d.geom_xpos[gb]-self.d.geom_xpos[ga])<0:n=-n
-    Pa,_=self.spatial(int(self.m.geom_bodyid[ga]),points[:3]);Pb,_=self.spatial(int(self.m.geom_bodyid[gb]),points[3:]);grad=8*n@(Pb-Pa)
+    Pa,_=self.spatial(int(self.m.geom_bodyid[ga]),points[:3]);Pb,_=self.spatial(int(self.m.geom_bodyid[gb]),points[3:]);grad=100*n@(Pb-Pa)
    jac.append(grad[None,:])
   return np.vstack(jac) if jacobian else np.concatenate(rows)
 
@@ -104,11 +111,11 @@ class Problem:
   dense=sorted(self.dense);gaps=[];gradients=[]
   for i,u,ga,gb in dense:
    self.dense_pose(Q,i,u);points=np.zeros(6);gap=mj.mj_geomDistance(self.m,self.d,ga,gb,.04,points)
-   gaps.append(20*min(0.,gap-.00015));grad=np.zeros(32)
-   if gap<.00015 and abs(gap)>1e-9:
+   margin=self.margin(ga,gb);gaps.append(200*min(0.,gap-margin));grad=np.zeros(32)
+   if gap<margin and abs(gap)>1e-9:
     n=(points[3:]-points[:3])/gap
     if n@(self.d.geom_xpos[gb]-self.d.geom_xpos[ga])<0:n=-n
-    Pa,_=self.spatial(int(self.m.geom_bodyid[ga]),points[:3]);Pb,_=self.spatial(int(self.m.geom_bodyid[gb]),points[3:]);grad=20*n@(Pb-Pa)
+    Pa,_=self.spatial(int(self.m.geom_bodyid[ga]),points[:3]);Pb,_=self.spatial(int(self.m.geom_bodyid[gb]),points[3:]);grad=200*n@(Pb-Pa)
    gradients.append(grad)
   if not jacobian:
    rows=[np.concatenate(frame),np.asarray(gaps)]
@@ -131,8 +138,8 @@ class Problem:
    if not self.dense:break
    start=np.clip(Q[:,self.indices],self.low+1e-12,self.high-1e-12).ravel()
    fit=least_squares(lambda v:self.global_value(v,Q),start,jac=lambda v:self.global_value(v,Q,True),
-      bounds=(self.low.ravel(),self.high.ravel()),method='trf',tr_solver='lsmr',
-      tr_options={'regularize':True,'maxiter':120},max_nfev=35,ftol=1e-9,xtol=1e-9,gtol=1e-8)
+      bounds=(self.low.ravel(),self.high.ravel()),method='trf',tr_solver='lsmr',x_scale='jac',
+      tr_options={'regularize':True,'maxiter':400},max_nfev=60,ftol=1e-10,xtol=1e-10,gtol=1e-9)
    Q[:,self.indices]=fit.x.reshape(-1,32)
    history.append(dict(global_round=outer,dense_constraints=len(self.dense),evaluations=fit.nfev,cost=float(fit.cost),status=str(fit.message)))
    print('GLOBAL_CONTACT_SOLVE',outer,'EVALUATIONS',fit.nfev,'COST',fit.cost,flush=True)
@@ -192,9 +199,19 @@ def main():
  def save():(a.output/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
  save();problem=Problem(model,parent,seed,objects,names,targets)
  if a.interpolation_only:
+  for feature in seed_report.get('dense_constraint_features',[]):problem.dense.add(tuple(feature));problem.pairs.add(tuple(feature[2:]))
+  # Retain previously identified unsafe interpolation regions when refining
+  # an older receipt that predates explicit feature serialization.
+  previous=seed_report.get('initialization',{})
+  if not problem.dense and previous.get('path'):
+   path=Path(previous['path']);assert digest(path)==previous['sha256']
+   with np.load(path) as z:
+    np.testing.assert_array_equal(clock,z['time']);problem.add_dense(z['qpos'])
   history=[];result=problem.global_refine(seed.copy(),history)
  else:result,history=problem.solve()
  report['interpolation_only']=a.interpolation_only
+ report['dense_constraint_features']=[list(v) for v in sorted(problem.dense)]
+ report['clearance_targets_m']=dict(unintended=.002,feet_and_intended_hand_object=.00015)
  metrics={};cases=[]
  for label,Q,which in [('parent',parent,original),('candidate',result,model)]:
   metrics[label]=audit(which,clock,Q,objects,names,True);file=states/(name+'_'+label+'.npz')
