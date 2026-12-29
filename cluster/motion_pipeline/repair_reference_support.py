@@ -11,6 +11,24 @@ from .stance_lock import temporal_cost
 from locality_ik import LocalityIK
 
 
+def support_height(model,xy,sole_height):
+    """Find a horizontal modeled support below this foot, not an assumed z=0."""
+    from scipy.spatial import ConvexHull
+    options=[]
+    for g,kind in enumerate(model.kinds):
+        if kind!='room' or not model.enabled(g):continue
+        try:points=model.vertices(g)
+        except ValueError:continue
+        top=float(points[:,2].max())
+        if top>sole_height+.001:continue
+        face=points[points[:,2]>top-1e-7,:2]
+        if len(face)<3 or np.linalg.matrix_rank(face-face[0])<2:continue
+        hull=ConvexHull(face)
+        if (hull.equations[:,:2]@xy+hull.equations[:,2]<=1e-6).all():options.append((top,model.m.geom(g).name))
+    if not options:raise ValueError('No modeled horizontal support under foot')
+    return max(options)
+
+
 def wrists(model,q,objects,names):
     result={s:[] for s in ['left','right']}
     for i,row in enumerate(q):
@@ -77,16 +95,18 @@ def main():
         original=RegisteredModel(a.references,clip);clock,parent,objects,names=original.load()
         targets=wrists(original,parent,objects,names)
         amended=copy.deepcopy(clip);amended['kinematic_calibration']=calibration;model=RegisteredModel(a.references,amended)
-        model.pose(parent[0],objects[0],names);feet=model.feet_state();anchors={}
+        model.pose(parent[0],objects[0],names);feet=model.feet_state();anchors={};supports={}
         for s,b in model.ankles.items():
             B=model.R@model.d.xmat[b].reshape(3,3);forward=B[:,0].copy();forward[2]=0;forward/=np.linalg.norm(forward)
             W=np.column_stack([forward,np.cross([0,0,1.],forward),[0,0,1.]])
             pos=model.R@model.d.xpos[b]+model.t
+            height,geom=support_height(model,pos[:2],feet[s]['min_z_m'])
+            supports[s]=dict(height_m=height,geom=geom)
             vertices=np.concatenate([model.vertices(g) for g in model.feet[s]])
             flat=(vertices-pos)@B@W.T+pos
-            pos[2]+=.0005-float(flat[:,2].min())
+            pos[2]+=height+.0005-float(flat[:,2].min())
             anchors[s]=(model.R.T@(pos-model.t),model.R.T@W)
-        dz=-max(v['min_z_m'] for v in feet.values())-.010
+        dz=-max(feet[s]['min_z_m']-supports[s]['height_m'] for s in feet)-.010
         grounded=parent.copy();grounded[:,2]+=dz
         result,history,_=solve(model,clock,grounded,objects,names,anchors)
         result=restore_wrists(model,result,objects,names,targets)
@@ -105,8 +125,11 @@ def main():
             repair_parent_sha256=clip['reference_sha256'],coherent_root_translation_world_m=[0.,0.,float(dz)])
         after=wrists(model,result,objects,names)
         deviations={s:float(max(np.linalg.norm(p-q) for (p,_),(q,_) in zip(targets[s],after[s]))) for s in targets}
+        first,last=clip['contact_interval']
+        grasp_deviations={s:float(max(np.linalg.norm(targets[s][i][0]-after[s][i][0]) for i in range(first,last+1))) for s in clip['active_hands']}
         report['clips'].append(dict(clip=clip['clip'],root_translation_world_m=[0.,0.,float(dz)],
              original_initial_sole_height_m={s:v['min_z_m'] for s,v in feet.items()},
+             supports=supports,maximum_grasp_interval_wrist_deviation_m=grasp_deviations,
              kinematic_calibration_changes=model.calibration_changes,leg_ik_history=history,arm_clearance_history=clearance,
              maximum_world_wrist_deviation_m=deviations,metrics=metrics))
         save();print('SUPPORT_REPAIR',clip['clip'],json.dumps(report['clips'][-1]),flush=True)
