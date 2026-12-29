@@ -152,14 +152,36 @@ def rigid_placement(model,q,objects,names,clock):
                 robot=a if ka=='robot' else b
             body=model.m.body(model.m.geom_bodyid[robot]).name
             if any(w in body for w in ('shoulder','elbow','wrist','hand')):continue
-            n=model.R@c.frame[:3]*(1. if robot==b else -1.);norm=np.linalg.norm(n[:2])
-            if norm<.15:continue
-            direction=n[:2]/norm;depth=float(-c.dist+.001)/norm
+            # A nearest vertical normal cannot offer a horizontal escape from
+            # a tabletop, and opposite crate rails can yield contradictory
+            # local normals. Select a consistent conservative XY separation
+            # branch from the actual convex projections, preferring retreat.
+            from scipy.spatial import ConvexHull
+            def points(g):
+                try:return model.vertices(g)[:,:2]
+                except ValueError:
+                    from itertools import product
+                    local=np.array(list(product((-1.,1.),repeat=3)))*model.m.geom_aabb[g,3:]+model.m.geom_aabb[g,:3]
+                    return ((local@model.d.geom_xmat[g].reshape(3,3).T+model.d.geom_xpos[g])@model.R.T+model.t)[:,:2]
+            fixed_geom=b if robot==a else a
+            moving=points(robot)
+            fixed=np.concatenate([points(g) for g in model.object_geoms]) if model.kinds[fixed_geom]=='object' else points(fixed_geom)
+            hulls=[ConvexHull(v) for v in [moving,fixed]]
+            axes=np.r_[hulls[0].equations[:,:2],hulls[1].equations[:,:2]]
+            center=(model.R@model.d.xpos[model.root]+model.t)[:2]
+            retreat=center-fixed.mean(0);retreat/=max(np.linalg.norm(retreat),1e-12)
+            options=[]
+            for axis in axes:
+                ma,mb=moving@axis,fixed@axis
+                for direction,depth in [(axis,float(mb.max()-ma.min()+.001)),(-axis,float(ma.max()-mb.min()+.001))]:
+                    if depth>0 and direction@retreat>.2:options.append((depth/(.5+.5*float(direction@retreat)),depth,direction))
+            if not options:continue
+            _,depth,direction=min(options,key=lambda v:v[0])
             key=int(round(np.arctan2(direction[1],direction[0])*24/np.pi))
             if key not in planes or depth>planes[key][1]:planes[key]=(direction,depth,body)
     if not planes:return np.zeros(2),dict(status='no_eligible_horizontal_rigid_planes')
     A=np.array([v[0] for v in planes.values()]);b=np.array([v[1] for v in planes.values()])
-    fit=minimize(lambda x:(.5*x@x,x),np.zeros(2),jac=True,method='SLSQP',bounds=[(-.08,.08)]*2,
+    fit=minimize(lambda x:(.5*x@x,x),np.zeros(2),jac=True,method='SLSQP',bounds=[(-.12,.12)]*2,
         constraints=[dict(type='ineq',fun=lambda x:A@x-b,jac=lambda x:A)],options=dict(maxiter=100,ftol=1e-13))
     info=dict(status=str(fit.message),success=bool(fit.success),planes=[dict(direction=v[0].tolist(),minimum_translation_m=v[1],body=v[2]) for v in planes.values()])
     if not fit.success or (A@fit.x-b).min() < -1e-6:return np.zeros(2),info
