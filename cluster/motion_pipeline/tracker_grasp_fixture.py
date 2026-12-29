@@ -69,6 +69,14 @@ try:
    return spawn
   cfg.scene.robot.spawn.func=isolated_spawn(cfg.scene.robot.spawn.func,'Robot')
   cfg.scene.kitchen.spawn.func=isolated_spawn(cfg.scene.kitchen.spawn.func,'Kitchen')
+  import isaaclab.sim as sim
+  from isaaclab.assets import RigidObjectCfg
+  cfg.scene.grip_support=RigidObjectCfg(prim_path='{ENV_REGEX_NS}/GripSupport',
+      spawn=sim.CuboidCfg(size=(1.,1.,.02),rigid_props=sim.RigidBodyPropertiesCfg(kinematic_enabled=True,disable_gravity=True),
+          collision_props=sim.CollisionPropertiesCfg(),mass_props=sim.MassPropertiesCfg(mass=1000.),
+          physics_material=sim.RigidBodyMaterialCfg(static_friction=.5,dynamic_friction=.5,restitution=0.)),
+      init_state=RigidObjectCfg.InitialStateCfg(pos=(0.,0.,-5.)))
+  r['hold_preload']=dict(duration_s=.3,method='Object rests on a temporary kinematic support while fingers close. Support is withdrawn; object pose and velocity are never reset after initial placement.')
   r['limitations'].append('Hold fixture disables non-hand robot colliders and room colliders before physics initialization. Global floor is a fall catch. No articulation-root pair filters are used. This is not training physics.')
  env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped
  env.reset();robot,obj=env.scene['robot'],env.scene['object']
@@ -79,7 +87,7 @@ try:
  manifest=env.motion_lib.manifest;lengths=torch.tensor([c['last_timestamp_s'] for c in manifest['clips']],device=env.device)[env.motion_ids]
  ids=torch.arange(6,device=env.device);dt=env.physics_dt
  maxsteps=int((lengths.max().item()+.5)/dt)
- if a.protocol=='hold':maxsteps=int(1.2/dt)
+ if a.protocol=='hold':maxsteps=int(1.5/dt)
  hold_times=torch.tensor([(c['contact_interval'][0]+c['contact_interval'][1])/60 for c in manifest['clips']],device=env.device)[env.motion_ids]
  sensor=env.scene['contact_forces']
  contactids=[i for i,n in enumerate(sensor.body_names) if 'hand_' in n]
@@ -96,12 +104,24 @@ try:
   robot.write_root_pose_to_sim(pose);robot.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
   robot.write_joint_state_to_sim(joints,torch.zeros_like(joints),joint_ids=allidx)
   robot.set_joint_position_target(joints,joint_ids=allidx)
-  object_pose=initial['object_poses'].clone();control=[]
+  object_pose=initial['object_poses'].clone();control=[];support_pose=torch.zeros((6,7),device=env.device);support_pose[:,3]=1.
   references=Path(json.loads(a.assets.read_text())['reference_dir'])
   for i,clip in enumerate(manifest['clips']):
    eid=int((env.motion_ids==i).nonzero()[0,0]);model=RegisteredModel(references,clip)
    q=np.r_[initial['root_pos'][eid].cpu().numpy(),initial['root_rot'][eid].cpu().numpy(),joints[eid].cpu().numpy()]
    model.pose(q,initial['object_poses'][eid].cpu().numpy(),names,collisions=False)
+   bottom=[]
+   for gid in model.object_geoms:
+    typ=model.m.geom_type[gid]
+    if typ in (5,3):
+     # MuJoCo cylinder/capsule: exact support along world vertical.
+     axis=model.R@model.d.geom_xmat[gid].reshape(3,3)[:,2]
+     center=model.R@model.d.geom_xpos[gid]+model.t;radius,half=model.m.geom_size[gid,:2]
+     value=center[2]-abs(axis[2])*half-(radius if typ==3 else radius*np.sqrt(max(0.,1-axis[2]**2)))
+     bottom.append(value)
+    else:bottom.append(float(model.vertices(gid)[:,2].min()))
+   support_pose[eid,:3]=initial['object_poses'][eid,:3]+env.scene.env_origins[eid]
+   support_pose[eid,2]=min(bottom)-.0102+env.scene.env_origins[eid,2]
    finger=next(g for g in model.hands['right']['index'] if model.m.body(model.m.geom_bodyid[g]).name.endswith('_1_link'))
    part=max(model.object_geoms,key=lambda g:model.m.geom_rbound[g])
    shift=model.R@(model.d.geom_xpos[finger]-model.d.geom_xpos[part])
@@ -126,9 +146,14 @@ try:
    robot.write_joint_state_to_sim(joints,torch.zeros_like(joints),joint_ids=allidx)
    object_pose=initial['object_poses'].clone();object_pose[:,:3]+=env.scene.env_origins
    obj.write_root_pose_to_sim(object_pose);obj.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
+   env.scene['grip_support'].write_root_pose_to_sim(support_pose)
+   env.scene['grip_support'].write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
    env.sim.forward();env.scene.update(dt=dt)
   for step in range(maxsteps+1):
-   stamp=step*dt;clock=hold_times if a.protocol=='hold' else torch.minimum(torch.full((6,),stamp,device=env.device),lengths)
+   stamp=step*dt-(.3 if a.protocol=='hold' else 0.);clock=hold_times if a.protocol=='hold' else torch.minimum(torch.full((6,),stamp,device=env.device),lengths)
+   if a.protocol=='hold' and abs(stamp)<dt/2:
+    withdrawn=support_pose.clone();withdrawn[:,2]-=2.
+    env.scene['grip_support'].write_root_pose_to_sim(withdrawn)
    state=env.motion_lib.get_motion_state(env.motion_ids,clock)
    later=state if a.protocol=='hold' else env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+dt,lengths))
    close=torch.full((6,6),float(np.arctanh(bias/.25)) if bias else 0.,device=env.device)
