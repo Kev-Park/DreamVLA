@@ -18,7 +18,7 @@ def generate(references,number,output):
     class Adapter:
         def __init__(self):
             self.m,self.d,self.mj=model.m,model.d,mj;self.names=[self.m.joint(j).name for j in range(self.m.njnt)]
-            self.parent=raw[None];self.obj=model.object_geoms;self.active=clip['active_hands'];self.hand={s:np.concatenate(list(model.hands[s].values())) for s in self.active}
+            self.parent=raw[None];self.obj=model.object_geoms;self.active=clip['active_hands'];self.hand={s:np.concatenate(list(model.hands[s].values())).tolist() for s in self.active}
             self.track=pos[None]
         def pose(self,x,i,_):
             self.d.qpos[:]=x[i];self.d.mocap_pos[model.mocap]=pos;self.d.mocap_quat[model.mocap]=quat;mj.mj_fwdPosition(self.m,self.d)

@@ -187,6 +187,7 @@ def main():
                         raise ValueError("Blank reconstruction panel")
                     panels.append(overlay_reference(cv2.cvtColor(image,cv2.COLOR_RGB2BGR),reference_model,reference,R,t,position,rotation,K))
                 captions=("Source video","Replay + green G1 reference","Alternate + reference") if freeze is None else (f"Held source @ {freeze:.2f}s","Static grip fixture; prescribed body","Alternate fixture; prescribed body")
+                if case.get('review_note'):captions=(captions[0],case['review_note'],case['review_note'])
                 for panel,text in zip(panels,captions):
                     cv2.rectangle(panel,(0,0),(610,27),(0,0,0),-1)
                     cv2.putText(panel,f"{clip} {label} | {stamp:.2f}s | {text}",(5,19),0,.45,(255,255,255),1)
