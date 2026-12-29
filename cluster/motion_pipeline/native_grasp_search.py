@@ -6,6 +6,7 @@ execution. All object motion after initialization is simulated.
 """
 from pathlib import Path
 import hashlib,json
+import os
 import numpy as np
 import torch
 
@@ -23,6 +24,14 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     object_initial=initial['object_poses'].clone();object_initial[:,:3]+=env.scene.env_origins
     low=np.r_[np.full(6,-.12),np.full(2,-.45)];high=np.r_[np.full(6,.24),np.full(2,.45)]
     means=np.tile(np.r_[np.full(6,.13),0.,0.],(6,1));std=np.tile(np.r_[np.full(6,.10),.24,.24],(6,1))
+    settings=json.loads(Path(os.environ['HS_RECONSTRUCTION_ASSETS']).read_text()).get('grasp_search_geometry')
+    planner=None
+    if settings:
+        from native_grasp_geometry import GeometryPlanner
+        planner=GeometryPlanner(env,initial,body,fingers,settings['parent_report'])
+        low=np.r_[low,planner.lower];high=np.r_[high,planner.upper]
+        means=np.c_[np.array([c['profile_rad'][:8] for c in planner.previous['cases']]),np.zeros((6,4))]
+        std=np.tile(np.r_[np.full(6,.065),.12,.12,.018,.012,.018,.35],(6,1))
     best=[None]*6;baseline=[None]*6
     report.update(search_algorithm='Seeded cross-entropy search: 8 candidates per clip in parallel, 8 bounded rounds; incumbent retained.',
        search_seed=291229,search_environments=n,search_history=[],cases=[],
@@ -32,14 +41,21 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
           'Reference thumb-opposition changes and closure profiles are diagnostic proposals only; production inputs/controller are unchanged.',
           'No arm/wrist geometry search in this control-space experiment.'])
     def save(): (output/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
+    if planner:
+        report.update(search_geometry=planner.provenance,parent_search_report=settings['parent_report'],baseline_definition='Prior digit-search controls with settled-grasp registration, zero wrist perturbation.',
+          search_variables=report['search_variables']+planner.variable_names,search_limits_rad_or_m=dict(lower=low.tolist(),upper=high.tolist()))
     save()
     for iteration in range(8):
-        profiles=np.zeros((n,8))
+        profiles=np.zeros((n,len(low)))
         for clip,ids in enumerate(groups):
-            samples=np.clip(rng.normal(means[clip],std[clip],size=(8,8)),low,high)
+            samples=np.clip(rng.normal(means[clip],std[clip],size=(8,len(low))),low,high)
             if iteration==0:
-                samples[:6]=0.
-                for j,bias in enumerate([0.,.05,.10,.15,.20,.235]):samples[j,:6]=bias
+                if planner:
+                    samples=np.tile(means[clip],(8,1))
+                    samples[:,8:]=np.array([[0,0,0,0],[0,0,0,.5],[0,0,0,-.5],[-.025,0,0,0],[-.025,0,0,.5],[-.025,0,0,-.5],[-.045,0,0,.7],[-.045,0,0,-.7]])
+                else:
+                    samples[:6]=0.
+                    for j,bias in enumerate([0.,.05,.10,.15,.20,.235]):samples[j,:6]=bias
             else:
                 samples[0]=best[clip]['profile_rad'];samples[1]=means[clip]
             active=env.motion_lib.manifest['clips'][clip]['active_hands']
@@ -50,9 +66,14 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         reference=initial['finger_pos'].clone();reference[:,0]+=controls[:,6];reference[:,7]+=controls[:,7]
         commands=torch.atanh(torch.clamp(controls[:,:6]/.25,-.999,.999))
         targets=closure_residual_targets(reference,commands,lower,upper)
+        geometry=None;episode_joints=fixed_joints;episode_body=initial['dof_pos']
+        if planner:
+            planned,geometry=planner.plan(profiles)
+            episode_joints=torch.as_tensor(planned[:,7:],device=device,dtype=fixed_joints.dtype)
+            episode_body=episode_joints[:,:29]
         env.reset();robot.write_root_pose_to_sim(fixed_root)
         robot.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
-        robot.write_joint_state_to_sim(fixed_joints,torch.zeros_like(fixed_joints),joint_ids=allidx)
+        robot.write_joint_state_to_sim(episode_joints,torch.zeros_like(episode_joints),joint_ids=allidx)
         robot.set_joint_position_target(targets,joint_ids=fingers)
         obj.write_root_pose_to_sim(object_initial);obj.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
         support=env.scene['grip_support'];support.write_root_pose_to_sim(support_pose)
@@ -70,8 +91,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy()))
             if step==int(round(2.3/dt)):break
             robot.write_root_pose_to_sim(fixed_root);robot.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
-            robot.write_joint_state_to_sim(initial['dof_pos'],torch.zeros_like(initial['dof_pos']),joint_ids=body)
-            robot.set_joint_position_target(initial['dof_pos'],joint_ids=body);robot.set_joint_position_target(targets,joint_ids=fingers)
+            robot.write_joint_state_to_sim(episode_body,torch.zeros_like(episode_body),joint_ids=body)
+            robot.set_joint_position_target(episode_body,joint_ids=body);robot.set_joint_position_target(targets,joint_ids=fingers)
             env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
         times=np.array([f['time'] for f in frames]);poses=np.stack([f['object_pose_wxyz'] for f in frames]);qposes=np.stack([f['qpos'] for f in frames]);torques=np.stack([f['finger_torque'] for f in frames])
         free=times>=.2;expected=initial['object_poses'].cpu().numpy()
@@ -79,6 +100,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         angle=2*np.arccos(np.clip(abs((poses[:,:,3:]*expected[None,:,3:]).sum(-1)),0.,1.))
         drop=np.maximum(0.,expected[:,2]-poses[free,:,2].min(0))
         score=error[free].mean(0)+2*drop+.03*angle[free].mean(0)
+        if geometry:score+=np.array([0. if g['valid'] else 1000.+g['initial_penetration_m']*1000 for g in geometry])
         for clip,ids in enumerate(groups):
             ordered=ids[np.argsort(score[ids])];elite=profiles[ordered[:3]]
             means[clip]=.4*means[clip]+.6*elite.mean(0);std[clip]=np.maximum(.02,.6*std[clip]+.4*elite.std(0))
@@ -88,6 +110,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     peak_finger_torque_Nm=float(abs(torques[:,eid]).max()),
                     retained_fraction=float(((error[free,eid]<.015)&(angle[free,eid]<.25)).mean()))
                 report['search_history'].append(row)
+                if geometry:row['geometry']=geometry[eid]
                 if (iteration==0 and eid==ids[0]) or best[clip] is None or score[eid]<best[clip]['cost']:
                     label='baseline' if iteration==0 and eid==ids[0] else 'best'
                     path=output/f"{row['clip']}_{label}.npz"
