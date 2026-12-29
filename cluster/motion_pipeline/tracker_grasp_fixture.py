@@ -85,6 +85,37 @@ try:
  contactids=[i for i,n in enumerate(sensor.body_names) if 'hand_' in n]
  r['finger_dof_properties']={k:getattr(robot.data,k)[:,fingers].cpu().tolist() for k in ['joint_stiffness','joint_damping','joint_effort_limits']}
  r['joint_names']=names;r['body_force_source']='External state prescription; reactions not accounted for.';save()
+ if a.protocol=='hold':
+  # Positive control: overlap one actual object collision-part center with an
+  # index-pad collision-part center. Zero contact response invalidates a hold
+  # inference; it may expose filtering or shape-import problems.
+  from reference_diagnostics import RegisteredModel
+  initial=env.motion_lib.get_motion_state(env.motion_ids,hold_times)
+  pose=torch.cat([initial['root_pos']+env.scene.env_origins,initial['root_rot']],dim=-1)
+  joints=torch.cat([initial['dof_pos'],initial['finger_pos']],dim=-1)
+  robot.write_root_pose_to_sim(pose);robot.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
+  robot.write_joint_state_to_sim(joints,torch.zeros_like(joints),joint_ids=allidx)
+  robot.set_joint_position_target(joints,joint_ids=allidx)
+  object_pose=initial['object_poses'].clone();control=[]
+  references=Path(json.loads(a.assets.read_text())['reference_dir'])
+  for i,clip in enumerate(manifest['clips']):
+   eid=int((env.motion_ids==i).nonzero()[0,0]);model=RegisteredModel(references,clip)
+   q=np.r_[initial['root_pos'][eid].cpu().numpy(),initial['root_rot'][eid].cpu().numpy(),joints[eid].cpu().numpy()]
+   model.pose(q,initial['object_poses'][eid].cpu().numpy(),names,collisions=False)
+   finger=next(g for g in model.hands['right']['index'] if model.m.body(model.m.geom_bodyid[g]).name.endswith('_1_link'))
+   part=max(model.object_geoms,key=lambda g:model.m.geom_rbound[g])
+   shift=model.R@(model.d.geom_xpos[finger]-model.d.geom_xpos[part])
+   object_pose[eid,:3]+=torch.tensor(shift,device=env.device,dtype=object_pose.dtype)
+   control.append(dict(clip=clip['clip'],env_id=eid,object_geom=model.m.geom(part).name,finger_geom=model.m.geom(finger).name,initial_object_translation_m=shift.tolist()))
+  object_pose[:,:3]+=env.scene.env_origins;obj.write_root_pose_to_sim(object_pose);obj.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
+  env.sim.forward();env.scene.update(dt=dt);peak=torch.zeros(6,device=env.device)
+  for _ in range(20):
+   robot.write_root_pose_to_sim(pose);robot.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
+   robot.write_joint_state_to_sim(initial['dof_pos'],torch.zeros_like(initial['dof_pos']),joint_ids=body)
+   env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
+   peak=torch.maximum(peak,torch.linalg.vector_norm(sensor.data.net_forces_w[:,contactids],dim=-1).max(-1).values)
+  for item in control:item['peak_finger_net_contact_force_N']=float(peak[item['env_id']].item())
+  r['positive_contact_control']=control;save();print('CONTACT_POSITIVE_CONTROL',json.dumps(control),flush=True)
  for bias in r['closure_biases_rad']:
   env.reset();frames=[]
   if a.protocol=='hold':
