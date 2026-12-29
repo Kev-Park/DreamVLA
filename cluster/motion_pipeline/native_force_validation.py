@@ -13,7 +13,12 @@ def validate(env,robot,obj,body,fingers,hold_times,support_pose,report,output,so
     fixed_root=torch.cat([initial['root_pos']+env.scene.env_origins,initial['root_rot']],dim=-1)
     joints=torch.cat([initial['dof_pos'],initial['finger_pos']],dim=-1);allidx=torch.cat([body,fingers])
     targets=initial['finger_pos'].clone();scales=[0.,.5,.75,1.,1.25,1.5,2.,-1.]
+    direct=proposal.get('validation_cases')
     for clip,ids in enumerate(groups):
+        if direct:
+            assert direct[clip]['clip']==env.motion_lib.manifest['clips'][clip]['clip']
+            for eid,case in zip(ids,direct[clip]['cases']):targets[eid]=torch.as_tensor(case['command_targets'],device=env.device,dtype=targets.dtype)
+            continue
         item=proposal['clips'][clip];assert item['clip']==env.motion_lib.manifest['clips'][clip]['clip']
         if not item['independent']['feasible']:continue
         displacement=torch.as_tensor(item['independent']['command_targets'],device=env.device,dtype=targets.dtype)-initial['finger_pos'][ids[0]]
@@ -37,7 +42,7 @@ def validate(env,robot,obj,body,fingers,hold_times,support_pose,report,output,so
     times=np.array([f['time'] for f in frames]);poses=np.stack([f['object_pose_wxyz'] for f in frames]);Q=np.stack([f['qpos'] for f in frames]);torques=np.stack([f['finger_torque'] for f in frames]);free=times>=.2;expected=initial['object_poses'].cpu().numpy();error=np.linalg.norm(poses[:,:,:3]-expected[None,:,:3],axis=-1);angles=2*np.arccos(np.clip(abs((poses[:,:,3:]*expected[None,:,3:]).sum(-1)),0,1));drop=np.maximum(0.,expected[:,2]-poses[free,:,2].min(0));score=error[free].mean(0)+2*drop+.03*angles[free].mean(0)
     for clip,ids in enumerate(groups):
         name=env.motion_lib.manifest['clips'][clip]['clip']
-        for eid,scale in zip(ids,scales):report['search_history'].append(dict(clip=name,env_id=int(eid),force_scale=scale,cost=float(score[eid]),maximum_object_drop_m=float(drop[eid]),mean_object_error_m=float(error[free,eid].mean()),retained_fraction=float(((error[free,eid]<.015)&(angles[free,eid]<.25)).mean())))
+        for k,(eid,scale) in enumerate(zip(ids,scales)):report['search_history'].append(dict(clip=name,env_id=int(eid),parameter=direct[clip]['cases'][k]['parameter'] if direct else scale,parameter_name=direct[clip]['cases'][k]['parameter_name'] if direct else 'torque_scale',cost=float(score[eid]),maximum_object_drop_m=float(drop[eid]),mean_object_error_m=float(error[free,eid].mean()),retained_fraction=float(((error[free,eid]<.015)&(angles[free,eid]<.25)).mean())))
         for label,eid in [('baseline',int(ids[0])),('best',int(ids[np.argmin(score[ids])]))]:
             row=next(dict(v) for v in report['search_history'] if v['env_id']==eid);path=output/f'{name}_{label}.npz';np.savez(path,time=times,qpos=Q[:,eid],object_pose_wxyz=poses[:,eid],finger_torque=torques[:,eid],finger_target=targets[eid].cpu().numpy(),joint_names=np.array(list(env.motion_lib.joint_names)+list(FINGER_NAMES)))
             row.update(data=path.name,data_sha256=hashlib.sha256(path.read_bytes()).hexdigest());report['baseline_cases' if label=='baseline' else 'cases'].append(row)
