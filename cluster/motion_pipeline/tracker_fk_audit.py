@@ -43,12 +43,13 @@ try:
    expected=model.d.xpos@model.R.T+model.t
    missing=[]
    for name in robot.body_names:
-    if not any(k in name for k in ('hand','wrist','ankle')):continue
     bid=model.m.body(name).id if name in [model.m.body(j).name for j in range(model.m.nbody)] else None
     if bid is None:missing.append(name);continue
     j=robot.body_names.index(name);native=transforms[eid,j,:3]-env.scene.env_origins[eid].cpu().numpy()
     r['comparisons'].append(dict(clip=clip['clip'],fraction=fraction,body=name,native_position=native.tolist(),
        expected_position=expected[bid].tolist(),error_m=float(np.linalg.norm(native-expected[bid])),
+       native_rotation=Rotation.from_quat(transforms[eid,j,3:]).as_matrix().tolist(),
+       expected_rotation=(model.R@model.d.xmat[bid].reshape(3,3)).tolist(),
        joint_state_max_error_rad=float(np.max(abs(actual_joints[eid,indices]-positions[eid].cpu().numpy())))))
    r['missing_bodies'][clip['clip']]=missing
   save()
@@ -61,7 +62,7 @@ try:
   body=env.scene.stage.GetPrimAtPath(f'/World/envs/env_{eid}/Robot/{name}')
   if not body.IsValid():continue
   native=[]
-  for prim in Usd.PrimRange(body):
+  for prim in Usd.PrimRange(body,Usd.TraverseInstanceProxies()):
    if not prim.HasAPI(UsdPhysics.CollisionAPI):continue
    bb=cache.ComputeRelativeBound(prim,body).ComputeAlignedRange()
    native.append(dict(path=str(prim.GetPath()),type=prim.GetTypeName(),enabled=UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get(),
@@ -77,6 +78,16 @@ try:
    b=model.m.body(name).id;local=(local-model.d.xpos[b])@model.d.xmat[b].reshape(3,3)
    compiled.append(dict(geom=model.m.geom(g).name,low=local.min(0).tolist(),high=local.max(0).tolist()))
   r['colliders'].append(dict(body=name,native=native,mujoco=compiled))
+ r['native_joint_frames']=[]
+ root=env.scene.stage.GetPrimAtPath(f'/World/envs/env_{eid}/Robot')
+ for prim in Usd.PrimRange(root,Usd.TraverseInstanceProxies()):
+  if not prim.IsA(UsdPhysics.Joint):continue
+  j=UsdPhysics.Joint(prim)
+  r['native_joint_frames'].append(dict(path=str(prim.GetPath()),type=prim.GetTypeName(),
+      body0=[str(x) for x in j.GetBody0Rel().GetTargets()],body1=[str(x) for x in j.GetBody1Rel().GetTargets()],
+      local_pos0=list(j.GetLocalPos0Attr().Get()),local_pos1=list(j.GetLocalPos1Attr().Get()),
+      local_rot0=[j.GetLocalRot0Attr().Get().GetReal(),*j.GetLocalRot0Attr().Get().GetImaginary()],
+      local_rot1=[j.GetLocalRot1Attr().Get().GetReal(),*j.GetLocalRot1Attr().Get().GetImaginary()]))
  r.update(complete=True,finished=time.time(),maximum_fk_error_m=max(x['error_m'] for x in r['comparisons']));save()
  print('FK_AUDIT_COMPLETE',r['maximum_fk_error_m'],flush=True)
 except BaseException:
