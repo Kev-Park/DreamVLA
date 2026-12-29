@@ -173,8 +173,9 @@ world and pelvis-translation-aligned body MPJPE, independent object position and
 orientation error, finger angle MAE, duration and native termination names. No new
 success threshold is defined and no task success is inferred automatically.
 
-Rendering replays these measured states in the original immutable parametric
-rooms, at 30 Hz with interpolated positions/joints and quaternion SLERP. It runs
+Rendering replays these measured states at 30 Hz with interpolated
+positions/joints and quaternion SLERP. The first replay used legacy XML visual
+geometry; the corrected room binding is documented below. Rendering runs
 no additional dynamics and applies no pose correction. Source video and fixed
 source/alternate camera panels are synchronized. Videos end at the recorded
 episode or source-video boundary. Native MuJoCo replay contact depths are a
@@ -203,3 +204,67 @@ initial states, training/eval reward settings, termination thresholds and action
 configurations matched. These are technical checks. Trained behavior and task
 success remain unscored for user review. The dashboard treats absent success
 labels as "not scored" and retains the recorded termination names.
+
+## Tabletop support and authoritative-room correction, December 28
+
+The requested original-reference overlay exposed two integration bugs. The first
+renderer displayed legacy static XML visuals rather than the authoritative
+parametric-room GLB recorded in collision_scene_receipt.json. The native Isaac
+convex-mesh tabletop also failed to support the free bottle. A policy-free gravity
+fixture, with the robot moved away and the original object initialization retained,
+measured 0.624 m and 0.611 m downward motion over 0.4 seconds for clips 01 and 02.
+The reference bottle starts only about 0.293 mm above the reconstructed tabletop;
+changing the reference placement is not the remedy. Correct USD bounds and collision
+API presence did not establish effective physical support. The precise internal
+PhysX mesh-import cause is not established.
+
+tracker_assets.py now recognizes exact axis-aligned cuboids from their eight
+vertices, requiring maximum corner error at most 1e-6 m. It exports native USD Cube
+colliders for those shapes with the same pose, extents and physical parameters.
+Other shapes retain their mesh representation. The original asset bundle is
+preserved. The corrected bundle is scenes_analytic_boxes/bundle.json under the
+study output directory, and is now tracker_job.py's default. Future support fixture
+receipts record the selected bundle path and checksum. Gravity fixture support_boxes
+measured only 0.85 mm and 0.61 mm settling over 0.4 seconds for the tabletop clips.
+support_a preserves the failing fixture. Raycast outputs in those fixtures include
+robot-origin hits and are not used as evidence of tabletop contact.
+
+eval_support_fixed measures six new initial-residual and six final-policy episodes
+with this corrected bundle. Rewards, action configuration, termination thresholds,
+reference motions and private checkpoints are unchanged. Paired episode initial
+states match exactly. Both policies settle only 0.85 mm / 0.61 mm over the first
+0.3 seconds in clips 01 / 02. These are initialization checks, not grasp-success
+claims. Crucially, model_4999.pt was trained BEFORE the support correction. No new
+training was launched as part of this correction; learning under the corrected
+support geometry remains outstanding. The old evaluations are retained and must
+not be treated as evaluations under the corrected scene.
+
+tracker_visual_scene.py creates a display-only room cache from the exact,
+checksum-verified authoritative GLB, retaining registered world coordinates,
+materials and UV textures. It excludes task-object visual duplicates and removes
+legacy static XML geoms. The editable parametric scene sources are preserved;
+the GLB is a rendering cache, not a replacement representation. Compiled node
+bounds agree with the source GLB within 3.58e-7 m in this render. Robot and object
+states remain unchanged in the world frame. MuJoCo shading is approximate; this
+does not establish pixel-identical appearance to the source renderer.
+
+overlay_support_fixed rerenders the corrected native states in that room. Green
+joint chains show the exact G1 reference used for training, and cyan oriented
+boxes show the corresponding reference object pose. They are x-ray overlays and
+do not alter simulated states or imply physical contact. Fixed calibrated model
+cameras use the recorded pose and intrinsics, with zero stereo IPD. An isolated
+3D marker is checked against its analytic projection for each clip, policy and
+camera: all 24 checks pass, maximum 0.712 pixels. This tests projection alignment
+independently of trained-policy behavior.
+
+Local review remains out/reports/dashboard.html, selecting
+tracker6_initial_overlay_support_fixed and tracker6_final_overlay_support_fixed.
+Original full-resolution videos are out/tracker6_{initial,final}_overlay_support_fixed_mN.mp4.
+Three-time source/source-camera/alternate-camera sheets and render receipts are
+under out/demo_vid/residual_tracker6_20261227/overlay_support_fixed/. Corrected raw
+states, metrics.csv, configuration consistency and file-integrity reports are
+under eval_support_fixed/. All 12 raw episodes, 12 originals and 12 remotely
+encoded dashboard proxies passed SHA verification; frames, dimensions, frame
+rates, finite numeric arrays and monotonic state clocks were checked locally.
+Replay room collisions are disabled for display and provide no collision
+certificate. Dynamic task success remains unscored for the user's review.
