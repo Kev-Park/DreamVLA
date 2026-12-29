@@ -3,9 +3,9 @@
 The user approved reference-centered, per-finger commands and soft hand/object
 reward balancing on December 28, 2026. The six-scene simulator import and
 two-update PPO smoke test passed. The original production run train_b completed
-but used the faulty tabletop support described below. The user authorized a fresh
-same-recipe retrain, train_support_fixed, on Bluesclues GPU 8 with 768 environments,
-seed 0 and a 5,000-update target on December 28 at 19:33 Eastern.
+but used the faulty tabletop support described below. Its authorized fresh
+same-recipe retrain, train_support_fixed, completed 5,000 updates on Bluesclues
+GPU 8 with 768 environments and seed 0 on December 29 at 02:03 Eastern.
 The reference bundle is prepared from the revised unified pipeline.
 It contains all six clips, 1,590 source frames and both articulated hands.
 
@@ -299,3 +299,21 @@ before learning and subsequent checkpoints every 250 updates, including optimize
 state. Existing train_b weights and evaluations remain preserved. Local launch
 and subsequent status receipts are copied into
 out/demo_vid/residual_tracker6_20261227/train_support_fixed/.
+
+train_support_fixed completed with exit code zero and 92,160,000 transitions.
+The recorded learning duration is 6 hours 25 minutes 39 seconds. The controller
+and actor PIDs were verified absent and all owned GPU contexts and reservations
+were released. model_4999.pt is 10,162,421 bytes; its SHA-256 is
+2bce2267b4a1e6309ba33f0a0f9c1920aefa4c409dbfe89d2538ca6181992d8d.
+checkpoint_verification.json confirms saved iteration 4999, finite model tensors
+and nonempty optimizer state. This verifies checkpoint integrity, not task success.
+
+eval_retrained was launched on December 29 at 11:56 Eastern in the
+eval_tracker6_retrained_kevin tmux session, using GPU 5 and the same bounded CPU
+configuration. It evaluates model_initial.pt and model_4999.pt from the corrected
+training directory, with the corrected asset bundle and the existing deterministic
+six-motion protocol. Evaluation and overlay rendering use revision 89709ac8.
+The controller runs native Isaac rollouts first and then the existing calibrated
+three-panel renderer with green reference-joint and cyan reference-object overlays.
+Its receipt, numerical results and display cache live under
+~/kevin/eval_videos/residual_tracker6_20261227/eval_retrained/.
