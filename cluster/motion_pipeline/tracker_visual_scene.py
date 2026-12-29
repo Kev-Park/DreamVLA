@@ -8,7 +8,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 import numpy as np
 
-def build(scene_file,collision_receipt,folder):
+def build(scene_file,collision_receipt,folder,cameras=None,intrinsics=None):
     import json,mujoco as mj,trimesh
     root=ET.parse(scene_file).getroot()
     proof=json.loads(Path(collision_receipt).read_text())
@@ -46,6 +46,16 @@ def build(scene_file,collision_receipt,folder):
     asset=root.find('asset')
     if asset is None:asset=ET.SubElement(root,'asset')
     world=root.find('worldbody')
+    if cameras is not None:
+        from scipy.spatial.transform import Rotation
+        K=np.asarray(intrinsics)
+        assert abs(K[0,0]-K[1,1])<1e-5 and np.allclose(K[:2,2],[610,480])
+        fovy=float(np.degrees(2*np.arctan(480/K[1,1])))
+        for i,(position,axes) in enumerate(cameras):
+            quat=Rotation.from_matrix(axes@np.diag([1,-1,-1])).as_quat()[[3,0,1,2]]
+            ET.SubElement(world,'camera',name='tracker_camera_%d'%i,
+                pos=' '.join(map(str,position)),quat=' '.join(map(str,quat)),
+                fovy=str(fovy),ipd='0')
     room=trimesh.load(glb,force='scene',process=False)
     records=[]
     for node in room.graph.nodes_geometry:

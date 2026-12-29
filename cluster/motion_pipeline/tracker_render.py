@@ -129,7 +129,7 @@ def main():
             m=mj.MjModel.from_xml_path(str(cache/'scene.xml'))
             visual=json.loads((cache/'visual.json').read_text())
         else:
-            m,visual=build(scene,scene.parent/'collision_scene_receipt.json',cache)
+            m,visual=build(scene,scene.parent/'collision_scene_receipt.json',cache,cameras,K)
             (cache/'visual.json').write_text(json.dumps(visual,indent=2))
         R,t=np.eye(3),np.zeros(3)
         d=mj.MjData(m);reference=mj.MjData(m)
@@ -154,17 +154,25 @@ def main():
                 mj.mj_kinematics(m,reference)
                 depth.append(max([0.]+[-float(c.dist) for c in d.contact]))
                 panels=[originals[i].copy()]
-                for position,rotation in cameras:
-                    renderer.update_scene(d)
-                    for cam in renderer.scene.camera:
-                        cam.pos[:]=R.T@(position-t)
-                        cam.forward[:]=R.T@rotation[:,2]
-                        cam.up[:]=-R.T@rotation[:,1]
-                        cam.frustum_near=.025;cam.frustum_far=30.
-                        cam.frustum_bottom=-(960-K[1,2])/K[1,1]*.025
-                        cam.frustum_top=K[1,2]/K[1,1]*.025
-                        cam.frustum_center=(610-K[0,2])/K[0,0]*.025
-                        cam.frustum_width=1220/K[0,0]*.025
+                for camera_index,(position,rotation) in enumerate(cameras):
+                    renderer.update_scene(d,camera='tracker_camera_%d'%camera_index)
+                    if i==0:
+                        # Validate image projection using an isolated diagnostic
+                        # marker. This checks camera setup, not policy behavior.
+                        point=position+rotation@np.array([.15,.1,2.])
+                        renderer.scene.ngeom=1
+                        marker=renderer.scene.geoms[0]
+                        mj.mjv_initGeom(marker,mj.mjtGeom.mjGEOM_SPHERE,np.array([.02,0.,0.]),point,
+                            np.eye(3).ravel(),np.array([1.,0.,1.,1.],dtype=np.float32))
+                        marker.emission=1.
+                        test=renderer.render().copy()
+                        pixels=np.argwhere((test[:,:,0]>120)&(test[:,:,2]>120)&(test[:,:,1]<100))
+                        expected=(K@np.array([.15,.1,2.]))[:2]/2*.5
+                        assert len(pixels)>0,'Projection marker missing'
+                        error=float(np.linalg.norm(pixels[:,::-1].mean(0)-expected))
+                        assert error<2.,('Projection mismatch',camera_index,error)
+                        receipt.setdefault('camera_checks',[]).append(dict(clip=clip,label=label,camera=camera_index,error_px=error))
+                        renderer.update_scene(d,camera='tracker_camera_%d'%camera_index)
                     image=renderer.render().copy()
                     if float(image.std())<1:
                         raise ValueError("Blank reconstruction panel")
