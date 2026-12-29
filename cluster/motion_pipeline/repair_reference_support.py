@@ -72,11 +72,31 @@ def clear_arms(model,q,objects,names):
     solver.active=model.clip['active_hands'];solver.geometry()
     frozen=[j for j in range(x.shape[1]) if j<7 or any(k in native[j-7] for k in ['hip','knee','ankle','waist'])]
     fixed=x[:,frozen].copy();history=[]
+    grip_targets=wrists(model,q,objects,names);baseline=x.copy()
+    first,last=model.clip['contact_interval']
     for iteration in range(18):
         hits=solver.scan(x,8);history.append(solver.stats(hits))
         if not hits:break
         if not any(solver.arm(a) or solver.arm(b) for _,_,a,b in hits):break
         changed=solver.separate(x,8,100+iteration);x[:,frozen]=fixed
+        # Project clearance updates back onto the grasp wrist-pose manifold.
+        # Keep intended pad articulation; avoid trading a grasp for clearance.
+        for side in solver.active:
+            arm=solver.arm_ids(side);cols=model.m.jnt_qposadr[arm];dofs=model.m.jnt_dofadr[arm]
+            hand=[j for j in range(1,model.m.njnt) if model.m.joint(j).name.startswith(side+'_hand_')]
+            fc=model.m.jnt_qposadr[hand];b=model.m.body(side+'_wrist_yaw_link').id
+            low,high=model.m.jnt_range[arm].T
+            for i in range(first,last+1):
+                x[i,fc]=baseline[i,fc];target,B=grip_targets[side][i]
+                for _ in range(10):
+                    solver.pose(x,i,0);mj.mj_comPos(model.m,model.d)
+                    error=np.r_[target-model.d.xpos[b],.1*Rotation.from_matrix(B@model.d.xmat[b].reshape(3,3).T).as_rotvec()]
+                    if np.linalg.norm(error)<1e-6:break
+                    P,A=np.zeros((2,3,model.m.nv));mj.mj_jacBody(model.m,model.d,P,A,b)
+                    J=np.vstack([P[:,dofs],.1*A[:,dofs]])
+                    delta=J.T@np.linalg.solve(J@J.T+np.eye(6)*1e-8,error)
+                    delta*=min(1.,.15/max(abs(delta).max(),1e-12))
+                    x[i,cols]=np.clip(x[i,cols]+delta,low,high)
         if not changed:break
     result=q.copy()
     for j,k in enumerate(order):result[:,7+k]=x[:,7+j]
@@ -100,10 +120,18 @@ def rigid_placement(model,q,objects,names,clock):
         for c in model.d.contact:
             if c.dist>=-1e-6:continue
             a,b=int(c.geom1),int(c.geom2);ka,kb=model.kinds[a],model.kinds[b]
-            if not ('robot' in (ka,kb) and ('room' in (ka,kb) or 'object' in (ka,kb))):continue
-            robot=a if ka=='robot' else b;body=model.m.body(model.m.geom_bodyid[robot]).name
+            if ka==kb=='robot':
+                na,nb=[model.m.body(model.m.geom_bodyid[g]).name for g in (a,b)]
+                protected=lambda n:any(n.startswith(s+'_') and ('hand' in n or 'wrist' in n) for s in model.clip['active_hands'])
+                start,end=model.clip['contact_interval']
+                if not start/30<=t<=end/30 or protected(na)==protected(nb):continue
+                robot=b if protected(na) else a
+            else:
+                if not ('robot' in (ka,kb) and ('room' in (ka,kb) or 'object' in (ka,kb))):continue
+                robot=a if ka=='robot' else b
+            body=model.m.body(model.m.geom_bodyid[robot]).name
             if any(w in body for w in ('shoulder','elbow','wrist','hand')):continue
-            n=model.R@c.frame[:3]*(1. if kb=='robot' else -1.);norm=np.linalg.norm(n[:2])
+            n=model.R@c.frame[:3]*(1. if robot==b else -1.);norm=np.linalg.norm(n[:2])
             if norm<.15:continue
             direction=n[:2]/norm;depth=float(-c.dist+.001)/norm
             key=int(round(np.arctan2(direction[1],direction[0])*24/np.pi))
