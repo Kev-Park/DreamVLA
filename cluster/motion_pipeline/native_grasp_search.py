@@ -1,0 +1,105 @@
+"""Native, policy-free search over existing digit closure and reference opposition.
+
+This runs only inside the explicitly isolated hold fixture. It does not install
+controls into a policy, change masses/materials/gains, or certify free-body robot
+execution. All object motion after initialization is simulated.
+"""
+from pathlib import Path
+import hashlib,json
+import numpy as np
+import torch
+
+
+def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
+    from vla_sonic.digit_control import closure_residual_targets
+    output=Path(output);rng=np.random.default_rng(291229)
+    assignment=env.motion_ids.cpu().numpy();groups=[np.flatnonzero(assignment==i) for i in range(6)]
+    assert all(len(ids)==8 for ids in groups)
+    device=env.device;n=env.num_envs;dt=env.physics_dt
+    initial=env.motion_lib.get_motion_state(env.motion_ids,hold_times)
+    fixed_root=torch.cat([initial['root_pos']+env.scene.env_origins,initial['root_rot']],dim=-1)
+    fixed_joints=torch.cat([initial['dof_pos'],initial['finger_pos']],dim=-1)
+    allidx=torch.cat([body,fingers]);lower=robot.data.soft_joint_pos_limits[:,fingers,0];upper=robot.data.soft_joint_pos_limits[:,fingers,1]
+    object_initial=initial['object_poses'].clone();object_initial[:,:3]+=env.scene.env_origins
+    low=np.r_[np.full(6,-.12),np.full(2,-.45)];high=np.r_[np.full(6,.24),np.full(2,.45)]
+    means=np.tile(np.r_[np.full(6,.13),0.,0.],(6,1));std=np.tile(np.r_[np.full(6,.10),.24,.24],(6,1))
+    best=[None]*6;baseline=[None]*6
+    report.update(search_algorithm='Seeded cross-entropy search: 8 candidates per clip in parallel, 8 bounded rounds; incumbent retained.',
+       search_seed=291229,search_environments=n,search_history=[],cases=[],
+       search_variables=['left_thumb_closure','left_index_closure','left_middle_closure','right_thumb_closure','right_index_closure','right_middle_closure','left_reference_thumb_opposition','right_reference_thumb_opposition'],
+       search_limits_rad=dict(lower=low.tolist(),upper=high.tolist()),
+       search_limitations=['Prescribed body and isolated hand/object mechanics; no free-body policy success estimate.',
+          'Reference thumb-opposition changes and closure profiles are diagnostic proposals only; production inputs/controller are unchanged.',
+          'No arm/wrist geometry search in this control-space experiment.'])
+    def save(): (output/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
+    save()
+    for iteration in range(8):
+        profiles=np.zeros((n,8))
+        for clip,ids in enumerate(groups):
+            samples=np.clip(rng.normal(means[clip],std[clip],size=(8,8)),low,high)
+            if iteration==0:
+                samples[:6]=0.
+                for j,bias in enumerate([0.,.05,.10,.15,.20,.235]):samples[j,:6]=bias
+            else:
+                samples[0]=best[clip]['profile_rad'];samples[1]=means[clip]
+            active=env.motion_lib.manifest['clips'][clip]['active_hands']
+            for side,cols,opposition in [('left',slice(0,3),6),('right',slice(3,6),7)]:
+                if side not in active:samples[:,cols]=0.;samples[:,opposition]=0.
+            profiles[ids]=samples
+        controls=torch.as_tensor(profiles,dtype=torch.float32,device=device)
+        reference=initial['finger_pos'].clone();reference[:,0]+=controls[:,6];reference[:,7]+=controls[:,7]
+        commands=torch.atanh(torch.clamp(controls[:,:6]/.25,-.999,.999))
+        targets=closure_residual_targets(reference,commands,lower,upper)
+        env.reset();robot.write_root_pose_to_sim(fixed_root)
+        robot.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
+        robot.write_joint_state_to_sim(fixed_joints,torch.zeros_like(fixed_joints),joint_ids=allidx)
+        robot.set_joint_position_target(targets,joint_ids=fingers)
+        obj.write_root_pose_to_sim(object_initial);obj.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
+        support=env.scene['grip_support'];support.write_root_pose_to_sim(support_pose)
+        support.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
+        env.sim.forward();env.scene.update(dt=dt)
+        frames=[];withdrawn=False
+        for step in range(int(round(2.3/dt))+1):
+            stamp=step*dt-.3
+            if stamp>=-dt/2 and not withdrawn:
+                away=support_pose.clone();away[:,2]-=2.;support.write_root_pose_to_sim(away);withdrawn=True
+            if step%4==0:
+                frames.append(dict(time=stamp,
+                    qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1).cpu().numpy(),
+                    object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),
+                    finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy()))
+            if step==int(round(2.3/dt)):break
+            robot.write_root_pose_to_sim(fixed_root);robot.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
+            robot.write_joint_state_to_sim(initial['dof_pos'],torch.zeros_like(initial['dof_pos']),joint_ids=body)
+            robot.set_joint_position_target(initial['dof_pos'],joint_ids=body);robot.set_joint_position_target(targets,joint_ids=fingers)
+            env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
+        times=np.array([f['time'] for f in frames]);poses=np.stack([f['object_pose_wxyz'] for f in frames]);qposes=np.stack([f['qpos'] for f in frames]);torques=np.stack([f['finger_torque'] for f in frames])
+        free=times>=.2;expected=initial['object_poses'].cpu().numpy()
+        error=np.linalg.norm(poses[:,:,:3]-expected[None,:,:3],axis=-1)
+        angle=2*np.arccos(np.clip(abs((poses[:,:,3:]*expected[None,:,3:]).sum(-1)),0.,1.))
+        drop=np.maximum(0.,expected[:,2]-poses[free,:,2].min(0))
+        score=error[free].mean(0)+2*drop+.03*angle[free].mean(0)
+        for clip,ids in enumerate(groups):
+            ordered=ids[np.argsort(score[ids])];elite=profiles[ordered[:3]]
+            means[clip]=.4*means[clip]+.6*elite.mean(0);std[clip]=np.maximum(.02,.6*std[clip]+.4*elite.std(0))
+            for eid in ids:
+                row=dict(clip=env.motion_lib.manifest['clips'][clip]['clip'],round=iteration,env_id=int(eid),profile_rad=profiles[eid].tolist(),cost=float(score[eid]),
+                    maximum_object_drop_m=float(drop[eid]),mean_object_error_m=float(error[free,eid].mean()),maximum_object_error_m=float(error[free,eid].max()),mean_orientation_error_rad=float(angle[free,eid].mean()),
+                    peak_finger_torque_Nm=float(abs(torques[:,eid]).max()),
+                    retained_fraction=float(((error[free,eid]<.015)&(angle[free,eid]<.25)).mean()))
+                report['search_history'].append(row)
+                if (iteration==0 and eid==ids[0]) or best[clip] is None or score[eid]<best[clip]['cost']:
+                    label='baseline' if iteration==0 and eid==ids[0] else 'best'
+                    path=output/f"{row['clip']}_{label}.npz"
+                    np.savez(path,time=times,qpos=qposes[:,eid],object_pose_wxyz=poses[:,eid],finger_torque=torques[:,eid],finger_target=targets[eid].cpu().numpy(),
+                        joint_names=np.array(list(env.motion_lib.joint_names)+list(__import__('vla_sonic.digit_control',fromlist=['FINGER_NAMES']).FINGER_NAMES)))
+                    entry=dict(row,data=path.name,data_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+                    if label=='baseline':baseline[clip]=entry
+                    if best[clip] is None or entry['cost']<best[clip]['cost']:
+                        # Keep an immutable dedicated best file even when the baseline wins.
+                        bestpath=output/f"{row['clip']}_best.npz"
+                        if bestpath!=path:bestpath.write_bytes(path.read_bytes())
+                        best[clip]=dict(entry,data=bestpath.name,data_sha256=hashlib.sha256(bestpath.read_bytes()).hexdigest())
+            print('NATIVE_SEARCH',iteration,clip+1,'best_drop_mm',round(best[clip]['maximum_object_drop_m']*1000,3),'retained',best[clip]['retained_fraction'],flush=True)
+        report['cases']=best;report['baseline_cases']=baseline;save()
+    report['search_complete']=True;save()

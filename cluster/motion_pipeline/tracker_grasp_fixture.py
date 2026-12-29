@@ -17,8 +17,11 @@ p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--assets',type=Path,required=True)
 p.add_argument('--output',type=Path,required=True)
 p.add_argument('--protocol',choices=['moving','hold'],default='moving')
+p.add_argument('--search',action='store_true',help='Diagnostic-only native per-digit/opposition search; never changes a policy or production controller')
 AppLauncher.add_app_launcher_args(p)
 a=p.parse_args();os.environ['HS_RECONSTRUCTION_ASSETS']=str(a.assets.resolve())
+if a.search and a.protocol!='hold':p.error('Search requires the isolated hold protocol')
+nenv=48 if a.search else 6
 launcher=AppLauncher(a);app=launcher.app;env=None
 a.output.mkdir(parents=True,exist_ok=False)
 r=dict(complete=False,started=time.time(),cases=[],success_assessed=False,
@@ -36,7 +39,7 @@ try:
  from vla_sonic.robot_29dof import apply_29dof_waist_override
  from vla_sonic.digit_control import FINGER_NAMES,closure_residual_targets
  import isaaclab.utils.math as math_utils
- cfg=parse_env_cfg('Isaac-Motion-Tracking-Reconstruction-v0',device=a.device,num_envs=6)
+ cfg=parse_env_cfg('Isaac-Motion-Tracking-Reconstruction-v0',device=a.device,num_envs=nenv)
  cfg.seed=0;apply_sonic_physics_overrides(cfg);apply_hand_gain_override(cfg);apply_29dof_waist_override(cfg)
  if a.protocol=='hold':
   # Isolate grasp mechanics from approach and preexisting torso/leg overlap.
@@ -47,7 +50,7 @@ try:
    def spawn(prim_path,cfg,translation=None,orientation=None,**kwargs):
     result=original(prim_path,cfg,translation=translation,orientation=orientation,**kwargs)
     stage=omni.usd.get_context().get_stage();counts=[]
-    for i in range(6):
+    for i in range(nenv):
      root=stage.GetPrimAtPath(f'/World/envs/env_{i}/'+asset)
      if not root.IsValid():continue
      paths=[]
@@ -85,7 +88,7 @@ try:
  fingers=torch.tensor([robot.joint_names.index(n) for n in FINGER_NAMES],device=env.device)
  allidx=torch.cat([body,fingers]);lower=robot.data.soft_joint_pos_limits[:,fingers,0];upper=robot.data.soft_joint_pos_limits[:,fingers,1]
  manifest=env.motion_lib.manifest;lengths=torch.tensor([c['last_timestamp_s'] for c in manifest['clips']],device=env.device)[env.motion_ids]
- ids=torch.arange(6,device=env.device);dt=env.physics_dt
+ ids=torch.arange(nenv,device=env.device);dt=env.physics_dt
  maxsteps=int((lengths.max().item()+.5)/dt)
  if a.protocol=='hold':maxsteps=int(1.5/dt)
  hold_times=torch.tensor([(c['contact_interval'][0]+c['contact_interval'][1])/60 for c in manifest['clips']],device=env.device)[env.motion_ids]
@@ -101,10 +104,10 @@ try:
   initial=env.motion_lib.get_motion_state(env.motion_ids,hold_times)
   pose=torch.cat([initial['root_pos']+env.scene.env_origins,initial['root_rot']],dim=-1)
   joints=torch.cat([initial['dof_pos'],initial['finger_pos']],dim=-1)
-  robot.write_root_pose_to_sim(pose);robot.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
+  robot.write_root_pose_to_sim(pose);robot.write_root_velocity_to_sim(torch.zeros((nenv,6),device=env.device))
   robot.write_joint_state_to_sim(joints,torch.zeros_like(joints),joint_ids=allidx)
   robot.set_joint_position_target(joints,joint_ids=allidx)
-  object_pose=initial['object_poses'].clone();control=[];support_pose=torch.zeros((6,7),device=env.device);support_pose[:,3]=1.
+  object_pose=initial['object_poses'].clone();control=[];support_pose=torch.zeros((nenv,7),device=env.device);support_pose[:,3]=1.
   references=Path(json.loads(a.assets.read_text())['reference_dir'])
   for i,clip in enumerate(manifest['clips']):
    eid=int((env.motion_ids==i).nonzero()[0,0]);model=RegisteredModel(references,clip)
@@ -120,34 +123,38 @@ try:
      value=center[2]-abs(axis[2])*half-(radius if typ==3 else radius*np.sqrt(max(0.,1-axis[2]**2)))
      bottom.append(value)
     else:bottom.append(float(model.vertices(gid)[:,2].min()))
-   support_pose[eid,:3]=initial['object_poses'][eid,:3]+env.scene.env_origins[eid]
-   support_pose[eid,2]=min(bottom)-.0102+env.scene.env_origins[eid,2]
+   owners=(env.motion_ids==i).nonzero().flatten()
+   support_pose[owners,:3]=initial['object_poses'][owners,:3]+env.scene.env_origins[owners]
+   support_pose[owners,2]=min(bottom)-.0102+env.scene.env_origins[owners,2]
    finger=next(g for g in model.hands['right']['index'] if model.m.body(model.m.geom_bodyid[g]).name.endswith('_1_link'))
    part=max(model.object_geoms,key=lambda g:model.m.geom_rbound[g])
    shift=model.R@(model.d.geom_xpos[finger]-model.d.geom_xpos[part])
    object_pose[eid,:3]+=torch.tensor(shift,device=env.device,dtype=object_pose.dtype)
    control.append(dict(clip=clip['clip'],env_id=eid,object_geom=model.m.geom(part).name,finger_geom=model.m.geom(finger).name,initial_object_translation_m=shift.tolist()))
-  object_pose[:,:3]+=env.scene.env_origins;obj.write_root_pose_to_sim(object_pose);obj.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
-  env.sim.forward();env.scene.update(dt=dt);peak=torch.zeros(6,device=env.device)
+  object_pose[:,:3]+=env.scene.env_origins;obj.write_root_pose_to_sim(object_pose);obj.write_root_velocity_to_sim(torch.zeros((nenv,6),device=env.device))
+  env.sim.forward();env.scene.update(dt=dt);peak=torch.zeros(nenv,device=env.device)
   for _ in range(20):
-   robot.write_root_pose_to_sim(pose);robot.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
+   robot.write_root_pose_to_sim(pose);robot.write_root_velocity_to_sim(torch.zeros((nenv,6),device=env.device))
    robot.write_joint_state_to_sim(initial['dof_pos'],torch.zeros_like(initial['dof_pos']),joint_ids=body)
    env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
    peak=torch.maximum(peak,torch.linalg.vector_norm(sensor.data.net_forces_w[:,contactids],dim=-1).max(-1).values)
   for item in control:item['peak_finger_net_contact_force_N']=float(peak[item['env_id']].item())
   r['positive_contact_control']=control;save();print('CONTACT_POSITIVE_CONTROL',json.dumps(control),flush=True)
- for bias in r['closure_biases_rad']:
+ if a.search:
+  from native_grasp_search import search
+  search(env,robot,obj,body,fingers,hold_times,support_pose,r,a.output)
+ for bias in ([] if a.search else r['closure_biases_rad']):
   env.reset();frames=[]
   if a.protocol=='hold':
    initial=env.motion_lib.get_motion_state(env.motion_ids,hold_times)
    robot.write_root_pose_to_sim(torch.cat([initial['root_pos']+env.scene.env_origins,initial['root_rot']],dim=-1))
-   robot.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
+   robot.write_root_velocity_to_sim(torch.zeros((nenv,6),device=env.device))
    joints=torch.cat([initial['dof_pos'],initial['finger_pos']],dim=-1)
    robot.write_joint_state_to_sim(joints,torch.zeros_like(joints),joint_ids=allidx)
    object_pose=initial['object_poses'].clone();object_pose[:,:3]+=env.scene.env_origins
-   obj.write_root_pose_to_sim(object_pose);obj.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
+   obj.write_root_pose_to_sim(object_pose);obj.write_root_velocity_to_sim(torch.zeros((nenv,6),device=env.device))
    env.scene['grip_support'].write_root_pose_to_sim(support_pose)
-   env.scene['grip_support'].write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
+   env.scene['grip_support'].write_root_velocity_to_sim(torch.zeros((nenv,6),device=env.device))
    env.sim.forward();env.scene.update(dt=dt)
   for step in range(maxsteps+1):
    stamp=step*dt-(.3 if a.protocol=='hold' else 0.);clock=hold_times if a.protocol=='hold' else torch.minimum(torch.full((6,),stamp,device=env.device),lengths)
