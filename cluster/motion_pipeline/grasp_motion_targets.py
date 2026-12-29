@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation,Slerp
 from .reference_diagnostics import RegisteredModel,digest
+from .grasp_approach import open_preshape,project_workspace
 
 
 def smooth(x):x=np.clip(x,0,1);return x*x*x*(10+x*(-15+6*x))
@@ -32,16 +33,22 @@ def main():
     for side in clip['active_hands']:
         b=model.m.body(side+'_wrist_yaw_link').id;pw=model.R@model.d.xpos[b]+model.t;Bw=model.R@model.d.xmat[b].reshape(3,3)
         relative[side]=(O.T@(pw-held_object[:3]),O.T@Bw)
-    start,end=clip['contact_interval'];alpha=smooth(clock/max(clock[start],1e-6));targets={};arrays={};guess=Q.copy()
+    start,end=clip['contact_interval'];apertures={};opening_audits={}
+    for side in clip['active_hands']:
+        aperture,check=open_preshape(model,held,held_object,names,side);apertures[side]=aperture;opening_audits[side]=check
+        if not check['feasible']:raise ValueError('Native grip has no swept-clear pregrasp aperture: '+str(check))
+    change=max(float(abs(finger_physical[[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]-apertures[side][[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]).max()) for side in clip['active_hands'])
+    duration=max(.35,1.875*change/2.3);arrival=max(1,start-int(np.ceil(duration*30)));duration=clock[start]-clock[arrival]
+    alpha=smooth(clock/max(clock[arrival],1e-6));targets={};arrays={};guess=Q.copy()
     for side,(pgrip,Bgrip) in relative.items():
         rawp=[];rawB=[]
         for i in range(len(Q)):
             model.pose(rawworld[i],objects[i],names,collisions=False);b=model.m.body(side+'_wrist_yaw_link').id;rawp.append(model.R@model.d.xpos[b]+model.t);rawB.append(model.R@model.d.xmat[b].reshape(3,3))
         rawp=np.array(rawp);rawB=np.array(rawB);objectR=Rotation.from_quat(objects[:,[4,5,6,3]]).as_matrix();goal=objects[:,:3]+np.einsum('nij,j->ni',objectR,pgrip);orient=objectR@Bgrip
         model.pose(Q[0],objects[0],names,collisions=False);p0=model.R@model.d.xpos[b]+model.t;B0=model.R@model.d.xmat[b].reshape(3,3)
-        position=rawp+(1-alpha[:,None])*(p0-rawp[0])+alpha[:,None]*(goal[start]-rawp[start])
-        correction=Slerp([0.,1.],Rotation.from_matrix(np.array([B0@rawB[0].T,orient[start]@rawB[start].T])))
-        rotation=correction(alpha).as_matrix()@rawB;position[start:end+1]=goal[start:end+1];rotation[start:end+1]=orient[start:end+1]
+        position=rawp+(1-alpha[:,None])*(p0-rawp[0])+alpha[:,None]*(goal[arrival]-rawp[arrival])
+        correction=Slerp([0.,1.],Rotation.from_matrix(np.array([B0@rawB[0].T,orient[arrival]@rawB[arrival].T])))
+        rotation=correction(alpha).as_matrix()@rawB;position[arrival:end+1]=goal[arrival:end+1];rotation[arrival:end+1]=orient[arrival:end+1]
         if end<len(Q)-1:
             u=smooth((clock[end:]-clock[end])/max(clock[-1]-clock[end],1e-9));position[end:]=(1-u[:,None])*goal[end:]+u[:,None]*rawp[end:]
             rotation[end:]=Slerp([0.,1.],Rotation.from_matrix(np.array([orient[end],rawB[-1]])))(u).as_matrix()
@@ -50,18 +57,19 @@ def main():
         guess[:,selected]=(1-alpha[:,None])*rawworld[:,selected]+alpha[:,None]*held[selected]
     physical=Q[:,36:].copy();command=physical.copy()
     for side in clip['active_hands']:
-        cols=[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')];opened=finger_physical[cols].copy()
-        for j in range(1,7):opened[j]+=(1 if j<3 else -1)*(1 if side=='left' else -1)*(-.20)
-        change=float(abs(finger_physical[cols]-opened).max());duration=max(.35,1.875*change/2.3);begin=max(0.,clock[start]-duration)
+        cols=[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')];opened=apertures[side][cols];begin=clock[arrival]
         opening=smooth(clock/max(begin,.1));closing=smooth((clock-begin)/duration)
         physical[:,cols]=(1-opening[:,None])*Q[0,36+np.array(cols)]+opening[:,None]*opened
         physical[:,cols]=(1-closing[:,None])*physical[:,cols]+closing[:,None]*finger_physical[cols]
         if end<len(Q)-1:
             u=smooth((clock[end:]-clock[end])/max(clock[-1]-clock[end],1e-9));physical[end:,cols]=(1-u[:,None])*finger_physical[cols]+u[:,None]*Q[-1,36+np.array(cols)]
         command[:,cols]=physical[:,cols]+closing[:,None]*(finger_command[cols]-finger_physical[cols])
+    projection={}
+    for side in clip['active_hands']:
+        arrays[side+'_position_world'],projection[side]=project_workspace(model,held,held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,arrival)
     arrays.update(time=clock,finger_physical_target=physical,finger_command_proposal=command,initial_joint_guess=guess[:,7:])
     file=a.output/'targets.npz';np.savez(file,**arrays)
-    metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=digest(a.search/'report.json'),native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False)
+    metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=digest(a.search/'report.json'),native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,wrist_arrival_frame=arrival,grasp_frame=start,closure_duration_s=float(duration))
     (a.output/'targets.json').write_text(json.dumps(metadata,indent=2));refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
     for c in new['clips']:
         (refs/c['reference']).symlink_to((a.references/c['reference']).resolve())
