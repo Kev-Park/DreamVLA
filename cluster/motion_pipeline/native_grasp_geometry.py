@@ -13,10 +13,10 @@ class GeometryPlanner:
     lower=[-.055,-.025,-.035,-.85]
     upper=[.035,.025,.035,.85]
 
-    def __init__(self,env,initial,body,fingers,source_report):
+    def __init__(self,env,initial,body,fingers,source_report,template_root=None):
         self.env=env;self.initial=initial;self.names=list(env.motion_lib.joint_names)+[env.scene['robot'].joint_names[i] for i in fingers.tolist()]
         self.assignment=env.motion_ids.cpu().numpy();self.models=[];self.q=[];self.base_frames=[];self.preshape=[];self.provenance=[]
-        previous=json.loads(Path(source_report).read_text());self.previous=previous
+        previous=json.loads(Path(source_report).read_text());self.previous=previous;self.pools=[] if template_root else None
         refs=env.motion_lib.references if hasattr(env.motion_lib,'references') else None
         if refs is None:
             import os
@@ -24,11 +24,13 @@ class GeometryPlanner:
         for i,clip in enumerate(env.motion_lib.manifest['clips']):
             eid=int(np.flatnonzero(self.assignment==i)[0]);model=RegisteredModel(refs,clip);self.models.append(model)
             q=np.r_[initial['root_pos'][eid].cpu().numpy(),initial['root_rot'][eid].cpu().numpy(),initial['dof_pos'][eid].cpu().numpy(),initial['finger_pos'][eid].cpu().numpy()]
+            if self.pools is not None:
+                path=Path(template_root)/clip['clip']/'templates.json';pool=json.loads(path.read_text());assert pool['complete'] and pool['source_sha256']==clip['reference_sha256'];self.pools.append(pool['templates'])
             obj=initial['object_poses'][eid].cpu().numpy();model.pose(q,obj,self.names,collisions=False)
             case=previous['cases'][i];assert case['clip']==clip['clip']
             path=Path(source_report).parent/case['data'];assert hashlib.sha256(path.read_bytes()).hexdigest()==case['data_sha256']
             with np.load(path) as z:last=z['object_pose_wxyz'][-1];lastf=z['qpos'][-1,36:].copy()
-            use=case['maximum_object_drop_m']<.1 and case['mean_object_error_m']<.12
+            use=self.pools is None and case['maximum_object_drop_m']<.1 and case['mean_object_error_m']<.12
             C=Rotation.from_quat(obj[[4,5,6,3]])*Rotation.from_quat(last[[4,5,6,3]]).inv() if use else Rotation.identity()
             shift=obj[:3]-C.apply(last[:3]) if use else np.zeros(3)
             frames={}
@@ -43,7 +45,12 @@ class GeometryPlanner:
         plans=[];rows=[]
         for eid,v in enumerate(profiles):
             clip=int(self.assignment[eid]);model=self.models[clip];q=self.q[clip].copy();obj=self.initial['object_poses'][eid].cpu().numpy();errors=[]
-            for side,(wrist,B) in self.base_frames[clip].items():
+            frames=self.base_frames[clip];preshape=self.preshape[clip]
+            template=None
+            if self.pools is not None:
+                template=self.pools[clip][int(np.clip(round(v[12]),0,len(self.pools[clip])-1))]
+                frames={s:(np.array(f['position']),np.array(f['rotation'])) for s,f in template['wrist_frames'].items()};preshape=np.array(template['reference_fingers'])
+            for side,(wrist,B) in frames.items():
                 inward=obj[:3]-wrist;inward[2]=0;inward/=max(np.linalg.norm(inward),1e-9)
                 along=np.cross([0.,0.,1.],inward);C=Rotation.from_rotvec(v[11]*along)
                 center=wrist+B@np.array([.12,0.,0.])
@@ -60,13 +67,20 @@ class GeometryPlanner:
                 fit=least_squares(value,np.clip(seed,lo+1e-9,hi-1e-9),jac=lambda x:value(x,True),bounds=(lo,hi),max_nfev=35,ftol=1e-9,xtol=1e-9,gtol=1e-9)
                 q[indices]=fit.x;error=value(fit.x);errors.append(dict(side=side,position_m=float(np.linalg.norm(error[:3])),orientation_rad=float(np.linalg.norm(error[3:6])/.12)))
             # Start acquisition with open fingers; closing then happens in physics.
-            q[36:]=self.preshape[clip]
+            q[36:]=preshape
             for offset,side,op in [(0,'left',6),(7,'right',7)]:
                 if side not in model.clip['active_hands']:continue
-                q[36+offset]=self.q[clip][36+offset]+v[op]
+                q[36+offset]=(preshape[offset] if template is not None else self.q[clip][36+offset])+v[op]
                 for j in range(1,7):q[36+offset+j]+=(1 if j<3 else -1)*(1 if side=='left' else -1)*(-.20)
             for j,name in enumerate(self.names[29:],36):
                 q[j]=np.clip(q[j],*model.m.jnt_range[model.m.joint(name).id])
             model.pose(q,obj,self.names);hits=model.collisions();depth=max([0.]+[h['depth_m'] for h in hits]);valid=depth<=1e-6 and all(e['position_m']<.003 and e['orientation_rad']<.04 for e in errors)
-            plans.append(q if valid else self.q[clip].copy());rows.append(dict(valid=bool(valid),initial_penetration_m=depth,ik=errors))
+            plans.append(q if valid else self.q[clip].copy());rows.append(dict(valid=bool(valid),initial_penetration_m=depth,ik=errors,template_index=template['index'] if template else None))
         return np.array(plans),rows
+
+    def command_references(self,profiles):
+        result=self.initial['finger_pos'].cpu().numpy().copy()
+        if self.pools is not None:
+            for eid,v in enumerate(profiles):
+                pool=self.pools[int(self.assignment[eid])];result[eid]=pool[int(np.clip(round(v[12]),0,len(pool)-1))]['reference_fingers']
+        return result

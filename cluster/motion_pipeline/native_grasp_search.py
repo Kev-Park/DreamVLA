@@ -28,10 +28,13 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     planner=None
     if settings:
         from native_grasp_geometry import GeometryPlanner
-        planner=GeometryPlanner(env,initial,body,fingers,settings['parent_report'])
+        planner=GeometryPlanner(env,initial,body,fingers,settings['parent_report'],settings.get('template_root'))
         low=np.r_[low,planner.lower];high=np.r_[high,planner.upper]
-        means=np.c_[np.array([c['profile_rad'][:8] for c in planner.previous['cases']]),np.zeros((6,4))]
+        means=np.c_[np.array([(c.get('parameters') or c['profile_rad'])[:8] for c in planner.previous['cases']]),np.zeros((6,4))]
         std=np.tile(np.r_[np.full(6,.065),.12,.12,.018,.012,.018,.35],(6,1))
+        if planner.pools is not None:
+            low=np.r_[low,-.49];high=np.r_[high,7.49];means=np.c_[means,np.full(6,3.5)];means[:,6:8]=0.;std=np.c_[std,np.full(6,2.5)]
+    preload=.7 if planner is not None and planner.pools is not None else .3
     best=[None]*6;baseline=[None]*6
     report.update(search_algorithm='Seeded cross-entropy search: 8 candidates per clip in parallel, 8 bounded rounds; incumbent retained.',
        search_seed=291229,search_environments=n,search_history=[],cases=[],
@@ -44,6 +47,9 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     if planner:
         report.update(search_geometry=planner.provenance,parent_search_report=settings['parent_report'],baseline_definition='Prior digit-search controls with settled-grasp registration, zero wrist perturbation.',
           search_variables=report['search_variables']+planner.variable_names,search_limits_rad_or_m=dict(lower=low.tolist(),upper=high.tolist()))
+        if planner.pools is not None:
+            report['search_variables'].append('preshape_template_index');report['template_root']=settings['template_root']
+    report['hold_preload']=dict(duration_s=preload,method='Physical support while fingers acquire the object; support then withdraws. Object is initialized once per trial.')
     save()
     for iteration in range(8):
         profiles=np.zeros((n,len(low)))
@@ -52,18 +58,20 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             if iteration==0:
                 if planner:
                     samples=np.tile(means[clip],(8,1))
-                    samples[:,8:]=np.array([[0,0,0,0],[0,0,0,.5],[0,0,0,-.5],[-.025,0,0,0],[-.025,0,0,.5],[-.025,0,0,-.5],[-.045,0,0,.7],[-.045,0,0,-.7]])
+                    samples[:,8:12]=np.array([[0,0,0,0],[0,0,0,.5],[0,0,0,-.5],[-.025,0,0,0],[-.025,0,0,.5],[-.025,0,0,-.5],[-.045,0,0,.7],[-.045,0,0,-.7]])
+                    if planner.pools is not None:samples[:,8:12]=0.;samples[:,12]=np.arange(8)
                 else:
                     samples[:6]=0.
                     for j,bias in enumerate([0.,.05,.10,.15,.20,.235]):samples[j,:6]=bias
             else:
-                samples[0]=best[clip]['profile_rad'];samples[1]=means[clip]
+                samples[0]=best[clip]['parameters'];samples[1]=means[clip]
             active=env.motion_lib.manifest['clips'][clip]['active_hands']
             for side,cols,opposition in [('left',slice(0,3),6),('right',slice(3,6),7)]:
                 if side not in active:samples[:,cols]=0.;samples[:,opposition]=0.
             profiles[ids]=samples
         controls=torch.as_tensor(profiles,dtype=torch.float32,device=device)
-        reference=initial['finger_pos'].clone();reference[:,0]+=controls[:,6];reference[:,7]+=controls[:,7]
+        reference=initial['finger_pos'].clone() if planner is None else torch.as_tensor(planner.command_references(profiles),device=device,dtype=initial['finger_pos'].dtype)
+        reference[:,0]+=controls[:,6];reference[:,7]+=controls[:,7]
         commands=torch.atanh(torch.clamp(controls[:,:6]/.25,-.999,.999))
         targets=closure_residual_targets(reference,commands,lower,upper)
         geometry=None;episode_joints=fixed_joints;episode_body=initial['dof_pos']
@@ -80,8 +88,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         support.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
         env.sim.forward();env.scene.update(dt=dt)
         frames=[];withdrawn=False
-        for step in range(int(round(2.3/dt))+1):
-            stamp=step*dt-.3
+        for step in range(int(round((2.+preload)/dt))+1):
+            stamp=step*dt-preload
             if stamp>=-dt/2 and not withdrawn:
                 away=support_pose.clone();away[:,2]-=2.;support.write_root_pose_to_sim(away);withdrawn=True
             if step%4==0:
@@ -89,7 +97,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1).cpu().numpy(),
                     object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),
                     finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy()))
-            if step==int(round(2.3/dt)):break
+            if step==int(round((2.+preload)/dt)):break
             robot.write_root_pose_to_sim(fixed_root);robot.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
             robot.write_joint_state_to_sim(episode_body,torch.zeros_like(episode_body),joint_ids=body)
             robot.set_joint_position_target(episode_body,joint_ids=body);robot.set_joint_position_target(targets,joint_ids=fingers)
@@ -105,7 +113,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             ordered=ids[np.argsort(score[ids])];elite=profiles[ordered[:3]]
             means[clip]=.4*means[clip]+.6*elite.mean(0);std[clip]=np.maximum(.02,.6*std[clip]+.4*elite.std(0))
             for eid in ids:
-                row=dict(clip=env.motion_lib.manifest['clips'][clip]['clip'],round=iteration,env_id=int(eid),profile_rad=profiles[eid].tolist(),cost=float(score[eid]),
+                row=dict(clip=env.motion_lib.manifest['clips'][clip]['clip'],round=iteration,env_id=int(eid),parameters=profiles[eid].tolist(),parameter_units=['rad']*8+(['m']*3+['rad'] if planner else [])+(['index'] if planner is not None and planner.pools is not None else []),cost=float(score[eid]),
                     maximum_object_drop_m=float(drop[eid]),mean_object_error_m=float(error[free,eid].mean()),maximum_object_error_m=float(error[free,eid].max()),mean_orientation_error_rad=float(angle[free,eid].mean()),
                     peak_finger_torque_Nm=float(abs(torques[:,eid]).max()),
                     retained_fraction=float(((error[free,eid]<.015)&(angle[free,eid]<.25)).mean()))
