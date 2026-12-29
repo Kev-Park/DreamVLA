@@ -271,10 +271,10 @@ def main():
             model.pose(row,objects[i],names)
             for contact in model.d.contact:
                 if contact.dist>=-1e-6:continue
-                a,b=int(contact.geom1),int(contact.geom2)
-                bodies=[model.m.body(model.m.geom_bodyid[g]).name for g in [a,b]]
-                kinds={model.kinds[a],model.kinds[b]}
-                if ('robot' in kinds and ('room' not in kinds) and not any(any(w in n for w in ['shoulder','elbow','wrist','hand']) for n in bodies)):leg_pairs.add((a,b))
+                ga,gb=int(contact.geom1),int(contact.geom2)
+                bodies=[model.m.body(model.m.geom_bodyid[g]).name for g in [ga,gb]]
+                kinds={model.kinds[ga],model.kinds[gb]}
+                if ('robot' in kinds and ('room' not in kinds) and not any(any(w in n for w in ['shoulder','elbow','wrist','hand']) for n in bodies)):leg_pairs.add((ga,gb))
         if leg_pairs:
             result,_,_=solve(model,clock,result,objects,names,anchors,bounds,sorted(leg_pairs))
         print('REPAIR_STAGE',clip['clip'],'restore wrists',flush=True)
