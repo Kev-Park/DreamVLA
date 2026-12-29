@@ -15,7 +15,7 @@ class GeometryPlanner:
 
     def __init__(self,env,initial,body,fingers,source_report,template_root=None):
         self.env=env;self.initial=initial;self.names=list(env.motion_lib.joint_names)+[env.scene['robot'].joint_names[i] for i in fingers.tolist()]
-        self.assignment=env.motion_ids.cpu().numpy();self.models=[];self.q=[];self.base_frames=[];self.preshape=[];self.provenance=[]
+        self.assignment=env.motion_ids.cpu().numpy();self.models=[];self.q=[];self.base_frames=[];self.preshape=[];self.provenance=[];self.command_base=[]
         previous=json.loads(Path(source_report).read_text());self.previous=previous;self.pools=[] if template_root else None
         refs=env.motion_lib.references if hasattr(env.motion_lib,'references') else None
         if refs is None:
@@ -29,11 +29,23 @@ class GeometryPlanner:
             obj=initial['object_poses'][eid].cpu().numpy();model.pose(q,obj,self.names,collisions=False)
             case=previous['cases'][i];assert case['clip']==clip['clip']
             path=Path(source_report).parent/case['data'];assert hashlib.sha256(path.read_bytes()).hexdigest()==case['data_sha256']
-            with np.load(path) as z:last=z['object_pose_wxyz'][-1];lastf=z['qpos'][-1,36:].copy()
+            with np.load(path) as z:
+                last=z['object_pose_wxyz'][-1].copy();last[:3]=np.median(z['object_pose_wxyz'][-10:,:3],axis=0);last[3:]=Rotation.from_quat(z['object_pose_wxyz'][-10:,[4,5,6,3]]).mean().as_quat()[[3,0,1,2]]
+                held=z['qpos'][-1].copy();lastf=np.median(z['qpos'][-10:,36:],axis=0);command=z['finger_target'].copy()
+            profile=(case.get('parameters') or case['profile_rad'])[:8]
+            for offset,side,op in [(0,'left',6),(7,'right',7)]:
+                command[offset]-=profile[op]
+                for j in range(1,7):
+                    digit=0 if j<3 else 1 if j<5 else 2
+                    command[offset+j]-=(1 if digit==0 else -1)*(1 if side=='left' else -1)*profile[(0 if side=='left' else 3)+digit]
+            self.command_base.append(command)
             use=self.pools is None and case['maximum_object_drop_m']<.1 and case['mean_object_error_m']<.12
             C=Rotation.from_quat(obj[[4,5,6,3]])*Rotation.from_quat(last[[4,5,6,3]]).inv() if use else Rotation.identity()
             shift=obj[:3]-C.apply(last[:3]) if use else np.zeros(3)
             frames={}
+            if use:
+                arm=[7+j for j,n in enumerate(self.names[:29]) if any(n.startswith(s+'_') for s in clip['active_hands']) and any(k in n for k in ['shoulder','elbow','wrist'])]
+                q[arm]=held[arm];model.pose(q,obj,self.names,collisions=False)
             for side in clip['active_hands']:
                 bid=model.m.body(side+'_wrist_yaw_link').id
                 p=model.R@model.d.xpos[bid]+model.t;B=model.R@model.d.xmat[bid].reshape(3,3)
@@ -79,7 +91,7 @@ class GeometryPlanner:
         return np.array(plans),rows
 
     def command_references(self,profiles):
-        result=self.initial['finger_pos'].cpu().numpy().copy()
+        result=np.array([self.command_base[int(i)] for i in self.assignment])
         if self.pools is not None:
             for eid,v in enumerate(profiles):
                 pool=self.pools[int(self.assignment[eid])];result[eid]=pool[int(np.clip(round(v[12]),0,len(pool)-1))]['reference_fingers']
