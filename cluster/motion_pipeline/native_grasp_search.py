@@ -22,7 +22,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     fixed_joints=torch.cat([initial['dof_pos'],initial['finger_pos']],dim=-1)
     allidx=torch.cat([body,fingers]);lower=robot.data.soft_joint_pos_limits[:,fingers,0];upper=robot.data.soft_joint_pos_limits[:,fingers,1]
     object_initial=initial['object_poses'].clone();object_initial[:,:3]+=env.scene.env_origins
-    low=np.r_[np.full(6,-.12),np.full(2,-.45)];high=np.r_[np.full(6,.24),np.full(2,.45)]
+    low=np.r_[np.full(6,-.24),np.full(2,-.45)];high=np.r_[np.full(6,.24),np.full(2,.45)]
     means=np.tile(np.r_[np.full(6,.13),0.,0.],(6,1));std=np.tile(np.r_[np.full(6,.10),.24,.24],(6,1))
     settings=json.loads(Path(os.environ['HS_RECONSTRUCTION_ASSETS']).read_text()).get('grasp_search_geometry')
     planner=None
@@ -35,6 +35,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         if planner.pools is not None:
             low=np.r_[low,-.49];high=np.r_[high,7.49];means=np.c_[means,np.full(6,3.5)];means[:,6:8]=0.;std=np.c_[std,np.full(6,2.5)]
     preload=.7 if planner is not None and planner.pools is not None else .3
+    rounds=12 if planner is not None and planner.pools is not None else 8
     best=[None]*6;baseline=[None]*6
     report.update(search_algorithm='Seeded cross-entropy search: 8 candidates per clip in parallel, 8 bounded rounds; incumbent retained.',
        search_seed=291229,search_environments=n,search_history=[],cases=[],
@@ -49,13 +50,19 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
           search_variables=report['search_variables']+planner.variable_names,search_limits_rad_or_m=dict(lower=low.tolist(),upper=high.tolist()))
         if planner.pools is not None:
             report['search_variables'].append('preshape_template_index');report['template_root']=settings['template_root']
+            report['search_algorithm']='Eight force-direction patterns crossed with eight preshapes, then four bounded cross-entropy refinement rounds; 48 parallel scenes.'
+            report['baseline_definition']='First template with positive 0.20-rad closing commands; isolated diagnostic baseline, not a policy.'
     report['hold_preload']=dict(duration_s=preload,method='Physical support while fingers acquire the object; support then withdraws. Object is initialized once per trial.')
     save()
-    for iteration in range(8):
+    for iteration in range(rounds):
         profiles=np.zeros((n,len(low)))
         for clip,ids in enumerate(groups):
             samples=np.clip(rng.normal(means[clip],std[clip],size=(8,len(low))),low,high)
-            if iteration==0:
+            if planner is not None and planner.pools is not None and iteration<8:
+                samples=np.zeros((8,len(low)))
+                signs=np.array([1. if not iteration&(1<<j) else -1. for j in range(3)])
+                samples[:,:6]=np.tile(signs,2)*.20;samples[:,12]=np.arange(8)
+            elif iteration==0:
                 if planner:
                     samples=np.tile(means[clip],(8,1))
                     samples[:,8:12]=np.array([[0,0,0,0],[0,0,0,.5],[0,0,0,-.5],[-.025,0,0,0],[-.025,0,0,.5],[-.025,0,0,-.5],[-.045,0,0,.7],[-.045,0,0,-.7]])
