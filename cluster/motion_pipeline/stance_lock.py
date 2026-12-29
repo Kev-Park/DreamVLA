@@ -31,9 +31,9 @@ def solve(model,clock,parent,objects,names,anchors_override=None,root_height_bou
     low,high=m.jnt_range[joints].T
     free_height=root_height_bounds is not None
     if free_height:
-        cols=np.r_[2,cols]
-        low=np.c_[root_height_bounds[0],np.tile(low,(len(clock),1))]
-        high=np.c_[root_height_bounds[1],np.tile(high,(len(clock),1))]
+        cols=np.r_[0,1,2,cols]
+        low=np.c_[parent[:,:2]-.02,root_height_bounds[0],np.tile(low,(len(clock),1))]
+        high=np.c_[parent[:,:2]+.02,root_height_bounds[1],np.tile(high,(len(clock),1))]
     else:
         low=np.tile(low,(len(clock),1));high=np.tile(high,(len(clock),1))
     count=len(cols)
@@ -51,7 +51,7 @@ def solve(model,clock,parent,objects,names,anchors_override=None,root_height_bou
             for s,b in model.ankles.items():
                 p,B=anchors[s]
                 error.extend([p-d.xpos[b],.10*Rotation.from_matrix(B@d.xmat[b].reshape(3,3).T).as_rotvec()])
-            reg=np.r_[.003,np.full(12,1e-4)] if free_height else np.full(12,1e-5)
+            reg=np.r_[.01,.01,.003,np.full(12,1e-4)] if free_height else np.full(12,1e-5)
             gaps=[]
             for a,b in clearance_pairs or []:
                 distance=mj.mj_geomDistance(m,d,a,b,.03,None)
@@ -71,13 +71,13 @@ def solve(model,clock,parent,objects,names,anchors_override=None,root_height_bou
                 delta=p-d.xpos[b];worst=max(worst,float(np.linalg.norm(delta)))
                 jp,ja=P[:,dofs],.10*A[:,dofs]
                 if free_height:
-                    jp=np.column_stack([model.R.T[:,2],jp]);ja=np.column_stack([np.zeros(3),ja])
+                    jp=np.column_stack([model.R.T,jp]);ja=np.column_stack([np.zeros((3,3)),ja])
                 jac.extend([jp,ja])
                 err.extend([delta,.10*Rotation.from_matrix(B@d.xmat[b].reshape(3,3).T).as_rotvec()])
             J=np.vstack(jac);e=np.concatenate(err)
             blocks[i]=J.T@J+np.eye(count)*1e-7
             rhs[i]=J.T@e+1e-7*(parent[i,cols]-x[i,cols])
-        weight=np.r_[2e-8,np.full(12,2e-10)] if free_height else np.full(12,2e-10)
+        weight=np.r_[2e-7,2e-7,2e-8,np.full(12,2e-10)] if free_height else np.full(12,2e-10)
         rhs-=smooth@x[:,cols]*weight
         step=increment(blocks,rhs,smooth,weight,np.maximum(low-x[:,cols],-.15),np.minimum(high-x[:,cols],.15))
         # The window update must also improve the nonlinear foot residual.

@@ -273,7 +273,8 @@ def main():
                 if contact.dist>=-1e-6:continue
                 a,b=int(contact.geom1),int(contact.geom2)
                 bodies=[model.m.body(model.m.geom_bodyid[g]).name for g in [a,b]]
-                if model.kinds[a]==model.kinds[b]=='robot' and not any(any(w in n for w in ['shoulder','elbow','wrist','hand']) for n in bodies):leg_pairs.add((a,b))
+                kinds={model.kinds[a],model.kinds[b]}
+                if ('robot' in kinds and ('room' not in kinds) and not any(any(w in n for w in ['shoulder','elbow','wrist','hand']) for n in bodies)):leg_pairs.add((a,b))
         if leg_pairs:
             result,_,_=solve(model,clock,result,objects,names,anchors,bounds,sorted(leg_pairs))
         print('REPAIR_STAGE',clip['clip'],'restore wrists',flush=True)
@@ -320,6 +321,7 @@ def main():
         grasp_deviations={s:float(max(np.linalg.norm(targets[s][i][0]-after[s][i][0]) for i in range(first,last+1))) for s in clip['active_hands']}
         report['clips'].append(dict(clip=clip['clip'],root_translation_world_m=(result[0,:3]-parent[0,:3]).tolist(),rigid_placement_trials=placement,
              root_vertical_delta_range_m=[float((result[:,2]-parent[:,2]).min()),float((result[:,2]-parent[:,2]).max())],
+             maximum_local_root_xy_correction_m=float(np.linalg.norm(result[:,:2]-parent[:,:2],axis=1).max()),
              original_initial_sole_height_m={s:v['min_z_m'] for s,v in feet.items()},
              supports=supports,maximum_grasp_interval_wrist_deviation_m=grasp_deviations,
              kinematic_calibration_changes=model.calibration_changes,leg_ik_history=history,arm_clearance_history=clearance,
