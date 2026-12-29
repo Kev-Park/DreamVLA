@@ -61,6 +61,7 @@ class ReconstructionMotionLib(MotionLibBase):
             urdf=ET.tostring(xml,encoding='unicode')
             print('[reconstruction] explicit native joint-origin calibration:',updates)
         chain = pk.build_chain_from_urdf(urdf)
+        self.fk_chain=chain
         self.joint_names = list(JointNamesOrder)
         fields = {k: [] for k in ("transl", "quats", "dof_pos", "finger_pos", "local_keypts",
                                   "global_keypts", "global_keypts_vel", "body_ang_vel", "object_poses")}

@@ -4,7 +4,13 @@ class MotionLibRobot(MotionLibBase):
         from pathlib import Path
         import json
         manifest = Path(motion_file) / "manifest.json"
-        if manifest.is_file() and json.loads(manifest.read_text()).get("status") == "reference_preparation_only":
+        doc=json.loads(manifest.read_text()) if manifest.is_file() else {}
+        # Review status is not a file-format discriminator. Pending candidates
+        # still use explicit NPZ trajectories; the loader validates all six.
+        explicit=(doc.get('schema_version')==1 and doc.get('source_rate_hz')==30
+                  and doc.get('simulation_control_rate_hz')==50 and isinstance(doc.get('clips'),list)
+                  and all(str(c.get('reference','')).endswith('.npz') for c in doc['clips']))
+        if explicit:
             from .reconstruction import ReconstructionMotionLib
             return ReconstructionMotionLib(num_envs, device, motion_file)
         return super().__new__(cls)
