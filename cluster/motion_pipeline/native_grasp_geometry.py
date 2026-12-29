@@ -13,6 +13,32 @@ class GeometryPlanner:
     lower=[-.055,-.025,-.035,-.85]
     upper=[.035,.025,.035,.85]
 
+    def release_fingers(self,model,q,obj):
+        selected=[j for j,n in enumerate(self.names[29:]) if any(n.startswith(s+'_') for s in model.clip['active_hands'])];cols=36+np.array(selected)
+        joints=np.array([model.m.joint(self.names[29+j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints];prior=q[cols].copy();lo=np.maximum(model.m.jnt_range[joints,0],prior-.30);hi=np.minimum(model.m.jnt_range[joints,1],prior+.30)
+        model.pose(q,obj,self.names);pairs=[]
+        for side in model.clip['active_hands']:
+            for digit in ['thumb','index','middle']:
+                hit=model.gaps(model.hands[side][digit])
+                if hit['pair']:pairs.append(tuple(model.m.geom(name).id for name in hit['pair']))
+        avoid=set()
+        for outer in range(2):
+            model.pose(q,obj,self.names)
+            for hit in model.collisions():
+                if hit['category']=='robot_robot':avoid.add(tuple(model.m.geom(name).id for name in hit['geoms']))
+            def value(v,jacobian=False):
+                probe=q.copy();probe[cols]=v;model.pose(probe,obj,self.names,collisions=False);rows=[];jac=[]
+                for a,b,margin,weight in [(a,b,.004,100.) for a,b in pairs]+[(a,b,.00015,200.) for a,b in sorted(avoid)]:
+                    points=np.zeros(6);gap=mj.mj_geomDistance(model.m,model.d,a,b,.05,points);rows.append(weight*min(0.,gap-margin));gradient=np.zeros(len(cols))
+                    if gap<margin and abs(gap)>1e-9:
+                        n=(points[3:]-points[:3])/gap
+                        if n@(model.d.geom_xpos[b]-model.d.geom_xpos[a])<0:n=-n
+                        P,A=np.zeros((2,3,model.m.nv));U,V=np.zeros((2,3,model.m.nv));mj.mj_jac(model.m,model.d,P,A,points[:3],int(model.m.geom_bodyid[a]));mj.mj_jac(model.m,model.d,U,V,points[3:],int(model.m.geom_bodyid[b]));gradient=weight*n@(U[:,dofs]-P[:,dofs])
+                    jac.append(gradient)
+                return np.r_[rows,.02*(v-prior)] if not jacobian else np.vstack([jac,np.eye(len(v))*.02])
+            fit=least_squares(value,np.clip(q[cols],lo+1e-9,hi-1e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=30,ftol=1e-9,xtol=1e-9,gtol=1e-9);q[cols]=fit.x
+        return q
+
     def __init__(self,env,initial,body,fingers,source_report,template_root=None):
         self.env=env;self.initial=initial;self.names=list(env.motion_lib.joint_names)+[env.scene['robot'].joint_names[i] for i in fingers.tolist()]
         self.assignment=env.motion_ids.cpu().numpy();self.models=[];self.q=[];self.base_frames=[];self.preshape=[];self.provenance=[];self.command_base=[]
@@ -78,16 +104,17 @@ class GeometryPlanner:
                     return np.vstack([model.R@P[:,dofs],.12*orient.T@model.R@A[:,dofs],np.eye(len(x))*.0001])
                 fit=least_squares(value,np.clip(seed,lo+1e-9,hi-1e-9),jac=lambda x:value(x,True),bounds=(lo,hi),max_nfev=35,ftol=1e-9,xtol=1e-9,gtol=1e-9)
                 q[indices]=fit.x;error=value(fit.x);errors.append(dict(side=side,position_m=float(np.linalg.norm(error[:3])),orientation_rad=float(np.linalg.norm(error[3:6])/.12)))
-            # Start acquisition with open fingers; closing then happens in physics.
+            # Back away from each actual contact normal. Uniform negative
+            # closure can move a wrapped digit into the opposite rail face.
             q[36:]=preshape
             for offset,side,op in [(0,'left',6),(7,'right',7)]:
                 if side not in model.clip['active_hands']:continue
                 q[36+offset]=(preshape[offset] if template is not None else self.q[clip][36+offset])+v[op]
-                for j in range(1,7):q[36+offset+j]+=(1 if j<3 else -1)*(1 if side=='left' else -1)*(-.20)
             for j,name in enumerate(self.names[29:],36):
                 q[j]=np.clip(q[j],*model.m.jnt_range[model.m.joint(name).id])
+            q=self.release_fingers(model,q,obj)
             model.pose(q,obj,self.names);hits=model.collisions();depth=max([0.]+[h['depth_m'] for h in hits]);valid=depth<=1e-6 and all(e['position_m']<.003 and e['orientation_rad']<.04 for e in errors)
-            plans.append(q if valid else self.q[clip].copy());rows.append(dict(valid=bool(valid),initial_penetration_m=depth,ik=errors,template_index=template['index'] if template else None))
+            plans.append(q if valid else self.q[clip].copy());rows.append(dict(valid=bool(valid),initial_penetration_m=depth,ik=errors,template_index=template['index'] if template else None,initial_collision_pairs=sorted(hits,key=lambda h:h['depth_m'],reverse=True)[:4]))
         return np.array(plans),rows
 
     def command_references(self,profiles):
