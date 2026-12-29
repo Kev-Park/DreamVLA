@@ -98,14 +98,17 @@ class RegisteredModel:
             q = np.c_[z['root_pose_wxyz'],z['body_joint_positions'],z['finger_joint_positions']]
             return z['time'].copy(),q,z['object_pose_wxyz'].copy(),names
 
-    def pose(self,q,obj,names):
+    def pose(self,q,obj,names,collisions=True):
         self.d.qpos[:3] = self.R.T@(q[:3]-self.t)
         rot = Rotation.from_matrix(self.R.T)*Rotation.from_quat(q[[4,5,6,3]])
         self.d.qpos[3:7] = rot.as_quat()[[3,0,1,2]]
         for j,name in enumerate(names):self.d.qpos[self.m.jnt_qposadr[self.m.joint(name).id]] = q[7+j]
         self.d.mocap_pos[self.mocap] = self.R.T@(obj[:3]-self.t)
         self.d.mocap_quat[self.mocap] = (Rotation.from_matrix(self.R.T)*Rotation.from_quat(obj[[4,5,6,3]])).as_quat()[[3,0,1,2]]
-        mj.mj_forward(self.m,self.d)
+        if collisions:mj.mj_fwdPosition(self.m,self.d)
+        else:
+            mj.mj_kinematics(self.m,self.d)
+            mj.mj_comPos(self.m,self.d)
 
     def vertices(self,g):
         from itertools import product

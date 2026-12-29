@@ -30,7 +30,7 @@ def restore_wrists(model,q,objects,names,targets):
         for i in range(len(x)):
             prior=x[i,cols].copy();p,B=targets[s][i]
             def fun(v):
-                row=x[i].copy();row[cols]=v;model.pose(row,objects[i],names)
+                row=x[i].copy();row[cols]=v;model.pose(row,objects[i],names,collisions=False)
                 return np.r_[p-model.d.xpos[b],.1*Rotation.from_matrix(B@model.d.xmat[b].reshape(3,3).T).as_rotvec(),1e-5*(v-prior)]
             fit=least_squares(fun,np.clip(prior,low+1e-10,high-1e-10),bounds=(low,high),max_nfev=45,gtol=1e-10,ftol=1e-10,xtol=1e-10)
             x[i,cols]=fit.x
@@ -43,7 +43,7 @@ def clear_arms(model,q,objects,names):
     order=[names.index(n) for n in native];x=np.c_[q[:,:7],q[:,7:][:,order]]
     track=objects.copy();track[:,:3]=(objects[:,:3]-model.t)@model.R
     track[:,3:]=(Rotation.from_matrix(model.R.T)*Rotation.from_quat(objects[:,[4,5,6,3]])).as_quat()[:,[3,0,1,2]]
-    def setter(row,i):model.pose(row,objects[i],native)
+    def setter(row,i):model.pose(row,objects[i],native,collisions=False)
     solver=LocalityIK(model.m,model.d,setter,model.kinds,model.R,track,x.copy(),['floating']+native)
     D,J=temporal_cost(len(q));solver.kernel=np.linalg.inv(D+J)
     solver.active=model.clip['active_hands'];solver.geometry()

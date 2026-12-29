@@ -38,7 +38,7 @@ def solve(model,clock,parent,objects,names,anchors_override=None):
     # that a fixed-step Gauss-Newton initialization can produce near extension.
     for i in range(n):
         def residual(v):
-            row=parent[i].copy();row[cols]=v;model.pose(row,objects[i],names)
+            row=parent[i].copy();row[cols]=v;model.pose(row,objects[i],names,collisions=False)
             error=[]
             for s,b in model.ankles.items():
                 p,B=anchors[s]
@@ -50,7 +50,7 @@ def solve(model,clock,parent,objects,names,anchors_override=None):
     for iteration in range(8):
         blocks=np.zeros((n,12,12));rhs=np.zeros((n,12));worst=0.
         for i in range(n):
-            model.pose(x[i],objects[i],names)
+            model.pose(x[i],objects[i],names,collisions=False)
             jac=[];err=[]
             for s,b in model.ankles.items():
                 P,A=np.zeros((2,3,m.nv));mj.mj_jacBody(m,d,P,A,b)
@@ -67,13 +67,13 @@ def solve(model,clock,parent,objects,names,anchors_override=None):
         # The window update must also improve the nonlinear foot residual.
         before=0.
         for i in range(n):
-            model.pose(x[i],objects[i],names)
+            model.pose(x[i],objects[i],names,collisions=False)
             before+=sum(np.linalg.norm(anchors[s][0]-d.xpos[b])**2 for s,b in model.ankles.items())
         accepted=0.
         for factor in (1.,.5,.25,.125,.0625):
             after=0.
             for i in range(n):
-                row=x[i].copy();row[cols]+=factor*step[i];model.pose(row,objects[i],names)
+                row=x[i].copy();row[cols]+=factor*step[i];model.pose(row,objects[i],names,collisions=False)
                 after+=sum(np.linalg.norm(anchors[s][0]-d.xpos[b])**2 for s,b in model.ankles.items())
             if after<=before+1e-12:accepted=factor;break
         x[:,cols]+=accepted*step
