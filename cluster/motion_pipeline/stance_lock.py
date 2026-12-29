@@ -15,6 +15,7 @@ import time
 import mujoco as mj
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
+from scipy.optimize import least_squares
 
 from .reference_diagnostics import RegisteredModel, digest, summarize
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -33,7 +34,20 @@ def solve(model,clock,parent,objects,names):
     n=len(clock);metric,jerk=temporal_cost(n)
     smooth=metric+jerk
     x=parent.copy();history=[]
-    for iteration in range(30):
+    # First solve bounded nonlinear IK, avoiding the knee-branch oscillations
+    # that a fixed-step Gauss-Newton initialization can produce near extension.
+    for i in range(n):
+        def residual(v):
+            row=parent[i].copy();row[cols]=v;model.pose(row,objects[i],names)
+            error=[]
+            for s,b in model.ankles.items():
+                p,B=anchors[s]
+                error.extend([p-d.xpos[b],.10*Rotation.from_matrix(B@d.xmat[b].reshape(3,3).T).as_rotvec()])
+            return np.r_[np.concatenate(error),1e-5*(v-parent[i,cols])]
+        fit=least_squares(residual,np.clip(parent[i,cols],low+1e-10,high-1e-10),bounds=(low,high),
+                          max_nfev=60,ftol=1e-11,xtol=1e-11,gtol=1e-11)
+        x[i,cols]=fit.x
+    for iteration in range(8):
         blocks=np.zeros((n,12,12));rhs=np.zeros((n,12));worst=0.
         for i in range(n):
             model.pose(x[i],objects[i],names)
@@ -50,9 +64,21 @@ def solve(model,clock,parent,objects,names):
         weight=np.full(12,2e-10)
         rhs-=smooth@x[:,cols]*weight
         step=increment(blocks,rhs,smooth,weight,np.maximum(low-x[:,cols],-.15),np.minimum(high-x[:,cols],.15))
-        x[:,cols]+=step
+        # The window update must also improve the nonlinear foot residual.
+        before=0.
+        for i in range(n):
+            model.pose(x[i],objects[i],names)
+            before+=sum(np.linalg.norm(anchors[s][0]-d.xpos[b])**2 for s,b in model.ankles.items())
+        accepted=0.
+        for factor in (1.,.5,.25,.125,.0625):
+            after=0.
+            for i in range(n):
+                row=x[i].copy();row[cols]+=factor*step[i];model.pose(row,objects[i],names)
+                after+=sum(np.linalg.norm(anchors[s][0]-d.xpos[b])**2 for s,b in model.ankles.items())
+            if after<=before+1e-12:accepted=factor;break
+        x[:,cols]+=accepted*step
         history.append(dict(iteration=iteration,max_ankle_position_error_m=worst,max_joint_increment_rad=float(abs(step).max())))
-        if worst<2e-5 and abs(step).max()<2e-5:break
+        if not accepted or (worst<2e-5 and abs(step).max()<2e-5):break
     unchanged=[i for i in range(parent.shape[1]) if i not in cols]
     np.testing.assert_array_equal(x[:,unchanged],parent[:,unchanged])
     return x,history,{s:dict(position_world=(model.R@p+model.t).tolist(),rotation_world=(model.R@B).tolist()) for s,(p,B) in anchors.items()}
