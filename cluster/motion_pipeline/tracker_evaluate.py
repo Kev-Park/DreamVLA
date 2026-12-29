@@ -97,7 +97,7 @@ try:
         sampling="50 Hz, frame zero and post-control states, including terminal state before autoreset",
         observation_noise=False,policy="actor mean, checkpoint normalization, no exploration noise",
         body_names=list(HOI_BODY_NAMES),root_alignment="pelvis translation only",
-        source_run=str(args.run_dir),assets_sha256=digest(args.assets),sonic_sha256=digest(args.sonic))
+        source_run=str(args.run_dir),assets_path=str(args.assets),assets_sha256=digest(args.assets),sonic_sha256=digest(args.sonic))
     if args.previous_results is not None:
         previous=args.previous_results.resolve()
         old=json.loads((previous/"report.json").read_text())

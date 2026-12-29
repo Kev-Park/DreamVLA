@@ -137,7 +137,7 @@ def main():
         indices=[int(m.jnt_qposadr[m.joint(n).id]) for n in joint_names]
         oid=int(m.body_mocapid[m.body("demo_object").id]);assert oid>=0
         renderer=mj.Renderer(m,height=480,width=610)
-        name=f"tracker6_{label}_overlay_m{case['motion']}"
+        name=f"tracker6_{label}_{args.output.parent.name}_m{case['motion']}"
         video=args.output/(name+".mp4")
         process=subprocess.Popen(["ffmpeg","-v","error","-f","rawvideo","-pixel_format","bgr24",
             "-video_size","1830x480","-framerate","30","-i","-","-threads","1",
