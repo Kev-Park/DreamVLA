@@ -132,7 +132,11 @@ def main():
             m,visual=build(scene,scene.parent/'collision_scene_receipt.json',cache,cameras,K)
             (cache/'visual.json').write_text(json.dumps(visual,indent=2))
         R,t=np.eye(3),np.zeros(3)
-        d=mj.MjData(m);reference=mj.MjData(m)
+        reference_model=mj.MjModel.from_xml_path(str(cache/'scene.xml'))
+        from reference_diagnostics import calibrate_model
+        if source.get('kinematic_calibration'):calibrate_model(reference_model,source['kinematic_calibration'])
+        if case.get('kinematic_calibration'):calibrate_model(m,case['kinematic_calibration'])
+        d=mj.MjData(m);reference=mj.MjData(reference_model)
         m.vis.global_.offwidth=610;m.vis.global_.offheight=480
         indices=[int(m.jnt_qposadr[m.joint(n).id]) for n in joint_names]
         oid=int(m.body_mocapid[m.body("demo_object").id]);assert oid>=0
@@ -151,7 +155,7 @@ def main():
                 mj.mj_forward(m,d)
                 reference.qpos[:7]=refroot[i];reference.qpos[indices]=refjoints[i]
                 reference.mocap_pos[oid]=refobj[i,:3];reference.mocap_quat[oid]=refobj[i,3:]
-                mj.mj_kinematics(m,reference)
+                mj.mj_kinematics(reference_model,reference)
                 depth.append(max([0.]+[-float(c.dist) for c in d.contact]))
                 panels=[originals[i].copy()]
                 for camera_index,(position,rotation) in enumerate(cameras):
@@ -176,7 +180,7 @@ def main():
                     image=renderer.render().copy()
                     if float(image.std())<1:
                         raise ValueError("Blank reconstruction panel")
-                    panels.append(overlay_reference(cv2.cvtColor(image,cv2.COLOR_RGB2BGR),m,reference,R,t,position,rotation,K))
+                    panels.append(overlay_reference(cv2.cvtColor(image,cv2.COLOR_RGB2BGR),reference_model,reference,R,t,position,rotation,K))
                 for panel,text in zip(panels,("Source video","Replay + green G1 reference","Alternate + reference")):
                     cv2.rectangle(panel,(0,0),(610,27),(0,0,0),-1)
                     cv2.putText(panel,f"{clip} {label} | {stamp:.2f}s | {text}",(5,19),0,.45,(255,255,255),1)

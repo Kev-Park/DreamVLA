@@ -22,7 +22,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from locality_ik import increment, temporal_cost
 
 
-def solve(model,clock,parent,objects,names):
+def solve(model,clock,parent,objects,names,anchors_override=None):
     m,d=model.m,model.d
     legs=[i for i,n in enumerate(names) if any(k in n for k in ('hip_','knee_','ankle_'))]
     assert len(legs)==12
@@ -30,7 +30,7 @@ def solve(model,clock,parent,objects,names):
     dofs=m.jnt_dofadr[joints];cols=7+np.array(legs)
     low,high=m.jnt_range[joints].T
     model.pose(parent[0],objects[0],names)
-    anchors={s:(d.xpos[b].copy(),d.xmat[b].reshape(3,3).copy()) for s,b in model.ankles.items()}
+    anchors=anchors_override or {s:(d.xpos[b].copy(),d.xmat[b].reshape(3,3).copy()) for s,b in model.ankles.items()}
     n=len(clock);metric,jerk=temporal_cost(n)
     smooth=metric+jerk
     x=parent.copy();history=[]

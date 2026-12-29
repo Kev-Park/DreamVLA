@@ -18,6 +18,33 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def calibrate_model(model,spec):
+    """Bind reconstruction joint origins to independently measured native USD.
+
+    Rotation, topology and child-frame discrepancies fail rather than being
+    silently approximated. Position changes are derived from the frozen audit.
+    """
+    path=Path(spec['path']).expanduser();assert digest(path)==spec['sha256']
+    audit=json.loads(path.read_text());assert audit['complete']
+    changes=[]
+    for item in audit['native_joint_frames']:
+        name=Path(item['path']).name
+        if name not in [model.joint(j).name for j in range(model.njnt)]:continue
+        j=model.joint(name).id;b=int(model.jnt_bodyid[j]);parent=int(model.body_parentid[b])
+        assert model.body(b).name==Path(item['body1'][0]).name
+        assert model.body(parent).name==Path(item['body0'][0]).name
+        q0=np.array(item['local_rot0']);q1=np.array(item['local_rot1'])
+        rotation=Rotation.from_quat(q0[[1,2,3,0]])*Rotation.from_quat(q1[[1,2,3,0]]).inv()
+        delta=(rotation.inv()*Rotation.from_quat(model.body_quat[b][[1,2,3,0]])).magnitude()
+        assert delta<1e-5,(name,'unsupported frame rotation',delta)
+        assert np.linalg.norm(model.jnt_pos[j])<1e-7
+        position=np.array(item['local_pos0'])-rotation.apply(item['local_pos1'])
+        if np.linalg.norm(position-model.body_pos[b])>1e-6:
+            changes.append(dict(joint=name,previous=model.body_pos[b].copy().tolist(),native=position.tolist()))
+            model.body_pos[b]=position
+    return changes
+
+
 class RegisteredModel:
     def __init__(self, references, clip):
         self.clip = clip
@@ -30,6 +57,7 @@ class RegisteredModel:
         rt = json.loads(one('replay_receipt.json').read_text())['rigid_transform']
         self.R, self.t = np.array(rt['rotation']), np.array(rt['translation'])
         self.m = mj.MjModel.from_xml_path(str(self.scene))
+        self.calibration_changes=calibrate_model(self.m,clip['kinematic_calibration']) if clip.get('kinematic_calibration') else []
         self.m.opt.disableflags = 0
         self.d = mj.MjData(self.m)
         self.root = self.m.body('pelvis').id
