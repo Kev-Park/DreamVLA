@@ -32,7 +32,35 @@ class ReconstructionMotionLib(MotionLibBase):
         self.setup_constants(fix_height=False, multi_thread=False)
 
     def load_motions(self):
-        chain = pk.build_chain_from_urdf(Path("HumanoidVerse/humanoidverse/data/robots/g1/g1_29dof.urdf").read_text())
+        urdf=Path("HumanoidVerse/humanoidverse/data/robots/g1/g1_29dof.urdf").read_text()
+        calibrations=[c.get('kinematic_calibration') for c in self.manifest['clips']]
+        if any(calibrations):
+            # New, explicitly calibrated candidates only. Preserve historical
+            # inputs exactly; do not silently reinterpret old checkpoints.
+            import hashlib,xml.etree.ElementTree as ET
+            from scipy.spatial.transform import Rotation
+            if not all(c==calibrations[0] for c in calibrations):
+                raise ValueError('Reference clips disagree on robot calibration')
+            spec=calibrations[0];file=Path(spec['path']).expanduser()
+            if hashlib.sha256(file.read_bytes()).hexdigest()!=spec['sha256']:
+                raise ValueError('Robot calibration audit changed')
+            audit=json.loads(file.read_text());assert audit['complete']
+            xml=ET.fromstring(urdf);updates=[]
+            for item in audit['native_joint_frames']:
+                name=Path(item['path']).name;joint=xml.find(f"joint[@name='{name}']")
+                if joint is None:continue
+                if joint.find('parent').get('link')!=Path(item['body0'][0]).name or joint.find('child').get('link')!=Path(item['body1'][0]).name:
+                    raise ValueError('Native/reference robot joint topology differs: '+name)
+                origin=joint.find('origin');q0=np.asarray(item['local_rot0']);q1=np.asarray(item['local_rot1'])
+                native=Rotation.from_quat(q0[[1,2,3,0]])*Rotation.from_quat(q1[[1,2,3,0]]).inv()
+                previous=Rotation.from_euler('xyz',np.fromstring(origin.get('rpy','0 0 0'),sep=' '))
+                if (native.inv()*previous).magnitude()>1e-5:raise ValueError('Unsupported robot joint rotation difference: '+name)
+                position=np.asarray(item['local_pos0'])-native.apply(item['local_pos1'])
+                if np.linalg.norm(np.fromstring(origin.get('xyz','0 0 0'),sep=' ')-position)>1e-6:
+                    origin.set('xyz',' '.join(map(str,position)));updates.append(name)
+            urdf=ET.tostring(xml,encoding='unicode')
+            print('[reconstruction] explicit native joint-origin calibration:',updates)
+        chain = pk.build_chain_from_urdf(urdf)
         self.joint_names = list(JointNamesOrder)
         fields = {k: [] for k in ("transl", "quats", "dof_pos", "finger_pos", "local_keypts",
                                   "global_keypts", "global_keypts_vel", "body_ang_vel", "object_poses")}
