@@ -70,7 +70,10 @@ try:
   compiled=[]
   for g in mjids:
    # Mesh/box/sphere bounds are measured in their rigid body frame.
-   points=model.vertices(g);local=(points-model.t)@model.R
+   try:points=model.vertices(g)
+   except ValueError as error:
+    compiled.append(dict(geom=model.m.geom(g).name,unchecked=str(error)));continue
+   local=(points-model.t)@model.R
    b=model.m.body(name).id;local=(local-model.d.xpos[b])@model.d.xmat[b].reshape(3,3)
    compiled.append(dict(geom=model.m.geom(g).name,low=local.min(0).tolist(),high=local.max(0).tolist()))
   r['colliders'].append(dict(body=name,native=native,mujoco=compiled))
