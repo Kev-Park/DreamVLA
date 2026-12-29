@@ -1,0 +1,95 @@
+"""Policy-free grasp isolation: prescribed body, dynamic fingers and free object.
+
+The externally prescribed body supplies unmeasured forces. This diagnostic can
+isolate finger actuation/contact failure; it cannot establish free-body robot
+execution or trained-policy task success. No production settings are changed.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import time
+import traceback
+from isaaclab.app import AppLauncher
+
+p=argparse.ArgumentParser(description=__doc__)
+p.add_argument('--assets',type=Path,required=True)
+p.add_argument('--output',type=Path,required=True)
+AppLauncher.add_app_launcher_args(p)
+a=p.parse_args();os.environ['HS_RECONSTRUCTION_ASSETS']=str(a.assets.resolve())
+launcher=AppLauncher(a);app=launcher.app;env=None
+a.output.mkdir(parents=True,exist_ok=False)
+r=dict(complete=False,started=time.time(),cases=[],success_assessed=False,
+    assets_path=str(a.assets.resolve()),assets_sha256=hashlib.sha256(a.assets.read_bytes()).hexdigest(),
+    purpose=__doc__,closure_biases_rad=[0.,.05,.10,.20],
+    limitations=['Root and 29 body joints are externally prescribed at each physics step.',
+                 'Finger net contact forces include the room and other bodies, not object-only forces.',
+                 'A failed fixture requires debugging before inferring synthesis or policy limitations.'])
+def save():(a.output/'report.json').write_text(json.dumps(r,indent=2,allow_nan=False))
+save()
+try:
+ import torch,numpy as np,gymnasium as gym,isaaclab_tasks
+ from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
+ from vla_sonic.physics_overrides import apply_sonic_physics_overrides,apply_hand_gain_override
+ from vla_sonic.robot_29dof import apply_29dof_waist_override
+ from vla_sonic.digit_control import FINGER_NAMES,closure_residual_targets
+ import isaaclab.utils.math as math_utils
+ cfg=parse_env_cfg('Isaac-Motion-Tracking-Reconstruction-v0',device=a.device,num_envs=6)
+ cfg.seed=0;apply_sonic_physics_overrides(cfg);apply_hand_gain_override(cfg);apply_29dof_waist_override(cfg)
+ env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped
+ env.reset();robot,obj=env.scene['robot'],env.scene['object']
+ body_names=list(env.motion_lib.joint_names);names=body_names+list(FINGER_NAMES)
+ body=torch.tensor([robot.joint_names.index(n) for n in body_names],device=env.device)
+ fingers=torch.tensor([robot.joint_names.index(n) for n in FINGER_NAMES],device=env.device)
+ allidx=torch.cat([body,fingers]);lower=robot.data.soft_joint_pos_limits[:,fingers,0];upper=robot.data.soft_joint_pos_limits[:,fingers,1]
+ manifest=env.motion_lib.manifest;lengths=torch.tensor([c['last_timestamp_s'] for c in manifest['clips']],device=env.device)[env.motion_ids]
+ ids=torch.arange(6,device=env.device);dt=env.physics_dt
+ maxsteps=int((lengths.max().item()+.5)/dt)
+ sensor=env.scene['contact_forces']
+ contactids=[i for i,n in enumerate(sensor.body_names) if 'hand_' in n]
+ r['finger_dof_properties']={k:getattr(robot.data,k)[:,fingers].cpu().tolist() for k in ['joint_stiffness','joint_damping','joint_effort_limits']}
+ r['joint_names']=names;r['body_force_source']='External state prescription; reactions not accounted for.';save()
+ for bias in r['closure_biases_rad']:
+  env.reset();frames=[]
+  for step in range(maxsteps+1):
+   stamp=step*dt;clock=torch.minimum(torch.full((6,),stamp,device=env.device),lengths)
+   state=env.motion_lib.get_motion_state(env.motion_ids,clock)
+   later=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+dt,lengths))
+   close=torch.full((6,6),float(np.arctanh(bias/.25)) if bias else 0.,device=env.device)
+   target=closure_residual_targets(state['finger_pos'],close,lower,upper)
+   if step%4==0:
+    actual=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1)
+    frames.append(dict(time=stamp,qpos=actual.cpu().numpy(),object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),
+      reference_object=state['object_poses'].cpu().numpy(),finger_target=target.cpu().numpy(),finger_actual=robot.data.joint_pos[:,fingers].cpu().numpy(),
+      finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy(),finger_net_force=sensor.data.net_forces_w[:,contactids].cpu().numpy()))
+   if step==maxsteps:break
+   pose=torch.cat([state['root_pos']+env.scene.env_origins,state['root_rot']],dim=-1)
+   linear=(later['root_pos']-state['root_pos'])/dt
+   angular=math_utils.axis_angle_from_quat(math_utils.quat_mul(later['root_rot'],math_utils.quat_conjugate(state['root_rot'])))/dt
+   robot.write_root_pose_to_sim(pose);robot.write_root_velocity_to_sim(torch.cat([linear,angular],dim=-1))
+   robot.write_joint_state_to_sim(state['dof_pos'],(later['dof_pos']-state['dof_pos'])/dt,joint_ids=body)
+   robot.set_joint_position_target(state['dof_pos'],joint_ids=body)
+   robot.set_joint_position_target(target,joint_ids=fingers)
+   env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
+   if step%400==0:print('FIXTURE_PROGRESS',bias,step,maxsteps,flush=True)
+  for i,clip in enumerate(manifest['clips']):
+   eid=int((env.motion_ids==i).nonzero()[0,0]);end=clip['last_timestamp_s']+.4
+   data={k:np.stack([x[k][eid] for x in frames if x['time']<=end]) for k in frames[0] if k!='time'}
+   data['time']=np.array([x['time'] for x in frames if x['time']<=end]);data['joint_names']=np.array(names)
+   path=a.output/(clip['clip']+'_closure_'+str(bias).replace('.','p')+'.npz');np.savez(path,**data)
+   mask=(data['time']>=clip['contact_interval'][0]/30)&(data['time']<=clip['last_timestamp_s'])
+   errors=np.linalg.norm(data['object_pose_wxyz'][:,:3]-data['reference_object'][:,:3],axis=1)
+   row=dict(clip=clip['clip'],closure_bias_rad=bias,data=path.name,sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+       maximum_object_lift_from_initial_m=float(data['object_pose_wxyz'][:,2].max()-data['object_pose_wxyz'][0,2]),
+       mean_object_error_during_contact_m=float(errors[mask].mean()),final_object_error_m=float(errors[-1]),
+       maximum_finger_torque_Nm=float(abs(data['finger_torque']).max()),
+       mean_target_finger_error_during_contact_rad=float(abs(data['finger_actual'][mask]-data['finger_target'][mask]).mean()),
+       maximum_finger_net_contact_force_N=float(np.linalg.norm(data['finger_net_force'],axis=-1).max()))
+   r['cases'].append(row);save();print('FIXTURE_CASE',json.dumps(row),flush=True)
+ r.update(complete=True,finished=time.time());save();print('GRASP_FIXTURE_COMPLETE',flush=True)
+except BaseException:
+ r['error']=traceback.format_exc();save();print(r['error'],flush=True);raise
+finally:
+ if env is not None:env.close()
+ app.close()
