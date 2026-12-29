@@ -224,6 +224,7 @@ def main(problem_type=Problem):
    initialization=dict(path=str(source),sha256=digest(source),status='Unpromoted optimizer seed, not an accepted reference'))
  def save():(a.output/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
  save();problem=problem_type(model,parent,seed,objects,names,targets)
+ problem.output_dir=a.output
  if hasattr(problem,'description'):report['method']=problem.description
  if a.interpolation_only:
   for feature in seed_report.get('dense_constraint_features',[]):problem.dense.add(tuple(feature));problem.pairs.add(tuple(feature[2:]))

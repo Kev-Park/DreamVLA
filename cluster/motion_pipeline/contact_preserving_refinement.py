@@ -65,7 +65,20 @@ class ContactProblem(Problem):
                     if g['pair'] is None:raise ValueError('No object evidence for required digit contact')
                     pairs.append(tuple(self.m.geom(name).id for name in g['pair']))
             self.features[i]=pairs
-        return super().add_dense(Q)
+        # Add the worst subframe per pair/interval, then rescan all 240 Hz
+        # samples on every outer iteration. Retain all previous cuts. This
+        # avoids thousands of redundant constraints on long contact patches;
+        # the independent final audit still checks every sample and pair.
+        before=len(self.dense);worst={}
+        for step in range((len(Q)-1)*8+1):
+            i=min(step//8,len(Q)-2);u=step/8-i;self.dense_pose(Q,i,u);mj.mj_collision(self.m,self.d)
+            for c in self.d.contact:
+                ga,gb=int(c.geom1),int(c.geom2)
+                if c.dist>=-1e-6 or 'robot' not in [self.model.kinds[ga],self.model.kinds[gb]]:continue
+                key=(i,ga,gb)
+                if key not in worst or c.dist<worst[key][0]:worst[key]=(float(c.dist),float(u))
+        for (i,ga,gb),(_,u) in worst.items():self.pairs.add((ga,gb));self.dense.add((i,u,ga,gb))
+        return len(self.dense)-before
 
     def gap_gradient(self,ga,gb):
         points=np.zeros(6);gap=mj.mj_geomDistance(self.m,self.d,ga,gb,.35,points)
@@ -103,6 +116,7 @@ class ContactProblem(Problem):
                 Q[i,self.indices]=fit.x
                 if i%30==0:print('DENSE_GRASP_INITIALIZATION',i,len(Q),flush=True)
             self.parent=Q.copy();history.append(dict(dense_retarget_and_native_grip_initialization=True))
+            np.savez(self.output_dir/'initialization_draft.npz',time=self.clock,qpos=Q,object_pose_wxyz=self.objects,joint_names=np.array(self.names))
         return super().global_refine(Q,history)
 
 
