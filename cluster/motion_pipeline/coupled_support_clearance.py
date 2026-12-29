@@ -129,7 +129,8 @@ class Problem:
    added=self.add_dense(Q)
    print('GLOBAL_CONTACT_SET',outer,'ROWS',len(self.dense),'NEW',added,flush=True)
    if not self.dense:break
-   fit=least_squares(lambda v:self.global_value(v,Q),Q[:,self.indices].ravel(),jac=lambda v:self.global_value(v,Q,True),
+   start=np.clip(Q[:,self.indices],self.low+1e-12,self.high-1e-12).ravel()
+   fit=least_squares(lambda v:self.global_value(v,Q),start,jac=lambda v:self.global_value(v,Q,True),
       bounds=(self.low.ravel(),self.high.ravel()),method='trf',tr_solver='lsmr',
       tr_options={'regularize':True,'maxiter':120},max_nfev=35,ftol=1e-9,xtol=1e-9,gtol=1e-8)
    Q[:,self.indices]=fit.x.reshape(-1,32)
@@ -174,6 +175,7 @@ class Problem:
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--references',type=Path,required=True)
  p.add_argument('--seed-worker',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
+ p.add_argument('--interpolation-only',action='store_true',help='Refine an already fitted candidate using shared subframe constraints')
  a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False);refs=a.output/'references';states=a.output/'states';refs.mkdir();states.mkdir()
  seed_report=json.loads((a.seed_worker/'report.json').read_text());assert seed_report['complete']
  name=seed_report['clips'][0]['clip'];manifest=json.loads((a.references/'manifest.json').read_text());clip=next(c for c in manifest['clips'] if c['clip']==name)
@@ -188,7 +190,12 @@ def main():
    method='Coupled 32-variable bounded body/pelvis IK with fixed foot frames, source wrist targets, native-model calibration, active collision features and banded temporal refinement.',
    initialization=dict(path=str(source),sha256=digest(source),status='Unpromoted optimizer seed, not an accepted reference'))
  def save():(a.output/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
- save();problem=Problem(model,parent,seed,objects,names,targets);result,history=problem.solve();metrics={};cases=[]
+ save();problem=Problem(model,parent,seed,objects,names,targets)
+ if a.interpolation_only:
+  history=[];result=problem.global_refine(seed.copy(),history)
+ else:result,history=problem.solve()
+ report['interpolation_only']=a.interpolation_only
+ metrics={};cases=[]
  for label,Q,which in [('parent',parent,original),('candidate',result,model)]:
   metrics[label]=audit(which,clock,Q,objects,names,True);file=states/(name+'_'+label+'.npz')
   np.savez(file,time=clock,qpos=Q,object_pose_wxyz=objects,joint_names=np.array(names))
