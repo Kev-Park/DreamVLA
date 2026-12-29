@@ -154,11 +154,11 @@ def upper_body_clearance(model,q,objects,names):
                 rows.append(8*grad[None,:]);errors.append(np.array([8*(-c.dist+.00015)]));peak=max(peak,float(-c.dist))
             A=np.vstack(rows);e=np.concatenate(errors);reg=np.where(waist,1e-4,1e-6)
             blocks[i]=A.T@A+np.diag(reg);rhs[i]=A.T@e+reg*(q[i,cols]-x[i,cols])
+        history.append(dict(iteration=iteration,maximum_penetration_m=peak,maximum_wrist_error_m=wrist_error))
+        if peak<1e-6 and wrist_error<.0002:break
         rhs-=smooth@x[:,cols]*weight
         step=increment(blocks,rhs,smooth,weight,np.maximum(lo-x[:,cols],-.05),np.minimum(hi-x[:,cols],.05))
         x[:,cols]+=.7*step
-        history.append(dict(iteration=iteration,maximum_penetration_m=peak,maximum_wrist_error_m=wrist_error))
-        if peak<1e-6 and wrist_error<.0002:break
     return x,history
 
 
