@@ -2,8 +2,10 @@
 
 The user approved reference-centered, per-finger commands and soft hand/object
 reward balancing on December 28, 2026. The six-scene simulator import and
-two-update PPO smoke test passed. The production run train_b is active on
-Bluesclues GPU 3 with 768 environments, seed 0 and a 5,000-update target.
+two-update PPO smoke test passed. The original production run train_b completed
+but used the faulty tabletop support described below. The user authorized a fresh
+same-recipe retrain, train_support_fixed, on Bluesclues GPU 8 with 768 environments,
+seed 0 and a 5,000-update target on December 28 at 19:33 Eastern.
 The reference bundle is prepared from the revised unified pipeline.
 It contains all six clips, 1,590 source frames and both articulated hands.
 
@@ -268,3 +270,32 @@ encoded dashboard proxies passed SHA verification; frames, dimensions, frame
 rates, finite numeric arrays and monotonic state clocks were checked locally.
 Replay room collisions are disabled for display and provide no collision
 certificate. Dynamic task success remains unscored for the user's review.
+
+## Authorized corrected-support retrain
+
+The user instructed "retrain" after the support error and clean-restart
+recommendation. train_support_fixed starts a fresh residual actor rather than
+resuming model_4999.pt. It uses the same training code as train_b, the same six
+references, frozen SONIC checkpoint, 70-output interface, rewards, seed 0,
+768 environments, PPO schedule and 5,000-update budget. The only intended
+simulation change is the validated analytic-box collision export. The selected
+bundle SHA-256 is
+a9f64450466503d44102bfc232d30f39cd0ebd2177e1717853aaef3ac3f80bb7.
+
+Launch source: 738b6ff2 on demo-reconstruction. Remote receipts are under
+~/kevin/eval_videos/residual_tracker6_20261227/train_support_fixed/;
+the sibling train_support_fixed_launch_request.json records approval and
+configuration provenance. The tmux session is train_tracker6_support_kevin.
+The controller reserves GPU 8, uses CPU affinity 20-27 and sets library thread
+counts to one. Aggregate account resource limits still apply, including simulator
+threads that choose their own affinity. Job receipts record PID/start ticks/boot
+identity and release the owned GPU reservation on terminal exit. The controller
+does not automatically evaluate policy behavior or submit evaluation jobs.
+
+Checkpoints and TensorBoard events use the separate training directory
+Training/logs/rsl_rl/reconstruction6_per_digit_sonic_adapter/
+2026-12-29_00-33-23_reconstruction6_perdigit_train/. It saves model_initial.pt
+before learning and subsequent checkpoints every 250 updates, including optimizer
+state. Existing train_b weights and evaluations remain preserved. Local launch
+and subsequent status receipts are copied into
+out/demo_vid/residual_tracker6_20261227/train_support_fixed/.
