@@ -18,20 +18,23 @@ from .stance_lock import audit,increment,temporal_cost
 class Problem:
  def __init__(self,model,parent,seed,objects,names,targets):
   self.model=model;self.m,self.d=model.m,model.d;self.parent=parent;self.seed=seed;self.objects=objects;self.names=names
-  self.targets=targets;self.indices=np.r_[0,1,2,np.arange(7,36)];self.joints=np.array([self.m.joint(n).id for n in names[:29]])
+  self.targets=targets
+  selected=[i for i,n in enumerate(names) if i<29 or not any(n.startswith(s+'_hand_') for s in model.clip['active_hands'])]
+  self.indices=np.r_[0,1,2,7+np.array(selected)];self.k=len(self.indices)
+  self.joints=np.array([self.m.joint(names[i]).id for i in selected])
   self.dofs=self.m.jnt_dofadr[self.joints];self.pairs=set()
   self.low=np.c_[parent[:,:3]-[.04,.04,.06],np.tile(self.m.jnt_range[self.joints,0],(len(parent),1))]
   self.high=np.c_[parent[:,:3]+[.04,.04,.02],np.tile(self.m.jnt_range[self.joints,1],(len(parent),1))]
   self.anchor={}
   model.pose(seed[0],objects[0],names,collisions=False)
   for s,b in model.ankles.items():self.anchor[b]=(self.d.xpos[b].copy(),self.d.xmat[b].reshape(3,3).copy())
-  self.reg=np.r_[.003,.003,.003,[.0015 if 'waist' in n or any(t in n for t in ['hip','knee','ankle']) else .0003 for n in names[:29]]]
+  self.reg=np.r_[.003,.003,.003,[.00003 if '_hand_' in names[i] else .0015 if 'waist' in names[i] or any(t in names[i] for t in ['hip','knee','ankle']) else .0003 for i in selected]]
   self.reg*=.2
   self.clock=np.arange(len(parent))/30
   self.rootrot=Slerp(self.clock,Rotation.from_quat(seed[:,[4,5,6,3]]))
   self.objrot=Slerp(self.clock,Rotation.from_quat(objects[:,[4,5,6,3]]))
   self.dense=set()
-  scale=np.r_[np.full(3,10.),np.ones(29)]
+  scale=np.r_[np.full(3,10.),np.ones(self.k-3)]
   self.temporal=[]
   for order,amount in [(1,.0001),(2,.001),(3,.01)]:
    coeff=np.diff(np.eye(order+1),n=order,axis=0)[0]
@@ -68,7 +71,7 @@ class Problem:
   for ga,gb in sorted(self.pairs):
    points=np.zeros(6);gap=mj.mj_geomDistance(self.m,self.d,ga,gb,.04,points)
    margin=self.margin(ga,gb);rows.append(np.array([100*min(0.,gap-margin)]))
-   grad=np.zeros(32)
+   grad=np.zeros(self.k)
    if gap<margin and abs(gap)>1e-9:
     n=(points[3:]-points[:3])/gap
     if n@(self.d.geom_xpos[gb]-self.d.geom_xpos[ga])<0:n=-n
@@ -106,12 +109,12 @@ class Problem:
   return len(self.dense)-before
 
  def global_value(self,v,prototype,jacobian=False):
-  Q=prototype.copy();Q[:,self.indices]=v.reshape(-1,32)
+  Q=prototype.copy();Q[:,self.indices]=v.reshape(-1,self.k)
   frame=[self.value(row[self.indices],i,jacobian) for i,row in enumerate(Q)]
   dense=sorted(self.dense);gaps=[];gradients=[]
   for i,u,ga,gb in dense:
    self.dense_pose(Q,i,u);points=np.zeros(6);gap=mj.mj_geomDistance(self.m,self.d,ga,gb,.04,points)
-   margin=self.margin(ga,gb);gaps.append(200*min(0.,gap-margin));grad=np.zeros(32)
+   margin=self.margin(ga,gb);gaps.append(200*min(0.,gap-margin));grad=np.zeros(self.k)
    if gap<margin and abs(gap)>1e-9:
     n=(points[3:]-points[:3])/gap
     if n@(self.d.geom_xpos[gb]-self.d.geom_xpos[ga])<0:n=-n
@@ -125,8 +128,8 @@ class Problem:
   J=block_diag(frame,format='csr');count=len(dense)
   if count:
    gradients=np.array(gradients);fr=np.array([x[0] for x in dense]);u=np.array([x[1] for x in dense])
-   rr=np.repeat(np.arange(count),32);cc=(fr[:,None]*32+np.arange(32)).ravel()
-   values=(gradients*(1-u[:,None])).ravel();rr=np.r_[rr,rr];cc=np.r_[cc,cc+32];values=np.r_[values,(gradients*u[:,None]).ravel()]
+   rr=np.repeat(np.arange(count),self.k);cc=(fr[:,None]*self.k+np.arange(self.k)).ravel()
+   values=(gradients*(1-u[:,None])).ravel();rr=np.r_[rr,rr];cc=np.r_[cc,cc+self.k];values=np.r_[values,(gradients*u[:,None]).ravel()]
    collision=coo_matrix((values,(rr,cc)),shape=(count,len(v))).tocsr()
   else:collision=coo_matrix((0,len(v))).tocsr()
   return vstack([J,collision,*[T for T,_ in self.temporal]],format='csr')
@@ -140,7 +143,7 @@ class Problem:
    fit=least_squares(lambda v:self.global_value(v,Q),start,jac=lambda v:self.global_value(v,Q,True),
       bounds=(self.low.ravel(),self.high.ravel()),method='trf',tr_solver='lsmr',x_scale='jac',
       tr_options={'regularize':True,'maxiter':400},max_nfev=60,ftol=1e-10,xtol=1e-10,gtol=1e-9)
-   Q[:,self.indices]=fit.x.reshape(-1,32)
+   Q[:,self.indices]=fit.x.reshape(-1,self.k)
    history.append(dict(global_round=outer,dense_constraints=len(self.dense),evaluations=fit.nfev,cost=float(fit.cost),status=str(fit.message)))
    print('GLOBAL_CONTACT_SOLVE',outer,'EVALUATIONS',fit.nfev,'COST',fit.cost,flush=True)
   return Q
@@ -159,12 +162,12 @@ class Problem:
    if not new:break
   # Co-optimize temporal increments over the full clip with a banded window
   # metric. Contact and task rows retain their geometric interpretation.
-  D,J=temporal_cost(len(Q));metric=D+J;weight=np.r_[np.full(3,2e-8),np.full(29,2e-10)]
+  D,J=temporal_cost(len(Q));metric=D+J;weight=np.r_[np.full(3,2e-8),np.full(self.k-3,2e-10)]
   for iteration in range(8):
    blocks=[];rhs=[]
    for i,row in enumerate(Q):
     v=row[self.indices];r=self.value(v,i);A=self.value(v,i,True)
-    blocks.append(A.T@A+np.eye(32)*1e-8);rhs.append(-A.T@r)
+    blocks.append(A.T@A+np.eye(self.k)*1e-8);rhs.append(-A.T@r)
    rhs=np.array(rhs)-metric@Q[:,self.indices]*weight
    step=increment(np.array(blocks),rhs,metric,weight,np.maximum(self.low-Q[:,self.indices],-.035),np.minimum(self.high-Q[:,self.indices],.035))
    before=.5*sum(float(self.value(row[self.indices],i)@self.value(row[self.indices],i)) for i,row in enumerate(Q))+.5*float(np.sum(Q[:,self.indices]*(metric@Q[:,self.indices])*weight))
@@ -194,7 +197,7 @@ def main():
  targets=wrists(original,parent,objects,names)
  report=dict(complete=False,accepted=False,executable=False,started=time.time(),clips=[],calibration=calibration,
    parent_manifest_sha256=digest(a.references/'manifest.json'),revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
-   method='Coupled 32-variable bounded body/pelvis IK with fixed foot frames, source wrist targets, native-model calibration, active collision features and banded temporal refinement.',
+   method='Coupled bounded body/pelvis and task-free finger IK with fixed foot frames, source wrist targets, native-model calibration, active collision features and banded temporal refinement. Task-hand finger articulation remains fixed.',
    initialization=dict(path=str(source),sha256=digest(source),status='Unpromoted optimizer seed, not an accepted reference'))
  def save():(a.output/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
  save();problem=Problem(model,parent,seed,objects,names,targets)
@@ -210,6 +213,7 @@ def main():
   history=[];result=problem.global_refine(seed.copy(),history)
  else:result,history=problem.solve()
  report['interpolation_only']=a.interpolation_only
+ report['optimization_variables_per_frame']=problem.k
  report['dense_constraint_features']=[list(v) for v in sorted(problem.dense)]
  report['clearance_targets_m']=dict(unintended=.002,feet_and_intended_hand_object=.00015)
  metrics={};cases=[]
