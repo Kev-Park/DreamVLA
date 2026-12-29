@@ -11,9 +11,13 @@ from .stance_lock import temporal_cost
 from locality_ik import LocalityIK
 
 
-def support_height(model,xy,sole_height):
-    """Find a horizontal modeled support below this foot, not an assumed z=0."""
+def support_height(model,footprint,sole_height):
+    """Use every support under the complete sole footprint, including seams."""
     from scipy.spatial import ConvexHull
+    import cv2
+    cv2.setNumThreads(1)
+    fh=ConvexHull(footprint)
+    foot=np.asarray(footprint[fh.vertices],np.float32)
     options=[]
     for g,kind in enumerate(model.kinds):
         if kind!='room' or not model.enabled(g):continue
@@ -24,7 +28,8 @@ def support_height(model,xy,sole_height):
         face=points[points[:,2]>top-1e-7,:2]
         if len(face)<3 or np.linalg.matrix_rank(face-face[0])<2:continue
         hull=ConvexHull(face)
-        if (hull.equations[:,:2]@xy+hull.equations[:,2]<=1e-6).all():options.append((top,model.m.geom(g).name))
+        area,_=cv2.intersectConvexConvex(foot,np.asarray(face[hull.vertices],np.float32))
+        if area>1e-8:options.append((top,model.m.geom(g).name))
     if not options:raise ValueError('No modeled horizontal support under foot')
     return max(options)
 
@@ -70,6 +75,7 @@ def clear_arms(model,q,objects,names):
     for iteration in range(18):
         hits=solver.scan(x,8);history.append(solver.stats(hits))
         if not hits:break
+        if not any(solver.arm(a) or solver.arm(b) for _,_,a,b in hits):break
         changed=solver.separate(x,8,100+iteration);x[:,frozen]=fixed
         if not changed:break
     result=q.copy()
@@ -103,10 +109,10 @@ def main():
             B=model.R@model.d.xmat[b].reshape(3,3);forward=B[:,0].copy();forward[2]=0;forward/=np.linalg.norm(forward)
             W=np.column_stack([forward,np.cross([0,0,1.],forward),[0,0,1.]])
             pos=model.R@model.d.xpos[b]+model.t
-            height,geom=support_height(model,pos[:2],feet[s]['min_z_m'])
-            supports[s]=dict(height_m=height,geom=geom)
             vertices=np.concatenate([model.vertices(g) for g in model.feet[s]])
             flat=(vertices-pos)@B@W.T+pos
+            height,geom=support_height(model,flat[:,:2],feet[s]['min_z_m'])
+            supports[s]=dict(height_m=height,geom=geom)
             pos[2]+=height+.0005-float(flat[:,2].min())
             anchors[s]=(model.R.T@(pos-model.t),model.R.T@W)
         dz=-max(feet[s]['min_z_m']-supports[s]['height_m'] for s in feet)-.010
