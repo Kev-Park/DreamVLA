@@ -317,3 +317,21 @@ The controller runs native Isaac rollouts first and then the existing calibrated
 three-panel renderer with green reference-joint and cyan reference-object overlays.
 Its receipt, numerical results and display cache live under
 ~/kevin/eval_videos/residual_tracker6_20261227/eval_retrained/.
+
+eval_retrained completed all 12 native episodes and all 12 overlaid videos with
+exit code zero. Each checkpoint was evaluated once on each of the six training
+clips, without observation noise or stochastic action sampling. The baseline
+checkpoint checksum matches the earlier fresh initialization. The final checkpoint
+checksum matches the independently inspected corrected-support training output.
+This is an in-sample deterministic comparison, not a held-out success evaluation.
+
+The local dashboard out/reports/dashboard.html includes
+tracker6_initial_eval_retrained and tracker6_final_eval_retrained, alongside
+tracker6_initial_overlay_support_fixed and tracker6_final_overlay_support_fixed
+from the earlier weights evaluated in the corrected scene. The latter final
+policy was trained with faulty tabletop support; its label retains that caveat.
+The new raw states, metrics.csv, three-time comparison sheets, renderer receipt,
+configuration comparison and checksum/projection checks are under
+out/demo_vid/residual_tracker6_20261227/eval_retrained/. Original videos follow
+out/tracker6_{initial,final}_eval_retrained_mN.mp4. Task success is unscored and
+requires user review; numerical errors are reported without behavioral verdicts.
