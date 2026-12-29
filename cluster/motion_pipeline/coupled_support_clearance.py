@@ -219,7 +219,7 @@ def main():
  targets=wrists(original,parent,objects,names)
  report=dict(complete=False,accepted=False,executable=False,started=time.time(),clips=[],calibration=calibration,
    parent_manifest_sha256=digest(a.references/'manifest.json'),revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
-   method='Coupled bounded body/pelvis and task-free finger IK with fixed foot frames, source wrist targets, native-model calibration, active collision features and banded temporal refinement. Task-hand finger articulation remains fixed.',
+   method='Coupled bounded body/pelvis/finger IK with fixed foot frames, source wrist and finger targets, native-model calibration, subframe clearance and whole-trajectory continuity/rate penalties. No dynamic feasibility claim.',
    initialization=dict(path=str(source),sha256=digest(source),status='Unpromoted optimizer seed, not an accepted reference'))
  def save():(a.output/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
  save();problem=Problem(model,parent,seed,objects,names,targets)
@@ -237,7 +237,8 @@ def main():
  report['interpolation_only']=a.interpolation_only
  report['optimization_variables_per_frame']=problem.k
  report['dense_constraint_features']=[list(v) for v in sorted(problem.dense)]
- report['clearance_targets_m']=dict(unintended=.002,feet_and_intended_hand_object=.00015)
+ report['clearance_targets_m']=dict(all_enabled_pairs=.00015)
+ report['rate_penalties']=dict(body_velocity_rad_s=8.,finger_velocity_rad_s=3.,body_acceleration_rad_s2=250.,finger_acceleration_rad_s2=90.,hard_constraints=False)
  metrics={};cases=[]
  for label,Q,which in [('parent',parent,original),('candidate',result,model)]:
   metrics[label]=audit(which,clock,Q,objects,names,True);file=states/(name+'_'+label+'.npz')
