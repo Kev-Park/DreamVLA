@@ -3,8 +3,8 @@ import argparse,copy,json,subprocess,time
 from pathlib import Path
 import numpy as np
 import mujoco as mj
-from scipy.optimize import least_squares
-from scipy.spatial.transform import Rotation
+from scipy.optimize import least_squares,minimize
+from scipy.spatial.transform import Rotation,Slerp
 from .reference_diagnostics import RegisteredModel,digest
 from .stance_lock import solve,audit
 from .stance_lock import temporal_cost
@@ -83,6 +83,40 @@ def clear_arms(model,q,objects,names):
     return result,history
 
 
+def rigid_placement(model,q,objects,names,clock):
+    """Minimum coherent XY correction after arm-only clearance failed.
+
+    Uses actual remaining separating planes. Unsupported vertical escapes or
+    mutually incompatible constraints remain explicit failures, not guesses.
+    """
+    planes={};samples=(len(clock)-1)*8+1
+    qr=Slerp(clock,Rotation.from_quat(q[:,[4,5,6,3]]));objr=Slerp(clock,Rotation.from_quat(objects[:,[4,5,6,3]]))
+    stamps=np.arange(samples)/240.
+    for step,t in enumerate(stamps):
+        i=min(int(t*30),len(clock)-2);u=(t-clock[i])/(clock[i+1]-clock[i])
+        row=(1-u)*q[i]+u*q[i+1];row[3:7]=qr(t).as_quat()[[3,0,1,2]]
+        obj=(1-u)*objects[i]+u*objects[i+1];obj[3:]=objr(t).as_quat()[[3,0,1,2]]
+        model.pose(row,obj,names)
+        for c in model.d.contact:
+            if c.dist>=-1e-6:continue
+            a,b=int(c.geom1),int(c.geom2);ka,kb=model.kinds[a],model.kinds[b]
+            if not ('robot' in (ka,kb) and ('room' in (ka,kb) or 'object' in (ka,kb))):continue
+            robot=a if ka=='robot' else b;body=model.m.body(model.m.geom_bodyid[robot]).name
+            if any(w in body for w in ('shoulder','elbow','wrist','hand')):continue
+            n=model.R@c.frame[:3]*(1. if kb=='robot' else -1.);norm=np.linalg.norm(n[:2])
+            if norm<.15:continue
+            direction=n[:2]/norm;depth=float(-c.dist+.001)/norm
+            key=int(round(np.arctan2(direction[1],direction[0])*24/np.pi))
+            if key not in planes or depth>planes[key][1]:planes[key]=(direction,depth,body)
+    if not planes:return np.zeros(2),dict(status='no_eligible_horizontal_rigid_planes')
+    A=np.array([v[0] for v in planes.values()]);b=np.array([v[1] for v in planes.values()])
+    fit=minimize(lambda x:(.5*x@x,x),np.zeros(2),jac=True,method='SLSQP',bounds=[(-.08,.08)]*2,
+        constraints=[dict(type='ineq',fun=lambda x:A@x-b,jac=lambda x:A)],options=dict(maxiter=100,ftol=1e-13))
+    info=dict(status=str(fit.message),success=bool(fit.success),planes=[dict(direction=v[0].tolist(),minimum_translation_m=v[1],body=v[2]) for v in planes.values()])
+    if not fit.success or (A@fit.x-b).min() < -1e-6:return np.zeros(2),info
+    info['translation_world_xy_m']=fit.x.tolist();return fit.x,info
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--references',type=Path,required=True)
     p.add_argument('--native-audit',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
@@ -123,6 +157,23 @@ def main():
         result=restore_wrists(model,result,objects,names,targets)
         print('REPAIR_STAGE',clip['clip'],'dense arm clearance',flush=True)
         result,clearance=clear_arms(model,result,objects,names)
+        placement=[]
+        for trial in range(3):
+            delta,receipt=rigid_placement(model,result,objects,names,clock)
+            placement.append(receipt)
+            if np.linalg.norm(delta)<1e-8:break
+            result[:,:2]+=delta
+            # Relock the supported feet after the common placement, including
+            # floor seams under their new full footprints.
+            model.pose(result[0],objects[0],names);newanchors={}
+            for s,b in model.ankles.items():
+                v=np.concatenate([model.vertices(g) for g in model.feet[s]])
+                height,geom=support_height(model,v[:,:2],float(v[:,2].min())+.01)
+                pos=model.R@model.d.xpos[b]+model.t;pos[2]+=height+.0005-float(v[:,2].min())
+                newanchors[s]=(model.R.T@(pos-model.t),model.d.xmat[b].reshape(3,3).copy())
+            result,_,_=solve(model,clock,result,objects,names,newanchors)
+            result=restore_wrists(model,result,objects,names,targets)
+            result,extra=clear_arms(model,result,objects,names);clearance.extend(extra)
         print('REPAIR_STAGE',clip['clip'],'independent audit',flush=True)
         metrics={}
         for label,q,which in [('parent',parent,original),('candidate',result,model)]:
@@ -135,12 +186,12 @@ def main():
         data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_joint_positions=result[:,36:])
         path=refs/clip['reference'];np.savez(path,**data)
         candidate['clips'][k].update(reference_sha256=digest(path),kinematic_calibration=calibration,
-            repair_parent_sha256=clip['reference_sha256'],coherent_root_translation_world_m=[0.,0.,float(dz)])
+            repair_parent_sha256=clip['reference_sha256'],coherent_root_translation_world_m=(result[0,:3]-parent[0,:3]).tolist())
         after=wrists(model,result,objects,names)
         deviations={s:float(max(np.linalg.norm(p-q) for (p,_),(q,_) in zip(targets[s],after[s]))) for s in targets}
         first,last=clip['contact_interval']
         grasp_deviations={s:float(max(np.linalg.norm(targets[s][i][0]-after[s][i][0]) for i in range(first,last+1))) for s in clip['active_hands']}
-        report['clips'].append(dict(clip=clip['clip'],root_translation_world_m=[0.,0.,float(dz)],
+        report['clips'].append(dict(clip=clip['clip'],root_translation_world_m=(result[0,:3]-parent[0,:3]).tolist(),rigid_placement_trials=placement,
              original_initial_sole_height_m={s:v['min_z_m'] for s,v in feet.items()},
              supports=supports,maximum_grasp_interval_wrist_deviation_m=grasp_deviations,
              kinematic_calibration_changes=model.calibration_changes,leg_ik_history=history,arm_clearance_history=clearance,
