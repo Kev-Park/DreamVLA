@@ -8,6 +8,18 @@ import mujoco as mj
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+def exact_box(points):
+    """Recognize a compiled cuboid hull without approximating arbitrary meshes."""
+    if len(points)!=8:return None
+    from itertools import product
+    low,high=points.min(0),points.max(0)
+    center=(low+high)/2;half=(high-low)/2
+    if min(half)<=0:return None
+    corners=np.array(list(product((-1.,1.),repeat=3)))*half+center
+    distance=np.linalg.norm(points[:,None,:]-corners[None,:,:],axis=-1)
+    error=max(float(distance.min(0).max()),float(distance.min(1).max()))
+    return (center,half,error) if error<=1e-6 else None
+
 
 def export(references, output):
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
@@ -72,18 +84,24 @@ def export(references, output):
                 path = f"/Asset/Geom_{g:04d}"
                 size = model.geom_size[g]
                 typ = model.geom_type[g]
+                box=None
                 if typ == mj.mjtGeom.mjGEOM_MESH:
-                    shape = UsdGeom.Mesh.Define(stage, path)
                     asset = model.geom_dataid[g]
                     a, n = model.mesh_vertadr[asset], model.mesh_vertnum[asset]
                     points = model.mesh_vert[a:a+n]
-                    a, n = model.mesh_faceadr[asset], model.mesh_facenum[asset]
-                    faces = model.mesh_face[a:a+n]
-                    shape.CreatePointsAttr([Gf.Vec3f(*map(float,p)) for p in points])
-                    shape.CreateFaceVertexCountsAttr([3]*len(faces))
-                    shape.CreateFaceVertexIndicesAttr(faces.flatten().tolist())
-                    shape.CreateSubdivisionSchemeAttr("none")
-                    UsdPhysics.MeshCollisionAPI.Apply(shape.GetPrim()).CreateApproximationAttr("convexHull")
+                    box=exact_box(points)
+                    if box is not None:
+                        shape=UsdGeom.Cube.Define(stage,path)
+                        shape.CreateSizeAttr(2.)
+                    else:
+                        shape = UsdGeom.Mesh.Define(stage, path)
+                        a, n = model.mesh_faceadr[asset], model.mesh_facenum[asset]
+                        faces = model.mesh_face[a:a+n]
+                        shape.CreatePointsAttr([Gf.Vec3f(*map(float,p)) for p in points])
+                        shape.CreateFaceVertexCountsAttr([3]*len(faces))
+                        shape.CreateFaceVertexIndicesAttr(faces.flatten().tolist())
+                        shape.CreateSubdivisionSchemeAttr("none")
+                        UsdPhysics.MeshCollisionAPI.Apply(shape.GetPrim()).CreateApproximationAttr("convexHull")
                 elif typ == mj.mjtGeom.mjGEOM_BOX:
                     shape = UsdGeom.Cube.Define(stage,path)
                     shape.CreateSizeAttr(2.)
@@ -109,6 +127,7 @@ def export(references, output):
                 else:
                     position = R @ state.geom_xpos[g] + t
                     rotation = R @ state.geom_xmat[g].reshape(3,3)
+                if box is not None:position=position+rotation@box[0]
                 q = Rotation.from_matrix(rotation).as_quat()
                 xf = UsdGeom.Xformable(shape.GetPrim())
                 xf.AddTranslateOp().Set(Gf.Vec3d(*map(float,position)))
@@ -116,6 +135,8 @@ def export(references, output):
                     Gf.Quatd(float(q[3]),Gf.Vec3d(*map(float,q[:3]))))
                 if typ == mj.mjtGeom.mjGEOM_BOX:
                     xf.AddScaleOp().Set(Gf.Vec3f(*map(float,size)))
+                elif box is not None:
+                    xf.AddScaleOp().Set(Gf.Vec3f(*map(float,box[1])))
                 UsdPhysics.CollisionAPI.Apply(shape.GetPrim())
                 # Author PhysX metadata in USD. Kit registers these extension
                 # schemas when loading the asset; exporting does not start Kit.
@@ -135,7 +156,9 @@ def export(references, output):
                                                    Sdf.ValueTypeNames.Token).Set("max")
                 UsdShade.MaterialBindingAPI.Apply(shape.GetPrim()).Bind(material, materialPurpose="physics")
                 chosen.append(dict(name=model.geom(g).name, type=int(typ), friction=friction,
-                                   position=position.tolist(), rotation=rotation.tolist()))
+                                   position=position.tolist(), rotation=rotation.tolist(),
+                                   representation="analytic_box" if box is not None else "source_shape",
+                                   maximum_box_vertex_error_m=box[2] if box is not None else None))
             stage.GetRootLayer().Save()
             if not chosen:
                 raise ValueError("Missing scene or object colliders")

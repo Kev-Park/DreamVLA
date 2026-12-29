@@ -15,12 +15,13 @@ parser.add_argument("--sonic",type=Path)
 parser.add_argument("--run-dir",type=Path)
 parser.add_argument("--previous-results",type=Path)
 parser.add_argument("--evaluation-dir",type=Path)
+parser.add_argument("--assets",type=Path,default=Path.home()/"kevin/eval_videos/residual_tracker6_20261227/scenes/bundle.json")
 parser.add_argument("--num-envs",type=int,default=768)
 args=parser.parse_args()
 repo=Path(__file__).resolve().parents[2]
 args.output=args.output.expanduser().resolve()
 args.output.mkdir(parents=True,exist_ok=False)
-assets=Path.home()/"kevin/eval_videos/residual_tracker6_20261227/scenes/bundle.json"
+assets=args.assets.expanduser().resolve()
 state=dict(pid=os.getpid(),mode=args.mode,gpu=args.gpu,started=time.time(),status="reserving",
            boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
            start_ticks=Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(")",1)[1].split()[19],
