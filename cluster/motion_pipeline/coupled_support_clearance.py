@@ -140,7 +140,7 @@ class Problem:
    rows=[np.concatenate(frame),np.asarray(gaps)]
    seed=self.parent[:,self.indices].ravel()
    for T,order in self.temporal:rows.append(T@(v-seed if order<3 else v))
-   for D,limit,weight in zip(self.derivatives,[self.velocity_limit,self.acceleration_limit],[.05,.0005]):
+   for D,limit,weight in zip(self.derivatives,[self.velocity_limit,self.acceleration_limit],getattr(self,'rate_weights',[.05,.0005])):
     dv=D@v;limits=np.tile(limit,len(dv)//self.k)
     rows.append(weight*np.sign(dv)*np.maximum(abs(dv)-limits,0.))
    return np.concatenate(rows)
@@ -152,7 +152,7 @@ class Problem:
    collision=coo_matrix((values,(rr,cc)),shape=(count,len(v))).tocsr()
   else:collision=coo_matrix((0,len(v))).tocsr()
   rate_rows=[]
-  for D,limit,weight in zip(self.derivatives,[self.velocity_limit,self.acceleration_limit],[.05,.0005]):
+  for D,limit,weight in zip(self.derivatives,[self.velocity_limit,self.acceleration_limit],getattr(self,'rate_weights',[.05,.0005])):
    dv=D@v;limits=np.tile(limit,len(dv)//self.k)
    rate_rows.append(diags(weight*(abs(dv)>limits))@D)
   return vstack([J,collision,*[T for T,_ in self.temporal],*rate_rows],format='csr')
@@ -205,7 +205,7 @@ class Problem:
   return Q,history
 
 
-def main():
+def main(problem_type=Problem):
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--references',type=Path,required=True)
  p.add_argument('--seed-worker',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
  p.add_argument('--interpolation-only',action='store_true',help='Refine an already fitted candidate using shared subframe constraints')
@@ -223,7 +223,8 @@ def main():
    method='Coupled bounded body/pelvis/finger IK with fixed foot frames, source wrist and finger targets, native-model calibration, subframe clearance and whole-trajectory continuity/rate penalties. No dynamic feasibility claim.',
    initialization=dict(path=str(source),sha256=digest(source),status='Unpromoted optimizer seed, not an accepted reference'))
  def save():(a.output/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
- save();problem=Problem(model,parent,seed,objects,names,targets)
+ save();problem=problem_type(model,parent,seed,objects,names,targets)
+ if hasattr(problem,'description'):report['method']=problem.description
  if a.interpolation_only:
   for feature in seed_report.get('dense_constraint_features',[]):problem.dense.add(tuple(feature));problem.pairs.add(tuple(feature[2:]))
   # Retain previously identified unsafe interpolation regions when refining
@@ -239,13 +240,16 @@ def main():
  report['optimization_variables_per_frame']=problem.k
  report['dense_constraint_features']=[list(v) for v in sorted(problem.dense)]
  report['clearance_targets_m']=dict(all_enabled_pairs=.00015)
- report['rate_penalties']=dict(body_velocity_rad_s=7.5,finger_velocity_rad_s=2.8,body_acceleration_rad_s2=240.,finger_acceleration_rad_s2=85.,hard_constraints=False)
+ report['rate_penalties']=getattr(problem,'rate_metadata',dict(body_velocity_rad_s=7.5,finger_velocity_rad_s=2.8,body_acceleration_rad_s2=240.,finger_acceleration_rad_s2=85.,hard_constraints=False))
  metrics={};cases=[]
- for label,Q,which in [('parent',parent,original),('candidate',result,model)]:
+ comparison_parent=seed if getattr(problem,'compare_seed',False) else parent
+ parent_model=model if getattr(problem,'compare_seed',False) else original
+ report['comparison_parent']='initialization candidate' if getattr(problem,'compare_seed',False) else 'immutable original'
+ for label,Q,which in [('parent',comparison_parent,parent_model),('candidate',result,model)]:
   metrics[label]=audit(which,clock,Q,objects,names,True);file=states/(name+'_'+label+'.npz')
   np.savez(file,time=clock,qpos=Q,object_pose_wxyz=objects,joint_names=np.array(names))
   entry=dict(clip=name,label=label,motion=int(name[-2:]),data=file.name,data_sha256=digest(file),frames=len(clock),duration_s=float(clock[-1]),termination=['reference_end'])
-  if label=='candidate':entry['kinematic_calibration']=calibration
+  if label=='candidate' or getattr(problem,'compare_seed',False):entry['kinematic_calibration']=calibration
   cases.append(entry)
  with np.load(a.references/clip['reference']) as z:data={k:z[k].copy() for k in z.files}
  data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_joint_positions=result[:,36:]);file=refs/clip['reference'];np.savez(file,**data)
