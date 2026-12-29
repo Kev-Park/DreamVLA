@@ -163,9 +163,10 @@ Both sets are controlled mechanical diagnostics, not trained-policy success rate
 Four uniform closure offsets do not prove infeasibility of all per-digit/wrist
 commands, or that the hands cannot grasp these objects.
 Preload helps some bottle configurations but does not provide general retention.
-Current estimated masses are 0.76–1.12 kg for bottles and 4.01/4.13 kg for crates;
-the user has been asked to confirm these. Masses, production rewards, observation
-layout, actor outputs and actuation law have not been changed by this probe.
+These historical probes used masses of 0.76–1.12 kg for bottles and 4.01/4.13 kg
+for crates. The later user-authorized estimates below are a separate physics
+revision. Production rewards, observation layout, actor outputs and actuation law
+have not been changed by these probes.
 
 The earlier moving-body fixture also failed to reproduce intended lifts, but it
 predates native FK calibration and is not used as the definitive result. An
@@ -223,3 +224,75 @@ trained-policy behavior and task success remain for user review.
 No candidate is automatically routed into training. Promotion requires full
 parent/candidate comparisons, quantitative collision/support/continuity reports,
 explicit limitations and a separate native execution assessment.
+
+## Follow-up: contact preservation and authorized mass estimates
+
+The user instructed "Estimate them" for prop masses. Matching visible props now
+share the following nominal estimates across clips. These are appearance-informed
+assumptions, not measurements or inferred fill levels:
+
+| Prop | Clips | Nominal mass | Plausible range | Assumption |
+|---|---|---:|---:|---|
+| Blue insulated bottle | 01–04 | 0.7 kg | 0.35–1.1 kg | Approximately 0.35 kg empty bottle plus 0.35 L water |
+| Loaded plastic crate | 05–06 | 2.0 kg | 1.0–3.5 kg | Approximately 1.2 kg crate plus 0.8 kg contents |
+
+Comparable empty bottles weigh approximately
+[320 g](https://www.myspottle.com/en-us/products/insulated-stainless-steel-water-bottle-750ml-24oz)
+to [0.95 lb](https://www.stanley1913.com/products/the-vitalize-tempo-bottle-24-oz).
+A comparable [13 × 13 × 11 inch crate](https://dacocorp.com/product/16-quart-plastic-milk-crate/)
+has a reported tare of 3.2 lb. The specific video props and contents are not
+identified; these examples support scale only. Do not tune the mass to obtain a
+successful grasp. Check uncertainty endpoints before drawing robustness claims.
+
+`scenes_mass_estimates_20261229/` contains independent object USD files,
+`bundle.json`, linked reference trajectories and `mass_estimates.json`. Diagonal
+inertia scales proportionally with mass; geometry, center of mass, friction,
+source clock and reference object trajectories are unchanged. Old assets and
+results remain intact. Nominal-mass diagnostics must not be pooled with the old
+mass regime as one experiment. A local copy of the estimate/provenance JSON is
+under the same artifact-relative directory.
+
+The earlier support candidate had a 15.4 mm left-finger gap regression in clip06
+and a slightly excessive finger speed in clip03. The new
+`support_contact_candidate_20261229` replaces just those two clips using
+`contact_preserving_refinement.py`, preserving root, waist, legs and inactive
+arms. Maximum required-digit gap is approximately 1.00 mm in clip03 and 1.04 mm
+in clip06, with maximum finger speed approximately 2.601 rad/s. The merged
+candidate passes its foot-support, finger-rate and 240 Hz interpolation collision
+screens. This establishes geometric reference quality, not force closure or
+dynamic execution. Its parent is the preceding support candidate, not the raw
+JOSH trajectory. The `support_contact_review` videos and three-time sheets compare
+both candidates to the source video from two reconstruction cameras. Inspection
+of clips03/06 found the same overall reach/lift semantics; small finger changes
+cannot be certified by the wide-view images alone.
+
+Native hand geometry was independently compared using transformed mesh vertices
+and primitive dimensions in `native_hand_shape_audit.json`. All sixteen audited
+wrist/finger bodies agree with the calibrated optimization model to the reported
+precision. This avoids the earlier bounding-box-cache artifact; it does not
+certify PhysX contact forces or full-body execution.
+
+The nominal-mass `nominal_digit_search` found isolated holding commands for all
+four bottles. The crate trials still exhibit substantial translation/rotation
+or instability. Template and registered-wrist searches are retained separately,
+including invalid-geometry fallbacks. An invalid requested geometry cannot be
+accepted because its fallback happened to hold the object. All these tests
+prescribe the body pose and isolate hand/object physics, disable non-hand/room
+collisions, withdraw a temporary support and leave the fingers/object dynamic.
+They are neither policy evaluations nor full approach/lift validations. Separate
+14-joint command and static wrench proposals did not establish reliable general
+retention; the production six-channel hand residual remains unchanged.
+
+Motion01 is also being revised at the trajectory level. An early dense-prior
+initialization had approximately 30 mm of bottle penetration during approach,
+so it is rejected as a physical reference. `motion01_swept_targets` uses a
+collision-checked open-hand aperture, an object-relative side-grip proposal and
+a distance-field projection of the dense wrist approach. Its aperture clears a
+33-sample straight insertion sweep by 2.79 mm; the workspace projection changes
+50 approach frames by at most 13.26 cm. This sizable adjustment requires explicit
+source-video semantic review. It is a target/initialization artifact only;
+`accepted` is false. The object trajectory and supported root/feet are fixed.
+The bounded `motion_grip_swept_workers/clip01` solve must still pass the complete
+collision/continuity checks and parent/candidate visual comparison. The source
+side-grip was discovered under the old mass regime, so it also needs complete
+nominal-mass approach/lift validation before promotion. No retraining has started.
