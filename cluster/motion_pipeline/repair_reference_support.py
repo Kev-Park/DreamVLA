@@ -124,6 +124,44 @@ def clear_arms(model,q,objects,names):
     return result,history
 
 
+def upper_body_clearance(model,q,objects,names):
+    """Unlock waist only after arm-only repair, preserving both wrist poses."""
+    targets=wrists(model,q,objects,names);x=q.copy();m,d=model.m,model.d
+    cols=np.array([7+i for i,n in enumerate(names) if any(w in n for w in ['waist','shoulder','elbow','wrist'])])
+    ids=np.array([m.joint(names[c-7]).id for c in cols]);dofs=m.jnt_dofadr[ids];k=len(cols)
+    low,high=m.jnt_range[ids].T;lo=np.tile(low,(len(q),1));hi=np.tile(high,(len(q),1))
+    waist=np.array(['waist' in names[c-7] for c in cols]);lo[:,waist]=np.maximum(lo[:,waist],q[:,cols[waist]]-.18);hi[:,waist]=np.minimum(hi[:,waist],q[:,cols[waist]]+.18)
+    D,J=temporal_cost(len(q));smooth=D+J;weight=np.where(waist,2e-8,2e-9);history=[]
+    from locality_ik import increment
+    for iteration in range(30):
+        blocks=np.zeros((len(q),k,k));rhs=np.zeros((len(q),k));peak=0.;wrist_error=0.
+        for i in range(len(q)):
+            model.pose(x[i],objects[i],names);rows=[];errors=[]
+            for side in targets:
+                b=m.body(side+'_wrist_yaw_link').id;pos,B=targets[side][i]
+                P,A=np.zeros((2,3,m.nv));mj.mj_jacBody(m,d,P,A,b)
+                rows.extend([P[:,dofs],.1*A[:,dofs]])
+                delta=pos-d.xpos[b];wrist_error=max(wrist_error,float(np.linalg.norm(delta)))
+                errors.extend([delta,.1*Rotation.from_matrix(B@d.xmat[b].reshape(3,3).T).as_rotvec()])
+            for c in d.contact:
+                if c.dist>=-1e-6:continue
+                a,b=int(c.geom1),int(c.geom2)
+                bodies=[m.body(m.geom_bodyid[g]).name for g in [a,b]]
+                if not any(any(w in n for w in ['torso','head','shoulder','elbow','wrist','hand']) for n in bodies):continue
+                Pa,Pb=np.zeros((2,3,m.nv));mj.mj_jac(m,d,Pa,None,c.pos,int(m.geom_bodyid[a]));mj.mj_jac(m,d,Pb,None,c.pos,int(m.geom_bodyid[b]))
+                grad=c.frame[:3]@(Pb[:,dofs]-Pa[:,dofs])
+                if np.linalg.norm(grad)<1e-8:continue
+                rows.append(8*grad[None,:]);errors.append(np.array([8*(-c.dist+.00015)]));peak=max(peak,float(-c.dist))
+            A=np.vstack(rows);e=np.concatenate(errors);reg=np.where(waist,1e-4,1e-6)
+            blocks[i]=A.T@A+np.diag(reg);rhs[i]=A.T@e+reg*(q[i,cols]-x[i,cols])
+        rhs-=smooth@x[:,cols]*weight
+        step=increment(blocks,rhs,smooth,weight,np.maximum(lo-x[:,cols],-.05),np.minimum(hi-x[:,cols],.05))
+        x[:,cols]+=.7*step
+        history.append(dict(iteration=iteration,maximum_penetration_m=peak,maximum_wrist_error_m=wrist_error))
+        if peak<1e-6 and wrist_error<.0002:break
+    return x,history
+
+
 def rigid_placement(model,q,objects,names,clock):
     """Minimum coherent XY correction after arm-only clearance failed.
 
@@ -226,10 +264,23 @@ def main():
         bounds=pelvis_height_bounds(model,parent,objects,names)
         print('REPAIR_STAGE',clip['clip'],'bounded leg IK',flush=True)
         result,history,_=solve(model,clock,parent,objects,names,anchors,bounds)
+        # When planted stance exposes a joint-housing overlap, use the remaining
+        # pelvis-height freedom before changing the manipulation trajectory.
+        leg_pairs=set()
+        for i,row in enumerate(result):
+            model.pose(row,objects[i],names)
+            for contact in model.d.contact:
+                if contact.dist>=-1e-6:continue
+                a,b=int(contact.geom1),int(contact.geom2)
+                bodies=[model.m.body(model.m.geom_bodyid[g]).name for g in [a,b]]
+                if model.kinds[a]==model.kinds[b]=='robot' and not any(any(w in n for w in ['shoulder','elbow','wrist','hand']) for n in bodies):leg_pairs.add((a,b))
+        if leg_pairs:
+            result,_,_=solve(model,clock,result,objects,names,anchors,bounds,sorted(leg_pairs))
         print('REPAIR_STAGE',clip['clip'],'restore wrists',flush=True)
         result=restore_wrists(model,result,objects,names,targets)
         print('REPAIR_STAGE',clip['clip'],'dense arm clearance',flush=True)
         result,clearance=clear_arms(model,result,objects,names)
+        result,upper_history=upper_body_clearance(model,result,objects,names)
         placement=[]
         for trial in range(3):
             delta,receipt=rigid_placement(model,result,objects,names,clock)
@@ -248,6 +299,7 @@ def main():
             result,_,_=solve(model,clock,result,objects,names,newanchors,bounds)
             result=restore_wrists(model,result,objects,names,targets)
             result,extra=clear_arms(model,result,objects,names);clearance.extend(extra)
+            result,extra=upper_body_clearance(model,result,objects,names);upper_history.extend(extra)
         print('REPAIR_STAGE',clip['clip'],'independent audit',flush=True)
         metrics={}
         for label,q,which in [('parent',parent,original),('candidate',result,model)]:
@@ -271,6 +323,7 @@ def main():
              original_initial_sole_height_m={s:v['min_z_m'] for s,v in feet.items()},
              supports=supports,maximum_grasp_interval_wrist_deviation_m=grasp_deviations,
              kinematic_calibration_changes=model.calibration_changes,leg_ik_history=history,arm_clearance_history=clearance,
+             upper_body_clearance_history=upper_history,
              maximum_world_wrist_deviation_m=deviations,metrics=metrics))
         save();print('SUPPORT_REPAIR',clip['clip'],json.dumps(report['clips'][-1]),flush=True)
     candidate.update(status='support_repair_candidate_pending_review',training_started=False,

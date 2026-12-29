@@ -22,7 +22,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from locality_ik import increment, temporal_cost
 
 
-def solve(model,clock,parent,objects,names,anchors_override=None,root_height_bounds=None):
+def solve(model,clock,parent,objects,names,anchors_override=None,root_height_bounds=None,clearance_pairs=None):
     m,d=model.m,model.d
     legs=[i for i,n in enumerate(names) if any(k in n for k in ('hip_','knee_','ankle_'))]
     assert len(legs)==12
@@ -52,11 +52,15 @@ def solve(model,clock,parent,objects,names,anchors_override=None,root_height_bou
                 p,B=anchors[s]
                 error.extend([p-d.xpos[b],.10*Rotation.from_matrix(B@d.xmat[b].reshape(3,3).T).as_rotvec()])
             reg=np.r_[.003,np.full(12,1e-4)] if free_height else np.full(12,1e-5)
-            return np.r_[np.concatenate(error),reg*(v-parent[i,cols])]
+            gaps=[]
+            for a,b in clearance_pairs or []:
+                distance=mj.mj_geomDistance(m,d,a,b,.03,None)
+                gaps.append(8*min(0.,distance-.00015))
+            return np.r_[np.concatenate(error),reg*(v-parent[i,cols]),gaps]
         fit=least_squares(residual,np.clip(parent[i,cols],low[i]+1e-10,high[i]-1e-10),bounds=(low[i],high[i]),
                           max_nfev=60,ftol=1e-11,xtol=1e-11,gtol=1e-11)
         x[i,cols]=fit.x
-    for iteration in range(8):
+    for iteration in range(0 if clearance_pairs else 8):
         blocks=np.zeros((n,count,count));rhs=np.zeros((n,count));worst=0.
         for i in range(n):
             model.pose(x[i],objects[i],names,collisions=False)
