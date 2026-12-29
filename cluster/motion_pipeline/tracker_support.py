@@ -1,5 +1,5 @@
 """Inspect imported static geometry and free-object support without a policy."""
-import argparse,json,os,time,traceback
+import argparse,hashlib,json,os,time,traceback
 from pathlib import Path
 from isaaclab.app import AppLauncher
 p=argparse.ArgumentParser(description=__doc__)
@@ -9,7 +9,8 @@ AppLauncher.add_app_launcher_args(p)
 a=p.parse_args();os.environ['HS_RECONSTRUCTION_ASSETS']=str(a.assets.resolve())
 launcher=AppLauncher(a);app=launcher.app;env=None
 a.output.mkdir(parents=True,exist_ok=False)
-r=dict(complete=False,started=time.time(),purpose='Policy-free initialization/geometry diagnostic',clips=[],samples=[])
+r=dict(complete=False,started=time.time(),purpose='Policy-free initialization/geometry diagnostic',clips=[],samples=[],
+       assets_path=str(a.assets.resolve()),assets_sha256=hashlib.sha256(a.assets.read_bytes()).hexdigest())
 def save(): (a.output/'report.json').write_text(json.dumps(r,indent=2,allow_nan=False))
 try:
  import numpy as np,torch,gymnasium as gym,isaaclab_tasks

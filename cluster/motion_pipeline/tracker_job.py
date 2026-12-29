@@ -15,7 +15,7 @@ parser.add_argument("--sonic",type=Path)
 parser.add_argument("--run-dir",type=Path)
 parser.add_argument("--previous-results",type=Path)
 parser.add_argument("--evaluation-dir",type=Path)
-parser.add_argument("--assets",type=Path,default=Path.home()/"kevin/eval_videos/residual_tracker6_20261227/scenes/bundle.json")
+parser.add_argument("--assets",type=Path,default=Path.home()/"kevin/eval_videos/residual_tracker6_20261227/scenes_analytic_boxes/bundle.json")
 parser.add_argument("--num-envs",type=int,default=768)
 args=parser.parse_args()
 repo=Path(__file__).resolve().parents[2]
