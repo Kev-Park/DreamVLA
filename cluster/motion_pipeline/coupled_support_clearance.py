@@ -48,8 +48,9 @@ class Problem:
    self.temporal.append((kron(D,diags(scale),format='csr')*amount,order))
    if order<3:
     self.derivatives.append(kron(D,eye(self.k),format='csr')*30**order)
-  self.velocity_limit=np.r_[np.full(3,.6),np.where(self.fingers,3.,8.)]
-  self.acceleration_limit=np.r_[np.full(3,10.),np.where(self.fingers,90.,250.)]
+  # Leave headroom because these are soft penalties, not exact inequalities.
+  self.velocity_limit=np.r_[np.full(3,.6),np.where(self.fingers,2.8,7.5)]
+  self.acceleration_limit=np.r_[np.full(3,10.),np.where(self.fingers,85.,240.)]
 
  def pose(self,v,i):
   q=self.seed[i].copy();q[self.indices]=v;self.model.pose(q,self.objects[i],self.names,collisions=False);return q
@@ -238,7 +239,7 @@ def main():
  report['optimization_variables_per_frame']=problem.k
  report['dense_constraint_features']=[list(v) for v in sorted(problem.dense)]
  report['clearance_targets_m']=dict(all_enabled_pairs=.00015)
- report['rate_penalties']=dict(body_velocity_rad_s=8.,finger_velocity_rad_s=3.,body_acceleration_rad_s2=250.,finger_acceleration_rad_s2=90.,hard_constraints=False)
+ report['rate_penalties']=dict(body_velocity_rad_s=7.5,finger_velocity_rad_s=2.8,body_acceleration_rad_s2=240.,finger_acceleration_rad_s2=85.,hard_constraints=False)
  metrics={};cases=[]
  for label,Q,which in [('parent',parent,original),('candidate',result,model)]:
   metrics[label]=audit(which,clock,Q,objects,names,True);file=states/(name+'_'+label+'.npz')

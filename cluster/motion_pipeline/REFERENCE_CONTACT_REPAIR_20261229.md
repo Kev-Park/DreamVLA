@@ -79,8 +79,9 @@ Continuity must be checked independently. Earlier candidates removed slip and
 sampled penetrations but introduced large angular rates, including 38.7 rad/s
 in a thumb. They are rejected for promotion. The latest solver permits small
 finger corrections, regularizes temporal derivatives against the source and
-penalizes body rates above 8 rad/s, finger rates above 3 rad/s, and accelerations
-above 250/90 rad/s² respectively. These are optimization penalties, not hard
+penalizes body rates above 7.5 rad/s, finger rates above 2.8 rad/s, and accelerations
+above 240/85 rad/s² respectively, leaving headroom below the screening limits.
+These are optimization penalties, not hard
 dynamic constraints or a promise that an actuator can track the trajectory.
 Reports retain the measured maxima and candidate/parent differences.
 
