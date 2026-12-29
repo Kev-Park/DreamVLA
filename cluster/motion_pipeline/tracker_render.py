@@ -100,8 +100,10 @@ def main():
         assert digest(file)==case["data_sha256"]
         with np.load(file) as z:
             times,q,objects,joint_names=z["time"],z["qpos"],z["object_pose_wxyz"],z["joint_names"].tolist()
-        end=min(float(times[-1]),source["last_timestamp_s"])
+        freeze=case.get('freeze_source_time_s')
+        end=float(times[-1]) if freeze is not None else min(float(times[-1]),source["last_timestamp_s"])
         clock=np.arange(int(np.floor(end*30+1e-5))+1)/30
+        source_clock=clock if freeze is None else np.full(len(clock),float(freeze))
         root=pose_at(times,q[:,:7],clock)
         obj=pose_at(times,objects,clock)
         joints=np.stack([np.interp(clock,times,q[:,i]) for i in range(7,q.shape[1])],-1)
@@ -109,19 +111,21 @@ def main():
         assert digest(reference_file)==source["reference_sha256"]
         with np.load(reference_file) as z:
             aim=z["root_pose_wxyz"][:,:3].mean(0)
-            refroot=pose_at(z["time"],z["root_pose_wxyz"],clock)
-            refobj=pose_at(z["time"],z["object_pose_wxyz"],clock)
+            refroot=pose_at(z["time"],z["root_pose_wxyz"],source_clock)
+            refobj=pose_at(z["time"],z["object_pose_wxyz"],source_clock)
             refnames=z["body_joint_names"].tolist()+z["finger_joint_names"].tolist()
             refvalues=np.c_[z["body_joint_positions"],z["finger_joint_positions"]]
-            refjoints=np.stack([np.interp(clock,z["time"],refvalues[:,refnames.index(n)]) for n in joint_names],-1)
+            refjoints=np.stack([np.interp(source_clock,z["time"],refvalues[:,refnames.index(n)]) for n in joint_names],-1)
         alternate=C+.85*V[:,0]+[0,0,.3]
         direction=aim-alternate;direction/=np.linalg.norm(direction)
         right=np.cross(direction,[0,0,1.]);right/=np.linalg.norm(right)
         cameras=[(C,V),(alternate,np.column_stack([right,np.cross(direction,right),direction]))]
+        filter_graph='fps=30,scale=610:480' if freeze is None else f'select=eq(n\\,{int(round(freeze*30))}),scale=610:480'
         raw=subprocess.check_output(["ffmpeg","-v","error","-threads","1","-i",str(original),
-            "-filter_threads","1","-vf","fps=30,scale=610:480","-frames:v",str(len(clock)),
+            "-filter_threads","1","-vf",filter_graph,"-frames:v",str(len(clock) if freeze is None else 1),
             "-threads","1","-f","rawvideo","-pix_fmt","bgr24","-"],timeout=120)
         originals=np.frombuffer(raw,np.uint8).reshape(-1,480,610,3)
+        if freeze is not None:originals=np.repeat(originals,len(clock),axis=0)
         assert len(originals)==len(clock)
         from tracker_visual_scene import build
         cache=args.output/"visual_cache"/clip
@@ -182,7 +186,8 @@ def main():
                     if float(image.std())<1:
                         raise ValueError("Blank reconstruction panel")
                     panels.append(overlay_reference(cv2.cvtColor(image,cv2.COLOR_RGB2BGR),reference_model,reference,R,t,position,rotation,K))
-                for panel,text in zip(panels,("Source video","Replay + green G1 reference","Alternate + reference")):
+                captions=("Source video","Replay + green G1 reference","Alternate + reference") if freeze is None else (f"Held source @ {freeze:.2f}s","Static grip fixture; prescribed body","Alternate fixture; prescribed body")
+                for panel,text in zip(panels,captions):
                     cv2.rectangle(panel,(0,0),(610,27),(0,0,0),-1)
                     cv2.putText(panel,f"{clip} {label} | {stamp:.2f}s | {text}",(5,19),0,.45,(255,255,255),1)
                 frame=np.hstack(panels)
@@ -211,6 +216,7 @@ def main():
             reference_sha256=digest(reference_file),
             visual_scene=visual,
             robot_kinematic_calibration=calibration,
+            frozen_source_time_s=freeze,
             peak_joint_speed_rad_s=float(np.abs(velocity).max()),
             peak_native_replay_contact_depth_mm=None,
             contact_limitations="Display-only room rebuilt from authoritative visual geometry. Physical contact diagnostics are reported separately; no replay collision certificate.",
