@@ -8,7 +8,8 @@ from pathlib import Path
 import mujoco as mj
 import numpy as np
 from scipy.optimize import least_squares
-from scipy.spatial.transform import Rotation
+from scipy.spatial.transform import Rotation,Slerp
+from scipy.sparse import block_diag,coo_matrix,vstack,kron,diags,eye
 from .reference_diagnostics import RegisteredModel,digest
 from .repair_reference_support import wrists
 from .stance_lock import audit,increment,temporal_cost
@@ -26,6 +27,16 @@ class Problem:
   for s,b in model.ankles.items():self.anchor[b]=(self.d.xpos[b].copy(),self.d.xmat[b].reshape(3,3).copy())
   self.reg=np.r_[.003,.003,.003,[.0015 if 'waist' in n or any(t in n for t in ['hip','knee','ankle']) else .0003 for n in names[:29]]]
   self.reg*=.2
+  self.clock=np.arange(len(parent))/30
+  self.rootrot=Slerp(self.clock,Rotation.from_quat(seed[:,[4,5,6,3]]))
+  self.objrot=Slerp(self.clock,Rotation.from_quat(objects[:,[4,5,6,3]]))
+  self.dense=set()
+  scale=np.r_[np.full(3,10.),np.ones(29)]
+  self.temporal=[]
+  for order,amount in [(1,.0001),(2,.001),(3,.01)]:
+   coeff=np.diff(np.eye(order+1),n=order,axis=0)[0]
+   D=diags(coeff,np.arange(order+1),shape=(len(parent)-order,len(parent)))
+   self.temporal.append((kron(D,diags(scale),format='csr')*amount,order))
 
  def pose(self,v,i):
   q=self.seed[i].copy();q[self.indices]=v;self.model.pose(q,self.objects[i],self.names,collisions=False);return q
@@ -68,6 +79,64 @@ class Problem:
      if 'robot' in [self.model.kinds[ga],self.model.kinds[gb]]:self.pairs.add((ga,gb))
   return len(self.pairs)-before
 
+ def dense_pose(self,Q,i,u):
+  stamp=(i+u)/30;row=(1-u)*self.seed[i]+u*self.seed[i+1]
+  row[self.indices]=(1-u)*Q[i,self.indices]+u*Q[i+1,self.indices]
+  row[3:7]=self.rootrot(stamp).as_quat()[[3,0,1,2]]
+  obj=(1-u)*self.objects[i]+u*self.objects[i+1];obj[3:]=self.objrot(stamp).as_quat()[[3,0,1,2]]
+  self.model.pose(row,obj,self.names,collisions=False)
+
+ def add_dense(self,Q):
+  before=len(self.dense)
+  for step in range((len(Q)-1)*8+1):
+   i=min(step//8,len(Q)-2);u=step/8-i
+   self.dense_pose(Q,i,u);mj.mj_collision(self.m,self.d)
+   for c in self.d.contact:
+    if c.dist < -1e-6:
+     ga,gb=int(c.geom1),int(c.geom2)
+     if 'robot' in [self.model.kinds[ga],self.model.kinds[gb]]:
+      self.pairs.add((ga,gb));self.dense.add((i,float(u),ga,gb))
+  return len(self.dense)-before
+
+ def global_value(self,v,prototype,jacobian=False):
+  Q=prototype.copy();Q[:,self.indices]=v.reshape(-1,32)
+  frame=[self.value(row[self.indices],i,jacobian) for i,row in enumerate(Q)]
+  dense=sorted(self.dense);gaps=[];gradients=[]
+  for i,u,ga,gb in dense:
+   self.dense_pose(Q,i,u);points=np.zeros(6);gap=mj.mj_geomDistance(self.m,self.d,ga,gb,.04,points)
+   gaps.append(20*min(0.,gap-.00015));grad=np.zeros(32)
+   if gap<.00015 and abs(gap)>1e-9:
+    n=(points[3:]-points[:3])/gap
+    if n@(self.d.geom_xpos[gb]-self.d.geom_xpos[ga])<0:n=-n
+    Pa,_=self.spatial(int(self.m.geom_bodyid[ga]),points[:3]);Pb,_=self.spatial(int(self.m.geom_bodyid[gb]),points[3:]);grad=20*n@(Pb-Pa)
+   gradients.append(grad)
+  if not jacobian:
+   rows=[np.concatenate(frame),np.asarray(gaps)]
+   seed=self.seed[:,self.indices].ravel()
+   for T,order in self.temporal:rows.append(T@(v-seed if order<3 else v))
+   return np.concatenate(rows)
+  J=block_diag(frame,format='csr');count=len(dense)
+  if count:
+   gradients=np.array(gradients);fr=np.array([x[0] for x in dense]);u=np.array([x[1] for x in dense])
+   rr=np.repeat(np.arange(count),32);cc=(fr[:,None]*32+np.arange(32)).ravel()
+   values=(gradients*(1-u[:,None])).ravel();rr=np.r_[rr,rr];cc=np.r_[cc,cc+32];values=np.r_[values,(gradients*u[:,None]).ravel()]
+   collision=coo_matrix((values,(rr,cc)),shape=(count,len(v))).tocsr()
+  else:collision=coo_matrix((0,len(v))).tocsr()
+  return vstack([J,collision,*[T for T,_ in self.temporal]],format='csr')
+
+ def global_refine(self,Q,history):
+  for outer in range(4):
+   added=self.add_dense(Q)
+   print('GLOBAL_CONTACT_SET',outer,'ROWS',len(self.dense),'NEW',added,flush=True)
+   if not self.dense:break
+   fit=least_squares(lambda v:self.global_value(v,Q),Q[:,self.indices].ravel(),jac=lambda v:self.global_value(v,Q,True),
+      bounds=(self.low.ravel(),self.high.ravel()),method='trf',tr_solver='lsmr',
+      tr_options={'regularize':True,'maxiter':120},max_nfev=35,ftol=1e-9,xtol=1e-9,gtol=1e-8)
+   Q[:,self.indices]=fit.x.reshape(-1,32)
+   history.append(dict(global_round=outer,dense_constraints=len(self.dense),evaluations=fit.nfev,cost=float(fit.cost),status=str(fit.message)))
+   print('GLOBAL_CONTACT_SOLVE',outer,'EVALUATIONS',fit.nfev,'COST',fit.cost,flush=True)
+  return Q
+
  def solve(self):
   Q=self.seed.copy();history=[]
   self.add_collisions(Q)
@@ -90,13 +159,15 @@ class Problem:
     blocks.append(A.T@A+np.eye(32)*1e-8);rhs.append(-A.T@r)
    rhs=np.array(rhs)-metric@Q[:,self.indices]*weight
    step=increment(np.array(blocks),rhs,metric,weight,np.maximum(self.low-Q[:,self.indices],-.035),np.minimum(self.high-Q[:,self.indices],.035))
-   before=sum(float(self.value(row[self.indices],i)@self.value(row[self.indices],i)) for i,row in enumerate(Q))
+   before=.5*sum(float(self.value(row[self.indices],i)@self.value(row[self.indices],i)) for i,row in enumerate(Q))+.5*float(np.sum(Q[:,self.indices]*(metric@Q[:,self.indices])*weight))
    factor=0.
    for scale in [1.,.5,.25,.125]:
-    after=sum(float(self.value(row[self.indices]+scale*step[i],i)@self.value(row[self.indices]+scale*step[i],i)) for i,row in enumerate(Q))
+    trial=Q[:,self.indices]+scale*step
+    after=.5*sum(float(self.value(trial[i],i)@self.value(trial[i],i)) for i in range(len(Q)))+.5*float(np.sum(trial*(metric@trial)*weight))
     if after<=before+1e-12:factor=scale;break
    Q[:,self.indices]+=factor*step;history.append(dict(window_iteration=iteration,factor=factor,maximum_step=float(abs(step).max())))
    if not factor or abs(step).max()<1e-6:break
+  Q=self.global_refine(Q,history)
   return Q,history
 
 
