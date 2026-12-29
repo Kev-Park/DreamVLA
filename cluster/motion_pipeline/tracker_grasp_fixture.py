@@ -141,8 +141,13 @@ try:
   for item in control:item['peak_finger_net_contact_force_N']=float(peak[item['env_id']].item())
   r['positive_contact_control']=control;save();print('CONTACT_POSITIVE_CONTROL',json.dumps(control),flush=True)
  if a.search:
-  from native_grasp_search import search
-  search(env,robot,obj,body,fingers,hold_times,support_pose,r,a.output)
+  prior=json.loads(a.assets.read_text()).get('grasp_force_prior')
+  if prior:
+   from native_force_validation import validate
+   validate(env,robot,obj,body,fingers,hold_times,support_pose,r,a.output,prior)
+  else:
+   from native_grasp_search import search
+   search(env,robot,obj,body,fingers,hold_times,support_pose,r,a.output)
  for bias in ([] if a.search else r['closure_biases_rad']):
   env.reset();frames=[]
   if a.protocol=='hold':
