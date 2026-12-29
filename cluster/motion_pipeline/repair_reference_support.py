@@ -177,7 +177,7 @@ def main():
     report=dict(complete=False,accepted=False,executable=False,started=time.time(),clips=[],calibration=calibration,
         revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
         parent_manifest_sha256=digest(a.references/'manifest.json'),
-        method='Flatten/plant both feet at initial world XY; coherent constant vertical root adaptation. Bounded leg IK, wrist restoration, then existing dense arm clearance windows. No scene or object edits.')
+        method='Fixed world foot-support targets; bounded temporally regularized pelvis height and leg IK. Native joint origins, source wrist restoration and grasp-preserving clearance windows. Conditional coherent XY placement after failed arm trials. Scene and independent object unchanged.')
     rendering=dict(complete=False,cases=[],success_assessed=False)
     def save():(a.output/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
     save()
@@ -238,7 +238,8 @@ def main():
         data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_joint_positions=result[:,36:])
         path=refs/clip['reference'];np.savez(path,**data)
         candidate['clips'][k].update(reference_sha256=digest(path),kinematic_calibration=calibration,
-            repair_parent_sha256=clip['reference_sha256'],coherent_root_translation_world_m=(result[0,:3]-parent[0,:3]).tolist())
+            repair_parent_sha256=clip['reference_sha256'],root_initial_displacement_world_m=(result[0,:3]-parent[0,:3]).tolist(),
+            root_adjustment_provenance='Coherent optional XY placement and bounded support/clearance-constrained pelvis Z. Full parent/candidate root arrays preserved in states.')
         after=wrists(model,result,objects,names)
         deviations={s:float(max(np.linalg.norm(p-q) for (p,_),(q,_) in zip(targets[s],after[s]))) for s in targets}
         first,last=clip['contact_interval']
