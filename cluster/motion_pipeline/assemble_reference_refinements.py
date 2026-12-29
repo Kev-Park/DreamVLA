@@ -1,0 +1,49 @@
+"""Assemble partial refinements against the exact preceding six-clip candidate."""
+import argparse,copy,json,subprocess
+from pathlib import Path
+import numpy as np
+from .reference_diagnostics import digest
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for key in ['parent','workers','output']:p.add_argument('--'+key,type=Path,required=True)
+    a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False);refs=a.output/'references';states=a.output/'states';refs.mkdir();states.mkdir()
+    old=json.loads((a.parent/'references/manifest.json').read_text());oldreport=json.loads((a.parent/'report.json').read_text());assert oldreport['complete']
+    out=copy.deepcopy(old);out.update(status='contact_refinement_candidate_pending_review',training_started=False,refinement_parent_manifest_sha256=digest(a.parent/'references/manifest.json'),clips=[])
+    report=dict(complete=False,accepted=False,executable=False,revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),method='Partial contact/rate refinement with unchanged preceding candidate for other clips. Paired parent is the exact preceding support candidate in every clip.',parent_manifest_sha256=digest(a.parent/'references/manifest.json'),clips=[],workers=[])
+    sr=dict(complete=True,cases=[],success_assessed=False)
+    for c in old['clips']:
+        name=c['clip'];worker=a.workers/name;changed=(worker/'report.json').exists()
+        before=next(v for v in oldreport['clips'] if v['clip']==name)
+        if changed:
+            wr=json.loads((worker/'report.json').read_text());assert wr['complete'] and wr['comparison_parent']=='initialization candidate'
+            selected=json.loads((worker/'references/manifest.json').read_text())['clips'][0]
+            candidate=worker/'states'/(name+'_candidate.npz');reference=worker/'references'/selected['reference']
+            row=copy.deepcopy(wr['clips'][0]);report['workers'].append(dict(path=str(worker),report_sha256=digest(worker/'report.json'),revision=wr['revision']))
+        else:
+            selected=copy.deepcopy(c);candidate=a.parent/'states'/(name+'_candidate.npz');reference=a.parent/'references'/c['reference']
+            row=copy.deepcopy(before);row['metrics']['parent']=copy.deepcopy(before['metrics']['candidate'])
+        parent=a.parent/'states'/(name+'_candidate.npz')
+        assert digest(reference)==selected['reference_sha256']
+        with np.load(parent) as x,np.load(candidate) as y:
+            for key in ['time','object_pose_wxyz','joint_names']:np.testing.assert_array_equal(x[key],y[key])
+            np.testing.assert_array_equal(x['qpos'][:,:7],y['qpos'][:,:7])
+            # Waist and legs must remain exact in this active-arm-only correction.
+            immobile=[7+j for j,n in enumerate(x['joint_names']) if not any(k in str(n) for k in ['shoulder','elbow','wrist','_hand_'])]
+            np.testing.assert_array_equal(x['qpos'][:,immobile],y['qpos'][:,immobile])
+            v=np.diff(y['qpos'][:,36:],axis=0)/np.diff(y['time'])[:,None]
+            row['maximum_finger_speed_rad_s']=float(abs(v).max())
+            for label,file in [('parent',parent),('candidate',candidate)]:
+                filename=name+'_'+label+'.npz';(states/filename).symlink_to(file.resolve())
+                sr['cases'].append(dict(clip=name,label=label,motion=int(name[-2:]),data=filename,data_sha256=digest(file),frames=len(x['time']),duration_s=float(x['time'][-1]),termination=['reference_end'],kinematic_calibration=selected['kinematic_calibration']))
+        (refs/selected['reference']).symlink_to(reference.resolve());selected['refinement_parent_reference_sha256']=c['reference_sha256'];out['clips'].append(selected);report['clips'].append(row)
+    report['numeric_gates']=dict(foot_drift_under_1mm=all(max(v['maximum_xy_displacement_from_initial_m'] for v in c['metrics']['candidate']['feet'].values())<.001 for c in report['clips']),
+        no_penetration_over_1um_at_240hz=all(c['metrics']['candidate']['collision_240hz']['maximum_depth_m']<=1e-6 for c in report['clips']),
+        finger_speed_under_3_rad_s=all(c['maximum_finger_speed_rad_s']<=3 for c in report['clips']))
+    report['complete']=True
+    for path,data in [(refs/'manifest.json',out),(states/'report.json',sr),(a.output/'report.json',report)]:path.write_text(json.dumps(data,indent=2,allow_nan=False))
+    print('ASSEMBLED_REFERENCE_REFINEMENTS',report['numeric_gates'])
+
+
+if __name__=='__main__':main()
