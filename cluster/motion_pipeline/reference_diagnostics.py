@@ -87,6 +87,9 @@ class RegisteredModel:
             local = self.m.mesh_vert[a:a+n]
         elif typ == mj.mjtGeom.mjGEOM_BOX:
             local = np.array(list(product((-1.,1.),repeat=3)))*self.m.geom_size[g]
+        elif typ == mj.mjtGeom.mjGEOM_SPHERE:
+            center=self.R@self.d.geom_xpos[g]+self.t
+            return center+np.r_[np.eye(3),-np.eye(3)]*self.m.geom_size[g,0]
         else:
             raise ValueError('Unsupported sole collider '+str(self.m.geom(g).name))
         return (local@self.d.geom_xmat[g].reshape(3,3).T+self.d.geom_xpos[g])@self.R.T+self.t
