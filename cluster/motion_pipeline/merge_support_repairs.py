@@ -26,7 +26,10 @@ def main():
  (refs/'manifest.json').write_text(json.dumps(manifest,indent=2));(states/'report.json').write_text(json.dumps(render,indent=2))
  report['complete']=True;report['numeric_gates']={
     'all_reference_foot_drifts_under_1mm':all(c['metrics']['candidate']['feet'][s]['maximum_xy_displacement_from_initial_m']<.001 for c in report['clips'] for s in ['left','right']),
-    'no_penetrations_over_1um_at_240hz':all(c['metrics']['candidate']['collision_240hz']['maximum_depth_m']<=1e-6 for c in report['clips'])}
+    'no_penetrations_over_1um_at_240hz':all(c['metrics']['candidate']['collision_240hz']['maximum_depth_m']<=1e-6 for c in report['clips']),
+    'joint_speed_under_8_rad_s':all(c['metrics']['candidate']['maximum_joint_speed_rad_s']<=8 for c in report['clips']),
+    'joint_acceleration_under_250_rad_s2':all(c['metrics']['candidate']['maximum_joint_acceleration_rad_s2']<=250 for c in report['clips'])}
+ report['limitations']=['Numeric gates are necessary screening only, not native dynamic feasibility or task success.','Per-digit actuator rate/torque and full approach/lift/hold require native validation.','Per-clip methods and revisions are recorded in workers; a combined report does not imply identical optimization history.']
  (a.output/'report.json').write_text(json.dumps(report,indent=2));print('MERGED_SUPPORT_REPAIRS',report['numeric_gates'],flush=True)
 
 if __name__=='__main__':main()

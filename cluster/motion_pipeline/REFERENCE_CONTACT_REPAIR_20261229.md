@@ -1,0 +1,157 @@
+# Six-motion reference and grasp investigation
+
+This investigation follows the December 29 user report of motion 1 tipping the
+object, slipping reference feet, and missing grasps. Original references and both
+5000-update policies are preserved. No new policy training has been launched.
+All candidates are unpromoted until fidelity, collision, continuity and native
+execution checks are reviewed. A kinematic collision pass is not an execution
+certificate.
+
+## Findings
+
+The old reference checks were incomplete: they did not enforce planted support,
+verify native joint-frame agreement, or validate the entire grasp approach and
+support transfer under native actuator dynamics. The earlier static wrench test
+also projected sub-millimeter gaps into contacts, assumed up to 50 N per hand and
+tested moving-object frames. Those assumptions were too optimistic to establish
+that the commanded hand could realize the synthesized grasp.
+
+### Motion 1
+
+The reconstructed reference retreats and reapproaches around 2.5–3.0 seconds and
+has an overhand approach rather than the source's smoother side approach. The
+index comes within 2 mm at 3.1667 s, the thumb at 3.7667 s and the middle finger at
+3.8667 s. This leaves approximately 0.6 s of one-sided proximity before thumb
+opposition. That is a plausible tipping mechanism, not a demonstrated causal
+explanation of a trained-policy rollout. The reference needs approach and
+support-transfer validation, not just a final near-contact pose.
+
+### Support
+
+Original maximum ankle XY displacements from their initial positions:
+
+| Clip | Left (cm) | Right (cm) |
+|---|---:|---:|
+| 01 | 5.77 | 5.91 |
+| 02 | 3.62 | 3.40 |
+| 03 | 4.24 | 5.37 |
+| 04 | 5.16 | 6.90 |
+| 05 | 4.37 | 6.94 |
+| 06 | 9.09 | 4.59 |
+
+These are stationary manipulation references, but some inferred supported-foot
+speeds reach 0.8874 m/s. Original enabled-geometry checks at 30 Hz and 240 Hz had
+no penetrations above 1 micrometer; they did not rule out slip or unstable support.
+
+### Native model agreement
+
+The reconstruction/legacy URDF shoulder origins use local Z = 0.23778 m; native
+Isaac USD uses 0.247779995 m. Identical joint angles therefore produce approximately
+10 mm wrist/finger discrepancies. A checksum-bound audit of native joint frames
+now supplies reconstruction FK and the reference/actual keypoint chain for newly
+calibrated manifests. Maximum calibrated link-position discrepancy is
+0.0000096593 m across 1320 recorded body/pose comparisons. Old manifests retain
+their old interpretation; this does not silently reinterpret saved experiments.
+
+An initial 14.6 mm thumb-box discrepancy was a USD bounding-box measurement
+artifact and is explicitly excluded. Direct collision-primitive measurements
+show matching thumb centers, half sizes and orientation. No thumb collider was
+changed to compensate for that erroneous observation.
+
+## Repair implementation
+
+`repair_reference_support.py` finds the actual floor under the complete sole
+footprint, including floor seams. It anchors foot frames, fits bounded pelvis
+translation and leg IK, and restores world wrist targets. Room, camera, object
+trajectory, root orientation and source clock are fixed. Every root displacement
+and source checksum is recorded. Old candidates remain attributable rather than
+being overwritten.
+
+`coupled_support_clearance.py` jointly optimizes bounded pelvis translation,
+body joints and fingers. Source wrists and finger shapes are soft targets;
+all enabled contact pairs remain active. The sparse whole-trajectory objective
+includes neighboring-frame and interpolated-contact terms. Candidates are scanned
+at 240 Hz because passing only the stored 30 Hz poses missed interpolated
+penetrations. The latest clearance target is 0.15 mm; a prior 2 mm target at
+articulated self-contact pairs induced competing corrections.
+
+Continuity must be checked independently. Earlier candidates removed slip and
+sampled penetrations but introduced large angular rates, including 38.7 rad/s
+in a thumb. They are rejected for promotion. The latest solver permits small
+finger corrections, regularizes temporal derivatives against the source and
+penalizes body rates above 8 rad/s, finger rates above 3 rad/s, and accelerations
+above 250/90 rad/s² respectively. These are optimization penalties, not hard
+dynamic constraints or a promise that an actuator can track the trajectory.
+Reports retain the measured maxima and candidate/parent differences.
+
+## Native hand-isolation fixtures
+
+`tracker_grasp_fixture.py` preserves the production hand controller while probing
+closure offsets of 0, 0.05, 0.10 and 0.20 rad. The latest static fixture prescribes
+root/body motion, leaves fingers and object dynamic, disables non-hand/room
+colliders, preloads on a physical kinematic support for 0.3 s, then withdraws that
+support. The object is initialized once; its pose/velocity is not overwritten
+after initialization. A global floor catches drops. A deliberate collision-part
+overlap positive control confirms native hand/object contact response, but its
+large transient force is not evidence of a usable grasp.
+
+Maximum object drop during the subsequent free phase (cm):
+
+| Clip | Reference command | +0.05 rad | +0.10 rad | +0.20 rad |
+|---|---:|---:|---:|---:|
+| 01 | 81.80 | 78.91 | 67.92 | 1.46 |
+| 02 | 65.68 | 77.34 | 70.14 | 66.02 |
+| 03 | 53.34 | 45.22 | 7.20 | 4.96 |
+| 04 | 60.12 | 60.12 | 1.78 | 0.87 |
+| 05 | 40.19 | 40.19 | 40.19 | 40.19 |
+| 06 | 52.20 | 52.20 | 52.20 | 52.20 |
+
+These are controlled mechanical diagnostics, not trained-policy success rates.
+Preload helps some bottle configurations but does not provide general retention.
+Current estimated masses are 0.76–1.12 kg for bottles and 4.01/4.13 kg for crates;
+the user has been asked to confirm these. Masses, production rewards, observation
+layout, actor outputs and actuation law have not been changed by this probe.
+
+The earlier moving-body fixture also failed to reproduce intended lifts, but it
+predates native FK calibration and is not used as the definitive result. An
+earlier static fixture had ambiguous pair filtering and is excluded from causal
+claims. The retained positive-control/preload fixture avoids that ambiguity.
+
+## What is still needed for grasps
+
+Use native-model geometry to synthesize opposing contacts with plausible pad
+normals, aperture and closure timing. Validate actuator-limited finger torques
+and frictional support of the actual object wrench, then simulate the complete
+approach, preload, lift and hold. Wrist proximity and static wrench closure alone
+are insufficient. A separate PD command preload may be useful, but changing the
+production actuation law, inputs, architecture or reward requires user review.
+Do not attempt to resolve these problems just by increasing tracking reward or
+running longer training on infeasible references.
+
+## Artifacts and provenance
+
+Remote artifact root: `~/kevin/eval_videos/residual_tracker6_20261227/` on Bluesclues.
+Local copies: `EMBER/out/demo_vid/residual_tracker6_20261227/`.
+
+| Path under artifact root | Contents |
+|---|---|
+| `references/` | Immutable original six-reference manifest and trajectories |
+| `contact_audit_v2_20261229/` | Per-frame original/reference and recorded-policy geometric measurements |
+| `fk_audit_v2_20261229/kinematics/` | Native joint-frame and link-transform audit |
+| `calibrated_fk_verification.json` | Independent calibrated FK agreement |
+| `support_*workers/` | Attributed independent optimization attempts, receipts and audits |
+| `support_continuity_workers/` | Latest candidate workers with finger/continuity corrections |
+| `support_candidate_v8_20261229/` | Earlier merged diagnostic seed; not accepted |
+| `support_review_v8/` | Parent/candidate source + source-camera + alternate-camera videos and three-time sheets |
+| `grasp_preload_20261229/grasp/` | 24 native static hand-isolation cases, raw states and numerical results |
+| `grasp_preload_review/` | Reference-command/+0.20-rad comparisons; original source frame deliberately held |
+
+The single local review page is `EMBER/out/reports/dashboard.html`. Run notes and
+artifact links distinguish reference replay, isolated mechanics and policy
+evaluation. All displayed video/proxy checksums, frame counts and camera checks
+are verified locally. Reconstruction may be visually assessed by the agent;
+trained-policy behavior and task success remain for user review.
+
+No candidate is automatically routed into training. Promotion requires full
+parent/candidate comparisons, quantitative collision/support/continuity reports,
+explicit limitations and a separate native execution assessment.

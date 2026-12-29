@@ -335,3 +335,13 @@ configuration comparison and checksum/projection checks are under
 out/demo_vid/residual_tracker6_20261227/eval_retrained/. Original videos follow
 out/tracker6_{initial,final}_eval_retrained_mN.mp4. Task success is unscored and
 requires user review; numerical errors are reported without behavioral verdicts.
+
+## Post-training reference/contact investigation
+
+The user reported foot slip, motion-1 approach problems and missing grasps.
+[REFERENCE_CONTACT_REPAIR_20261229.md](REFERENCE_CONTACT_REPAIR_20261229.md)
+records the native shoulder-frame calibration, source-reference support audit,
+unpromoted continuity-aware repairs and 24 hand-isolation/preload probes.
+The old checks did not establish executable stance or force-realizable grasps.
+Neither completed policy was retrained or silently reinterpreted during this
+investigation. New candidates remain separate from production training inputs.
