@@ -8,7 +8,8 @@ from scipy.optimize import minimize,Bounds,LinearConstraint
 
 
 def project(P,Q,center,radius):
-    first=max(0,center-radius+1);last=min(len(Q),center+radius+1);n=last-first;k=P.k
+    first=max(getattr(P,'edit_first_frame',0),center-radius+1);last=min(getattr(P,'edit_last_frame',len(Q)-1)+1,center+radius+1);n=last-first;k=P.k
+    assert n>0,'No editable pose in this repair window'
     target=Q[first:last,P.indices].copy();seed=target.ravel()
     u=(np.arange(n)+1)/(n+1);bump=16*u*u*(1-u)*(1-u);modes=min(n,3 if radius<=4 else 4 if radius<=8 else 5)
     B=bump[:,None]*np.polynomial.legendre.legvander(2*u-1,modes-1)

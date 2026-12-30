@@ -30,7 +30,7 @@ def refine(problem,Q,history):
         for hit in P.model.collisions():
             if hit['category']!='object_robot':continue
             a,b=[P.m.geom(n).id for n in hit['geoms']];gap,gradient=P.gap_gradient(a,b)
-            if np.linalg.norm(gradient)<1e-8:blockers.append((i,a,b))
+            if not P.pair_controllable(a,b):blockers.append((i,a,b))
     if blockers:
         def fixed_residual(v):
             values=[];last=None

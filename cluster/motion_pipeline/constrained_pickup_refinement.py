@@ -23,6 +23,15 @@ class ConstrainedPickupProblem(ContactProblem):
             from .native_tracking_clearance import NativeTrackingClearance
             self.tracking_clearance=NativeTrackingClearance(self,self.model.clip['native_tracking_clearance'])
 
+    def pair_controllable(self,a,b):
+        # Shared rigid motion cannot change the separation of two body parts.
+        bodies=[int(self.m.geom_bodyid[g]) for g in [a,b]]
+        return any(self.model.belongs(bodies[0],int(self.m.jnt_bodyid[j]))!=self.model.belongs(bodies[1],int(self.m.jnt_bodyid[j])) for j in self.joints)
+
+    def time_editable(self,i,u=0.):
+        first=getattr(self,'edit_first_frame',0);last=getattr(self,'edit_last_frame',len(self.seed)-1)
+        return (first<=i<=last and u<1.) or (u>0. and first<=i+1<=last)
+
     def nearby_pairs(self,Q,locations):
         # Lazy constraint generation: avoid thousands of inactive constraints
         # from geometry touched at unrelated times. Independent full-scene scans
@@ -35,6 +44,7 @@ class ConstrainedPickupProblem(ContactProblem):
                 if scenario:previous=self.tracking_clearance.apply(i,u)
                 for a,b in candidates:
                     if (a,b) in selected:continue
+                    if not self.pair_controllable(a,b):continue
                     if scenario and not self.tracking_clearance.eligible(a,b,i,u):continue
                     if mj.mj_geomDistance(self.m,self.d,a,b,.025,None)<.025:selected.add((a,b))
                 if scenario:self.tracking_clearance.restore(previous)
@@ -87,6 +97,7 @@ class ConstrainedPickupProblem(ContactProblem):
 
     def bad_intervals(self,Q):
         bad={};worst=0.
+        actionable={};actionable_depth=0.;immutable=[]
         if not hasattr(self,'critical_locations'):self.critical_locations=set()
         for step in range((len(Q)-1)*8+1):
             i=min(step//8,len(Q)-2);u=step/8-i;self.dense_pose(Q,i,u);mj.mj_collision(self.m,self.d)
@@ -98,11 +109,17 @@ class ConstrainedPickupProblem(ContactProblem):
                     if c.dist>=-1e-6 or 'robot' not in [self.model.kinds[a],self.model.kinds[b]]:continue
                     if scenario and not self.tracking_clearance.eligible(a,b,i,u):continue
                     self.pairs.add((a,b));worst=max(worst,float(-c.dist));bad[i]=max(bad.get(i,0.),float(-c.dist))
+                    if self.time_editable(i,u) and self.pair_controllable(a,b):
+                        actionable[i]=max(actionable.get(i,0.),float(-c.dist));actionable_depth=max(actionable_depth,float(-c.dist))
+                    else:immutable.append(dict(frame=i,fraction=float(u),depth_m=float(-c.dist),bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in [a,b]],geoms=[self.m.geom(g).name for g in [a,b]],requires_other_hierarchy_layer=True))
                     self.critical_locations.add((i,float(u)))
                 if scenario:self.tracking_clearance.restore(previous)
         velocity=abs(np.diff(Q[:,self.indices],axis=0))*30
         for i,excess in enumerate((velocity-self.velocity_limit).max(axis=1)):
-            if excess>.005:bad[i]=max(bad.get(i,0.),float(excess)*.001)
+            if excess>.005:
+                bad[i]=max(bad.get(i,0.),float(excess)*.001)
+                if self.time_editable(i,.5):actionable[i]=max(actionable.get(i,0.),float(excess)*.001)
+        self.actionable_bad=actionable;self.actionable_depth=actionable_depth;self.immutable_contacts=immutable
         return bad,worst
 
     def project_frame(self,Q,i):
@@ -185,15 +202,17 @@ class ConstrainedPickupProblem(ContactProblem):
             return depth,float(excess.max(initial=0.)),float(excess.sum())
         best=Q.copy();best_score=(float('inf'),)*3;stalled=0;window_level=0;previous_primary=None
         for outer in range(12):
-            bad,depth=self.bad_intervals(Q)
+            all_bad,all_depth=self.bad_intervals(Q);bad,depth=self.actionable_bad,self.actionable_depth
             score=merit(Q,depth)
             primary=score[0] if score[0]>1e-6 else score[1]
             if previous_primary is not None and previous_primary>1e-8 and primary>.8*previous_primary:window_level=min(2,window_level+1)
             previous_primary=primary
             if score<best_score:best,best_score,stalled=Q.copy(),score,0
             else:stalled+=1
-            print('HARD_WINDOW_SCAN',outer,'bad_intervals',len(bad),'maximum_depth_m',depth,flush=True)
-            if not bad:break
+            print('HARD_WINDOW_SCAN',outer,'actionable_intervals',len(bad),'actionable_depth_m',depth,'all_intervals',len(all_bad),'all_depth_m',all_depth,flush=True)
+            if not bad:
+                if self.immutable_contacts:history.append(dict(unresolved_immutable_contacts=self.immutable_contacts,reason='Chosen joints cannot change these contacts; route to support/placement or geometry audit.'))
+                break
             # Broaden a stalled local repair rather than repeatedly solving the
             # same short window with incompatible fixed neighboring poses.
             radius=min(12,4*(2**max(window_level,min(stalled,2))))
@@ -214,8 +233,8 @@ class ConstrainedPickupProblem(ContactProblem):
                                  reference_metadata=self.model.clip,coherent_root_placement=getattr(self,'placement_attempt',None),training_gate_passed=False)
                     target=self.output_dir/'window_checkpoint.json';pending=target.with_suffix('.tmp');pending.write_text(json.dumps(receipt,indent=2));pending.replace(target)
             history.append(dict(hard_window_round=outer,window_radius=radius,maximum_depth_m=depth,bad_intervals=len(bad),windows=rows))
-        bad,depth=self.bad_intervals(Q)
-        if merit(Q,depth)>best_score:Q=best
+        self.bad_intervals(Q)
+        if merit(Q,self.actionable_depth)>best_score:Q=best
         return Q
 
 

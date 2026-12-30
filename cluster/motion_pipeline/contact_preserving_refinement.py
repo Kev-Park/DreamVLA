@@ -33,9 +33,10 @@ class ContactProblem(Problem):
         reach_failure=model.clip.get('arm_reach_failure_evidence')
         if reach_failure:
             assert digest(reach_failure['source_report'])==reach_failure['source_report_sha256']
-        waist=waist or semantic_return or bool(reach_failure)
+        inherited_waist=any(n.startswith('waist_') for n in model.clip.get('local_repair_dofs',[]))
+        waist=waist or semantic_return or bool(reach_failure) or inherited_waist
         selected=[i for i,n in enumerate(names) if (any(n.startswith(s+'_') for s in set(active_sides)|extra_sides) and any(p in n for p in ['shoulder','elbow','wrist','_hand_'])) or (waist and n.startswith('waist_'))]
-        self.hierarchy_evidence=dict(passive_sides=sorted(extra_sides),waist_free=waist,arm_reach_failure_evidence=reach_failure,source_reviewed_neutral_return=semantic_return,triggering_collisions=evidence[:30],feet_and_leg_joints_fixed=True)
+        self.hierarchy_evidence=dict(passive_sides=sorted(extra_sides),waist_free=waist,inherited_waist_permission=inherited_waist,arm_reach_failure_evidence=reach_failure,source_reviewed_neutral_return=semantic_return,triggering_collisions=evidence[:30],feet_and_leg_joints_fixed=True)
         self.indices=7+np.array(selected);self.k=len(selected)
         self.joints=np.array([self.m.joint(names[i]).id for i in selected]);self.dofs=self.m.jnt_dofadr[self.joints]
         self.low=np.tile(self.m.jnt_range[self.joints,0],(len(seed),1));self.high=np.tile(self.m.jnt_range[self.joints,1],(len(seed),1))
@@ -165,7 +166,7 @@ class ContactProblem(Problem):
     def initialize_trajectory(self,Q,history):
         if self.plan_guess is not None:
             from scipy.optimize import least_squares
-            for i in range(len(Q)):
+            for i in range(getattr(self,'edit_first_frame',0),getattr(self,'edit_last_frame',len(Q)-1)+1):
                 guess=self.plan_guess[i].copy();guess[self.fingers]=self.posture_target[i,self.fingers]
                 lo,hi=self.low[i].copy(),self.high[i].copy()
                 choices=[guess]

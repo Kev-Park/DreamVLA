@@ -148,3 +148,33 @@ all six clips; preserve three-panel parent/candidate comparisons and collision,
 continuity, actuator and contact evidence; write the final task-agnostic method;
 replace the temporary launcher hold with verified asset/reference-bound passing
 evidence; and only then run the unchanged approved tracker training recipe.
+
+
+## Subsequent native checks and bounded refinement
+
+No motion is yet promoted and training remains held. Clip01 has one native
+full pickup passing the numerical mechanical screen with existing six closure
+axes (mean carry error 2.015 cm, final 2.264 cm, unwanted penetration 0.646 mm).
+Only two of eight repeats stayed near the reference, so this is fragile evidence.
+Clip06 hook-pattern repeats achieved full height in five of eight copies, with
+placement drift in several. Keep all copies; do not select only a successful one.
+The exact old zero-control reproduction is separate and did not repeat reliably.
+
+Earlier whole-clip initialization could change safe grasp phases. New targeted
+refinement locks all poses outside the declared revision interval bitwise and
+fixes root/legs; dense raw-retargeted withdrawal paths replace straight segments
+through the object. Compact smooth correction modes, local pair pruning and
+topological controllability separate editable contacts from real lower-body
+blockers. Immutable contacts remain in the full independent rejection audit;
+they must be routed to the appropriate hierarchy layer, never filtered out.
+
+New compute uses immutable detached source exports (no new branches) to avoid
+late imports drifting when the shared development checkout fast-forwards.
+Unfinished window snapshots can be exported with independent hashes as seeds;
+export completion is explicitly distinct from optimizer/pickup acceptance.
+
+Clip03 supported leg repair preserves planted feet within 0.13 mm while
+resolving a real pelvis/hip mesh intersection. Its changed root still requires
+arm/contact refitting. Native absence of a hip collider is not visual clearance.
+Virtual ankle-marker adjacency exclusions are separately attributed to shapes
+absent from the native articulation; real CAD contacts remain enabled.
