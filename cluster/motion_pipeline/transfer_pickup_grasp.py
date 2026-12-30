@@ -30,10 +30,24 @@ metrics=audit['metrics']
 carry_evidence=(metrics['actual_unsupported_fraction_during_reference_carry']>=.8 and
                 metrics['carry_contact_fraction']>=.8 and metrics['carry_near_reference_fraction']>=.9 and
                 metrics['carry_mean_object_error_m']<.05 and audit['reference_height_ratio_screen_passed'])
-assert audit['mechanical_screen_passed'] or carry_evidence,'Donor has no complete near-reference load-bearing carry evidence'
 with np.load(path) as z:data={k:z[k].copy() for k in z.files}
 i=int(np.argmin(abs(data['time']-a.time)));q=data['qpos'][i].copy();obj=data['object_pose_wxyz'][i].copy();names=data['joint_names'].tolist()
+window=abs(data['time']-data['time'][i])<=.125
+assert window.sum()>=40,'Select an interior measured grip segment'
+if 'object_environment_contact_force' in data:
+ unsupported=data['object_environment_contact_force'][:,2]<.1*float(next(c for c in json.loads((a.source_references/'manifest.json').read_text())['clips'] if c['clip']==a.source_clip)['mass_kg'])*9.81
+else:
+ masks=np.load(a.source_audit.parent/'support_contact_masks.npz');np.testing.assert_array_equal(masks['time'],data['time']);unsupported=~masks['actual_support']
+parts=raw['robot_contact_filter_bodies'];force=np.linalg.norm(data['object_robot_force'],axis=-1)
 source_manifest=json.loads((a.source_references/'manifest.json').read_text());source=next(c for c in source_manifest['clips'] if c['clip']==a.source_clip)
+contact=np.ones(len(window),dtype=bool)
+for side in source['active_hands']:
+ ids=[j for j,n in enumerate(parts) if n.startswith(side+'_hand_') or n in [side+'_wrist_yaw_link',side+'_rubber_hand']]
+ contact &= force[:,ids].sum(-1)>.1
+error=np.linalg.norm(data['object_pose_wxyz'][:,:3]-data['reference_object'][:,:3],axis=-1)
+segment_evidence=dict(first_time_s=float(data['time'][window][0]),last_time_s=float(data['time'][window][-1]),unsupported_fraction=float(unsupported[window].mean()),required_hand_contact_fraction=float(contact[window].mean()),mean_object_error_m=float(error[window].mean()),minimum_lift_m=float((data['object_pose_wxyz'][window,2]-data['object_pose_wxyz'][0,2]).min()))
+local_load=(segment_evidence['unsupported_fraction']>=.9 and segment_evidence['required_hand_contact_fraction']>=.9 and segment_evidence['mean_object_error_m']<.05 and segment_evidence['minimum_lift_m']>.01)
+assert audit['mechanical_screen_passed'] or carry_evidence or local_load,'No independently attributed load-bearing grip segment'
 assert source['reference_sha256']==case['reference_sha256']
 target_manifest=json.loads((a.target_references/'manifest.json').read_text());target=next(c for c in target_manifest['clips'] if c['clip']==a.target_clip)
 assert source['active_hands']==target['active_hands'],'A different contact topology needs a new hypothesis'
@@ -86,7 +100,7 @@ np.savez(file,time=np.arange(10)*.005,qpos=np.tile(q,(10,1)),object_pose_wxyz=np
 hand_geometry_valid=all(min(v.values())>=-.003 and sum(abs(g)<.003 for g in v.values())>=2 for v in gaps.values())
 entry=dict(clip=a.target_clip,data=str(file.resolve()),data_sha256=digest(file),parameters=six+[0.,0.],required_contact_digits=contact_digits,unrepresented_opposition_preload_rad=[float(preload[0]),float(preload[7])],geometry=dict(valid=hand_geometry_valid,scope='Hand/object gaps only; not scene clearance or physical validation'),
           transferred_hypothesis=True,physically_validated_on_target=False,contact_gaps_m=gaps)
-report=dict(complete=True,accepted=False,method=__doc__,cases=[entry],source_case=case,source_data_sha256=digest(path),source_frame=i,source_time_s=float(data['time'][i]),
+report=dict(complete=True,accepted=False,method=__doc__,cases=[entry],source_case=case,source_data_sha256=digest(path),source_frame=i,source_time_s=float(data['time'][i]),selected_load_segment=segment_evidence,donor_evidence_scope='Whole-motion mechanical screen passed' if audit['mechanical_screen_passed'] else ('Full near-reference carry hypothesis; donor clearance/release not approved' if carry_evidence else 'Local measured load-bearing segment only; complete donor motion failed'),
             source_manifest_sha256=digest(a.source_references/'manifest.json'),target_manifest_sha256=digest(a.target_references/'manifest.json'),contact_digits=contact_digits,
             source_mechanical_audit_sha256=digest(a.source_audit),source_mechanical_audit=str(a.source_audit.resolve()),source_mechanical_screen_passed=audit['mechanical_screen_passed'],source_scope='Measured load-bearing grip hypothesis only; no donor motion, release or clearance approval transfers',median_digit_load_N=loads,geometry_registration=dict(source_body_frame_bounds=source_bounds.tolist(),target_body_frame_bounds=target_bounds.tolist(),source_anchor_world=source_anchor.tolist(),target_anchor_world=target_anchor.tolist(),method='Match geometry centers in explicit object axes; body-frame origins need not agree'),controller_seed='Project measured command-minus-physical-state preload into existing six closure axes; opposition is already represented in the physical grip pose and is not added twice',finger_refit_evaluations=fit.nfev,training_gate_passed=False)
 (a.output/'report.json').write_text(json.dumps(report,indent=2));print('TRANSFERRED_GRIP_HYPOTHESIS',a.target_clip,gaps,flush=True)
