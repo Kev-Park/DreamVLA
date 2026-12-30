@@ -1,9 +1,10 @@
 """Scenario clearance using measured finger tracking errors from a native replay.
 
-The perturbation is a local prediction, not a simulation certificate. It only
-guards robot/room and robot/self clearance, plus hand/object clearance before
-the attributed acquisition time. It does not remove intended loaded contacts or
-fit the independent object path to a failed simulation.
+The perturbation is a local prediction, not a simulation certificate. It guards
+robot/room and robot/self clearance, plus hand/object clearance before acquisition
+and after release. When a complete nearby carry supplies correlated object error,
+also guard excessive loaded hand penetration. Proximity/normal constraints remain
+responsible for retaining the grasp; contact is not permission for intersection.
 """
 import json
 from pathlib import Path
@@ -34,8 +35,7 @@ class NativeTrackingClearance:
         if stamp<self.spec.get('object_guard_until_s',0.)-1e-9:return True
         if stamp>=self.spec.get('object_guard_after_s',float('inf')):return True
         if self.object_error is None:return False
-        bodies=[self.P.m.body(self.P.m.geom_bodyid[g]).name for g in [a,b]]
-        return not any(any(b.startswith(s+'_hand_') or b in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in self.P.model.clip['active_hands']) for b in bodies)
+        return True
 
     def apply(self,i,u=0.):
         P=self.P;stamp=(1-u)*P.clock[i]+u*P.clock[min(i+1,len(P.clock)-1)]

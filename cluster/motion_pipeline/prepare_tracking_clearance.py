@@ -48,7 +48,7 @@ spec=dict(path=str(scenario.resolve()),sha256=digest(scenario),source_reference=
 spec.update(correlated_object_body_guard=object_guard,reference_object_track_changed=False,steady_held_transport_evidence=held_transport_evidence)
 release=c.get('contact_release_evidence')
 if release:spec['object_guard_after_s']=release['finger_opening_interval_frames'][1]/30
-if object_guard:spec['scope']+='; correlated measured object error also guards non-grasp body clearance throughout'
+if object_guard:spec['scope']+='; correlated measured object error guards all robot/object clearance, including loaded hand penetration; grasp proximity/normals remain separate constraints'
 refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
 for v in new['clips']:
  (refs/v['reference']).symlink_to((a.references/v['reference']).resolve())
