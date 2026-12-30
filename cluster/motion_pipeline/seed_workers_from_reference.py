@@ -61,5 +61,8 @@ for c in manifest['clips']:
 if a.body_workers:
  rebased.update(parent_manifest_sha256=digest(refs/'manifest.json'),status='explicit_body_object_rebase_seed_pending_refinement',training_started=False)
  (a.output/'references/manifest.json').write_text(json.dumps(rebased,indent=2));(a.output/'states/report.json').write_text(json.dumps(paired,indent=2));combined['complete']=True;(a.output/'report.json').write_text(json.dumps(combined,indent=2))
- bundle=json.loads((a.candidate/'bundle.json').read_text());bundle['reference_dir']=str((a.output/'references').resolve());bundle['body_rebase_report']=str((a.output/'report.json').resolve());(a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
+ candidates=[p for p in [a.candidate/'bundle.json',a.candidate.parent/'bundle.json'] if p.is_file() and Path(json.loads(p.read_text())['reference_dir']).resolve()==refs.resolve()]
+ assert candidates,'No asset bundle is bound to the exact source candidate references'
+ assert len({digest(p) for p in candidates})==1,'Ambiguous source asset bundles'
+ bundle=json.loads(candidates[0].read_text());bundle['reference_dir']=str((a.output/'references').resolve());bundle['body_rebase_report']=str((a.output/'report.json').resolve());bundle['source_bundle_sha256']=digest(candidates[0]);(a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
 print('CALIBRATION_ALIGNED_SEEDS',len(manifest['clips']))
