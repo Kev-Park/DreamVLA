@@ -120,7 +120,7 @@ class ContactProblem(Problem):
                 axes=Rotation.from_quat(objects[:,[4,5,6,3]]).as_matrix()
                 for side,relative in self.grasp_lock['object_relative_wrist'].items():
                     for i in range(first,last+1):
-                        u=np.clip((self.clock[i]-self.clock[first])/.3,0.,1.);u=u*u*u*(10+u*(-15+6*u))
+                        u=np.clip((self.clock[i]-self.clock[first])/self.grasp_lock.get('transition_duration_s',.3),0.,1.);u=u*u*u*(10+u*(-15+6*u))
                         p,B=prior[side][i];world=objects[i,:3]+axes[i]@np.array(relative['position_object']);want=model.R.T@axes[i]@np.array(relative['rotation_object'])
                         desired=model.R.T@(world-model.t)
                         rotation=Rotation.from_rotvec(u*Rotation.from_matrix(want@B.T).as_rotvec()).as_matrix()@B

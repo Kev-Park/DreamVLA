@@ -42,15 +42,19 @@ with np.load(a.probe/case['data']) as z:
  measured_q=z['qpos'][anchor].copy();measured_object=z['object_pose_wxyz'][anchor].copy()
  measured_object_error=(measured_object[:3]-z['reference_object'][anchor,:3]).tolist()
 selected=np.array([j for j,n in enumerate(names[29:]) if any(n.startswith(s+'_') for s in c['active_hands'])]);first=int(np.searchsorted(clock,a.edit_time));last=c.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(Q)-1])[0]
-assert a.hold_time<a.edit_time and first<last
-pose=np.median(Q[abs(clock-a.hold_time)<=.1,36:][:,selected],axis=0)
+assert first<last
+anchor_reference=int(np.argmin(abs(clock-a.hold_time)))
+pose=Q[anchor_reference,36:][selected].copy()
 model.pose(measured_q,measured_object,names,collisions=False)
+depth=max([0.]+[h['depth_m'] for h in model.collisions() if h['category']=='object_robot' and any('hand_' in b or 'wrist' in b for b in h['bodies'])])
+assert depth<=.003,'The selected loaded anchor is interpenetrating; choose a safe observed grip'
 from scipy.spatial.transform import Rotation
 object_basis=Rotation.from_quat(measured_object[[4,5,6,3]]).as_matrix();relative={}
 for side in c['active_hands']:
  b=model.m.body(side+'_wrist_yaw_link').id;p=model.R@model.d.xpos[b]+model.t;B=model.R@model.d.xmat[b].reshape(3,3)
  relative[side]=dict(position_object=(object_basis.T@(p-measured_object[:3])).tolist(),rotation_object=(object_basis.T@B).tolist())
-candidate=Q.copy();u=np.clip((clock[first:last+1]-clock[first])/.3,0,1);u=u*u*u*(10+u*(-15+6*u))
+transition=max(1/30,a.hold_time-clock[first]) if a.hold_time>=clock[first] else .3
+candidate=Q.copy();u=np.clip((clock[first:last+1]-clock[first])/transition,0,1);u=u*u*u*(10+u*(-15+6*u))
 candidate[np.ix_(np.arange(first,last+1),36+selected)]=(1-u[:,None])*Q[first:last+1,36:][:,selected]+u[:,None]*pose
 release=c.get('contact_release_evidence')
 if release:
@@ -71,7 +75,7 @@ for meta in new['clips']:
  with np.load(refs/meta['reference']) as z:arrays={k:z[k].copy() for k in z.files}
  arrays['finger_joint_positions']=candidate[:,36:];np.savez(file,**arrays);meta['reference_sha256']=digest(file)
  meta['motion_revision_interval_frames']=[first,len(Q)-1 if release else last]
- meta['grasp_posture_lock']=dict(joint_names=[names[29+j] for j in selected],interval_frames=[first,last],object_relative_wrist=relative,evidence=dict(raw_case=a.case_data,raw_data_sha256=digest(a.probe/a.case_data),hold_time_s=a.hold_time,measured_object_error_world_m=measured_object_error,relation_basis='Native loaded wrist relative to native freely simulated object; reference fingers remain separate from motor commands',reason='Preserve a demonstrated loaded grasp, and correct its tracking offset through robot motion rather than moving the independent object reference'))
+ meta['grasp_posture_lock']=dict(joint_names=[names[29+j] for j in selected],interval_frames=[first,last],object_relative_wrist=relative,transition_duration_s=transition,evidence=dict(raw_case=a.case_data,raw_data_sha256=digest(a.probe/a.case_data),hold_time_s=a.hold_time,anchor_hand_object_penetration_m=depth,reference_finger_anchor_frame=anchor_reference,measured_object_error_world_m=measured_object_error,relation_basis='Native loaded wrist relative to native freely simulated object; reference fingers remain separate from motor commands',reason='Preserve a demonstrated loaded grasp, and correct its tracking offset through robot motion rather than moving the independent object reference'))
  if 'native_tracking_clearance' in meta:meta.setdefault('superseded_tracking_scenarios',[]).append(meta.pop('native_tracking_clearance'))
 new.update(status='Stabilized loaded grasp; pending geometry/video/native pickup validation',training_started=False)
 (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));bundle['reference_dir']=str(outrefs.resolve());(a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
