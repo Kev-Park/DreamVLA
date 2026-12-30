@@ -235,7 +235,9 @@ class ContactProblem(Problem):
                     step=self.velocity_limit/30
                     lo=np.maximum(lo,previous-step);hi=np.minimum(hi,previous+step)
                     choices=[previous,guess]
-                starts=[np.clip(v,lo+1e-9,hi-1e-9) for v in choices]
+                # SciPy moves a boundary start into its feasible interior.
+                # An absolute epsilon can invert narrow propagated intervals.
+                starts=[np.clip(v,lo,hi) for v in choices]
                 start=min(starts,key=lambda v:np.linalg.norm(self.value(v,i)))
                 fit=least_squares(lambda v:self.value(v,i),start,jac=lambda v:self.value(v,i,True),bounds=(lo,hi),max_nfev=70,ftol=1e-9,xtol=1e-9,gtol=1e-9)
                 Q[i,self.indices]=fit.x
