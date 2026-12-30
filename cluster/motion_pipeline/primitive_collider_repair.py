@@ -36,10 +36,13 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--assets',type=Path,required=True);p.add_argument('--output',type=Path,required=True);a=p.parse_args()
     a.output.mkdir(parents=True,exist_ok=False);doc=json.loads(a.assets.read_text());new=copy.deepcopy(doc);rows=[]
+    scope=doc.get('primitive_repair_scope')
+    if scope is None:raise ValueError('Declare primitive_repair_scope per clip; unrelated contact geometry must remain unchanged')
     for c in new['clips']:
         source=Path(c['room']);folder=a.output/c['clip'];folder.mkdir();path=folder/'room.usda'
         original=Usd.Stage.Open(str(source));original.Export(str(path));stage=Usd.Stage.Open(str(path));changes=[]
         for prim in Usd.PrimRange(stage.GetDefaultPrim()):
+            if str(prim.GetPath()) not in scope.get(c['clip'],[]):continue
             if not prim.IsA(UsdGeom.Mesh) or not prim.HasAPI(UsdPhysics.CollisionAPI):continue
             if prim.GetAttribute('physics:collisionEnabled').Get() is False:continue
             mesh=UsdGeom.Mesh(prim);points=np.asarray(mesh.GetPointsAttr().Get(),dtype=float);box=oriented_box(points)

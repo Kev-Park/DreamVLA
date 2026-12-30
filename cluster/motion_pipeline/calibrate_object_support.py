@@ -1,7 +1,7 @@
 """Calibrate initial prop support from contact-free native settling evidence.
 
-No grasp outcome is used. Preserve source timing and transport endpoints; fade
-small initial support corrections as the object rises away from its support.
+No grasp outcome is used. Preserve source timing and apply one constant object-
+frame calibration throughout the track, rather than returning to a tilted prior.
 This constructs an unpromoted reference candidate, not a pickup certificate.
 """
 import argparse,copy,json,subprocess,time
@@ -31,15 +31,16 @@ for c in new['clips']:
   pose=z['object_pose_wxyz'][window];rest=np.median(pose[:,:3],axis=0);rest_rotation=Rotation.from_quat(pose[:,[4,5,6,3]]).mean()
  model=RegisteredModel(original,c);clock,Q,O,names=model.load();offset=rest-O[0,:3];C=rest_rotation*Rotation.from_quat(O[0,[4,5,6,3]]).inv()
  assert np.linalg.norm(offset)<.03 and C.magnitude()<.15,(c['clip'],'Support adjustment exceeds small-calibration bounds')
- height=O[:,2]-O[0,2];u=np.clip((height-.02)/.15,0.,1.);weight=1-u*u*u*(10+u*(-15+6*u))
- corrected=O.copy();corrected[:,:3]+=weight[:,None]*offset
- rotations=Rotation.from_rotvec(weight[:,None]*C.as_rotvec())*Rotation.from_quat(O[:,[4,5,6,3]])
+ original_rotations=Rotation.from_quat(O[:,[4,5,6,3]]);local_offset=original_rotations[0].inv().apply(offset)
+ local_rotation=original_rotations[0].inv()*rest_rotation
+ corrected=O.copy();corrected[:,:3]+=original_rotations.apply(np.tile(local_offset,(len(O),1)))
+ rotations=original_rotations*local_rotation
  corrected[:,3:]=rotations.as_quat()[:,[3,0,1,2]]
  with np.load(original/c['reference']) as z:data={k:z[k].copy() for k in z.files}
  data['object_pose_wxyz']=corrected;target=refs/c['reference'];np.savez(target,**data)
  provenance=dict(source_data=str(path),source_data_sha256=digest(path),window_s=[.9,1.3],maximum_robot_hand_contact_N=force,maximum_rest_speed_m_s=velocity,
    translation_world_m=offset.tolist(),rotation_world_rotvec_rad=C.as_rotvec().tolist(),maximum_rotation_rad=float(C.magnitude()),
-   blend='Full initial correction below 2 cm lift; quintic fade to unchanged source transport at 17 cm lift.',independent_of_robot_grasp=True)
+   application='Constant object-frame correction for all timestamps; preserves estimated motion and removes the same rest-pose bias throughout.',independent_of_robot_grasp=True)
  c.update(reference_sha256=digest(target),support_calibration=provenance,object_reference_parent_sha256=manifest['clips'][new['clips'].index(c)]['reference_sha256'])
  metrics={}
  for label,obj in [('parent',O),('candidate',corrected)]:

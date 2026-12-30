@@ -260,6 +260,8 @@ def main(problem_type=Problem):
  data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_joint_positions=result[:,36:]);file=refs/clip['reference'];np.savez(file,**data)
  cumulative_root=np.array(clip.get('root_initial_displacement_world_m',[0.,0.,0.]))+result[0,:3]-parent[0,:3]
  placement_history=list(clip.get('root_placement_history',[]))
+ for inherited in seed_report.get('root_placement_history',[]):
+  if inherited not in placement_history:placement_history.append(inherited)
  previous_placement=seed_report.get('coherent_root_placement',{})
  for placement in [previous_placement,getattr(problem,'placement_attempt',{})]:
   if placement.get('accepted') and placement not in placement_history:placement_history.append(placement)
