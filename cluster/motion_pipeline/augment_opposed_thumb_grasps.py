@@ -81,17 +81,18 @@ def main():
         for along in [0.,-.008,.008]:
             fitted=q.copy();parts=[];geometry=[]
             for side in c['active_hands']:
-                fitted,cols,gradient,check=fit_thumb(model,fitted,obj,names,side,along);parts.append((cols,gradient));geometry.append(check)
+                candidate,cols,gradient,check=fit_thumb(model,fitted,obj,names,side,along);geometry.append(check)
+                if check['valid']:fitted=candidate;parts.append((cols,gradient,side))
             print('OPPOSED_THUMB_GEOMETRY',c['clip'],along,geometry,flush=True)
-            if not all(v['valid'] for v in geometry):continue
+            if not parts:continue
             for force in [8.,16.,24.]:
                 commands=motor.copy()
-                for cols,gradient in parts:
+                for cols,gradient,side in parts:
                     bounds=planning_bounds(model,[names[j-7] for j in cols])
                     torque=np.clip(-force*gradient,-3.,3.)
                     commands[cols-36]=np.clip(fitted[cols]+torque/15.,bounds[:,0],bounds[:,1])
                 v=copy.deepcopy(old['templates'][0]);v.pop('measured_native_incumbent',None)
-                v.update(reference_fingers=fitted[36:].tolist(),motor_reference=commands.tolist(),loaded_contact_hypothesis=dict(method=__doc__,source_data_sha256=digest(path),fitted_thumb_contacts=geometry,proposed_thumb_normal_force_N=force,native_validated=False))
+                v.update(reference_fingers=fitted[36:].tolist(),motor_reference=commands.tolist(),loaded_contact_hypothesis=dict(method=__doc__,source_data_sha256=digest(path),fitted_thumb_contacts=geometry,applied_thumb_sides=[v[2] for v in parts],proposed_thumb_normal_force_N=force,native_validated=False))
                 proposals.append(v)
         if not proposals:
             (folder/'templates.json').symlink_to(original.resolve());reports.append(dict(clip=c['clip'],generated=0,retained=0,reason='No geometrically feasible opposed thumb contact at these fixed measured wrists'))
