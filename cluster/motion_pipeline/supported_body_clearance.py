@@ -60,16 +60,20 @@ class SupportedBodyProblem(CartesianBodyProblem):
         leg_joints=np.array([self.m.joint(self.names[j-7]).id for j in leg_columns]);leg_dofs=self.m.jnt_dofadr[leg_joints];leg_limits=self.m.jnt_range[leg_joints]
         self.bad_intervals(Q)
         witnesses=set()
+        def support_pair(a,b):
+            bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in [a,b]]
+            return all(n=='pelvis' or n.startswith('pelvis_') or any(k in n for k in ['hip_','knee_','ankle_']) for n in bodies)
+        def required_margin(row):return .00025 if support_pair(row[2],row[3]) else .003
         for hit in self.immutable_contacts:
             a,b=[self.m.geom(n).id for n in hit['geoms']]
-            if 'demo_object' in hit['bodies'] or self.fixed_hand_body_pair(a,b):witnesses.add((hit['frame'],hit['fraction'],a,b,hit.get('error_scenario_index',0)))
+            if 'demo_object' in hit['bodies'] or self.fixed_hand_body_pair(a,b) or support_pair(a,b):witnesses.add((hit['frame'],hit['fraction'],a,b,hit.get('error_scenario_index',0)))
         failure=self.model.clip.get('supported_body_profile_failure')
         if failure:
             assert digest(failure['path'])==failure['sha256'];failed=json.loads(Path(failure['path']).read_text())
             with np.load(failed['initialization']['path']) as z:np.testing.assert_array_equal(z['qpos'],source)
             for hit in failed.get('unresolved_immutable_contacts',[]):
                 a,b=[self.m.geom(n).id for n in hit['geoms']]
-                if 'demo_object' in hit['bodies'] or self.fixed_hand_body_pair(a,b):witnesses.add((hit['frame'],hit['fraction'],a,b,hit.get('error_scenario_index',0)))
+                if 'demo_object' in hit['bodies'] or self.fixed_hand_body_pair(a,b) or support_pair(a,b):witnesses.add((hit['frame'],hit['fraction'],a,b,hit.get('error_scenario_index',0)))
         witnesses=sorted(witnesses);assert witnesses,'No attributed immutable obstruction needs a body edit'
         pose_cache={};support_error_cache={}
 
@@ -117,22 +121,22 @@ class SupportedBodyProblem(CartesianBodyProblem):
         def residual(v):
             rows=[]
             for row in witnesses:
-                rows.extend([200*min(0.,gap(row,v)-margin),200*max(0.,support_error_cache[(row[0],row[1],np.asarray(v).tobytes())]-1e-6)])
+                rows.extend([200*min(0.,gap(row,v)-required_margin(row)),200*max(0.,support_error_cache[(row[0],row[1],np.asarray(v).tobytes())]-1e-6)])
             return np.r_[rows,.1*v]
         def jacobian(v):
             return np.column_stack([(residual(v+np.eye(3)[j]*1e-5)-residual(v-np.eye(3)[j]*1e-5))/2e-5 for j in range(3)])
         fit=least_squares(residual,np.clip(direction*1.25,[-.119,-.119,-.019],[.119,.119,.019]),jac=jacobian,bounds=([-.12,-.12,-.02],[.12,.12,.02]),max_nfev=45,ftol=1e-9,xtol=1e-9,gtol=1e-9)
         delta=fit.x
-        if min(gap(row,delta) for row in witnesses)<margin-1e-5:raise ValueError('Supported body-placement direction cannot clear the attributed contacts')
+        if min(gap(row,delta)-required_margin(row) for row in witnesses)<-1e-5:raise ValueError('Supported body-placement direction cannot clear the attributed contacts')
         grouped={}
         for row in witnesses:grouped.setdefault(row[0],[]).append(row)
         required=np.zeros(len(Q))
         for i,rows in grouped.items():
-            levels=np.linspace(0,1,21);unsafe=[k for k,v in enumerate(levels) if min(gap(row,v*delta) for row in rows)<margin-1e-5]
+            levels=np.linspace(0,1,21);unsafe=[k for k,v in enumerate(levels) if min(gap(row,v*delta)-required_margin(row) for row in rows)<-1e-5]
             lo=levels[max(unsafe)] if unsafe else 0.;hi=levels[min(max(unsafe)+1,20)] if unsafe else 0.
             for _ in range(18):
                 mid=(lo+hi)/2
-                if min(gap(row,mid*delta) for row in rows)>=margin:hi=mid
+                if min(gap(row,mid*delta)-required_margin(row) for row in rows)>=0.:hi=mid
                 else:lo=mid
             required[i]=max(required[i],hi);required[min(i+1,len(Q)-1)]=max(required[min(i+1,len(Q)-1)],hi)
         n=len(Q);needed=np.flatnonzero(required>0);allowed=np.min(abs(np.arange(n)[:,None]-needed[None,:]),axis=1)<=15
@@ -153,6 +157,7 @@ class SupportedBodyProblem(CartesianBodyProblem):
         self.bad_intervals(Q)
         remaining=[hit for hit in self.immutable_contacts if 'demo_object' in hit['bodies'] or any('hand_' in b for b in hit['bodies'])]
         details['remaining_immutable_body_contact_count']=len(remaining)
+        details['support_pair_margin_m']=.00025
         details['maximum_remaining_immutable_body_depth_m']=max([0.]+[hit['depth_m'] for hit in remaining])
         details['wrist_restore']=next((row for row in reversed(history) if row.get('cartesian_body_restore')),None)
         self.body_support_revision=details;self.model.clip['body_support_revision']=details
