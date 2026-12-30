@@ -135,17 +135,15 @@ class SupportedBodyProblem(CartesianBodyProblem):
         fit=least_squares(residual,np.clip(direction*1.25,[-.119,-.119,-.019],[.119,.119,.019]),jac=jacobian,bounds=([-.12,-.12,-.02],[.12,.12,.02]),max_nfev=45,ftol=1e-9,xtol=1e-9,gtol=1e-9)
         delta=fit.x
         if min(gap(row,delta)-required_margin(row) for row in witnesses)<-1e-5:raise ValueError('Supported body-placement direction cannot clear the attributed contacts')
-        grouped={}
-        for row in witnesses:grouped.setdefault(row[0],[]).append(row)
         required=np.zeros(len(Q))
-        for i,rows in grouped.items():
-            levels=np.linspace(0,1,21);unsafe=[k for k,v in enumerate(levels) if min(gap(row,v*delta)-required_margin(row) for row in rows)<-1e-5]
-            lo=levels[max(unsafe)] if unsafe else 0.;hi=levels[min(max(unsafe)+1,20)] if unsafe else 0.
-            for _ in range(18):
-                mid=(lo+hi)/2
-                if min(gap(row,mid*delta)-required_margin(row) for row in rows)>=0.:hi=mid
-                else:lo=mid
-            required[i]=max(required[i],hi);required[min(i+1,len(Q)-1)]=max(required[min(i+1,len(Q)-1)],hi)
+        # The shared direction already clears every attributed witness with
+        # planted-leg IK. Use that checked displacement throughout its blocking
+        # interval, then smooth only its boundaries. Per-subframe bisection of
+        # fractional shifts repeated the same expensive leg IK thousands of
+        # times and saved only fractions of a millimeter. This conservative
+        # profile still requires the independent complete support/contact audit.
+        for i,*_ in witnesses:
+            required[i]=1.;required[min(i+1,len(Q)-1)]=1.
         n=len(Q);needed=np.flatnonzero(required>0);allowed=np.min(abs(np.arange(n)[:,None]-needed[None,:]),axis=1)<=15
         H=eye(n,format='csc')*.1
         for order,weight in [(1,1.),(2,100.),(3,1000.)]:
@@ -160,7 +158,7 @@ class SupportedBodyProblem(CartesianBodyProblem):
         Q[:,36:]=source[:,36:];Q[~allowed]=source[~allowed]
         np.testing.assert_array_equal(Q[:,36:],source[:,36:]);np.testing.assert_array_equal(Q[~allowed],source[~allowed])
         path=self.output_dir/'supported_body_profile.npz';np.savez(path,time=self.clock,root_offset_world=offset,required_fraction=required,applied_fraction=alpha,allowed_frames=allowed)
-        details=dict(method=__doc__,source_placement_report=str(file),source_report_sha256=digest(file),profile=str(path),profile_sha256=digest(path),scene_and_object_fixed=True,fingers_bitwise_fixed=True,outside_supported_interval_bitwise_fixed=True,source_reference_sha256=self.model.clip['reference_sha256'],placement_direction_world_m=delta.tolist(),support_aware_direction_evaluations=fit.nfev,maximum_root_displacement_m=float(np.linalg.norm(offset,axis=1).max()),maximum_root_speed_m_s=float(np.linalg.norm(np.diff(offset,axis=0)*30,axis=1).max()),maximum_root_acceleration_m_s2=float(np.linalg.norm(np.diff(offset,n=2,axis=0)*900,axis=1).max()),foot_targets=foot_targets,leg_ik_history=legs,leg_joint_names=[n for n in self.names if any(k in n for k in ['hip_','knee_','ankle_'])],constraint_margin_m=margin,blocking_witnesses=[dict(frame=i,fraction=u,geoms=[self.m.geom(a).name,self.m.geom(b).name],error_scenario_index=s) for i,u,a,b,s in witnesses],training_gate_passed=False)
+        details=dict(method=__doc__,profile_rule='Full checked displacement at all blocking frames; minimum-energy smooth boundaries, without per-frame fractional-shift minimization',source_placement_report=str(file),source_report_sha256=digest(file),profile=str(path),profile_sha256=digest(path),scene_and_object_fixed=True,fingers_bitwise_fixed=True,outside_supported_interval_bitwise_fixed=True,source_reference_sha256=self.model.clip['reference_sha256'],placement_direction_world_m=delta.tolist(),support_aware_direction_evaluations=fit.nfev,maximum_root_displacement_m=float(np.linalg.norm(offset,axis=1).max()),maximum_root_speed_m_s=float(np.linalg.norm(np.diff(offset,axis=0)*30,axis=1).max()),maximum_root_acceleration_m_s2=float(np.linalg.norm(np.diff(offset,n=2,axis=0)*900,axis=1).max()),foot_targets=foot_targets,leg_ik_history=legs,leg_joint_names=[n for n in self.names if any(k in n for k in ['hip_','knee_','ankle_'])],constraint_margin_m=margin,blocking_witnesses=[dict(frame=i,fraction=u,geoms=[self.m.geom(a).name,self.m.geom(b).name],error_scenario_index=s) for i,u,a,b,s in witnesses],training_gate_passed=False)
         self.bad_intervals(Q)
         remaining=[hit for hit in self.immutable_contacts if 'demo_object' in hit['bodies'] or any('hand_' in b for b in hit['bodies'])]
         details['remaining_immutable_body_contact_count']=len(remaining)
