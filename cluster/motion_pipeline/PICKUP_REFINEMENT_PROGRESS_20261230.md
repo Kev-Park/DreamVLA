@@ -178,3 +178,55 @@ resolving a real pelvis/hip mesh intersection. Its changed root still requires
 arm/contact refitting. Native absence of a hip collider is not visual clearance.
 Virtual ankle-marker adjacency exclusions are separately attributed to shapes
 absent from the native articulation; real CAD contacts remain enabled.
+
+
+## Geometry registration, acquisition and preservation follow-up
+
+Still **zero of six promoted**; no new tracker training. The single successful
+Clip02 diagnostic with extra thumb opposition remains distinct from a tested
+production-compatible reference. Materializing/polishing it did not establish a
+repeatable unsupported pickup. In particular the hybrid polished case
+`clip02_profile3_iteration0.npz` passed the cheap height/contact screen but failed
+the independent support audit: only 0.1196 of the intended unsupported carry was
+actually unsupported. Do not report that case as a successful pickup. Its mean
+carry error was 3.18 cm and final error 3.73 cm; low position error hid table support.
+
+The new object-relative transfer registers measured geometry centers, not raw
+body origins (the bottle origins differ by centimeters). It refits fingers over
+the actual native/MuJoCo limit intersection and chooses dominant load-bearing
+digits from attributed native force filters. It transfers neither path nor time.
+`pickup_load_pinch_bank_v2_20261230` contains target-specific hypotheses for
+Clips01/03/04 from the original Clip02 full-carry trial, not approved target grasps.
+
+The initial new Clip03 grip fit had clear nominal geometry but failed acquisition:
+one finger touched/pushed the bottle before opposing thumb contact. Restored
+open-approach projection is explicitly applied only before wrist arrival; loaded
+targets are asserted bitwise unchanged. It was incorrect to describe this radial
+clearance projection as an arm-reach projection. Clip03's revised candidate then
+had transport-time bottle/hip obstructions requiring another hierarchy pass.
+The open-approach workers for Clips01/04 have zero nominal 240 Hz penetration;
+fresh tests are `pickup_open_approach_native_v5_20261230`, pending final audit.
+
+Clip05's new hypothesis uses geometry registration and a measured Clip06 carry;
+the donor's failed whole-motion clearance/release audit stays explicit. Source
+review of Clip05 shows supported hand opening at about 8.667 s, hands off at
+9.0 s and neutral return around 9.4 s. `pickup_crate05_release_seed_20261230`
+records those annotations; `pickup_load_crate05_workers_v2_20261230` is unapproved.
+
+`cartesian_body_clearance.py` preserves an existing carry's physical fingers and
+world wrists while repairing the body obstruction, and frees the separately
+annotated release. Obsolete earlier attempts and their abort receipts remain.
+`pickup_release06_cartesian_workers_v4_20261230` is the current unapproved attempt.
+The placement screen now includes fractional-time witnesses and evaluates the
+proposed root, with fixed-world grippers in its geometric screening query. Native
+physics is unchanged. Fresh whole-motion replay and paired video are mandatory.
+
+Candidate composition now verifies the complete chain of initialization states
+back to the exact paired parent before accumulating prior documented passive-arm
+freedoms. Hash differences caused solely by state export serialization may use
+exact equality of time, qpos, object pose and joint-name arrays. No coordinate
+tolerance or blanket joint permission was introduced.
+
+Review dashboard: `EMBER/out/reports/dashboard.html`, 32 indexed runs after the
+latest pull, including paired three-panel/three-time geometric views for
+Clips03/04/05. These views animate the object reference and do not prove pickup.

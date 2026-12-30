@@ -30,6 +30,13 @@ Human fingers do not directly determine an executable robot hand posture.
    contact surfaces/normals with the actual hand geometry and joint limits. Keep
    the approach aperture clear. Reuse a measured grip only on compatible geometry,
    refit it there, and transfer neither the donor's task trajectory nor its timing.
+   Register by measured geometry centers in explicit object axes: asset body-frame
+   origins can differ by centimeters even for apparently similar objects. Use the
+   target's real joint limits when fitting fingers. Load-bearing donor contact
+   filters identify which digits participate; a merely nearby unused digit need
+   not be forced into contact. A donor with a demonstrated carry but a failed
+   body-clearance/release audit can supply a labelled grip hypothesis, never an
+   approved motion or inherited task result.
 4. A static hold may reject a hypothesis cheaply; it cannot approve a pickup.
    Artificial-support or collider-isolation fixtures must remain labelled and
    separate from the final complete-scene replay.
@@ -44,6 +51,11 @@ neutral posture rather than an endpoint already contaminated by a previous hold.
 Keep the clear open-hand insertion offset separate from the closed grasp. Fade
 that offset out during closure; carrying it through the loaded motion would
 displace the wrist from the independently measured contact-patch hypothesis.
+Before wrist arrival, use the open hand's swept geometry to keep the approach
+clear. This is distinct from changing an unreachable loaded target. Verify that
+an approach projection leaves every loaded target bitwise unchanged. Diagnose
+premature one-sided pushes from actual object displacement before opposition,
+not solely from the final planned closed pose.
 
 Optimize active arm/finger joints first with bounds, pose retention, velocity
 and acceleration costs, geometric clearance, contact proximity and normals.
@@ -127,6 +139,24 @@ Use attributed unresolved-contact reports to expand the passive-arm/waist
 hierarchy when those contacts cannot be changed by the currently selected joints.
 An object/hip obstruction still requires the supported body-placement layer.
 Bind the failure evidence into the candidate metadata as well as the report.
+
+When a measured carry already works, a body-placement repair must preserve it:
+freeze physical finger trajectories through load transfer, retain the wrists'
+world frames with arm IK, and allow the separately annotated withdrawal to be
+refined afterward. Include between-frame body obstructions. During placement
+screening, evaluate the proposed root rather than the fixed-root arm-window
+interpolator. For gripper/lower-body clearance, preserve gripper world geometry
+while moving the body in that screening query; then verify the real complete
+kinematics, support and native replay. Screening geometry is never installed as
+altered native physics. Record residual Cartesian error instead of claiming
+perfect preservation from optimizer convergence.
+
+Respect repair ancestry when composing candidates. A later active-arm-only pass
+can inherit an earlier documented passive-arm correction. Walk checksummed
+initialization receipts to the exact paired parent, accumulating only those
+attributed freedoms. Compare state arrays exactly when serialization alone
+changes a file checksum. Never solve an ancestry mismatch by widening a numerical
+tolerance or silently permitting all joints.
 
 The current probe externally prescribes the root and body while simulating hands
 and object. It tests manipulation under ideal body tracking, **not free-body
