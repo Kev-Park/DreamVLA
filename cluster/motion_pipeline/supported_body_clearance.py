@@ -35,9 +35,21 @@ class SupportedBodyProblem(CartesianBodyProblem):
             nominal=self.model.clip.get('supported_body_nominal_obstruction')
             if nominal:
                 file=Path(nominal['path']);assert digest(file)==nominal['sha256'];prior=json.loads(file.read_text());assert prior['complete']
-                restored=prior['rigid_grasp_restoration'];assert restored['maximum_wrist_position_error_m']<.0005 and restored['maximum_wrist_orientation_error_rad']<.005
+                restored=prior['rigid_grasp_restoration'];assert restored['fingers_bitwise_fixed'] and restored['root_bitwise_fixed']
                 with np.load(file.parent/'states'/(self.model.clip['clip']+'_candidate.npz')) as z:np.testing.assert_array_equal(z['qpos'],source)
                 assert prior['clips'][0]['metrics']['candidate']['collision_240hz']['maximum_depth_m']>1e-6
+                # The arm-only restoration can itself be reach-limited. Query
+                # the requested gripper geometry, then restore it with arm IK
+                # after the supported root correction. Never preserve an
+                # already compromised wrist as though it were the requested grip.
+                lock=self.model.clip['grasp_posture_lock'];first,last=lock['interval_frames']
+                for side,relative in lock['object_relative_wrist'].items():
+                    for i in range(first,last+1):
+                        u=np.clip((self.clock[i]-self.clock[first])/.3,0,1);u=u*u*u*(10+u*(-15+6*u))
+                        p,B=self.targets[side][i];basis=self.objrot(self.clock[i]).as_matrix()
+                        target=self.model.R.T@(self.objects[i,:3]+basis@np.array(relative['position_object'])-self.model.t)
+                        want=self.model.R.T@basis@np.array(relative['rotation_object'])
+                        self.targets[side][i]=((1-u)*p+u*target,Rotation.from_rotvec(u*Rotation.from_matrix(want@B.T).as_rotvec()).as_matrix()@B)
             else:
                 assert self.tracking_clearance and self.tracking_clearance.object_error is not None,'A direct body edit needs an attributed measured object/body obstruction'
                 file=Path(self.tracking_clearance.spec['source_data']).parent/'report.json';assert digest(file)==self.tracking_clearance.spec['source_report_sha256']
@@ -89,7 +101,14 @@ class SupportedBodyProblem(CartesianBodyProblem):
             delta=self.model.R.T@offset
             for side in self.model.clip['active_hands']:
                 geoms=np.unique(np.concatenate(list(self.model.hands[side].values())))
-                self.d.geom_xpos[geoms]-=delta
+                if self.model.clip.get('supported_body_nominal_obstruction'):
+                    wrist=self.m.body(side+'_wrist_yaw_link').id
+                    p0,B0=self.targets[side][i];p1,B1=self.targets[side][j]
+                    target=(1-u)*p0+u*p1;want=Rotation.from_rotvec(u*Rotation.from_matrix(B1@B0.T).as_rotvec()).as_matrix()@B0
+                    transform=want@self.d.xmat[wrist].reshape(3,3).T
+                    self.d.geom_xpos[geoms]=(self.d.geom_xpos[geoms]-self.d.xpos[wrist])@transform.T+target
+                    self.d.geom_xmat[geoms]=(transform@self.d.geom_xmat[geoms].reshape(-1,3,3)).reshape(-1,9)
+                else:self.d.geom_xpos[geoms]-=delta
             value=float(mj.mj_geomDistance(self.m,self.d,a,b,.05,None))
             if scenario:self.tracking_clearance.restore(previous)
             return value
