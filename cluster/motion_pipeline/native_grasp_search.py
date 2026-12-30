@@ -12,7 +12,7 @@ import torch
 
 
 def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
-    from vla_sonic.digit_control import closure_residual_targets
+    from vla_sonic.digit_control import closure_residual_targets,FINGER_NAMES
     output=Path(output);rng=np.random.default_rng(291229)
     assignment=env.motion_ids.cpu().numpy();groups=[np.flatnonzero(assignment==i) for i in range(6)]
     assert all(len(ids)==8 for ids in groups)
@@ -24,7 +24,13 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     object_initial=initial['object_poses'].clone();object_initial[:,:3]+=env.scene.env_origins
     low=np.r_[np.full(6,-.24),np.full(2,-.45)];high=np.r_[np.full(6,.24),np.full(2,.45)]
     means=np.tile(np.r_[np.full(6,.13),0.,0.],(6,1));std=np.tile(np.r_[np.full(6,.10),.24,.24],(6,1))
-    settings=json.loads(Path(os.environ['HS_RECONSTRUCTION_ASSETS']).read_text()).get('grasp_search_geometry')
+    document=json.loads(Path(os.environ['HS_RECONSTRUCTION_ASSETS']).read_text());settings=document.get('grasp_search_geometry');proposals=document.get('grasp_control_proposals')
+    if proposals:
+        assert [c['clip'] for c in proposals]==[c['clip'] for c in env.motion_lib.manifest['clips']]
+        means=np.array([c['parameters'] for c in proposals],dtype=float);assert means.shape==(6,8)
+    from reference_diagnostics import RegisteredModel
+    names=list(env.motion_lib.joint_names)+list(FINGER_NAMES)
+    collision_models=[RegisteredModel(Path(document['reference_dir']),c) for c in env.motion_lib.manifest['clips']]
     planner=None
     if settings:
         from native_grasp_geometry import GeometryPlanner
@@ -67,6 +73,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     samples=np.tile(means[clip],(8,1))
                     samples[:,8:12]=np.array([[0,0,0,0],[0,0,0,.5],[0,0,0,-.5],[-.025,0,0,0],[-.025,0,0,.5],[-.025,0,0,-.5],[-.045,0,0,.7],[-.045,0,0,-.7]])
                     if planner.pools is not None:samples[:,8:12]=0.;samples[:,12]=np.arange(8)
+                elif proposals:
+                    samples[0]=means[clip];samples[1]=0.
                 else:
                     samples[:6]=0.
                     for j,bias in enumerate([0.,.05,.10,.15,.20,.235]):samples[j,:6]=bias
@@ -115,6 +123,19 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         angle=2*np.arccos(np.clip(abs((poses[:,:,3:]*expected[None,:,3:]).sum(-1)),0.,1.))
         drop=np.maximum(0.,expected[:,2]-poses[free,:,2].min(0))
         score=error[free].mean(0)+2*drop+.03*angle[free].mean(0)
+        # Retention alone can reward a grip that tunnels through a thin rail.
+        # Screen sampled settled native poses against the calibrated hand/object
+        # geometry. Final full-motion validation remains much denser and retains
+        # every room/body collider; this is only an isolated hypothesis screen.
+        hand_depth=np.zeros(n);sample=np.unique(np.linspace(np.flatnonzero(free)[0],len(times)-1,10,dtype=int))
+        for clip,ids in enumerate(groups):
+            model=collision_models[clip]
+            for eid in ids:
+                for frame in sample:
+                    model.pose(qposes[frame,eid],poses[frame,eid],names)
+                    hits=[h['depth_m'] for h in model.collisions() if h['category']=='object_robot' and any('_hand_' in b or b.endswith('_wrist_yaw_link') for b in h['bodies'])]
+                    hand_depth[eid]=max(hand_depth[eid],max(hits,default=0.))
+        score+=100*np.maximum(hand_depth-.003,0.)
         if geometry:score+=np.array([0. if g['valid'] else 1000.+g['initial_penetration_m']*1000 for g in geometry])
         for clip,ids in enumerate(groups):
             ordered=ids[np.argsort(score[ids])];elite=profiles[ordered[:3]]
@@ -123,6 +144,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                 row=dict(clip=env.motion_lib.manifest['clips'][clip]['clip'],round=iteration,env_id=int(eid),parameters=profiles[eid].tolist(),parameter_units=['rad']*8+(['m']*3+['rad'] if planner else [])+(['index'] if planner is not None and planner.pools is not None else []),cost=float(score[eid]),
                     maximum_object_drop_m=float(drop[eid]),mean_object_error_m=float(error[free,eid].mean()),maximum_object_error_m=float(error[free,eid].max()),mean_orientation_error_rad=float(angle[free,eid].mean()),
                     peak_finger_torque_Nm=float(abs(torques[:,eid]).max()),
+                    maximum_sampled_loaded_hand_penetration_m=float(hand_depth[eid]),hand_geometry_screen_passed=bool(hand_depth[eid]<=.003),hand_geometry_screen_scope='Ten settled native pose samples; not a continuous contact or full-motion certificate',
                     retained_fraction=float(((error[free,eid]<.015)&(angle[free,eid]<.25)).mean()))
                 report['search_history'].append(row)
                 if geometry:row['geometry']=geometry[eid]
