@@ -334,3 +334,31 @@ during the supported pause, with zero additional actor residual. Its native
 tests still failed: Clip05 does not acquire; Clip06 lifts partially then drops.
 Both raw traces are retained for three-panel failure analysis. Four earlier
 feasible witnesses remain preserved; training stays blocked.
+
+## Native actuation and reach reconciliation
+
+Four earlier clips retain feasible individual trial witnesses. Clips05/06 are
+still unqualified; training remains blocked. Native command limits are narrower
+than hard URDF ranges, so prospective physical apertures are planned within
+the actual native target bounds. Physical grasp posture remains distinct from
+PD motor targets, including measured static preload and an attributed damping-
+lag reference compensation. Neither native gains nor acceptance limits changed.
+Exact-static-command replay still rejected Clip05; one Clip06 transfer completed
+but failed contact retention and penetration checks. A half-speed Clip06 replay
+also failed; it is not a training input.
+
+Dense grasp-frame checks exposed real reach compromises that had survived soft
+fit convergence: Clip05 missed acquisition by several centimeters, and Clip06
+by roughly 1.4cm. Arm/waist-only diagnostics precede supported root-height
+corrections with fixed foot targets. The new corrections retain the independent
+object track. Clip05 now reaches within about 1mm but has a hip obstruction;
+Clip06 reaches the loaded grasp accurately but has a shoulder obstruction.
+Continuous approach restoration avoids a contact-boundary discontinuity.
+Paired original/source-camera/alternate-camera comparisons are retained in
+pickup_bounds05/06_continuous_arrival_review_20261230 and copied locally.
+
+The loaded-grasp clearance pass previously demanded separation of its own fixed
+measured contacts. It now identifies those invariant constraints explicitly,
+retains them in independent audits, and spends its IK updates on editable body
+collisions. Existing task/contact/penetration gates remain unchanged. This is
+a reconstruction optimizer repair, not a claim that either box now passes.

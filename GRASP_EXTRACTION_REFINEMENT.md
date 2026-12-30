@@ -268,6 +268,27 @@ kinematics, support and native replay. Screening geometry is never installed as
 altered native physics. Record residual Cartesian error instead of claiming
 perfect preservation from optimizer convergence.
 
+Before preserving a fitted grasp, compare its actual wrist frames with the
+requested measured-grip frames throughout approach and transport. A collision-
+free fit can quietly miss an unreachable target by centimeters. Freezing that
+fit preserves the miss, not the grasp. If arm and waist IK leave a documented
+downward reach deficit, introduce the smallest smooth root-height correction
+that satisfies the measured depth needs, with explicit displacement provenance,
+fixed scene/object tracks and planted-foot IK. Bound total root velocity and
+acceleration; do not blur away the required reach depth. Restore the dense wrist
+targets continuously through the approach after this support change, not only
+at first contact. Recheck the full nonlinear reach and all geometry afterward.
+
+Separate invariant loaded-contact geometry from repairable body obstructions.
+When the wrist frame and load-bearing digit posture are fixed relative to the
+object, their contact separation is not an available arm-IK degree of freedom.
+Do not simultaneously demand that this measured contact separate and that the
+same grasp remain fixed. Keep it in the independent geometry/physics audit and
+reject excessive penetration there. Repairable shoulder, hip, room and unused-
+digit collisions remain active; after release the hand/object separation is
+editable again. An invalid fixed grip needs a new grip hypothesis, not repeated
+body-clearance iterations or a relaxed acceptance threshold.
+
 Respect repair ancestry when composing candidates. A later active-arm-only pass
 can inherit an earlier documented passive-arm correction. Walk checksummed
 initialization receipts to the exact paired parent, accumulating only those
