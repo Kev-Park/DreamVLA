@@ -1,0 +1,33 @@
+"""Transfer native grasp contact patches as object-relative geometric evidence."""
+import json
+from pathlib import Path
+import numpy as np
+from scipy.spatial.transform import Rotation
+from .reference_diagnostics import digest
+
+
+def extract(model,names,spec):
+    meta_path=Path(spec['metadata']);meta=json.loads(meta_path.read_text());case=meta['native_case'];path=Path(case['data'])
+    if not path.is_absolute():raise ValueError('Contact transfer requires an attributed absolute native state path')
+    assert digest(path)==case['data_sha256']
+    with np.load(path) as z:
+        q=z['qpos'][-1];obj=z['object_pose_wxyz'][-1];np.testing.assert_array_equal(z['joint_names'],names)
+    model.pose(q,obj,names,collisions=False);O=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix();contacts=[]
+    for side in model.clip['active_hands']:
+        for digit in ['thumb','index','middle']:
+            g=model.gaps(model.hands[side][digit]);assert g['pair'] is not None
+            a,b=[model.m.geom(name).id for name in g['pair']];body=int(model.m.geom_bodyid[a])
+            points=np.array(g['witness_world']);normal=points[1]-points[0]
+            if abs(g['gap_m'])>1e-8:normal/=g['gap_m']
+            else:normal=model.R@(model.d.geom_xpos[b]-model.d.geom_xpos[a])
+            normal/=np.linalg.norm(normal)
+            if normal@(model.R@(model.d.geom_xpos[b]-model.d.geom_xpos[a]))<0:normal=-normal
+            B=model.R@model.d.xmat[body].reshape(3,3);position=model.R@model.d.xpos[body]+model.t
+            contacts.append(dict(side=side,digit=digit,body=model.m.body(body).name,hand_point_body=(B.T@(points[0]-position)).tolist(),
+                normal_body=(B.T@normal).tolist(),object_point=(O.T@(points[1]-obj[:3])).tolist(),normal_object=(O.T@normal).tolist(),native_gap_m=g['gap_m']))
+    return contacts,dict(metadata_path=str(meta_path),metadata_sha256=digest(meta_path),native_data_path=str(path),native_data_sha256=digest(path),
+        contacts=contacts,grasp_frame=meta['grasp_frame'],full_pickup_validated=False)
+
+
+def skew(v):
+    x,y,z=v;return np.array([[0.,-z,y],[z,0.,-x],[-y,x,0.]])

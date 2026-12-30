@@ -16,11 +16,13 @@ for k in ['assets','probe','output']:p.add_argument('--'+k,type=Path,required=Tr
 a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False);refs=a.output/'references';states=a.output/'states';refs.mkdir();states.mkdir()
 assets=json.loads(a.assets.read_text());original=Path(assets['reference_dir']);manifest=json.loads((original/'manifest.json').read_text());new=copy.deepcopy(manifest)
 raw=json.loads((a.probe/'report.json').read_text());assert raw['complete'] and not raw['artificial_support'] and not raw['disabled_colliders']
+assert raw['reference_manifest_sha256']==digest(original/'manifest.json')
 report=dict(complete=False,accepted=False,method=__doc__,source_probe_sha256=digest(a.probe/'report.json'),source_assets_sha256=digest(a.assets),
     clips=[],revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),training_started=False,started=time.time())
 review=dict(complete=True,cases=[],policy_evaluated=False,training_gate_passed=False)
 for c in new['clips']:
  case=next(v for v in raw['cases'] if v['clip']==c['clip'] and v['profile']['label']=='reference');path=a.probe/case['data'];assert digest(path)==case['data_sha256']
+ source=next(v for v in assets['clips'] if v['clip']==c['clip']);assert case['object_asset_sha256']==digest(source['object']) and case['room_asset_sha256']==digest(source['room'])
  with np.load(path) as z:
   window=(z['time']>=.9)&(z['time']<=1.3);assert window.sum()>10
   force=float(np.linalg.norm(z['object_hand_force'][window],axis=-1).max());assert force<.01,(c['clip'],'Robot contact contaminates support calibration',force)

@@ -39,6 +39,13 @@ class ConstrainedPickupProblem(ContactProblem):
                         if first<=i<last:row[(i-first)*self.k:(i-first+1)*self.k]=-100*grad
                         rows.append(row)
                     else:values.append(100*(.0015-gap))
+                from .native_grasp_contacts import skew
+                for point,normal,target,want,P,A in self.contact_frames(i):
+                    if jacobian:
+                        row=np.zeros(size)
+                        if first<=i<last:row[(i-first)*self.k:(i-first+1)*self.k]=-want@skew(normal)@A
+                        rows.append(row)
+                    else:values.append(float(normal@want)-.7071067811865476)
         return np.array(rows) if jacobian else np.array(values)
 
     def bad_intervals(self,Q):

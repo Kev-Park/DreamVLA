@@ -240,6 +240,7 @@ def main(problem_type=Problem):
  report['interpolation_only']=a.interpolation_only
  report['optimization_variables_per_frame']=problem.k
  if hasattr(problem,'placement_attempt'):report['coherent_root_placement']=problem.placement_attempt
+ if hasattr(problem,'contact_evidence'):report['native_contact_evidence']=problem.contact_evidence
  report['dense_constraint_features']=[list(v) for v in sorted(problem.dense)]
  report['clearance_targets_m']=dict(all_enabled_pairs=.00015)
  report['rate_penalties']=getattr(problem,'rate_metadata',dict(body_velocity_rad_s=7.5,finger_velocity_rad_s=2.8,body_acceleration_rad_s2=240.,finger_acceleration_rad_s2=85.,hard_constraints=False))

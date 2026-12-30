@@ -36,6 +36,7 @@ class ContactProblem(Problem):
         self.acceleration_limit=np.where(self.fingers,80.,220.)
         self.rate_weights=[.2,.001]
         self.posture_target=self.seed[:,self.indices].copy();self.wrist_weight=2.;self.orientation_weight=.2;self.plan_guess=None
+        self.contact_templates=[]
         spec=model.clip.get('grasp_motion_targets')
         if spec:
             assert digest(spec['path'])==spec['sha256']
@@ -47,6 +48,21 @@ class ContactProblem(Problem):
                     p=z[side+'_position_world'];B=z[side+'_rotation_world']
                     self.targets[side]=[(model.R.T@(point-model.t),model.R.T@rotation) for point,rotation in zip(p,B)]
             self.reg[self.fingers]=.06;self.wrist_weight=20.;self.orientation_weight=.8
+            from .native_grasp_contacts import extract
+            self.contact_templates,self.contact_evidence=extract(model,names,spec)
+            self.contact_start=self.contact_evidence['grasp_frame']
+            self.object_axes=Rotation.from_quat(objects[:,[4,5,6,3]]).as_matrix()
+
+    def contact_frames(self,i):
+        if not self.contact_templates or i<self.contact_start:return
+        O=self.object_axes[i]
+        for c in self.contact_templates:
+            body=self.m.body(c['body']).id;B=self.d.xmat[body].reshape(3,3)
+            point=self.d.xpos[body]+B@np.array(c['hand_point_body']);normal=B@np.array(c['normal_body'])
+            expected_normal=self.model.R.T@O@np.array(c['normal_object'])
+            expected_point=self.model.R.T@(self.objects[i,:3]+O@np.array(c['object_point'])-.00025*O@np.array(c['normal_object'])-self.model.t)
+            P,A=self.spatial(body,point)
+            yield point,normal,expected_point,expected_normal,P,A
 
     def spatial(self,body,point=None):
         P,A=np.zeros((2,3,self.m.nv))
@@ -101,6 +117,10 @@ class ContactProblem(Problem):
         for ga,gb in self.features.get(i,[]):
             gap,grad=self.gap_gradient(ga,gb)
             rows.append(np.array([65*max(0.,gap-.001)]));jac.append((65*grad if gap>.001 else np.zeros(self.k))[None,:])
+        from .native_grasp_contacts import skew
+        for point,normal,target,want,P,A in self.contact_frames(i):
+            rows.extend([20*(target-point),.18*(want-normal)])
+            jac.extend([-20*P,.18*skew(normal)@A])
         return np.vstack(jac) if jacobian else np.concatenate(rows)
 
     def initialize_trajectory(self,Q,history):
