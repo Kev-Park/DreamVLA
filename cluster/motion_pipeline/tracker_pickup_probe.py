@@ -90,6 +90,13 @@ try:
    clip=int(assignment[i]);slot=int(np.flatnonzero(groups[clip]==i)[0]);profile=settings['profiles'][slot];timing=profile.get('per_clip_timing',{}).get(manifest['clips'][clip]['clip'],profile)
    values=profile.get('per_clip',{}).get(manifest['clips'][clip]['clip'],profile.get('parameters',[0.]*8))
    assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),closure_time_offset_s=timing.get('closure_time_offset_s',timing.get('time_offset_s',0.)),closure_ramp_duration_s=timing.get('closure_ramp_duration_s',timing.get('ramp_duration_s',.65)),diagnostic_body_feedback_gain=profile.get('diagnostic_body_feedback_gain',0.),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.),finger_reference_advance_frames=timing.get('finger_reference_advance_frames',0),playback_rate=timing.get('playback_rate',profile.get('playback_rate',1.))))
+  finger_bank=None
+  if any(p.get('finger_reference_variants') for p in settings['profiles']):
+   assert rounds==1 and preload_bias is None
+   assert all(p['playback_rate']==1. and p['velocity_lead_s']==0. and p['finger_reference_advance_frames']==0 and p['diagnostic_body_feedback_gain']==0. and p['diagnostic_preload_scale']==0. for p in profiles)
+   from finger_reference_bank import FingerReferenceBank
+   finger_bank=FingerReferenceBank(env,settings['profiles'],assignment,groups,list(FINGER_NAMES))
+   r['unmaterialized_finger_reference_variants']=finger_bank.specs
   offset=torch.tensor([v['parameters'][:6] for v in profiles],device=env.device)
   opposition=torch.tensor([v['parameters'][6:] for v in profiles],device=env.device)
   ramp=torch.tensor([v['ramp'] for v in profiles],device=env.device)
@@ -151,7 +158,9 @@ try:
    closure_blend=closure_u**3*(10+closure_u*(-15+6*closure_u));closure_blend=torch.where(ramp,closure_blend,torch.ones_like(closure_blend))
    closure_blend*=1-release_u**3*(10+release_u*(-15+6*release_u))
    advanced=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+advances,lengths))['finger_pos']
-   ref=torch.where(active_mask,advanced,state['finger_pos']).clone();ref[:,0]+=opposition[:,0]*blend;ref[:,7]+=opposition[:,1]*blend
+   ref=torch.where(active_mask,advanced,state['finger_pos']).clone()
+   if finger_bank:ref=finger_bank.apply(ref,clock)
+   ref[:,0]+=opposition[:,0]*blend;ref[:,7]+=opposition[:,1]*blend
    if preload_bias is not None:ref+=preload_bias*preload_scale[:,None]*blend[:,None]
    # Diagnostic feedforward stays within the existing six closure axes/range.
    # It compensates actuator lag without prescribing the physical finger state
@@ -213,6 +222,7 @@ try:
    env.sim.step(render=False);env.scene.update(dt=dt)
    if step%400==0:print('PICKUP_PROGRESS',step,maximum,flush=True)
   r['articulation_kinematics_flushed_before_step']=True
+  if finger_bank:r['finger_bank_identical_reference_max_error_rad']=finger_bank.maximum_baseline_error_rad
   r['native_contact_separation_scope']='Minimum SDK contact separation per robot-body filter, in meters; +1 sentinel denotes no contact. Collision-stage data and post-step geometry are distinct diagnostics.'
   for eid,profile in enumerate(profiles):
    c=manifest['clips'][int(assignment[eid])];keep=np.array([v['time']<=c['last_timestamp_s']/profile['playback_rate']+2. for v in frames])
@@ -244,6 +254,7 @@ try:
    depth=np.maximum(0.,-data['native_contact_min_separation'])
    row['maximum_native_hand_object_penetration_m']=float(depth[:,grasp].max(initial=0.))
    row['maximum_native_nonhand_object_penetration_m']=float(depth[:,other].max(initial=0.))
+   if finger_bank and finger_bank.specs[eid] is not None:row['finger_reference_variant']=finger_bank.specs[eid]
    # A diagnostic screen, never the sole promotion criterion. Offline geometry,
    # native support/contact evidence and the video comparison are still required.
    row['numeric_pickup_screen_only']=bool(row['reference_lift_m']>.01 and row['maximum_object_lift_m']>=.8*row['reference_lift_m'] and
