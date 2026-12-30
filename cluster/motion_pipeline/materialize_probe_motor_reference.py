@@ -1,4 +1,4 @@
-"""Bake a tested preload hypothesis into fourteen attributed motor references.
+"""Bake tested preload/closure controls into fourteen motor references.
 
 Physical finger targets, body, object, scene and clock remain fixed. Reconstruct
 the exact diagnostic command analytically, check it against its native trace,
@@ -23,20 +23,29 @@ def main():
     case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data];trace=a.probe/case['data'];assert digest(trace)==case['data_sha256']
     assets=Path(raw['assets_path']);assert digest(assets)==raw['assets_sha256'];b=json.loads(assets.read_text());refs=Path(b['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());assert digest(refs/'manifest.json')==raw['reference_manifest_sha256']
     c=next(c for c in manifest['clips'] if c['clip']==a.clip);f=refs/c['reference'];assert digest(f)==case['reference_sha256']==c['reference_sha256'];profile=case['profile']
-    assert profile['parameters']==[0.]*8 and profile.get('velocity_lead_s',0.)==0. and profile.get('finger_reference_advance_frames',0)==0 and profile.get('playback_rate',1.)==1.
-    evidence,=[v for v in raw['diagnostic_preload_evidence'] if v['clip']==a.clip];native=Path(evidence['file']);assert digest(native)==evidence['sha256'];bias=np.array(evidence['command_minus_physical_rad'])
+    controls=np.array(profile['parameters']);assert controls.shape==(8,) and abs(controls[:6]).max()<=.25 and (controls[6:]==0.).all()
+    assert profile.get('velocity_lead_s',0.)==0. and profile.get('finger_reference_advance_frames',0)==0 and profile.get('playback_rate',1.)==1.
+    native=None;bias=np.zeros(14)
+    if raw.get('diagnostic_preload_evidence'):
+        evidence,=[v for v in raw['diagnostic_preload_evidence'] if v['clip']==a.clip];native=Path(evidence['file']);assert digest(native)==evidence['sha256'];bias=np.array(evidence['command_minus_physical_rad'])
     with np.load(f) as z:data={k:z[k].copy() for k in z.files}
-    t=data['time'];base=data['finger_joint_positions'];start=c['contact_interval'][0]/30+profile['time_offset_s'];duration=profile['ramp_duration_s'];scale=profile['diagnostic_preload_scale']
-    def reference(clock):
+    t=data['time'];base=data['finger_joint_positions'];start=c['contact_interval'][0]/30+profile['time_offset_s'];duration=profile['ramp_duration_s'];scale=profile.get('diagnostic_preload_scale',0.)
+    basis=np.zeros((6,14))
+    for i,group in enumerate([(1,2),(3,4),(5,6),(8,9),(10,11),(12,13)]):basis[i,list(group)]=(1. if i%3==0 else -1.)*(1. if i<3 else -1.)
+    limits=raw['finger_target_limits_rad'];np.testing.assert_array_equal(limits['names'],data['finger_joint_names']);lower=np.array(limits['lower']);upper=np.array(limits['upper'])
+    def reference(clock,with_closure=False):
         clock=np.minimum(clock,t[-1]);result=np.stack([np.interp(clock,t,base[:,j]) for j in range(14)],-1)
         blend=smooth((clock-(start-duration))/duration) if profile['ramp'] else np.ones_like(clock)
         lo,hi=np.array(c['contact_release_evidence']['finger_opening_interval_frames'])/30;blend*=1-smooth((clock-lo)/(hi-lo))
-        return result+scale*blend[:,None]*bias
+        result+=scale*blend[:,None]*bias
+        if with_closure:result+=np.clip(blend[:,None]*controls[None,:6],-.24975,.24975)@basis
+        return result
     with np.load(trace) as z:
         reconstructed=reference(z['time']);error=float(abs(reconstructed-z['finger_controller_reference']).max());assert error<3e-5,('Native reference reconstruction mismatch',error)
-        materialized=reference(t);sampled=np.stack([np.interp(z['time'],t,materialized[:,j]) for j in range(14)],-1);interpolation_error=float(abs(sampled-reconstructed).max())
+        requested=reference(z['time'],True);target_error=float(abs(np.clip(requested,lower,upper)-z['finger_target']).max());assert target_error<3e-5,('Native target reconstruction mismatch',target_error)
+        materialized=reference(t,True);sampled=np.stack([np.interp(z['time'],t,materialized[:,j]) for j in range(14)],-1);interpolation_error=float(abs(sampled-requested).max())
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';outrefs.mkdir();new=copy.deepcopy(manifest)
-    record=dict(method=__doc__,source_probe_report_sha256=digest(rp),source_case_data_sha256=digest(trace),source_reference_sha256=digest(f),source_static_grip_sha256=digest(native),profile=profile,maximum_native_reference_reconstruction_error_rad=error,materialized_interpolation_difference_rad=interpolation_error,physical_finger_body_object_clock_and_scene_unchanged=True,diagnostic_shortcut_removed=True,requires_fresh_native_replay=True)
+    record=dict(method=__doc__,source_probe_report_sha256=digest(rp),source_case_data_sha256=digest(trace),source_reference_sha256=digest(f),source_static_grip_sha256=digest(native) if native else None,profile=profile,six_axis_closure_controls_baked=controls[:6].tolist(),maximum_native_reference_reconstruction_error_rad=error,maximum_native_target_reconstruction_error_rad=target_error,materialized_interpolation_difference_rad=interpolation_error,physical_finger_body_object_clock_and_scene_unchanged=True,diagnostic_shortcut_removed=True,requires_fresh_native_replay=True)
     for v in new['clips']:
         target=outrefs/v['reference']
         if v['clip']!=a.clip:target.symlink_to((refs/v['reference']).resolve());continue
