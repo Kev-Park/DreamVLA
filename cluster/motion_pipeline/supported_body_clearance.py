@@ -32,8 +32,15 @@ class SupportedBodyProblem(CartesianBodyProblem):
                 for k,v in [('time',self.clock),('qpos',source),('object_pose_wxyz',self.objects),('joint_names',self.names)]:np.testing.assert_array_equal(z[k],v)
             direction=np.array(placement['translation_world_m'])
         else:
+            reference_failure=self.model.clip.get('supported_body_reference_failure')
             nominal=self.model.clip.get('supported_body_nominal_obstruction')
-            if nominal:
+            if reference_failure:
+                file=Path(reference_failure['path']);assert digest(file)==reference_failure['sha256'];prior=json.loads(file.read_text());assert prior['complete']
+                with np.load(file.parent/'states'/(self.model.clip['clip']+'_candidate.npz')) as z:
+                    np.testing.assert_array_equal(z['qpos'],source);np.testing.assert_array_equal(z['object_pose_wxyz'],self.objects)
+                assert prior.get('unresolved_immutable_contacts'),'A nominal body edit requires an attributed failed arm-window obstruction'
+                assert prior['clips'][0]['metrics']['candidate']['collision_240hz']['maximum_depth_m']>1e-6
+            elif nominal:
                 file=Path(nominal['path']);assert digest(file)==nominal['sha256'];prior=json.loads(file.read_text());assert prior['complete']
                 restored=prior['rigid_grasp_restoration'];assert restored['fingers_bitwise_fixed'] and restored['root_bitwise_fixed']
                 with np.load(file.parent/'states'/(self.model.clip['clip']+'_candidate.npz')) as z:np.testing.assert_array_equal(z['qpos'],source)
