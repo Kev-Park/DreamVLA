@@ -41,6 +41,9 @@ def save():
 save()
 slots=repo/"cluster/gpu_slots.py"
 reservation_mb=32000 if args.mode=="train" else 8000 if args.mode=="pickup-check" else 12000
+if args.mode=="pickup-check":
+    proposal_count=len(json.loads(assets.read_text())['pickup_probe']['profiles'])
+    reservation_mb=max(8000,1000*proposal_count)
 # Full six-scene/48-environment pickup probes measured about 3.4GiB. Retain
 # over twice that footprint rather than reserving 12GiB for this bounded mode.
 # GPU/account reviews remain mandatory; this does not enforce or change caps.
