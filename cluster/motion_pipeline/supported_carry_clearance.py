@@ -45,8 +45,11 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
     def pair_controllable(self,a,b,i=None,u=0.):
         bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in (a,b)]
         def hand(n):return any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in self.model.clip['active_hands'])
-        loaded=i is None or self.model.clip['contact_interval'][0]<=i+u<self.opening
-        if loaded and (('demo_object' in bodies and any(hand(b) for b in bodies)) or all(hand(b) for b in bodies)):return False
+        # This stage preserves the wrists and physical digit geometry at every
+        # time, including withdrawal. It can move a hip away from a held hand,
+        # but cannot repair hand/object or hand/hand intersections. Keep those
+        # in independent audits and route them to the subsequent hand window.
+        if ('demo_object' in bodies and any(hand(b) for b in bodies)) or all(hand(b) for b in bodies):return False
         if self.model.kinds[a]!=self.model.kinds[b] and 'robot' in [self.model.kinds[a],self.model.kinds[b]]:return True
         return super().pair_controllable(a,b,i,u)
 
