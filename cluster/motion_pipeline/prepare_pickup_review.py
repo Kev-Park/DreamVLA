@@ -1,4 +1,4 @@
-"""Pair the unchanged reference control with the closest dynamic pickup trial."""
+"""Pair the best complete parent/candidate trials with their exact references."""
 import argparse,json
 from pathlib import Path
 from .reference_diagnostics import digest
@@ -16,7 +16,7 @@ out['parent_report']=str((a.parent_probe or a.probe)/'report.json');out['parent_
 for i,c in enumerate(manifest['clips']):
  if a.clips and i+1 not in a.clips:continue
  trials=[v for v in raw['cases'] if v['clip']==c['clip']]
- baseline=next(v for v in parent['cases'] if v['clip']==c['clip'] and v['profile']['label']=='reference')
+ baseline=min([v for v in parent['cases'] if v['clip']==c['clip']],key=cost)
  best=min(trials,key=cost)
  for label,case in [('parent',baseline),('candidate',best)]:
   source=(a.parent_probe or a.probe) if label=='parent' else a.probe
