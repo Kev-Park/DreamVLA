@@ -16,6 +16,7 @@ for k in ['candidate','recipe','output']:p.add_argument('--'+k,type=Path,require
 p.add_argument('--clip',required=True);a=p.parse_args();b=json.loads((a.candidate/'bundle.json').read_text());r=json.loads((a.recipe/'bundle.json').read_text());refs=Path(b['reference_dir']);rr=Path(r['reference_dir']);m=json.loads((refs/'manifest.json').read_text());rm=json.loads((rr/'manifest.json').read_text());c=next(v for v in m['clips'] if v['clip']==a.clip);rc=next(v for v in rm['clips'] if v['clip']==a.clip)
 for field in ['room','object']:
     assert digest(next(v for v in b['clips'] if v['clip']==a.clip)[field])==digest(next(v for v in r['clips'] if v['clip']==a.clip)[field])
+assert digest(refs/c['reference'])==c['reference_sha256'] and digest(rr/rc['reference'])==rc['reference_sha256']
 with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
 with np.load(rr/rc['reference']) as z:recipe={k:z[k].copy() for k in z.files}
 assert c['contact_interval']==rc['contact_interval'] and c['contact_release_evidence']['finger_opening_interval_frames']==rc['contact_release_evidence']['finger_opening_interval_frames']
