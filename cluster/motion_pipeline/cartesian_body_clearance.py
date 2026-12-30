@@ -25,6 +25,12 @@ class CartesianBodyProblem(RobustPolishProblem):
         self.frozen_fingers = self.seed[:, 36:].copy()
         release = self.model.clip.get('contact_release_evidence')
         self.preserve_first = self.model.clip['contact_interval'][0]
+        # A historical proximity interval can begin after the visible lift.
+        # Preserve an already working grip from observed object transport,
+        # rather than letting a clearance pass alter early loaded poses.
+        rest=np.median(self.objects[:min(15,len(self.objects)),:3],axis=0)
+        moving=np.flatnonzero(np.linalg.norm(self.objects[:,:3]-rest,axis=1)>.008)
+        if len(moving):self.preserve_first=min(self.preserve_first,int(moving[0]))
         self.preserve_until = release['finger_opening_interval_frames'][0] if release else len(self.seed)
         self.preserve_cartesian_hand_geometry = True
         self.load_bearing_fingers=np.array([any(n.startswith(s+'_') for s in self.model.clip['active_hands']) for n in self.names[29:]])

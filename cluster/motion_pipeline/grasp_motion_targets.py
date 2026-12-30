@@ -38,7 +38,13 @@ def main():
     release=copy.deepcopy(clip.get('contact_release_evidence'))
     if release:
         opening_start,departure=release['finger_opening_interval_frames'];returned=release['neutral_return_frame']
-        assert 0<=opening_start<departure<returned<len(Q) and departure==end
+        assert 0<=opening_start<departure<returned<len(Q)
+        if departure!=end:
+            # Older exported seeds retained the source contact endpoint while
+            # recording a later, actuator-feasible departure. Accept only that
+            # explicitly attributed adaptation, never an unexplained mismatch.
+            adaptation=release.get('g1_timing_adaptation',{})
+            assert adaptation.get('source_annotation',{}).get('departure_frame')==end
         assert release['source_video_review'] and release['observed_supported_release']
         source_timing=dict(opening_start_frame=opening_start,departure_frame=departure,neutral_return_frame=returned)
     neutral=Q.copy()
@@ -150,12 +156,16 @@ def main():
     for c in new['clips']:
         (refs/c['reference']).symlink_to((a.references/c['reference']).resolve())
         if c['clip']==clip['clip']:
+            c['motion_revision_interval_frames']=[0,len(Q)-1]
+            if 'grasp_posture_lock' in c:
+                c.setdefault('superseded_grasp_posture_locks',[]).append(c.pop('grasp_posture_lock'))
             if 'native_tracking_clearance' in c:
                 c.setdefault('superseded_tracking_scenarios',[]).append(dict(reason='New grip hypothesis; regenerate error scenario from a fresh full replay',evidence=c.pop('native_tracking_clearance')))
             c['grasp_motion_targets']=dict(path=str(file),sha256=digest(file),metadata=str(a.output/'targets.json'))
             if release:
                 c['contact_release_evidence']=release;c['contact_interval'][1]=departure
-                c['motion_revision_interval_frames']=[release.get('revision_start_frame',opening_start),len(Q)-1]
+                # This module replaces the complete grip/approach hypothesis.
+                # A preceding release-only repair boundary cannot constrain it.
     (refs/'manifest.json').write_text(json.dumps(new,indent=2));print('DENSE_GRASP_TARGETS',clip['clip'])
 
 
