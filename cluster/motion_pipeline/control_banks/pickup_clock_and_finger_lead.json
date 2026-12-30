@@ -1,0 +1,10 @@
+[
+  {"label":"unchanged_source", "overrides":{}},
+  {"label":"pace85percent", "overrides":{"playback_rate":0.85}},
+  {"label":"pace75percent", "overrides":{"playback_rate":0.75}},
+  {"label":"pace50percent", "overrides":{"playback_rate":0.5}},
+  {"label":"finger_advance1", "overrides":{"finger_reference_advance_frames":1}},
+  {"label":"finger_advance2", "overrides":{"finger_reference_advance_frames":2}},
+  {"label":"finger_advance3", "overrides":{"finger_reference_advance_frames":3}},
+  {"label":"finger_advance4", "overrides":{"finger_reference_advance_frames":4}}
+]
