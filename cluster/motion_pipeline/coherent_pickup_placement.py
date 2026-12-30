@@ -57,9 +57,10 @@ def refine(problem,Q,history):
                 # The ordinary arm-window interpolator intentionally takes
                 # fixed root/legs from P.seed. A placement proposal must query
                 # its proposed root, including between-frame witnesses.
-                row=(1-u)*shifted[i]+u*shifted[i+1]
+                following=min(i+1,len(Q)-1)
+                row=(1-u)*shifted[i]+u*shifted[following]
                 stamp=(i+u)/30;row[3:7]=P.rootrot(stamp).as_quat()[[3,0,1,2]]
-                obj=(1-u)*P.objects[i]+u*P.objects[i+1]
+                obj=(1-u)*P.objects[i]+u*P.objects[following]
                 obj[3:]=P.objrot(stamp).as_quat()[[3,0,1,2]]
                 P.model.pose(row,obj,P.names,collisions=False)
                 if scenario:previous=P.tracking_clearance.apply(i,u)

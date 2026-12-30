@@ -22,7 +22,15 @@ assert raw['object_pose_writes_after_initialization']==0 and not raw['artificial
 matches=[c for c in raw['cases'] if c['clip']==a.source_clip and (c['data']==a.case_data if a.case_data else c['profile']['label']==a.profile)]
 assert len(matches)==1,'Choose an exact source trial';case=matches[0]
 path=a.probe/case['data'];assert digest(path)==case['data_sha256']
-audit=json.loads(a.source_audit.read_text());assert audit['complete'] and audit['mechanical_screen_passed'] and audit['raw_data_sha256']==digest(path)
+audit=json.loads(a.source_audit.read_text());assert audit['complete'] and audit['raw_data_sha256']==digest(path)
+metrics=audit['metrics']
+# A load-bearing grip can seed a hypothesis even when its donor's release or
+# unrelated hip clearance failed. Never inherit that donor as an accepted
+# reference: the target still needs its own complete physical and visual gate.
+carry_evidence=(metrics['actual_unsupported_fraction_during_reference_carry']>=.8 and
+                metrics['carry_contact_fraction']>=.8 and metrics['carry_near_reference_fraction']>=.9 and
+                metrics['carry_mean_object_error_m']<.05 and audit['reference_height_ratio_screen_passed'])
+assert audit['mechanical_screen_passed'] or carry_evidence,'Donor has no complete near-reference load-bearing carry evidence'
 with np.load(path) as z:data={k:z[k].copy() for k in z.files}
 i=int(np.argmin(abs(data['time']-a.time)));q=data['qpos'][i].copy();obj=data['object_pose_wxyz'][i].copy();names=data['joint_names'].tolist()
 source_manifest=json.loads((a.source_references/'manifest.json').read_text());source=next(c for c in source_manifest['clips'] if c['clip']==a.source_clip)
@@ -80,5 +88,5 @@ entry=dict(clip=a.target_clip,data=str(file.resolve()),data_sha256=digest(file),
           transferred_hypothesis=True,physically_validated_on_target=False,contact_gaps_m=gaps)
 report=dict(complete=True,accepted=False,method=__doc__,cases=[entry],source_case=case,source_data_sha256=digest(path),source_frame=i,source_time_s=float(data['time'][i]),
             source_manifest_sha256=digest(a.source_references/'manifest.json'),target_manifest_sha256=digest(a.target_references/'manifest.json'),contact_digits=contact_digits,
-            source_mechanical_audit_sha256=digest(a.source_audit),source_mechanical_audit=str(a.source_audit.resolve()),median_digit_load_N=loads,geometry_registration=dict(source_body_frame_bounds=source_bounds.tolist(),target_body_frame_bounds=target_bounds.tolist(),source_anchor_world=source_anchor.tolist(),target_anchor_world=target_anchor.tolist(),method='Match geometry centers in explicit object axes; body-frame origins need not agree'),controller_seed='Project measured command-minus-physical-state preload into existing six closure axes; opposition is already represented in the physical grip pose and is not added twice',finger_refit_evaluations=fit.nfev,training_gate_passed=False)
+            source_mechanical_audit_sha256=digest(a.source_audit),source_mechanical_audit=str(a.source_audit.resolve()),source_mechanical_screen_passed=audit['mechanical_screen_passed'],source_scope='Measured load-bearing grip hypothesis only; no donor motion, release or clearance approval transfers',median_digit_load_N=loads,geometry_registration=dict(source_body_frame_bounds=source_bounds.tolist(),target_body_frame_bounds=target_bounds.tolist(),source_anchor_world=source_anchor.tolist(),target_anchor_world=target_anchor.tolist(),method='Match geometry centers in explicit object axes; body-frame origins need not agree'),controller_seed='Project measured command-minus-physical-state preload into existing six closure axes; opposition is already represented in the physical grip pose and is not added twice',finger_refit_evaluations=fit.nfev,training_gate_passed=False)
 (a.output/'report.json').write_text(json.dumps(report,indent=2));print('TRANSFERRED_GRIP_HYPOTHESIS',a.target_clip,gaps,flush=True)
