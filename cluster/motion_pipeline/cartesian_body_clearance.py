@@ -81,10 +81,13 @@ class CartesianBodyProblem(RobustPolishProblem):
             return n == 'pelvis' or n.startswith('pelvis_') or any(k in n for k in ['hip_', 'knee_', 'ankle_'])
         return (hand(bodies[0]) and fixed(bodies[1])) or (hand(bodies[1]) and fixed(bodies[0]))
 
-    def pair_controllable(self, a, b):
-        if self.fixed_hand_body_pair(a,b):
+    def pair_controllable(self, a, b, i=None, u=0.):
+        # A loaded wrist is preserved only during the carry. After opening,
+        # an arm/finger withdrawal can clear its hip without moving the body.
+        preserving=i is None or self.preserve_first<=i+u<self.preserve_until
+        if preserving and self.fixed_hand_body_pair(a,b):
             return False
-        return super().pair_controllable(a,b)
+        return super().pair_controllable(a,b,i,u)
 
     def initialize_trajectory(self, Q, history):
         if self.plan_guess is None:

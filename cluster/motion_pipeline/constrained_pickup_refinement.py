@@ -23,7 +23,7 @@ class ConstrainedPickupProblem(ContactProblem):
             from .native_tracking_clearance import NativeTrackingClearance
             self.tracking_clearance=NativeTrackingClearance(self,self.model.clip['native_tracking_clearance'])
 
-    def pair_controllable(self,a,b):
+    def pair_controllable(self,a,b,i=None,u=0.):
         # Shared rigid motion cannot change the separation of two body parts.
         bodies=[int(self.m.geom_bodyid[g]) for g in [a,b]]
         return any(self.model.belongs(bodies[0],int(self.m.jnt_bodyid[j]))!=self.model.belongs(bodies[1],int(self.m.jnt_bodyid[j])) for j in self.joints)
@@ -44,7 +44,7 @@ class ConstrainedPickupProblem(ContactProblem):
                 if scenario:previous=self.tracking_clearance.apply(i,u)
                 for a,b in candidates:
                     if (a,b) in selected:continue
-                    if not self.pair_controllable(a,b):continue
+                    if not self.pair_controllable(a,b,i,u):continue
                     if scenario and not self.tracking_clearance.eligible(a,b,i,u):continue
                     if mj.mj_geomDistance(self.m,self.d,a,b,.025,None)<.025:selected.add((a,b))
                 if scenario:self.tracking_clearance.restore(previous)
@@ -109,7 +109,7 @@ class ConstrainedPickupProblem(ContactProblem):
                     if c.dist>=-1e-6 or 'robot' not in [self.model.kinds[a],self.model.kinds[b]]:continue
                     if scenario and not self.tracking_clearance.eligible(a,b,i,u):continue
                     self.pairs.add((a,b));worst=max(worst,float(-c.dist));bad[i]=max(bad.get(i,0.),float(-c.dist))
-                    if self.time_editable(i,u) and self.pair_controllable(a,b):
+                    if self.time_editable(i,u) and self.pair_controllable(a,b,i,u):
                         actionable[i]=max(actionable.get(i,0.),float(-c.dist));actionable_depth=max(actionable_depth,float(-c.dist))
                     else:immutable.append(dict(frame=i,fraction=float(u),error_scenario_index=scenario,depth_m=float(-c.dist),bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in [a,b]],geoms=[self.m.geom(g).name for g in [a,b]],requires_other_hierarchy_layer=True))
                     self.critical_locations.add((i,float(u)))

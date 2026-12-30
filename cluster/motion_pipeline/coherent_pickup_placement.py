@@ -38,7 +38,7 @@ def refine(problem,Q,history):
                 preserved_hand_pair=getattr(P,'preserve_cartesian_hand_geometry',False) and P.fixed_hand_body_pair(a,b)
                 if hit['category']!='object_robot' and not preserved_hand_pair:continue
                 if scenario and not P.tracking_clearance.eligible(a,b,i):continue
-                if not P.pair_controllable(a,b):blockers.add((i,0.,a,b,scenario))
+                if not P.pair_controllable(a,b,i):blockers.add((i,0.,a,b,scenario))
             if scenario:P.tracking_clearance.restore(previous)
     # Include independently discovered interpolation witnesses. Checking only
     # video timestamps can leave a body obstruction between two safe poses.
@@ -46,7 +46,7 @@ def refine(problem,Q,history):
         a,b=[P.m.geom(n).id for n in hit['geoms']]
         preserved_hand_pair=getattr(P,'preserve_cartesian_hand_geometry',False) and P.fixed_hand_body_pair(a,b)
         if 'demo_object' not in hit['bodies'] and not preserved_hand_pair:continue
-        if not P.pair_controllable(a,b):
+        if not P.pair_controllable(a,b,hit['frame'],hit['fraction']):
             blockers.add((hit['frame'],hit['fraction'],a,b,hit.get('error_scenario_index',0)))
     blockers=sorted(blockers)
     if blockers:
