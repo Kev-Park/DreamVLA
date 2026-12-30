@@ -20,7 +20,7 @@ def fit_thumb(model,q,obj,names,side,along):
     middle=model.gaps(model.hands[side]['middle']);assert middle['gap_m']<.003 and middle['pair']
     a,b=[model.m.geom(name).id for name in middle['pair']]
     assert model.kinds[a]=='robot' and model.kinds[b]=='object'
-    pts=np.array(middle['witness_world']);normal=(pts[1]-pts[0])/middle['gap_m']
+    pts=np.array(middle['witness_world']);normal=(pts[1]-pts[0])/middle['gap_m'] if abs(middle['gap_m'])>1e-8 else model.R@(model.d.geom_xpos[b]-model.d.geom_xpos[a])
     if normal@(model.R@(model.d.geom_xpos[b]-model.d.geom_xpos[a]))<0:normal=-normal
     normal/=np.linalg.norm(normal)
     vertices=model.vertices(b);_,_,axes=np.linalg.svd(vertices-vertices.mean(0),full_matrices=False)
@@ -47,16 +47,18 @@ def fit_thumb(model,q,obj,names,side,along):
         return gap,g,world,n,object_depth,self_depth
     def residual(value):
         gap,g,world,n,depth,self_depth=sample(value)
-        return np.r_[800*(world[0]-target),.3*(n+normal),3000*max(0.,depth-.00005),3000*max(0.,self_depth-.00005),.01*(value-prior)]
+        error=world[0]-target;error-=.9*tangent*(error@tangent)
+        return np.r_[800*error,.3*(n+normal),3000*max(0.,depth-.00005),3000*max(0.,self_depth-.00005),.01*(value-prior)]
     starts=[prior,prior+np.array([.45,0,0]),prior-np.array([.45,0,0])]
     fits=[least_squares(residual,np.clip(v,limits[:,0]+1e-7,limits[:,1]-1e-7),bounds=(limits[:,0],limits[:,1]),max_nfev=100,diff_step=1e-4,ftol=1e-9,xtol=1e-9,gtol=1e-9) for v in starts]
     best=min(fits,key=lambda f:np.linalg.norm(residual(f.x)));gap,g,world,n,depth,self_depth=sample(best.x)
-    valid=bool(abs(gap)<.002 and np.linalg.norm(world[0]-target)<.004 and n@normal<-.5 and depth<.0005 and self_depth<.001)
+    displacement=world[0]-target;perpendicular=displacement-tangent*(displacement@tangent)
+    valid=bool(abs(gap)<.002 and np.linalg.norm(perpendicular)<.004 and n@normal<-.5 and depth<.0005 and self_depth<.001)
     result=q.copy();result[cols]=best.x
     P,A=np.zeros((2,3,model.m.nv));local=model.R.T@(world[0]-model.t)
     mj.mj_jac(model.m,model.d,P,A,local,int(model.m.geom_bodyid[g]))
     gradient=-n@model.R@P[:,dofs]
-    evidence=dict(valid=valid,side=side,object_component=model.m.geom(b).name,middle_contact=middle,thumb_gap_m=float(gap),thumb_target_error_m=float(np.linalg.norm(world[0]-target)),opposing_normal_dot=float(n@normal),thumb_object_depth_m=depth,thumb_self_depth_m=self_depth,along_component_offset_m=along,physical_thumb_angles=best.x.tolist(),distance_gradient=gradient.tolist(),source_thumb_angles=prior.tolist(),evaluations=sum(f.nfev for f in fits))
+    evidence=dict(valid=valid,side=side,object_component=model.m.geom(b).name,middle_contact=middle,thumb_gap_m=float(gap),thumb_target_error_m=float(np.linalg.norm(displacement)),thumb_perpendicular_target_error_m=float(np.linalg.norm(perpendicular)),thumb_along_component_error_m=float(displacement@tangent),opposing_normal_dot=float(n@normal),thumb_object_depth_m=depth,thumb_self_depth_m=self_depth,along_component_offset_m=along,physical_thumb_angles=best.x.tolist(),distance_gradient=gradient.tolist(),source_thumb_angles=prior.tolist(),evaluations=sum(f.nfev for f in fits))
     return result,cols,gradient,evidence
 
 
@@ -91,7 +93,9 @@ def main():
                 v=copy.deepcopy(old['templates'][0]);v.pop('measured_native_incumbent',None)
                 v.update(reference_fingers=fitted[36:].tolist(),motor_reference=commands.tolist(),loaded_contact_hypothesis=dict(method=__doc__,source_data_sha256=digest(path),fitted_thumb_contacts=geometry,proposed_thumb_normal_force_N=force,native_validated=False))
                 proposals.append(v)
-        assert proposals,('No geometrically feasible opposed thumb contact',c['clip'])
+        if not proposals:
+            (folder/'templates.json').symlink_to(original.resolve());reports.append(dict(clip=c['clip'],generated=0,retained=0,reason='No geometrically feasible opposed thumb contact at these fixed measured wrists'))
+            continue
         pool=[copy.deepcopy(old['templates'][0])]+proposals[:7]
         for i,v in enumerate(pool):v['index']=i
         old.update(templates=pool,opposed_thumb_augmentation=dict(method=__doc__,source_report_sha256=digest(a.search/'report.json'),source_data_sha256=digest(path),source_templates_sha256=digest(original),native_validated=False))

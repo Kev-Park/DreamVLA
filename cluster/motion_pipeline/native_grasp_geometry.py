@@ -155,13 +155,14 @@ class GeometryPlanner:
                 ids=[model.m.geom(name).id for name in h['geoms']]
                 if (h['category']=='robot_robot' and all(self.hand_geometry(model,g) for g in ids)) or (h['category']=='object_robot' and any(self.hand_geometry(model,g) for g in ids)):hand_hits.append(h)
             hand_depth=max([0.]+[h['depth_m'] for h in hand_hits]);object_depth=max([0.]+[h['depth_m'] for h in hand_hits if h['category']=='object_robot']);self_depth=max([0.]+[h['depth_m'] for h in hand_hits if h['category']=='robot_robot'])
-            # A measured loaded state contains ordinary compliant contact.
+            # A measured loaded base contains ordinary compliant contact.
+            # Synthetic additions retain that base but inherit no acceptance.
             # Its initial tolerances are exactly the existing native screen's
             # 3mm object / 1mm self limits; generated open seeds stay separate.
             isolated_valid=ik_valid and ((object_depth<.003 and self_depth<.001) if measured or loaded_hypothesis else hand_depth<=1e-6)
             # Preserve the full-body failure in provenance. It cannot certify
             # a task pose, but is not part of this isolated screening physics.
-            plans.append(q if isolated_valid else self.q[clip].copy());rows.append(dict(valid=bool(depth<=1e-6 and ik_valid),isolated_hand_geometry_valid=bool(isolated_valid),isolated_hand_penetration_m=hand_depth,measured_native_incumbent=measured,initial_hand_object_penetration_m=object_depth,initial_hand_self_penetration_m=self_depth,full_body_support_validated=False,initial_penetration_m=depth,ik=errors,preceding_arm_only_ik=arm_errors,isolated_waist_ik_used=waist_ik,template_index=template['index'] if template else None,initial_collision_pairs=sorted(hits,key=lambda h:h['depth_m'],reverse=True)[:4]))
+            plans.append(q if isolated_valid else self.q[clip].copy());rows.append(dict(valid=bool(depth<=1e-6 and ik_valid),isolated_hand_geometry_valid=bool(isolated_valid),isolated_hand_penetration_m=hand_depth,measured_native_incumbent=measured,synthetic_loaded_contact_hypothesis=loaded_hypothesis,initial_hand_object_penetration_m=object_depth,initial_hand_self_penetration_m=self_depth,full_body_support_validated=False,initial_penetration_m=depth,ik=errors,preceding_arm_only_ik=arm_errors,isolated_waist_ik_used=waist_ik,template_index=template['index'] if template else None,initial_collision_pairs=sorted(hits,key=lambda h:h['depth_m'],reverse=True)[:4]))
         return np.array(plans),rows
 
     def command_references(self,profiles):
