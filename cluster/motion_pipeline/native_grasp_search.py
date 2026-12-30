@@ -81,6 +81,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             else:
                 samples[0]=best[clip]['parameters'];samples[1]=means[clip]
             active=env.motion_lib.manifest['clips'][clip]['active_hands']
+            if proposals:samples[:,6:8]=0. # Physical posture contains opposition; validate the existing six-command interface.
             for side,cols,opposition in [('left',slice(0,3),6),('right',slice(3,6),7)]:
                 if side not in active:samples[:,cols]=0.;samples[:,opposition]=0.
             profiles[ids]=samples
@@ -162,4 +163,9 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                         best[clip]=dict(entry,data=bestpath.name,data_sha256=hashlib.sha256(bestpath.read_bytes()).hexdigest())
             print('NATIVE_SEARCH',iteration,clip+1,'best_drop_mm',round(best[clip]['maximum_object_drop_m']*1000,3),'retained',best[clip]['retained_fraction'],flush=True)
         report['cases']=best;report['baseline_cases']=baseline;save()
+        screen=document.get('static_fixture_provenance',{}).get('screen_clip')
+        if screen and proposals:
+            selected=next(c for c in best if c['clip']==screen)
+            if selected['retained_fraction']>=.95 and selected['hand_geometry_screen_passed'] and selected['maximum_object_drop_m']<.01:
+                report['early_screen_complete']=dict(clip=screen,round=iteration,scope='Isolated physical-grip hypothesis qualified; full trajectory still unvalidated');break
     report['search_complete']=True;save()

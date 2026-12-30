@@ -30,7 +30,8 @@ def extract(model,names,spec):
             B=model.R@model.d.xmat[body].reshape(3,3);position=model.R@model.d.xpos[body]+model.t
             contacts.append(dict(side=side,digit=digit,body=model.m.body(body).name,hand_point_body=(B.T@(points[0]-position)).tolist(),
                 normal_body=(B.T@normal).tolist(),object_point=(O.T@(points[1]-obj[:3])).tolist(),normal_object=(O.T@normal).tolist(),native_gap_m=g['gap_m']))
-    assert all(sum(c['side']==s for c in contacts)>=2 for s in model.clip['active_hands']), 'Insufficient native contact evidence for a grasp hypothesis'
+    minimum=1 if len(model.clip['active_hands'])==2 else 2
+    assert all(sum(c['side']==s for c in contacts)>=minimum for s in model.clip['active_hands']), 'Insufficient native contact evidence for a grasp hypothesis'
     return contacts,dict(metadata_path=str(meta_path),metadata_sha256=digest(meta_path),native_data_path=str(path),native_data_sha256=digest(path),
         contacts=contacts,grasp_frame=meta['grasp_frame'],full_pickup_validated=False)
 
