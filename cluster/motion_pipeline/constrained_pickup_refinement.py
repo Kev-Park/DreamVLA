@@ -183,17 +183,20 @@ class ConstrainedPickupProblem(ContactProblem):
         def merit(T,depth):
             excess=np.maximum(abs(np.diff(T[:,self.indices],axis=0))*30-self.velocity_limit,0.)
             return depth,float(excess.max(initial=0.)),float(excess.sum())
-        best=Q.copy();best_score=(float('inf'),)*3;stalled=0
+        best=Q.copy();best_score=(float('inf'),)*3;stalled=0;window_level=0;previous_primary=None
         for outer in range(12):
             bad,depth=self.bad_intervals(Q)
             score=merit(Q,depth)
+            primary=score[0] if score[0]>1e-6 else score[1]
+            if previous_primary is not None and previous_primary>1e-8 and primary>.8*previous_primary:window_level=min(2,window_level+1)
+            previous_primary=primary
             if score<best_score:best,best_score,stalled=Q.copy(),score,0
             else:stalled+=1
             print('HARD_WINDOW_SCAN',outer,'bad_intervals',len(bad),'maximum_depth_m',depth,flush=True)
             if not bad:break
             # Broaden a stalled local repair rather than repeatedly solving the
             # same short window with incompatible fixed neighboring poses.
-            radius=min(12,4*(2**min(stalled,2)))
+            radius=min(12,4*(2**max(window_level,min(stalled,2))))
             if stalled>=3:break
             # Do not repeatedly concentrate all work on one frame. Select
             # disjoint offending windows in descending violation order.
