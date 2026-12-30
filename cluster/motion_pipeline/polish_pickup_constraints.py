@@ -29,4 +29,21 @@ class PolishProblem(ConstrainedPickupProblem):
         return self.refine_windows(Q.copy(),history)
 
 
-if __name__=='__main__':main(PolishProblem)
+class RobustPolishProblem(PolishProblem):
+    def initialize_trajectory(self,Q,history):
+        if self.plan_guess is not None:
+            from .contact_preserving_refinement import ContactProblem
+            return ContactProblem.initialize_trajectory(self,Q,history)
+        return super().initialize_trajectory(Q,history)
+
+    def global_refine(self,Q,history):
+        self.add_dense(Q);self.add_collisions(Q)
+        if self.tracking_clearance and self.tracking_clearance.object_error is not None:
+            self.bad_intervals(Q)
+            if any('demo_object' in hit['bodies'] for hit in self.immutable_contacts):
+                from .coherent_pickup_placement import refine
+                Q,self.placement_attempt=refine(self,Q,history)
+        return self.refine_windows(Q.copy(),history)
+
+
+if __name__=='__main__':main(RobustPolishProblem)

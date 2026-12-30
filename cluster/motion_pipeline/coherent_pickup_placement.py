@@ -28,26 +28,32 @@ def refine(problem,Q,history):
     evidence=dict(arm_only_maximum_depth_m=depth,arm_only_maximum_sampled_wrist_error_m=worst_wrist,arm_only_initialization=str(P.last_initialization_file),arm_only_initialization_sha256=digest(P.last_initialization_file))
     # Some object/body collisions have exactly zero derivative with respect to
     # every allowed arm/finger joint. Repeated arm windows cannot repair them.
-    blockers=[]
+    blockers=set()
     for i in range(len(Q)):
-        P.model.pose(Q[i],P.objects[i],P.names)
-        for hit in P.model.collisions():
-            if hit['category']!='object_robot':continue
-            a,b=[P.m.geom(n).id for n in hit['geoms']];gap,gradient=P.gap_gradient(a,b)
-            if not P.pair_controllable(a,b):blockers.append((i,a,b))
+        for scenario in range(2 if P.tracking_clearance else 1):
+            P.model.pose(Q[i],P.objects[i],P.names)
+            if scenario:previous=P.tracking_clearance.apply(i);mj.mj_collision(P.m,P.d)
+            for hit in P.model.collisions():
+                if hit['category']!='object_robot':continue
+                a,b=[P.m.geom(n).id for n in hit['geoms']]
+                if scenario and not P.tracking_clearance.eligible(a,b,i):continue
+                if not P.pair_controllable(a,b):blockers.add((i,a,b,scenario))
+            if scenario:P.tracking_clearance.restore(previous)
+    blockers=sorted(blockers)
     if blockers:
         def fixed_residual(v):
-            values=[];last=None
-            for i,a,b in blockers:
-                if i!=last:
-                    q=Q[i].copy();q[:2]+=v;P.model.pose(q,P.objects[i],P.names,collisions=False);last=i
+            values=[]
+            for i,a,b,scenario in blockers:
+                q=Q[i].copy();q[:2]+=v;P.model.pose(q,P.objects[i],P.names,collisions=False)
+                if scenario:previous=P.tracking_clearance.apply(i)
                 values.append(200*min(0.,mj.mj_geomDistance(P.m,P.d,a,b,.03,None)-.0005))
+                if scenario:P.tracking_clearance.restore(previous)
             return np.r_[values,.1*v]
         fit=least_squares(fixed_residual,np.zeros(2),bounds=(-.12,.12),max_nfev=60,ftol=1e-10,xtol=1e-10,gtol=1e-10)
         after=float(min(fixed_residual(fit.x)[:-2],default=0.)/200+.0005)
         accepted=bool(after>=-1e-6 and np.linalg.norm(fit.x)>.0001)
         meta=dict(attempted=True,accepted=accepted,arm_only_evidence=evidence,
-                  fixed_body_blockers=[dict(frame=i,geoms=[P.m.geom(a).name,P.m.geom(b).name],active_joint_gap_gradient_norm=0.) for i,a,b in blockers],
+                  fixed_body_blockers=[dict(frame=i,geoms=[P.m.geom(a).name,P.m.geom(b).name],error_scenario_index=scenario,active_joint_gap_gradient_norm=0.) for i,a,b,scenario in blockers],
                   method='Minimum constant XY placement for object/body contacts uncontrollable by the active arm/finger joints.',
                   translation_world_m=np.r_[fit.x,0.].tolist() if accepted else [0.,0.,0.],
                   proposed_translation_world_m=np.r_[fit.x,0.].tolist(),minimum_blocker_gap_lower_bound_m=after,
