@@ -463,6 +463,35 @@ geometry cooking and state synchronization before changing the motion or any
 acceptance limit. Do not replace a visual/intersection check with a favorable
 force-only result.
 
+Separate three quantities throughout refinement: the desired physical finger
+pose, the position-drive command, and the measured physical finger pose. A
+loaded position drive can saturate, so its command-to-pose discrepancy is not a
+constant kinematic offset that remains valid after a large correction. One
+bounded alternative initializes the physical path from the measured fingers,
+repairs contact geometry in short overlapping windows, and reconstructs motor
+targets from the repaired pose, recorded drive torque divided by stiffness, and
+desired velocity multiplied by damping/stiffness. Retain native bounds and gains.
+This is an approximate local inverse of the existing drive, not an exact
+inverse-dynamics solution. Limit prediction passes, re-simulate, and replace the
+error scenario with fresh measurements. A clearer grasp that drops its object
+fails; a retained object with deep contact also fails.
+
+Independently validate supported object orientation. A monocular estimate can
+tilt an object that the video shows resting flat. Keep its measured horizontal
+heading and support clearance while aligning the actual support face, attribute
+the correction to the support/video evidence, and refit the associated wrists.
+Preserve the later free withdrawal instead of rigidly coupling it to a resting
+object. Test the corrected reference against the original scene; never move the
+support to make an inconsistent estimate fit.
+
+Observe an additional two-second terminal hold with unchanged final robot and
+hand commands and a free object. Distinguish a settling transient from sustained
+slip or a delayed drop. Report this diagnostic tail separately from video timing;
+it does not alter the source motion or train a new hold phase. Audit every saved
+physics state and native contact-separation peak, not a subsampled favorable
+frame. Repetitions characterize numerical/control sensitivity; an individual
+feasibility witness is not a robustness or trained-policy success rate.
+
 An optional offline synthesis experiment can use bounded object-correlated arm
 corrections to propose a new body trajectory. It is not a fixed-reference pickup
 witness. Record commanded body poses separately, quantify downsampling error,

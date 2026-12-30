@@ -6,6 +6,52 @@ review, document the general grasp extraction/refinement method and train on the
 validated references. This goal is **not complete**. The training launcher remains
 blocked. No new pilot or training job has started.
 
+## Latest continuation: four zero-residual bottle witnesses; crates unresolved
+
+The exact legacy hand proposals were baked into fourteen motor-reference
+trajectories and replayed with all eight extra controls zero. The new probe also
+flushes prescribed articulation FK before collision solving and saves native
+minimum contact separations per robot-body filter. Independent geometry is now
+checked at every saved200Hz physics state. Native mass, gravity, gains, limits,
+geometry and policy architecture/rewards were unchanged.
+
+The composite `pickup_zero_residual_preview_20261230` is explicitly unqualified:
+its crate references are placeholders. Fresh
+`pickup_zero_terminal_hold_native_20261230` trials include a two-second unchanged
+terminal hold. Dense audits `pickup_two_second01_audit_20261230` through
+`pickup_two_second04_audit_20261230` pass both task and mechanical screens for
+cases14,0,18,14 respectively. These are individual feasibility witnesses, not
+population success rates. Exact paired renders are being assembled; training
+remains blocked until all six and their visual evidence qualify.
+
+SDK measurements confirm the crate intersections are real: source Clip05
+case14 has24.57mm native depth versus23.13mm independent geometry. Clip06's
+leveled-support case1 still has12.83mm native hand/object depth. Neither is
+approved. Authored hand colliders use convexHull; no compliant/rest-offset
+override or frame discrepancy explaining these depths was found. Native FK and
+the independent geometry agree to about13.6micrometers in the checked trace.
+
+Clip06's original final object reference is tilted4.515degrees over a horizontal
+table, while its start and the settled native object are essentially level.
+`pickup_support_orientation06_stage_v2_20261230` levels the reference support
+face over the video-attributed load-transfer interval while preserving heading
+and lowest support clearance. Its maximum center correction is14.365mm. It
+refits bounded arms/waist, fades wrist coupling during observed opening, and
+restores the original later withdrawal exactly. Parent/candidate release sheets
+were inspected: the flat support placement is more consistent with the video.
+Its physical task trials still fail the contact-depth gate; corrected support
+alone is insufficient.
+
+A completed measured-error finger/body fit for Clip05 greatly reduces native
+depth but all32 subsequent full-height screens fail, with the best low-depth
+trial ending about71cm from its target. It is rejected. This exposes the limits
+of carrying a constant finger-lag scenario across a large motor-reference
+revision. New bounded inverse-drive workers instead initialize actual physical
+fingers, repair before the first unsafe native contact, retain measured pad
+proximity after acquisition, and reconstruct motor targets with recorded torque
+and the unchanged stiffness/damping. Each is restricted to two window sweeps
+before new native measurement. These remain unqualified hypotheses.
+
 ## Test conditions
 
 `tracker_pickup_probe.py` replays the complete root/body reference with native
