@@ -30,6 +30,7 @@ class PolishProblem(ConstrainedPickupProblem):
 
 
 class RobustPolishProblem(PolishProblem):
+    description='Local pose-preserving clearance refinement; correlated measured finger/object errors may require a documented constant body placement and arm refit. Scene/object references remain fixed; fresh native replay required.'
     def initialize_trajectory(self,Q,history):
         if self.plan_guess is not None:
             from .contact_preserving_refinement import ContactProblem

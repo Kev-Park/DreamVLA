@@ -109,6 +109,19 @@ robot/self and robot/room throughout, and object clearance before acquisition.
 Retain the nominal checks and intended grasp contacts. This is a local prediction;
 only a new native replay can establish whether the correction worked.
 
+For a close, complete carry, retain the correlated measured object translation
+and rotation error as an additional scenario for non-grasp body clearance. Never
+use a dropped object's path as an avoidance reference. Check the coordinate
+conversion against recorded native object/finger states and restore nominal
+state exactly between scenarios. After the annotated supported release,
+hand/object clearance becomes active again. The independent object reference is
+unchanged; this scenario predicts deviations rather than fitting them away.
+
+Use attributed unresolved-contact reports to expand the passive-arm/waist
+hierarchy when those contacts cannot be changed by the currently selected joints.
+An object/hip obstruction still requires the supported body-placement layer.
+Bind the failure evidence into the candidate metadata as well as the report.
+
 The current probe externally prescribes the root and body while simulating hands
 and object. It tests manipulation under ideal body tracking, **not free-body
 balance, a trained policy, or real-robot executability**. Preserve that limitation
