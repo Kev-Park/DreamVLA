@@ -281,6 +281,8 @@ def main(problem_type=Problem):
  for placement in [previous_placement,getattr(problem,'placement_attempt',{})]:
   if placement.get('accepted') and placement not in placement_history:placement_history.append(placement)
  amended=dict(meta,reference_sha256=digest(file),kinematic_calibration=calibration,repair_parent_sha256=clip['reference_sha256'],root_initial_displacement_world_m=cumulative_root.tolist(),root_placement_history=placement_history,local_repair_dofs=report['optimization_joint_names'])
+ if 'native_tracking_clearance' in amended and amended['native_tracking_clearance']['source_reference_sha256']!=amended['reference_sha256']:
+  amended.setdefault('superseded_tracking_scenarios',[]).append(dict(reason='Used as a local prediction while fitting this revision; changed references require a fresh native replay before attributing a new error scenario',evidence=amended.pop('native_tracking_clearance')))
  report['root_placement_history']=placement_history
  newmanifest=copy.deepcopy(manifest);newmanifest.update(clips=[amended],parent_manifest_sha256=report['parent_manifest_sha256'],status='coupled_support_candidate_pending_review',training_started=False)
  (refs/'manifest.json').write_text(json.dumps(newmanifest,indent=2));(states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,success_assessed=False),indent=2))
