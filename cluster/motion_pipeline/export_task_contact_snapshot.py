@@ -21,10 +21,18 @@ with np.load(source/c['reference']) as z:data={k:z[k].copy() for k in z.files}
 parent=np.c_[data['root_pose_wxyz'],data['body_joint_positions'],data['finger_physical_joint_positions']]
 np.testing.assert_array_equal(t,data['time']);np.testing.assert_array_equal(O,data['object_pose_wxyz']);np.testing.assert_array_equal(Q[:,:7],parent[:,:7]);np.testing.assert_array_equal(Q[:,7:19],parent[:,7:19]);np.testing.assert_allclose(Q[:,36:],parent[:,36:],atol=1e-8)
 assert abs(Q[:,7:36]-parent[:,7:36]).max()<=.180001
+scenario=receipt['reference_metadata']['native_tracking_clearance'];trace=Path(scenario['source_data']);assert digest(trace)==scenario['source_data_sha256']
+with np.load(trace) as z:
+    actual=z['object_pose_wxyz'];lift=np.flatnonzero((actual[:,2]-np.median(actual[:15,2])>.08)&(np.linalg.norm(actual[:,:3]-z['reference_object'][:,:3],axis=1)<.05))
+    assert len(lift),'No measured loaded acquisition to preserve'
+    locked_until=float(z['time'][lift[0]])+.15
+u=np.clip((t-locked_until)/.35,0.,1.);blend=u*u*u*(10+u*(-15+6*u))
+Q[:,7:36]=parent[:,7:36]+blend[:,None]*(Q[:,7:36]-parent[:,7:36])
+np.testing.assert_array_equal(Q[t<=locked_until],parent[t<=locked_until])
 profile=copy.deepcopy(b['pickup_probe']['profiles'][a.profile]);b['pickup_probe']['profiles']=[copy.deepcopy(profile) for _ in range(8)]
 for i,v in enumerate(b['pickup_probe']['profiles']):v['label']='contact_window_repeat'+str(i)
 a.output.mkdir(parents=True,exist_ok=False);refs=a.output/'references';states=a.output/'states';refs.mkdir();states.mkdir();new=copy.deepcopy(manifest)
-evidence=dict(method=__doc__,source_bundle_sha256=digest(a.candidate/'bundle.json'),source_checkpoint=receipt,optimizer_complete=False,fresh_native_required=True)
+evidence=dict(method=__doc__,source_bundle_sha256=digest(a.candidate/'bundle.json'),source_checkpoint=receipt,optimizer_complete=False,acquisition_prefix_locked_until_s=locked_until,correction_onset_blend_s=.35,source_native_acquisition_sha256=digest(trace),fresh_native_required=True)
 for v in new['clips']:
     dst=refs/v['reference']
     if v['clip']!=clip:dst.symlink_to((source/v['reference']).resolve());continue
