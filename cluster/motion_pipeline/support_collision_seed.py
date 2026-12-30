@@ -24,14 +24,27 @@ for i in range(len(Q)):
  for hit in model.collisions():
   if hit['category']=='robot_robot' and all(support_body(b) for b in hit['bodies']):
    pairs.add(tuple(model.m.geom(n).id for n in hit['geoms']));evidence.append(dict(frame=i,**hit))
-assert pairs,'No attributed leg-only collision to repair'
+audit_result=worker['clips'][0]['metrics']['candidate']['collision_240hz']
+foot_only=bool(audit_result['worst']) and audit_result['maximum_depth_m']<.002 and all(h['category']=='robot_room' and any('ankle_' in b for b in h['bodies']) and h['world_position'][2]<.01 for h in audit_result['worst'])
+assert pairs or foot_only,'No attributed leg-only or submillimeter ground-support collision to repair'
 model.pose(Q[0],O[0],names,collisions=False);anchors={s:(model.d.xpos[b].copy(),model.d.xmat[b].reshape(3,3).copy()) for s,b in model.ankles.items()}
-result,history,targets=solve(model,clock,Q,O,names,anchors_override=anchors,root_height_bounds=(Q[:,2]-.002,Q[:,2]+.008),clearance_pairs=sorted(pairs))
+support_margin=0.
+if foot_only and not pairs:
+ # Fixed-foot nonlinear IK can acquire a tiny between-frame floor overlap.
+ # Add a measured, bounded contact clearance instead of moving the root or
+ # silently excluding support colliders. This is a submillimeter stance
+ # adjustment, not a free-body support/balance certificate.
+ support_margin=audit_result['maximum_depth_m']+.0003
+ anchors={s:(p+model.R.T@np.array([0.,0.,support_margin]),B) for s,(p,B) in anchors.items()}
+ result,history,targets=solve(model,clock,Q,O,names,anchors_override=anchors)
+ np.testing.assert_array_equal(result[:,:3],Q[:,:3]);evidence=audit_result['worst']
+else:result,history,targets=solve(model,clock,Q,O,names,anchors_override=anchors,root_height_bounds=(Q[:,2]-.002,Q[:,2]+.008),clearance_pairs=sorted(pairs))
 keep=[7+j for j,n in enumerate(names) if not leg(n)];np.testing.assert_array_equal(result[:,keep],Q[:,keep]);np.testing.assert_array_equal(result[:,3:7],Q[:,3:7])
 metrics={};cases=[]
 for label,q in [('parent',Q),('candidate',result)]:
  metrics[label]=audit(model,clock,q,O,names,True);file=states/(c['clip']+'_'+label+'.npz');np.savez(file,time=clock,qpos=q,object_pose_wxyz=O,joint_names=np.array(names));cases.append(dict(clip=c['clip'],label=label,motion=int(c['clip'][-2:]),data=file.name,data_sha256=digest(file),kinematic_calibration=c['kinematic_calibration'],termination=['Supported seed; no physical pickup claim']))
 meta=dict(method=__doc__,source_report=str(a.worker/'report.json'),source_report_sha256=digest(a.worker/'report.json'),blocking_contacts=evidence,root_envelope_relative_m=dict(xy=.02,z=[-.002,.008]),root_displacement_range_m=np.array([(result[:,:3]-Q[:,:3]).min(0),(result[:,:3]-Q[:,:3]).max(0)]).tolist(),foot_targets=targets,history=history,previous_support_revision=c.get('supported_reach_revision'))
+meta['ground_contact_clearance_adjustment_world_m']=support_margin
 with np.load(a.references/c['reference']) as z:data={k:z[k].copy() for k in z.files}
 data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_joint_positions=result[:,36:]);file=refs/c['reference'];np.savez(file,**data)
 new=copy.deepcopy(manifest);new['clips'][0].update(reference_sha256=digest(file),supported_reach_revision=meta);new.update(status='supported_leg_clearance_seed_pending_arm_refit',training_started=False)
