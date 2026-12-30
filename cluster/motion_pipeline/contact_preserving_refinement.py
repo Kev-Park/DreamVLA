@@ -108,11 +108,18 @@ class ContactProblem(Problem):
             from scipy.optimize import least_squares
             for i in range(len(Q)):
                 guess=self.plan_guess[i].copy();guess[self.fingers]=self.posture_target[i,self.fingers]
+                lo,hi=self.low[i].copy(),self.high[i].copy()
                 choices=[guess]
-                if i:choices.append(Q[i-1,self.indices])
-                starts=[np.clip(v,self.low[i]+1e-9,self.high[i]-1e-9) for v in choices]
+                if i:
+                    previous=Q[i-1,self.indices]
+                    # Preserve a continuous IK branch instead of independently
+                    # re-solving the redundant arm at every video timestamp.
+                    step=self.velocity_limit/30
+                    lo=np.maximum(lo,previous-step);hi=np.minimum(hi,previous+step)
+                    choices=[previous,guess]
+                starts=[np.clip(v,lo+1e-9,hi-1e-9) for v in choices]
                 start=min(starts,key=lambda v:np.linalg.norm(self.value(v,i)))
-                fit=least_squares(lambda v:self.value(v,i),start,jac=lambda v:self.value(v,i,True),bounds=(self.low[i],self.high[i]),max_nfev=70,ftol=1e-9,xtol=1e-9,gtol=1e-9)
+                fit=least_squares(lambda v:self.value(v,i),start,jac=lambda v:self.value(v,i,True),bounds=(lo,hi),max_nfev=70,ftol=1e-9,xtol=1e-9,gtol=1e-9)
                 Q[i,self.indices]=fit.x
                 if i%30==0:print('DENSE_GRASP_INITIALIZATION',i,len(Q),flush=True)
             self.parent=Q.copy();history.append(dict(dense_retarget_and_native_grip_initialization=True))

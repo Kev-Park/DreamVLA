@@ -52,10 +52,13 @@ class ConstrainedPickupProblem(ContactProblem):
         def make(v):
             T=Q.copy();T[i,self.indices]=v;return T
         constraint=dict(type='ineq',fun=lambda v:self.gap_rows(make(v),[(i,0.)],pairs,i,i+1),jac=lambda v:self.gap_rows(make(v),[(i,0.)],pairs,i,i+1,True))
+        lo=np.maximum(self.low[i],target-.08);hi=np.minimum(self.high[i],target+.08)
         fit=minimize(lambda v:.5*np.sum(weights*(v-target)**2),target,jac=lambda v:weights*(v-target),
-            method='SLSQP',bounds=Bounds(self.low[i],self.high[i]),constraints=[constraint],options=dict(maxiter=45,ftol=1e-10))
-        Q[i,self.indices]=fit.x
-        return dict(frame=i,converged=bool(fit.success),iterations=int(fit.nit),minimum_constraint=float(constraint['fun'](fit.x).min(initial=1.)))
+            method='SLSQP',bounds=Bounds(lo,hi),constraints=[constraint],options=dict(maxiter=35,ftol=1e-10))
+        before=float(constraint['fun'](target).min(initial=1.));after=float(constraint['fun'](fit.x).min(initial=1.))
+        accepted=after>=min(-1e-8,before)
+        if accepted:Q[i,self.indices]=fit.x
+        return dict(frame=i,converged=bool(fit.success),accepted=accepted,iterations=int(fit.nit),minimum_constraint=after)
 
     def project_window(self,Q,center):
         first=max(0,center-3);last=min(len(Q),center+5);n=last-first;target=Q[first:last,self.indices].copy();pairs=sorted(self.pairs)
@@ -73,22 +76,31 @@ class ConstrainedPickupProblem(ContactProblem):
         def gradient(v):return weights*(v-seed)+.2*D.T@(D@v)
         constraints=[dict(type='ineq',fun=lambda v:self.gap_rows(make(v),locations,pairs,first,last),
             jac=lambda v:self.gap_rows(make(v),locations,pairs,first,last,True)),LinearConstraint(D,-scale,scale)]
-        fit=minimize(objective,seed,jac=gradient,method='SLSQP',bounds=Bounds(self.low[first:last].ravel(),self.high[first:last].ravel()),
-            constraints=constraints,options=dict(maxiter=55,ftol=1e-9))
-        # Never accept an unconverged step solely on its optimizer status; the
-        # independent rescan below determines whether it made geometric progress.
-        Q[first:last,self.indices]=fit.x.reshape(n,self.k)
-        return dict(first=first,last=last,converged=bool(fit.success),iterations=int(fit.nit),message=str(fit.message))
+        lo=np.maximum(self.low[first:last].ravel(),seed-.12);hi=np.minimum(self.high[first:last].ravel(),seed+.12)
+        fit=minimize(objective,seed,jac=gradient,method='SLSQP',bounds=Bounds(lo,hi),
+            constraints=constraints,options=dict(maxiter=35,ftol=1e-9))
+        def violation(v):
+            g=constraints[0]['fun'](v)/100
+            return max(0.,float(-g.min(initial=1.))),max(0.,float((abs(D@v)-scale).max(initial=0.)))
+        before,after=violation(seed),violation(fit.x)
+        accepted=after[0]<=before[0]+1e-8 and (after[0]<before[0]-1e-8 or after[1]<=before[1]+1e-8)
+        if accepted:Q[first:last,self.indices]=fit.x.reshape(n,self.k)
+        return dict(first=first,last=last,converged=bool(fit.success),accepted=accepted,before=before,after=after,iterations=int(fit.nit),message=str(fit.message))
 
     def global_refine(self,Q,history):
         Q=self.initialize_trajectory(Q,history);self.add_collisions(Q)
         for i in range(len(Q)):
             row=self.project_frame(Q,i)
             if i%30==0:print('HARD_FRAME_PROJECTION',i,len(Q),row,flush=True)
-        for outer in range(24):
+        best=Q.copy();best_score=(float('inf'),float('inf'));stalled=0
+        for outer in range(12):
             bad,depth=self.bad_intervals(Q)
+            score=(depth,len(bad))
+            if score<best_score:best,best_score,stalled=Q.copy(),score,0
+            else:stalled+=1
             print('HARD_WINDOW_SCAN',outer,'bad_intervals',len(bad),'maximum_depth_m',depth,flush=True)
             if not bad:break
+            if stalled>=2:break
             # Do not repeatedly concentrate all work on one frame. Select
             # disjoint offending windows in descending violation order.
             centers=[]
@@ -96,6 +108,8 @@ class ConstrainedPickupProblem(ContactProblem):
                 if all(abs(i-j)>6 for j in centers):centers.append(i)
                 if len(centers)>=8:break
             rows=[self.project_window(Q,i) for i in centers];history.append(dict(hard_window_round=outer,maximum_depth_m=depth,bad_intervals=len(bad),windows=rows))
+        bad,depth=self.bad_intervals(Q)
+        if (depth,len(bad))>best_score:Q=best
         return Q
 
 
