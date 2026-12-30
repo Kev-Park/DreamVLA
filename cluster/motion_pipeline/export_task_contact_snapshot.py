@@ -12,7 +12,8 @@ from .stance_lock import audit
 
 p=argparse.ArgumentParser(description=__doc__)
 for k in ['candidate','worker','output']:p.add_argument('--'+k,type=Path,required=True)
-p.add_argument('--profile',type=int,required=True);a=p.parse_args()
+p.add_argument('--profile',type=int,required=True)
+p.add_argument('--scope',choices=['post_acquisition','disengagement'],default='post_acquisition');a=p.parse_args()
 receipt_bytes=(a.worker/'window_checkpoint.json').read_bytes();receipt=json.loads(receipt_bytes)
 state_bytes=(a.worker/'window_checkpoint.npz').read_bytes();assert hashlib.sha256(state_bytes).hexdigest()==receipt['state_sha256']
 with np.load(io.BytesIO(state_bytes)) as z:t=z['time'];Q=z['qpos'];O=z['object_pose_wxyz'];names=z['joint_names'].tolist()
@@ -26,14 +27,16 @@ with np.load(trace) as z:
     actual=z['object_pose_wxyz'];lift=np.flatnonzero((actual[:,2]-np.median(actual[:15,2])>.08)&(np.linalg.norm(actual[:,:3]-z['reference_object'][:,:3],axis=1)<.05))
     assert len(lift),'No measured loaded acquisition to preserve'
     locked_until=float(z['time'][lift[0]])+.15
-u=np.clip((t-locked_until)/.35,0.,1.);blend=u*u*u*(10+u*(-15+6*u))
+duration=.35
+if a.scope=='disengagement':locked_until=c['contact_release_evidence']['finger_opening_interval_frames'][0]/30;duration=.15
+u=np.clip((t-locked_until)/duration,0.,1.);blend=u*u*u*(10+u*(-15+6*u))
 Q[:,7:36]=parent[:,7:36]+blend[:,None]*(Q[:,7:36]-parent[:,7:36])
 Q[:,36:]=parent[:,36:]
 np.testing.assert_array_equal(Q[t<=locked_until],parent[t<=locked_until])
 profile=copy.deepcopy(b['pickup_probe']['profiles'][a.profile]);b['pickup_probe']['profiles']=[copy.deepcopy(profile) for _ in range(8)]
 for i,v in enumerate(b['pickup_probe']['profiles']):v['label']='contact_window_repeat'+str(i)
 a.output.mkdir(parents=True,exist_ok=False);refs=a.output/'references';states=a.output/'states';refs.mkdir();states.mkdir();new=copy.deepcopy(manifest)
-evidence=dict(method=__doc__,source_bundle_sha256=digest(a.candidate/'bundle.json'),source_checkpoint=receipt,optimizer_complete=False,acquisition_prefix_locked_until_s=locked_until,correction_onset_blend_s=.35,source_native_acquisition_sha256=digest(trace),fresh_native_required=True)
+evidence=dict(method=__doc__,source_bundle_sha256=digest(a.candidate/'bundle.json'),source_checkpoint=receipt,optimizer_complete=False,correction_scope=a.scope,acquisition_prefix_locked_until_s=locked_until,correction_onset_blend_s=duration,source_native_acquisition_sha256=digest(trace),fresh_native_required=True)
 for v in new['clips']:
     dst=refs/v['reference']
     if v['clip']!=clip:dst.symlink_to((source/v['reference']).resolve());continue
