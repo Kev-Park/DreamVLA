@@ -155,7 +155,9 @@ try:
      object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1),
      object_velocity=obj.data.root_state_w[:,7:],reference_object=state['object_poses'],
      finger_target=target,finger_controller_reference=ref,finger_torque=robot.data.applied_torque[:,fingers],
-     object_hand_force=forces.squeeze(1)[:,:len(parts)],object_robot_force=forces.squeeze(1))
+     object_hand_force=forces.squeeze(1)[:,:len(parts)],object_robot_force=forces.squeeze(1),
+     object_total_contact_force=sensor.data.net_forces_w.squeeze(1),
+     object_environment_contact_force=sensor.data.net_forces_w.squeeze(1)-forces.squeeze(1).sum(dim=1))
    assert len({v.dtype for v in tensors.values()})==1
    packed=torch.cat([v.reshape(nenv,-1) for v in tensors.values()],dim=-1).cpu().numpy()
    snapshot={};cursor=0

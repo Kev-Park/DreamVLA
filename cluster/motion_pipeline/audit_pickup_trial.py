@@ -43,7 +43,15 @@ def supported(poses):
  return out
 with np.load(path) as z:data={k:z[k].copy() for k in z.files}
 time=data['time'];expected=data['reference_object'];actual=data['object_pose_wxyz'];lift=expected[:,2]-expected[0,2]
-reference_support=supported(expected);actual_support=supported(actual);carry=(lift>.01)&~reference_support
+reference_support=supported(expected);geometry_support=supported(actual);actual_support=geometry_support.copy();carry=(lift>.01)&~reference_support
+support_measurement='Geometric proximity only; native environment-force residual unavailable in this legacy trace'
+if 'object_environment_contact_force' in data:
+ # Geometry alone can label a bottle near a table edge as supported even when
+ # that edge carries no weight. Use measured total contact minus every robot
+ # contact filter to attribute native room/floor load, and retain both reports.
+ threshold=.1*float(c['mass_kg'])*9.81
+ actual_support=data['object_environment_contact_force'][:,2]>threshold
+ support_measurement='Native upward environment load > 10% object weight; total object contact force minus all robot-body filtered forces. Geometry reported separately.'
 force=np.linalg.norm(data['object_hand_force'],axis=-1);parts=raw['contact_filter_bodies'];contact=np.ones(len(time),dtype=bool)
 for side in c['active_hands']:contact &=force[:,[j for j,n in enumerate(parts) if n.startswith(side+'_')]].sum(-1)>.1
 error=np.linalg.norm(actual[:,:3]-expected[:,:3],axis=1);angle=2*np.arccos(np.clip(abs((actual[:,3:]*expected[:,3:]).sum(-1)),0.,1.))
@@ -69,6 +77,8 @@ metrics=dict(maximum_object_lift_m=float(actual[:,2].max()-actual[0,2]),referenc
  endpoint_mechanism_satisfied=endpoint,endpoint_stable=stable,tail_max_speed_m_s=float(np.linalg.norm(data['object_velocity'][tail,:3],axis=-1).max()),
  tail_position_derived_max_speed_m_s=float(position_speed[tail_edges].max()),tail_orientation_derived_max_speed_rad_s=float(angular_speed[tail_edges].max()),tail_position_range_m=position_range,
  actual_unsupported_fraction_during_reference_carry=float((~actual_support[carry]).mean()) if carry.any() else 0.,
+ geometry_supported_fraction_during_reference_carry=float(geometry_support[carry].mean()) if carry.any() else 0.,
+ actual_support_measurement=support_measurement,
  maximum_finger_torque_Nm=float(abs(data['finger_torque']).max()),
  maximum_unwanted_penetration_m=max([0.]+[v['depth_m'] for v in unwanted]),
  maximum_hand_object_penetration_m=max([0.]+[v['depth_m'] for v in geometry if intended_grasp(v)]),
