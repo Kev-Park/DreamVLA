@@ -124,8 +124,13 @@ def main():
     projection={}
     for side in clip['active_hands']:
         reachable,projection[side]=project_workspace(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,arrival)
+        # This helper shifts only the OPEN approach before wrist arrival. It
+        # is collision clearance, not a projection of an unreachable loaded
+        # grip. Removing it lets one finger push the prop before opposition.
+        np.testing.assert_array_equal(reachable[arrival:],arrays[side+'_position_world'][arrival:])
         arrays[side+'_workspace_initialization_world']=reachable
-        projection[side]['application']='Reach diagnostic/initialization only. Loaded grip targets remain fixed; unresolved reach must escalate the supported-body hierarchy.'
+        arrays[side+'_position_world']=reachable
+        projection[side]['application']='Open-hand approach clearance before wrist arrival only. Loaded grasp targets are bitwise unchanged; this is not an arm-reach projection.'
     arrays.update(time=clock,finger_physical_target=physical,finger_command_proposal=command,initial_joint_guess=guess[:,7:])
     if release:
         u=smooth((clock-clock[opening_start])/max(clock[returned]-clock[opening_start],1e-9))
