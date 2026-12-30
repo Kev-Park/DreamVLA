@@ -8,7 +8,15 @@ import numpy as np
 
 
 def cost(case):
-    return (case['mean_error_during_lift_m'] or case['final_object_error_m']) + .5*case['final_object_error_m']
+    # Position error alone can prefer a low hop ending near the original support
+    # over a longer genuine pickup. Rank complete task progress as well; this is
+    # only proposal selection, never the independent mechanical approval gate.
+    error=case['mean_error_during_lift_m']
+    if error is None:error=case['final_object_error_m']
+    ratio=case['maximum_object_lift_m']/max(case['reference_lift_m'],.005)
+    return (error+.5*case['final_object_error_m']+.5*max(0.,.9-ratio)
+            +.3*max(0.,.9-case['close_to_reference_during_lift_fraction'])
+            +.1*max(0.,.8-case['both_required_hands_contact_fraction_during_lift']))
 
 
 def proposals(cases, manifest, iteration, count, seed):
