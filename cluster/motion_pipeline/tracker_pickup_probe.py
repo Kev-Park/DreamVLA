@@ -79,7 +79,7 @@ try:
   for i in range(nenv):
    clip=int(assignment[i]);slot=int(np.flatnonzero(groups[clip]==i)[0]);profile=settings['profiles'][slot];timing=profile.get('per_clip_timing',{}).get(manifest['clips'][clip]['clip'],profile)
    values=profile.get('per_clip',{}).get(manifest['clips'][clip]['clip'],profile.get('parameters',[0.]*8))
-   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.)))
+   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.),finger_reference_advance_frames=timing.get('finger_reference_advance_frames',0)))
   offset=torch.tensor([v['parameters'][:6] for v in profiles],device=env.device)
   opposition=torch.tensor([v['parameters'][6:] for v in profiles],device=env.device)
   ramp=torch.tensor([v['ramp'] for v in profiles],device=env.device)
@@ -93,6 +93,20 @@ try:
   assert ((leads>=0)&(leads<=.15)).all()
   if (durations<=0).any():raise ValueError('Nonpositive grasp acquisition duration')
   lengths=torch.tensor([manifest['clips'][i]['last_timestamp_s'] for i in assignment],device=env.device)
+  advance_frames=torch.tensor([v['finger_reference_advance_frames'] for v in profiles],device=env.device)
+  assert ((advance_frames>=0)&(advance_frames<=4)&(advance_frames==advance_frames.round())).all()
+  assert not ((advance_frames>0)&(leads>0)).any(),'Do not combine two lag-compensation proposals'
+  advances=advance_frames/30
+  active_mask=torch.tensor([[any(name.startswith(s+'_') for s in manifest['clips'][i]['active_hands']) for name in FINGER_NAMES] for i in assignment],device=env.device)
+  release_start=torch.tensor([manifest['clips'][i].get('contact_release_evidence',{}).get('finger_opening_interval_frames',[30000000,30000030])[0]/30 for i in assignment],device=env.device)
+  release_end=torch.tensor([manifest['clips'][i].get('contact_release_evidence',{}).get('finger_opening_interval_frames',[30000000,30000030])[1]/30 for i in assignment],device=env.device)
+  if advance_frames.any():
+   shifted=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(advances,lengths))['finger_pos']
+   next_shifted=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(advances+env.step_dt,lengths))['finger_pos']
+   mask=active_mask&(advance_frames[:,None]>0)
+   robot.write_joint_state_to_sim(torch.where(mask,shifted,robot.data.joint_pos[:,fingers]),torch.where(mask,(next_shifted-shifted)/env.step_dt,robot.data.joint_vel[:,fingers]),joint_ids=fingers)
+   env.sim.forward();env.scene.update(dt=env.physics_dt)
+   r['unmaterialized_reference_variant']=dict(kind='Advance active-hand reference joints by an integer number of source frames; body/object clock unchanged',requires_materialized_reference_collision_audit_and_native_replay=True,production_action_law_changed=False)
   sensor=env.scene['pickup_object_contacts'];dt=env.physics_dt;frames=[]
   r.update(joint_names=names,contact_filter_bodies=parts,robot_contact_filter_bodies=all_contact_parts,reference_manifest_sha256=sha(Path(doc['reference_dir'])/'manifest.json'),
            finger_target_limits_rad=dict(names=list(FINGER_NAMES),lower=lower[0].cpu().tolist(),upper=upper[0].cpu().tolist()),
@@ -106,7 +120,10 @@ try:
    state=env.motion_lib.get_motion_state(env.motion_ids,clock)
    later=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+dt,lengths))
    u=torch.clamp((clock-(starts-durations))/durations,0.,1.);blend=u*u*u*(10+u*(-15+6*u));blend=torch.where(ramp,blend,torch.ones_like(blend))
-   ref=state['finger_pos'].clone();ref[:,0]+=opposition[:,0]*blend;ref[:,7]+=opposition[:,1]*blend
+   release_u=torch.clamp((clock-release_start)/(release_end-release_start),0.,1.)
+   blend*=1-release_u**3*(10+release_u*(-15+6*release_u))
+   advanced=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+advances,lengths))['finger_pos']
+   ref=torch.where(active_mask,advanced,state['finger_pos']).clone();ref[:,0]+=opposition[:,0]*blend;ref[:,7]+=opposition[:,1]*blend
    if preload_bias is not None:ref+=preload_bias*preload_scale[:,None]*blend[:,None]
    # Diagnostic feedforward stays within the existing six closure axes/range.
    # It compensates actuator lag without prescribing the physical finger state
