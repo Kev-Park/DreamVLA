@@ -29,6 +29,12 @@ class CartesianBodyProblem(RobustPolishProblem):
         self.wrist_weight = 100.
         self.orientation_weight = 10.
 
+    def solve(self):
+        # A measured carry is already fitted. The generic initial whole-clip
+        # fitting stage must never run before this preservation-only repair.
+        history = []
+        return self.global_refine(self.seed.copy(), history), history
+
     def initialize_trajectory(self, Q, history):
         if self.plan_guess is None:
             return super().initialize_trajectory(Q, history)
