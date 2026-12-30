@@ -149,7 +149,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         frames=[];withdrawn=False;duration=(2.5 if robust else 2.)+preload
         if document.get('grasp_transport_load'):
             from grasp_transport_load import build
-            duration,roots,velocities,expected_motion,transport_evidence=build(document,env.motion_lib.manifest['clips'],assignment,dt,preload,fixed_root,object_initial,env.scene.env_origins)
+            duration,roots,velocities,expected_motion,transport_evidence=build(document,env.motion_lib.manifest,assignment,dt,preload,fixed_root,object_initial,env.scene.env_origins)
             report['task_transport_load_screen']=transport_evidence
             report['grasp_robustness_screen']=dict(method='Isolated rigid wrist-pair replay of attributed task transport; no acquisition, room/body-clearance or release certificate.')
         elif robust:
