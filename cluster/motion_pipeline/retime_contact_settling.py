@@ -77,9 +77,18 @@ def main():
     # the grasp. First settle at the fitted physical pose on natural support,
     # then apply the separately tested pressure target without moving the object.
     u=np.clip((clock-(stop+.2*hold))/(.7*hold),0.,1.);strength=u*u*u*(10+u*(-15+6*u))
+    release_load=np.ones(len(clock))
     if clip.get('contact_release_evidence'):
         lo,hi=[forward(x/30) for x in clip['contact_release_evidence']['finger_opening_interval_frames']]
         u=np.clip((clock-lo)/(hi-lo),0.,1.);strength*=1-u*u*u*(10+u*(-15+6*u))
+        # The measured offset balances a loaded object. Remove it promptly
+        # during observed load transfer; keep the physical opening trajectory
+        # and its ordinary damping compensation independent of that offset.
+        v=np.clip((clock-lo)/min(.15,(hi-lo)/3),0.,1.);release_load=1-v*v*v*(10+v*(-15+6*v))
+    lift=arrays['object_pose_wxyz'][:,2]-np.median(arrays['object_pose_wxyz'][:min(15,len(clock)),2])
+    v=np.clip((lift-.0005)/.0045,0.,1.);carried=np.maximum.accumulate(v*v*v*(10+v*(-15+6*v)))
+    assert carried.max()==1.,'The pickup reference has no upward lift from its initial support'
+    loaded_strength=strength*carried*release_load
     active=np.array([any(str(n).startswith(s+'_') for s in clip['active_hands']) for n in arrays['finger_joint_names']])
     fitted_physical=arrays['finger_physical_joint_positions'].copy()
     # The geometric fit may have used a small posture tolerance around the
@@ -98,8 +107,9 @@ def main():
     physical_velocity=np.gradient(arrays['finger_physical_joint_positions'],clock,axis=0)
     feedforward=physical_velocity*(kd[0]/kp[0])[None,:]
     arrays['finger_velocity_feedforward_rad']=feedforward
-    arrays['finger_joint_positions'][:,active]=arrays['finger_physical_joint_positions'][:,active]+feedforward[:,active]+strength[:,None]*preload[None,active]
-    steady=np.flatnonzero((strength[1:-1]==1.)&(strength[:-2]==1.)&(strength[2:]==1.))+1
+    arrays['finger_joint_positions'][:,active]=arrays['finger_physical_joint_positions'][:,active]+feedforward[:,active]+loaded_strength[:,None]*preload[None,active]
+    arrays['finger_loaded_motor_offset_fraction']=loaded_strength
+    steady=np.flatnonzero((loaded_strength[1:-1]==1.)&(loaded_strength[:-2]==1.)&(loaded_strength[2:]==1.))+1
     assert len(steady)>3
     np.testing.assert_allclose(arrays['finger_joint_positions'][np.ix_(steady,np.flatnonzero(active))],np.tile(static_command[active],(len(steady),1)),atol=1e-10)
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';outrefs.mkdir();new=copy.deepcopy(manifest)
@@ -117,6 +127,7 @@ def main():
         c['previous_motor_reference_export']=c['finger_motor_reference']
         c['finger_motor_reference']=dict(method=__doc__,source_static_data=str(static_file.resolve()),source_static_data_sha256=digest(static_file),command_minus_settled_physical_rad=preload.tolist(),preload_starts_at_motion_time_s=stop+.2*hold,preload_full_by_motion_time_s=restart-.1*hold,physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',six_axis_controls_baked_into_motor_reference=True,qualification_actor_residual=[0.]*6,requires_fresh_native_full_motion_test=True)
         c['finger_motor_reference']['velocity_feedforward']=dict(source_gain_report=str(static_report.resolve()),source_gain_report_sha256=digest(static_report),kd_over_kp_seconds=(kd[0]/kp[0]).tolist(),maximum_command_correction_rad=float(abs(feedforward).max()),method='Existing zero-velocity-target PD drive: add damping/stiffness times desired physical joint velocity to its position reference. No gain or control-law change; native clamp and effort/velocity limits remain authoritative.')
+        c['finger_motor_reference']['loaded_offset_schedule']=dict(method='Schedule the measured loaded motor/physical offset with reference lift-off; do not apply an object-weight offset during the unloaded acquisition dwell. Hysteresis retains load compensation through transport; observed release removes it. Fresh native validation required.',initial_support_height_m=float(np.median(arrays['object_pose_wxyz'][:min(15,len(clock)),2])),lift_ramp_m=[.0005,.005],release_offset_removal_seconds=float(min(.15,(hi-lo)/3)) if clip.get('contact_release_evidence') else None,offset_fraction_field='finger_loaded_motor_offset_fraction',first_full_offset_time_s=float(clock[np.flatnonzero(loaded_strength==1.)[0]]),unloaded_dwell_motor_offset_zero=bool((loaded_strength[(clock>=stop)&(clock<=restart)]==0.).all()),physics_gains_and_control_law_unchanged=True)
         c['finger_motor_reference']['screened_posture_reconciliation']=dict(maximum_physical_posture_change_rad=float(abs(arrays['finger_physical_joint_positions']-fitted_physical).max()),steady_motor_command_matches_screened_static=True,steady_samples_checked=len(steady),method='Blend from fitted physical posture to its measured native settled grasp during preload. Steady virtual position targets equal the screened motor commands, rather than an untested preload rebase onto a changed finger posture.')
         for key in ['grasp_motion_targets','grasp_posture_lock','native_tracking_clearance']:
             if key in c:c.setdefault('superseded_timing_bound_specs',[]).append(dict(field=key,evidence=c.pop(key)))
