@@ -53,6 +53,10 @@ try:
  fingers=torch.tensor([robot.joint_names.index(n) for n in FINGER_NAMES],device=env.device)
  allidx=torch.cat([body,fingers]);lower=robot.data.soft_joint_pos_limits[:,fingers,0];upper=robot.data.soft_joint_pos_limits[:,fingers,1]
  manifest=env.motion_lib.manifest;assignment=env.motion_ids.cpu().numpy()
+ native_mass=obj.root_physx_view.get_masses().cpu().numpy().reshape(-1)
+ expected_mass=np.array([manifest['clips'][i]['mass_kg'] for i in assignment])
+ r['native_object_mass_kg']=native_mass.tolist();r['expected_object_mass_kg']=expected_mass.tolist();save()
+ np.testing.assert_allclose(native_mass,expected_mass,atol=1e-5,rtol=1e-5)
  groups=[np.flatnonzero(assignment==i) for i in range(6)];assert all(len(g)==count for g in groups)
  preload_bias=None
  if settings.get('diagnostic_preload_hypotheses'):
