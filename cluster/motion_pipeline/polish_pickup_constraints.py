@@ -11,6 +11,11 @@ class PolishProblem(ConstrainedPickupProblem):
         self.targets=wrists(self.model,self.seed,self.objects,self.names)
         self.posture_target=self.seed[:,self.indices].copy()
 
+    def solve(self):
+        # A completed fit needs local repairs, not a new whole-clip soft fit.
+        history=[]
+        return self.global_refine(self.seed.copy(),history),history
+
     def initialize_trajectory(self,Q,history):
         # The source is already a completed, attributed worker. Preserve it as
         # the failed-arm witness if a placement repair becomes necessary.

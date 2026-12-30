@@ -183,6 +183,14 @@ class ConstrainedPickupProblem(ContactProblem):
         if accepted:Q[first:last,self.indices]=fit.x.reshape(n,self.k)
         return dict(first=first,last=last,converged=bool(fit.success),accepted=accepted,before=before,after=after,iterations=int(fit.nit),message=str(fit.message))
 
+    def solve(self):
+        if self.plan_guess is None:return super().solve()
+        # Dense Cartesian/contact initialization below supersedes the generic
+        # per-frame soft fit and whole-clip temporal pass. Running both first
+        # wastes work and can perturb an acquisition that is about to be refit.
+        history=[dict(initialization_path='Dense grasp targets followed directly by constrained full-trajectory projection; independent final audits unchanged')]
+        return self.global_refine(self.seed.copy(),history),history
+
     def global_refine(self,Q,history):
         self.add_dense(Q)
         Q=self.initialize_trajectory(Q,history)
