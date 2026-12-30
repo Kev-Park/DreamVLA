@@ -47,7 +47,7 @@ for c in manifest['clips']:
   with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
   data.update(root_pose_wxyz=Q[:,:7],body_joint_positions=Q[:,7:36],finger_joint_positions=Q[:,36:]);target=a.output/'references'/c['reference'];np.savez(target,**data)
   new.update(reference_sha256=digest(target),body_rebase_source=body_source,root_placement_history=body_meta.get('root_placement_history',inherited))
-  for key in ['root_initial_displacement_world_m','supported_reach_revision','local_repair_dofs','planning_joint_adjacency']:
+  for key in ['root_initial_displacement_world_m','supported_reach_revision','body_support_revision','local_repair_dofs','planning_joint_adjacency']:
    if key in body_meta:new[key]=body_meta[key]
   if body_source:
    for key in ['grasp_motion_targets','contact_release_evidence','motion_revision_interval_frames','native_tracking_clearance','arm_reach_failure_evidence','finger_reference_revision','superseded_tracking_scenario','superseded_tracking_scenarios','constraint_hierarchy_failure']:
