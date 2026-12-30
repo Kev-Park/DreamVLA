@@ -5,6 +5,7 @@ collision or rate violation remains. Candidate acceptance is always determined
 by a separate full 240-Hz audit, never optimizer convergence alone.
 """
 import numpy as np
+import json,hashlib
 import mujoco as mj
 from scipy.optimize import minimize,Bounds,LinearConstraint
 from scipy.sparse import diags,kron,eye
@@ -82,7 +83,7 @@ class ConstrainedPickupProblem(ContactProblem):
                         if first<=i<last:row[(i-first)*self.k:(i-first+1)*self.k]=-want@skew(normal)@A
                         rows.append(row)
                     else:values.append(float(normal@want)-.7071067811865476)
-        return np.array(rows) if jacobian else np.array(values)
+        return np.array(rows).reshape(-1,size) if jacobian else np.array(values)
 
     def bad_intervals(self,Q):
         bad={};worst=0.
@@ -200,11 +201,9 @@ class ConstrainedPickupProblem(ContactProblem):
             for i in centers:
                 rows.append(self.project_window(Q,i,radius))
                 if hasattr(self,'output_dir'):
-                    from pathlib import Path
-                    import json
                     file=self.output_dir/'window_checkpoint.npz';temp=file.with_name('window_checkpoint.tmp.npz')
                     np.savez(temp,time=self.clock,qpos=Q,object_pose_wxyz=self.objects,joint_names=np.array(self.names));temp.replace(file)
-                    receipt=dict(optimizer_complete=False,valid_snapshot_export=True,state_sha256=__import__('hashlib').sha256(file.read_bytes()).hexdigest(),round=outer,window_center=i,
+                    receipt=dict(optimizer_complete=False,valid_snapshot_export=True,state_sha256=hashlib.sha256(file.read_bytes()).hexdigest(),round=outer,window_center=i,
                                  reference_metadata=self.model.clip,coherent_root_placement=getattr(self,'placement_attempt',None),training_gate_passed=False)
                     target=self.output_dir/'window_checkpoint.json';pending=target.with_suffix('.tmp');pending.write_text(json.dumps(receipt,indent=2));pending.replace(target)
             history.append(dict(hard_window_round=outer,window_radius=radius,maximum_depth_m=depth,bad_intervals=len(bad),windows=rows))
