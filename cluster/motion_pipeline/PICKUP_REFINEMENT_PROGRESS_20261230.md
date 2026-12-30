@@ -52,6 +52,56 @@ proximity after acquisition, and reconstruct motor targets with recorded torque
 and the unchanged stiffness/damping. Each is restricted to two window sweeps
 before new native measurement. These remain unqualified hypotheses.
 
+## Later continuation: measured failures and isolated load diagnosis
+
+The four two-second bottle witnesses now have complete local paired videos,
+three-time/contact sheets and authored visual assessments tied to exact raw,
+audit and render checksums. Clip04's passive-arm elevation and modest held-bottle
+tilt remain explicitly documented pose-fidelity limitations. These individual
+feasibility witnesses do not establish free-body balance or policy robustness.
+
+Both two-sweep inverse-drive contact candidates failed complete pickup. Retaining
+full or half of the source saturated-drive command headroom also failed. Fixed-
+body finger-only fits and their headroom-preserving native replays failed. The
+actual parent/candidate inverse-drive videos and sheets were copied locally and
+indexed; their visible dropped crates confirm the negative numerical findings.
+
+The source clock/lead bank and passive-index load-transfer timing bank produced
+no qualified crate motion. The latter uses checksum-bound fourteen-motor
+reference variants with exact production interpolation; baseline interpolation
+parity was zero error. Such variants are diagnostic and explicitly rejected by
+the training gate until materialized and independently replayed.
+
+Transport-relation measurements show intended wrists stay within about3.2mm
+and1.7degrees of their static object-relative transforms during the correctly
+scoped unsupported carry. Actual slipped-object relations differ by roughly
+15-16.5mm and up to8.46degrees. The original broader scope accidentally included
+withdrawal/support transients; use the v2/v3 reports. Recorded actual/native
+wrist acceleration should not be mistaken for noisy intended wrist rotation.
+
+Pre-step FK synchronization remains required, but it alone did not remove
+isolated-grip sensitivity: a full repeated search reproduced the old incumbent
+raw hashes, while a different eight-repeat cohort gave a much weaker Clip05
+retention result. Do not attribute the grip failure solely to the prior flush.
+
+Thumb-only opposed-contact proposals did not outperform the measured baseline.
+Opening offsets on the two largest native-depth finger chains likewise yielded
+no full-task candidate in either31-proposal bank. Lower collision depth caused
+by dropping the crate is not progress. Both full-scene native jobs completed and
+released their GPU reservations.
+
+The current bounded experiments separate isolated load capacity from full-task
+acquisition/release. The isolated wrist pair follows the source object's
+unsupported transport path with a freely simulated object and native mass,
+gravity and hand drives. A new local contact fit retains the measured middle-pad
+patch while allowing bounded wrist redundancy to reach the opposite rail face
+with the thumb. Both Clip05 hands and Clip06's left hand have geometrically
+opposing candidates; Clip06's right-hand fit failed and is not installed.
+Neither geometric fits nor isolated loading establish a complete pickup.
+
+No gains, object masses, collision geometry, policy I/O or rewards changed.
+All-six qualification and tracker training remain incomplete.
+
 ## Test conditions
 
 `tracker_pickup_probe.py` replays the complete root/body reference with native

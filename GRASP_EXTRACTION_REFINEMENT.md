@@ -66,6 +66,14 @@ target reachability.
    global fall-catch floor as well as the withdrawn temporary support. Raise the
    complete diagnostic robot/object pair together when necessary, preserving
    relative geometry. Never install that isolated placement in a task motion.
+   Match the load test to the task, rather than assuming that a small wrist
+   wiggle exercises a fast lift adequately. One diagnostic rigidly transports
+   the isolated wrist pair along the attributed six-dimensional object path,
+   keeping body articulation static and the object free. This tests load
+   capacity separately from acquisition, arm deformation, obstacles and release;
+   it still cannot qualify the full motion. Bind the load interval/reference by
+   checksum. Preserve exact-command repeated controls to expose sensitivity to
+   contact initialization and numerical/cohort placement.
    Screen small six-dimensional load disturbances and inspect native finger,
    object and self-contact geometry. A settled equilibrium can have a small
    attributed registration bias relative to an initially supported pose; report
