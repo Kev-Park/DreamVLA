@@ -35,8 +35,9 @@ for c in manifest['clips']:
   else:body_meta=body_report.get('reference_metadata',c)
   break
  path=states/(c['clip']+'_candidate.npz');np.savez(path,time=clock,qpos=Q,object_pose_wxyz=O,joint_names=np.array(names))
- row=next(v for v in source['clips'] if v['clip']==c['clip'])
- metrics=audit(model,clock,Q,O,names,True) if body_source else row['metrics']['candidate']
+ row=next((v for v in source['clips'] if v['clip']==c['clip']),None)
+ parent_metrics=row['metrics']['candidate'] if row else audit(model,clock,parent_Q,O,names,True)
+ metrics=audit(model,clock,Q,O,names,True) if body_source else parent_metrics
  report=dict(complete=True,accepted=False,executable=False,method=__doc__,calibration=c['kinematic_calibration'],
      source_manifest_sha256=digest(refs/'manifest.json'),source_report_sha256=digest(a.candidate/'report.json'),
      clips=[dict(clip=c['clip'],metrics=dict(candidate=metrics))],state_sha256=digest(path),reference_metadata=body_meta,
@@ -57,7 +58,7 @@ for c in manifest['clips']:
   for label,values in [('parent',parent_Q),('candidate',Q)]:
    file=a.output/'states'/(c['clip']+'_'+label+'.npz');np.savez(file,time=clock,qpos=values,object_pose_wxyz=O,joint_names=np.array(names))
    paired['cases'].append(dict(clip=c['clip'],label=label,motion=int(c['clip'][-2:]),data=file.name,data_sha256=digest(file),frames=len(clock),duration_s=float(clock[-1]),termination=['explicit body/object rebase seed; not pickup'],kinematic_calibration=c['kinematic_calibration']))
-  combined['clips'].append(dict(clip=c['clip'],body_source=body_source,metrics=dict(parent=row['metrics']['candidate'],candidate=metrics)))
+  combined['clips'].append(dict(clip=c['clip'],body_source=body_source,metrics=dict(parent=parent_metrics,candidate=metrics)))
 if a.body_workers:
  rebased.update(parent_manifest_sha256=digest(refs/'manifest.json'),status='explicit_body_object_rebase_seed_pending_refinement',training_started=False)
  (a.output/'references/manifest.json').write_text(json.dumps(rebased,indent=2));(a.output/'states/report.json').write_text(json.dumps(paired,indent=2));combined['complete']=True;(a.output/'report.json').write_text(json.dumps(combined,indent=2))
