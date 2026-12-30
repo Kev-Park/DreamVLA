@@ -18,7 +18,14 @@ p=argparse.ArgumentParser(description=__doc__)
 for k in ['worker','output']:p.add_argument('--'+k,type=Path,required=True)
 a=p.parse_args();receipt=a.worker/'report.json';prior=json.loads(receipt.read_text());assert prior['complete']
 refs=a.worker/'references';manifest=json.loads((refs/'manifest.json').read_text());assert len(manifest['clips'])==1
-c=manifest['clips'][0];lock=c['grasp_posture_lock'];relative=lock['object_relative_wrist'];first,last=lock['interval_frames']
+c=manifest['clips'][0];lock=c['grasp_posture_lock'];first,last=lock['interval_frames'];dense=None
+relative=lock.get('object_relative_wrist')
+if relative is None:
+ assert lock.get('from_grasp_targets'),'No attributed rigid or dense loaded-grasp target'
+ spec=c['grasp_motion_targets'];assert digest(spec['path'])==spec['sha256'];dense=np.load(spec['path'])
+ with np.load(refs/c['reference']) as z:pose=z['object_pose_wxyz'][first].copy()
+ basis=Rotation.from_quat(pose[[4,5,6,3]]).as_matrix()
+ relative={s:dict(position_object=(basis.T@(dense[s+'_position_world'][first]-pose[:3])).tolist(),rotation_object=(basis.T@dense[s+'_rotation_world'][first]).tolist()) for s in c['active_hands']}
 model=RegisteredModel(refs,c);clock,Q,O,names=model.load();source=Q.copy()
 file=a.worker/'states'/(c['clip']+'_candidate.npz')
 with np.load(file) as z:
@@ -33,6 +40,8 @@ for i in range(first,last+1):
  for side,r in relative.items():
   b=model.m.body(side+'_wrist_yaw_link').id;position=model.R@model.d.xpos[b]+model.t;basis=model.R@model.d.xmat[b].reshape(3,3)
   target=O[i,:3]+objects[i]@np.array(r['position_object']);B=objects[i]@np.array(r['rotation_object'])
+  if dense is not None:
+   target=dense[side+'_position_world'][i];B=dense[side+'_rotation_world'][i];position=target;basis=B
   goals[b]=(model.R.T@((1-u)*position+u*target-model.t),model.R.T@(Rotation.from_rotvec(u*Rotation.from_matrix(B@basis.T).as_rotvec()).as_matrix()@basis))
  def value(v,jac=False):
   q=source[i].copy();q[cols]=v;model.pose(q,O[i],names,collisions=False);rows=[]
@@ -56,5 +65,6 @@ with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
 data['body_joint_positions']=Q[:,7:36];np.savez(outrefs/c['reference'],**data)
 evidence=dict(source_worker=str(a.worker.resolve()),source_report_sha256=digest(receipt),source_candidate_sha256=digest(file),interval_frames=[first,last],maximum_wrist_position_error_m=maximum_position,maximum_wrist_orientation_error_rad=maximum_angle,fingers_bitwise_fixed=True,root_bitwise_fixed=True,requires_supported_body_clearance=True)
 new=copy.deepcopy(manifest);new['clips'][0].update(reference_sha256=digest(outrefs/c['reference']),rigid_grasp_restoration=evidence)
+new['clips'][0]['grasp_posture_lock']['object_relative_wrist']=relative
 (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));report=dict(complete=True,accepted=False,executable=False,training_gate_passed=False,method=__doc__,calibration=c['kinematic_calibration'],initialization=dict(path=str(file.resolve()),sha256=digest(file)),rigid_grasp_restoration=evidence,optimization_joint_names=[names[j-7] for j in cols],clips=[dict(clip=c['clip'],metrics=metrics)])
 (a.output/'report.json').write_text(json.dumps(report,indent=2));print('RIGID_GRASP_RESTORED',maximum_position,maximum_angle,metrics['candidate']['collision_240hz']['maximum_depth_m'])
