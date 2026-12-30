@@ -28,6 +28,7 @@ with np.load(trace) as z:
     locked_until=float(z['time'][lift[0]])+.15
 u=np.clip((t-locked_until)/.35,0.,1.);blend=u*u*u*(10+u*(-15+6*u))
 Q[:,7:36]=parent[:,7:36]+blend[:,None]*(Q[:,7:36]-parent[:,7:36])
+Q[:,36:]=parent[:,36:]
 np.testing.assert_array_equal(Q[t<=locked_until],parent[t<=locked_until])
 profile=copy.deepcopy(b['pickup_probe']['profiles'][a.profile]);b['pickup_probe']['profiles']=[copy.deepcopy(profile) for _ in range(8)]
 for i,v in enumerate(b['pickup_probe']['profiles']):v['label']='contact_window_repeat'+str(i)

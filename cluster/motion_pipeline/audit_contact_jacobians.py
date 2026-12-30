@@ -24,7 +24,7 @@ for stamp in a.times:
         for j in selected:
             values=[]
             for sign in [1.,-1.]:
-                q=Q[i].copy();q[7+j]+=sign*1e-5;model.pose(q,O[i],names,collisions=False);values.append(mj.mj_geomDistance(m,d,ga,gb,10.,None))
+                q=Q[i].astype(np.float64);q[7+j]+=sign*1e-5;model.pose(q,O[i],names,collisions=False);values.append(mj.mj_geomDistance(m,d,ga,gb,10.,None))
             finite.append((values[0]-values[1])/2e-5)
         model.pose(Q[i],O[i],names,collisions=False);finite=np.array(finite)
         rows.append(dict(time_s=float(t[i]),geoms=[m.geom(g).name for g in [ga,gb]],bodies=[m.body(m.geom_bodyid[g]).name for g in [ga,gb]],gap_m=gap,normal_flipped=bool(flipped),maximum_gradient_error_m_per_rad=float(abs(analytic-finite).max()),analytic=analytic.tolist(),finite=finite.tolist()))
