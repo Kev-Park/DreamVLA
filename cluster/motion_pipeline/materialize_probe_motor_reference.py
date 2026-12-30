@@ -38,7 +38,11 @@ def main():
         blend=smooth((clock-(start-duration))/duration) if profile['ramp'] else np.ones_like(clock)
         lo,hi=np.array(c['contact_release_evidence']['finger_opening_interval_frames'])/30;blend*=1-smooth((clock-lo)/(hi-lo))
         result+=scale*blend[:,None]*bias
-        if with_closure:result+=np.clip(blend[:,None]*controls[None,:6],-.24975,.24975)@basis
+        if with_closure:
+            closure_start=c['contact_interval'][0]/30+profile.get('closure_time_offset_s',profile['time_offset_s']);closure_duration=profile.get('closure_ramp_duration_s',duration)
+            closure_blend=smooth((clock-(closure_start-closure_duration))/closure_duration) if profile['ramp'] else np.ones_like(clock)
+            closure_blend*=1-smooth((clock-lo)/(hi-lo))
+            result+=np.clip(closure_blend[:,None]*controls[None,:6],-.24975,.24975)@basis
         return result
     with np.load(trace) as z:
         reconstructed=reference(z['time']);error=float(abs(reconstructed-z['finger_controller_reference']).max());assert error<3e-5,('Native reference reconstruction mismatch',error)

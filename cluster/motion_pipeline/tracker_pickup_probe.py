@@ -15,7 +15,7 @@ p.add_argument('--output',type=Path,required=True)
 AppLauncher.add_app_launcher_args(p)
 a=p.parse_args();a.assets=a.assets.resolve();os.environ['HS_RECONSTRUCTION_ASSETS']=str(a.assets)
 doc=json.loads(a.assets.read_text());settings=doc['pickup_probe'];count=len(settings['profiles'])
-assert count>0 and count<=8
+assert count>0 and count<=32
 nenv=6*count;a.output.mkdir(parents=True,exist_ok=False)
 def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 r=dict(complete=False,started=time.time(),protocol='full_trajectory_dynamic_object_pickup_v1',
@@ -89,13 +89,16 @@ try:
   for i in range(nenv):
    clip=int(assignment[i]);slot=int(np.flatnonzero(groups[clip]==i)[0]);profile=settings['profiles'][slot];timing=profile.get('per_clip_timing',{}).get(manifest['clips'][clip]['clip'],profile)
    values=profile.get('per_clip',{}).get(manifest['clips'][clip]['clip'],profile.get('parameters',[0.]*8))
-   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.),finger_reference_advance_frames=timing.get('finger_reference_advance_frames',0),playback_rate=timing.get('playback_rate',profile.get('playback_rate',1.))))
+   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),closure_time_offset_s=timing.get('closure_time_offset_s',timing.get('time_offset_s',0.)),closure_ramp_duration_s=timing.get('closure_ramp_duration_s',timing.get('ramp_duration_s',.65)),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.),finger_reference_advance_frames=timing.get('finger_reference_advance_frames',0),playback_rate=timing.get('playback_rate',profile.get('playback_rate',1.))))
   offset=torch.tensor([v['parameters'][:6] for v in profiles],device=env.device)
   opposition=torch.tensor([v['parameters'][6:] for v in profiles],device=env.device)
   ramp=torch.tensor([v['ramp'] for v in profiles],device=env.device)
   starts=torch.tensor([manifest['clips'][i]['contact_interval'][0]/30 for i in assignment],device=env.device)
   starts+=torch.tensor([v['time_offset_s'] for v in profiles],device=env.device)
   durations=torch.tensor([v['ramp_duration_s'] for v in profiles],device=env.device)
+  closure_starts=torch.tensor([manifest['clips'][i]['contact_interval'][0]/30 for i in assignment],device=env.device)+torch.tensor([v['closure_time_offset_s'] for v in profiles],device=env.device)
+  closure_durations=torch.tensor([v['closure_ramp_duration_s'] for v in profiles],device=env.device)
+  assert (closure_durations>0).all()
   leads=torch.tensor([v['velocity_lead_s'] for v in profiles],device=env.device)
   preload_scale=torch.tensor([v['diagnostic_preload_scale'] for v in profiles],device=env.device)
   assert ((preload_scale>=0)&(preload_scale<=1.5)).all()
@@ -137,6 +140,9 @@ try:
    u=torch.clamp((clock-(starts-durations))/durations,0.,1.);blend=u*u*u*(10+u*(-15+6*u));blend=torch.where(ramp,blend,torch.ones_like(blend))
    release_u=torch.clamp((clock-release_start)/(release_end-release_start),0.,1.)
    blend*=1-release_u**3*(10+release_u*(-15+6*release_u))
+   closure_u=torch.clamp((clock-(closure_starts-closure_durations))/closure_durations,0.,1.)
+   closure_blend=closure_u**3*(10+closure_u*(-15+6*closure_u));closure_blend=torch.where(ramp,closure_blend,torch.ones_like(closure_blend))
+   closure_blend*=1-release_u**3*(10+release_u*(-15+6*release_u))
    advanced=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+advances,lengths))['finger_pos']
    ref=torch.where(active_mask,advanced,state['finger_pos']).clone();ref[:,0]+=opposition[:,0]*blend;ref[:,7]+=opposition[:,1]*blend
    if preload_bias is not None:ref+=preload_bias*preload_scale[:,None]*blend[:,None]
@@ -150,7 +156,7 @@ try:
     cols=group[1:] if j%3==0 else group
     sign=(1. if j%3==0 else -1.)*(1. if j<3 else -1.)
     feedforward.append(sign*lead_delta[:,list(cols)].mean(-1))
-   requested=offset*blend[:,None]+torch.stack(feedforward,-1)
+   requested=offset*closure_blend[:,None]+torch.stack(feedforward,-1)
    correction=torch.atanh(torch.clamp(requested/.25,-.999,.999))
    target=closure_residual_targets(ref,correction,lower,upper)
    forces=sensor.data.force_matrix_w
