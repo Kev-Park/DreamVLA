@@ -34,6 +34,7 @@ def main():
         path=a.search/c['data'];assert digest(path)==c['data_sha256'];(a.output/c['data']).symlink_to(path.resolve())
         if c['clip']==a.clip:
             c['original_retained_fraction']=c['retained_fraction'];c['retained_fraction']=retained;c['loaded_equilibrium_registration']=result
+            c['measured_grip_geometry']=dict(valid=bool(retained>=.95 and c['hand_geometry_screen_passed']),source_case_sha256=c['data_sha256'],maximum_sampled_hand_object_penetration_m=c['maximum_sampled_loaded_hand_penetration_m'],maximum_sampled_hand_self_penetration_m=c.get('maximum_sampled_hand_self_penetration_m'),scope='Measured native hand/object grip only. The original proposal IK and non-hand body/room failures remain in geometry and must not be inherited as a valid body pose. New body retargeting and full-scene pickup remain mandatory.')
     out.update(accepted=False,training_gate_passed=False,source_registration=result)
     (a.output/'report.json').write_text(json.dumps(out,indent=2));print('REGISTERED_GRASP_RESPONSE',a.clip,result,flush=True)
 

@@ -20,7 +20,13 @@ def main():
     for key in ['references','search','output']:p.add_argument('--'+key,type=Path,required=True)
     p.add_argument('--clip',type=int,required=True);a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
     manifest=json.loads((a.references/'manifest.json').read_text());clip=next(c for c in manifest['clips'] if c['clip']==f'clip{a.clip:02}');model=RegisteredModel(a.references,clip);clock,Q,objects,names=model.load()
-    report=json.loads((a.search/'report.json').read_text());assert report['complete'];case=next(c for c in report['cases'] if c['clip']==clip['clip']);assert case.get('geometry',{}).get('valid',True)
+    report=json.loads((a.search/'report.json').read_text());assert report['complete'];case=next(c for c in report['cases'] if c['clip']==clip['clip'])
+    if not case.get('geometry',{}).get('valid',True):
+        # A failed isolated fixture body/IK proposal is not a valid pose seed.
+        # Its independently measured grip may still seed new retargeting, just
+        # as an unrelated donor hip collision does not invalidate hand contact.
+        measured=case.get('measured_grip_geometry',{})
+        assert measured.get('valid') and measured['source_case_sha256']==case['data_sha256'] and case['retained_fraction']>=.95
     native=a.search/case['data'];assert digest(native)==case['data_sha256']
     case=dict(case,data=str(native.resolve()))
     with np.load(native) as z:
