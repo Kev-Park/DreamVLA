@@ -31,9 +31,10 @@ def main():
             np.testing.assert_array_equal(x['qpos'][:,3:7],y['qpos'][:,3:7])
             displacement=y['qpos'][:,:3]-x['qpos'][:,:3]
             if np.max(abs(displacement))>1e-10:
-                placement=wr['coherent_root_placement'];assert placement['accepted'] and placement['scene_and_object_fixed']
-                assert placement['arm_only_evidence']['arm_only_maximum_depth_m']>=.005 or placement['arm_only_evidence']['arm_only_maximum_sampled_wrist_error_m']>=.015
-                np.testing.assert_allclose(displacement,np.tile(placement['translation_world_m'],(len(displacement),1)),atol=1e-9)
+                history=selected.get('root_placement_history') or [wr['coherent_root_placement']]
+                assert any(v['accepted'] and v['scene_and_object_fixed'] and (v['arm_only_evidence']['arm_only_maximum_depth_m']>=.005 or v['arm_only_evidence']['arm_only_maximum_sampled_wrist_error_m']>=.015) for v in history)
+                delta=np.array(selected['root_initial_displacement_world_m'])-np.array(c.get('root_initial_displacement_world_m',[0.,0.,0.]))
+                np.testing.assert_allclose(displacement,np.tile(delta,(len(displacement),1)),atol=1e-9)
                 assert abs(displacement[:,2]).max()<1e-10 and abs(displacement[:,:2]).max()<=.120001
             # Waist and legs must remain exact in this active-arm-only correction.
             immobile=[7+j for j,n in enumerate(x['joint_names']) if not any(k in str(n) for k in ['shoulder','elbow','wrist','_hand_'])]
