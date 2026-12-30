@@ -34,11 +34,21 @@ def main():
         b=model.m.body(side+'_wrist_yaw_link').id;pw=model.R@model.d.xpos[b]+model.t;Bw=model.R@model.d.xmat[b].reshape(3,3)
         relative[side]=(O.T@(pw-held_object[:3]),O.T@Bw)
     start,end=clip['contact_interval'];annotated_start=start
-    release=clip.get('contact_release_evidence')
+    release=copy.deepcopy(clip.get('contact_release_evidence'))
     if release:
         opening_start,departure=release['finger_opening_interval_frames'];returned=release['neutral_return_frame']
         assert 0<=opening_start<departure<returned<len(Q) and departure==end
         assert release['source_video_review'] and release['observed_supported_release']
+        source_timing=dict(opening_start_frame=opening_start,departure_frame=departure,neutral_return_frame=returned)
+        active_columns=[j for j,n in enumerate(names[29:]) if any(n.startswith(s+'_') for s in clip['active_hands'])]
+        opening_change=float(abs(finger_physical[active_columns]-Q[0,36+np.array(active_columns)]).max())
+        minimum_steps=int(np.ceil(1.875*opening_change/2.3*30))
+        departure=max(departure,opening_start+minimum_steps)
+        returned=max(returned,departure+6)
+        if returned>=len(Q):raise ValueError('No feasible open-before-withdraw interval within the source clip; revise the grasp/opening hypothesis')
+        end=departure
+        release['finger_opening_interval_frames']=[opening_start,departure];release['neutral_return_frame']=returned
+        release['g1_timing_adaptation']=dict(source_annotation=source_timing,maximum_opening_joint_change_rad=opening_change,opening_velocity_bound_rad_s=2.3,minimum_opening_duration_s=minimum_steps/30,reason='Finish actuator-feasible opening before beginning withdrawal; preserve the observed withdrawal arc')
     neutral=Q.copy()
     if release:
         # Restore the dense source-retargeted arm after contact ends. A previous
@@ -93,7 +103,7 @@ def main():
         if release:
             # Follow the dense source withdrawal arc from supported load
             # transfer, rather than cutting a straight line through the object.
-            depart=opening_start;finish=returned;sourcep=np.array(sourcep);sourceB=np.array(sourceB)
+            depart=departure;finish=returned;sourcep=np.array(sourcep);sourceB=np.array(sourceB)
             u=smooth((clock[depart:]-clock[depart])/max(clock[finish]-clock[depart],1e-9))
             route=goal[depart]+sourcep[depart:]-sourcep[depart]
             endpoint=goal[depart]+sourcep[finish]-sourcep[depart]
@@ -115,7 +125,7 @@ def main():
         if end<len(Q)-1:
             u=smooth((clock[end:]-clock[end])/max(clock[-1]-clock[end],1e-9));physical[end:,cols]=(1-u[:,None])*finger_physical[cols]+u[:,None]*Q[-1,36+np.array(cols)]
         if release:
-            u=smooth((clock-clock[opening_start])/max(clock[returned]-clock[opening_start],1e-9))
+            u=smooth((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9))
             physical[opening_start:,cols]=(1-u[opening_start:,None])*finger_physical[cols]+u[opening_start:,None]*Q[0,36+np.array(cols)]
         command[:,cols]=physical[:,cols]+closing[:,None]*(finger_command[cols]-finger_physical[cols])
         if release:
@@ -145,7 +155,9 @@ def main():
             if 'native_tracking_clearance' in c:
                 c.setdefault('superseded_tracking_scenarios',[]).append(dict(reason='New grip hypothesis; regenerate error scenario from a fresh full replay',evidence=c.pop('native_tracking_clearance')))
             c['grasp_motion_targets']=dict(path=str(file),sha256=digest(file),metadata=str(a.output/'targets.json'))
-            if release:c['motion_revision_interval_frames']=[release.get('revision_start_frame',opening_start),len(Q)-1]
+            if release:
+                c['contact_release_evidence']=release;c['contact_interval'][1]=departure
+                c['motion_revision_interval_frames']=[release.get('revision_start_frame',opening_start),len(Q)-1]
     (refs/'manifest.json').write_text(json.dumps(new,indent=2));print('DENSE_GRASP_TARGETS',clip['clip'])
 
 
