@@ -147,7 +147,12 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         support.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
         env.sim.forward();env.scene.update(dt=dt)
         frames=[];withdrawn=False;duration=(2.5 if robust else 2.)+preload
-        if robust:
+        if document.get('grasp_transport_load'):
+            from grasp_transport_load import build
+            duration,roots,velocities,expected_motion,transport_evidence=build(document,env.motion_lib.manifest['clips'],assignment,dt,preload,fixed_root,object_initial,env.scene.env_origins)
+            report['task_transport_load_screen']=transport_evidence
+            report['grasp_robustness_screen']=dict(method='Isolated rigid wrist-pair replay of attributed task transport; no acquisition, room/body-clearance or release certificate.')
+        elif robust:
             from scipy.spatial.transform import Rotation
             from isaaclab.utils.math import quat_mul
             time_grid=np.arange(int(round(duration/dt))+1)*dt-preload
@@ -180,7 +185,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     links=robot.root_physx_view.get_link_transforms()
                     frames[-1].update(native_link_position=(links[:,:,:3]-env.scene.env_origins[:,None,:]).cpu().numpy(),native_link_quaternion_wxyz=links[:,:,[6,3,4,5]].cpu().numpy())
             if step==int(round(duration/dt)):break
-            robot.write_root_pose_to_sim(roots[step] if robust else fixed_root);robot.write_root_velocity_to_sim(velocities[step] if robust else torch.zeros((n,6),device=device))
+            robot.write_root_pose_to_sim(roots[step] if robust or document.get('grasp_transport_load') else fixed_root);robot.write_root_velocity_to_sim(velocities[step] if robust or document.get('grasp_transport_load') else torch.zeros((n,6),device=device))
             robot.write_joint_state_to_sim(episode_body,torch.zeros_like(episode_body),joint_ids=body)
             robot.set_joint_position_target(episode_body,joint_ids=body);robot.set_joint_position_target(targets,joint_ids=fingers)
             env.scene.write_data_to_sim()
