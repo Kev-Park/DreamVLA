@@ -93,7 +93,7 @@ try:
   assert ((leads>=0)&(leads<=.15)).all()
   if (durations<=0).any():raise ValueError('Nonpositive grasp acquisition duration')
   lengths=torch.tensor([manifest['clips'][i]['last_timestamp_s'] for i in assignment],device=env.device)
-  advance_frames=torch.tensor([v['finger_reference_advance_frames'] for v in profiles],device=env.device)
+  advance_frames=torch.tensor([v['finger_reference_advance_frames'] for v in profiles],device=env.device,dtype=robot.data.joint_pos.dtype)
   assert ((advance_frames>=0)&(advance_frames<=4)&(advance_frames==advance_frames.round())).all()
   assert not ((advance_frames>0)&(leads>0)).any(),'Do not combine two lag-compensation proposals'
   advances=advance_frames/30
@@ -144,7 +144,7 @@ try:
      qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1).cpu().numpy(),
      object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),
      object_velocity= obj.data.root_state_w[:,7:].cpu().numpy(),reference_object=state['object_poses'].cpu().numpy(),
-     finger_target=target.cpu().numpy(),finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy(),
+    finger_target=target.cpu().numpy(),finger_controller_reference=ref.cpu().numpy(),finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy(),
      object_hand_force=forces.squeeze(1)[:,:len(parts)].cpu().numpy(),object_robot_force=forces.squeeze(1).cpu().numpy()))
    if step==maximum:break
    pose=torch.cat([state['root_pos']+env.scene.env_origins,state['root_rot']],dim=-1)
