@@ -21,6 +21,10 @@ def refine(problem,Q,history):
         for side in P.model.clip['active_hands']:
             b=P.m.body(side+'_wrist_yaw_link').id
             worst_wrist=max(worst_wrist,float(np.linalg.norm(P.d.xpos[b]-P.targets[side][i][0])))
+    if not hasattr(P,'last_initialization_file'):
+        file=P.output_dir/'arm_only_placement_input.npz'
+        np.savez(file,time=P.clock,qpos=Q,object_pose_wxyz=P.objects,joint_names=np.array(P.names))
+        P.last_initialization_file=file
     evidence=dict(arm_only_maximum_depth_m=depth,arm_only_maximum_sampled_wrist_error_m=worst_wrist,arm_only_initialization=str(P.last_initialization_file),arm_only_initialization_sha256=digest(P.last_initialization_file))
     # Some object/body collisions have exactly zero derivative with respect to
     # every allowed arm/finger joint. Repeated arm windows cannot repair them.

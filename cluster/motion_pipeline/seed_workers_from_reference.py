@@ -28,6 +28,7 @@ for c in manifest['clips']:
   file=worker/'states'/(c['clip']+'_candidate.npz')
   with np.load(file) as z:
    np.testing.assert_array_equal(clock,z['time']);np.testing.assert_array_equal(np.array(names),z['joint_names']);Q=z['qpos'].copy()
+   same_object_track=np.array_equal(O,z['object_pose_wxyz'])
   body_source=dict(path=str(file.resolve()),sha256=digest(file),source_report_sha256=digest(rp),object_track_rebased_explicitly=True,new_manifest_sha256=digest(refs/'manifest.json'))
   inherited=body_report.get('root_placement_history',[])
   if (worker/'references/manifest.json').exists():body_meta=next(v for v in json.loads((worker/'references/manifest.json').read_text())['clips'] if v['clip']==c['clip'])
@@ -48,6 +49,11 @@ for c in manifest['clips']:
   new.update(reference_sha256=digest(target),body_rebase_source=body_source,root_placement_history=body_meta.get('root_placement_history',inherited))
   for key in ['root_initial_displacement_world_m','supported_reach_revision','local_repair_dofs','planning_joint_adjacency']:
    if key in body_meta:new[key]=body_meta[key]
+  if body_source:
+   for key in ['grasp_motion_targets','contact_release_evidence','motion_revision_interval_frames','native_tracking_clearance','arm_reach_failure_evidence']:
+    if key in body_meta:
+     assert same_object_track,'Cannot reuse contact targets against a different object track; regenerate paired targets'
+     new[key]=body_meta[key]
   for label,values in [('parent',parent_Q),('candidate',Q)]:
    file=a.output/'states'/(c['clip']+'_'+label+'.npz');np.savez(file,time=clock,qpos=values,object_pose_wxyz=O,joint_names=np.array(names))
    paired['cases'].append(dict(clip=c['clip'],label=label,motion=int(c['clip'][-2:]),data=file.name,data_sha256=digest(file),frames=len(clock),duration_s=float(clock[-1]),termination=['explicit body/object rebase seed; not pickup'],kinematic_calibration=c['kinematic_calibration']))
