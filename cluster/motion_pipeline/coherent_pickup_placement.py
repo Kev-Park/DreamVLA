@@ -52,7 +52,14 @@ def refine(problem,Q,history):
             values=[]
             shifted=Q.copy();shifted[:,:2]+=v
             for i,u,a,b,scenario in blockers:
-                P.dense_pose(shifted,i,u)
+                # The ordinary arm-window interpolator intentionally takes
+                # fixed root/legs from P.seed. A placement proposal must query
+                # its proposed root, including between-frame witnesses.
+                row=(1-u)*shifted[i]+u*shifted[i+1]
+                stamp=(i+u)/30;row[3:7]=P.rootrot(stamp).as_quat()[[3,0,1,2]]
+                obj=(1-u)*P.objects[i]+u*P.objects[i+1]
+                obj[3:]=P.objrot(stamp).as_quat()[[3,0,1,2]]
+                P.model.pose(row,obj,P.names,collisions=False)
                 if scenario:previous=P.tracking_clearance.apply(i,u)
                 values.append(200*min(0.,mj.mj_geomDistance(P.m,P.d,a,b,.03,None)-.0005))
                 if scenario:P.tracking_clearance.restore(previous)
