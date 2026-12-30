@@ -4,7 +4,7 @@ Use the attributed grasp-frame annotation and screened motor-reference export.
 Track the fitted physical approach before applying the tested contact preload
 during the supported dwell. Bake that exact preload into the existing 14 motor
 references; the qualification replay uses zero six-axis residual corrections.
-Retain the same poses, independent object path and task ordering. Slow smoothly
+Retain the body poses, independent object path and task ordering. Slow smoothly
 to a stop, wait for hand actuation/contact to settle, then resume smoothly.
 No physics, policy interface, mass, reward, or artificial support changes.
 The source-video clock is explicit and every result needs a new native replay.
@@ -24,7 +24,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for field in ['assets','output']:p.add_argument('--'+field,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--settle-seconds',type=float,default=1.)
-    a=p.parse_args();assert .3<=a.settle_seconds<=2.
+    p.add_argument('--motion-rate',type=float,default=1.,help='Materialized motion pace; all poses and the source-video clock remain attributed')
+    a=p.parse_args();assert .3<=a.settle_seconds<=2. and .25<=a.motion_rate<=1.
     bundle=json.loads(a.assets.read_text());refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());clip,=[c for c in manifest['clips'] if c['clip']==a.clip]
     assert clip.get('finger_motor_reference'),'Retiming requires an attributed screened motor-reference export'
     spec=clip['grasp_motion_targets'];metadata=Path(spec['metadata']);plan=json.loads(metadata.read_text());assert digest(spec['path'])==spec['sha256']
@@ -32,14 +33,16 @@ def main():
     with np.load(source) as z:old={k:z[k].copy() for k in z.files}
     old_clock=old['time'];anchor=plan['grasp_frame']/30;shoulder=.2;hold=a.settle_seconds
     assert shoulder<anchor<old_clock[-1]-shoulder
-    end=old_clock[-1]+hold+2*shoulder;clock=np.arange(int(np.ceil(end*30))+1)/30
+    end=old_clock[-1]+hold+2*shoulder;clock=np.arange(int(np.ceil(end/a.motion_rate*30))+1)/30
+    base_clock=clock*a.motion_rate
     first=anchor-shoulder;stop=anchor+shoulder;restart=stop+hold;resumed=restart+2*shoulder
-    source_clock=clock.copy()
-    take=(clock>=first)&(clock<stop);u=(clock[take]-first)/(2*shoulder);source_clock[take]=first+2*shoulder*(u-integral_smooth(u))
-    take=(clock>=stop)&(clock<=restart);source_clock[take]=anchor
-    take=(clock>restart)&(clock<resumed);u=(clock[take]-restart)/(2*shoulder);source_clock[take]=anchor+2*shoulder*integral_smooth(u)
-    take=clock>=resumed;source_clock[take]=clock[take]-hold-2*shoulder
+    source_clock=base_clock.copy()
+    take=(base_clock>=first)&(base_clock<stop);u=(base_clock[take]-first)/(2*shoulder);source_clock[take]=first+2*shoulder*(u-integral_smooth(u))
+    take=(base_clock>=stop)&(base_clock<=restart);source_clock[take]=anchor
+    take=(base_clock>restart)&(base_clock<resumed);u=(base_clock[take]-restart)/(2*shoulder);source_clock[take]=anchor+2*shoulder*integral_smooth(u)
+    take=base_clock>=resumed;source_clock[take]=base_clock[take]-hold-2*shoulder
     source_clock=np.clip(source_clock,old_clock[0],old_clock[-1]);assert np.diff(source_clock).min()>-1e-10
+    stop/=a.motion_rate;restart/=a.motion_rate;hold/=a.motion_rate;shoulder/=a.motion_rate
     unique,indices=np.unique(np.round(source_clock,10),return_index=True)
     def forward(stamp):return float(np.interp(stamp,unique,clock[indices]))
     def frame(index):return int(round(forward(index/30)*30))
@@ -102,7 +105,7 @@ def main():
             for key in ['neutral_return_frame','revision_start_frame']:
                 if key in release:release[key]=frame(release[key])
         c['motion_revision_interval_frames']=[0,len(clock)-1]
-        c['contact_settling_retiming']=dict(method=__doc__,source_reference=str(source.resolve()),source_reference_sha256=digest(source),source_grasp_metadata_sha256=digest(metadata),source_grasp_frame=plan['grasp_frame'],settle_seconds=hold,stop_transition_seconds=2*shoulder,resume_transition_seconds=2*shoulder,new_pause_interval_seconds=[stop,restart],source_contact_interval=clip['contact_interval'],source_release_annotations=original_release,source_video_clock_field='source_video_time_s',new_reference_clock_field='time',requires_native_replay=True)
+        c['contact_settling_retiming']=dict(method=__doc__,source_reference=str(source.resolve()),source_reference_sha256=digest(source),source_grasp_metadata_sha256=digest(metadata),source_grasp_frame=plan['grasp_frame'],uniform_motion_rate=a.motion_rate,settle_seconds=hold,stop_transition_seconds=2*shoulder,resume_transition_seconds=2*shoulder,new_pause_interval_seconds=[stop,restart],source_contact_interval=clip['contact_interval'],source_release_annotations=original_release,source_video_clock_field='source_video_time_s',new_reference_clock_field='time',requires_native_replay=True)
         c['previous_motor_reference_export']=c['finger_motor_reference']
         c['finger_motor_reference']=dict(method=__doc__,source_static_data=str(static_file.resolve()),source_static_data_sha256=digest(static_file),command_minus_settled_physical_rad=preload.tolist(),preload_starts_at_motion_time_s=stop+.2*hold,preload_full_by_motion_time_s=restart-.1*hold,physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',six_axis_controls_baked_into_motor_reference=True,qualification_actor_residual=[0.]*6,requires_fresh_native_full_motion_test=True)
         c['finger_motor_reference']['velocity_feedforward']=dict(source_gain_report=str(static_report.resolve()),source_gain_report_sha256=digest(static_report),kd_over_kp_seconds=(kd[0]/kp[0]).tolist(),maximum_command_correction_rad=float(abs(feedforward).max()),method='Existing zero-velocity-target PD drive: add damping/stiffness times desired physical joint velocity to its position reference. No gain or control-law change; native clamp and effort/velocity limits remain authoritative.')

@@ -26,6 +26,9 @@ if relative is None:
  with np.load(refs/c['reference']) as z:pose=z['object_pose_wxyz'][first].copy()
  basis=Rotation.from_quat(pose[[4,5,6,3]]).as_matrix()
  relative={s:dict(position_object=(basis.T@(dense[s+'_position_world'][first]-pose[:3])).tolist(),rotation_object=(basis.T@dense[s+'_rotation_world'][first]).tolist()) for s in c['active_hands']}
+if dense is not None:
+ metadata=json.loads(Path(c['grasp_motion_targets']['metadata']).read_text())
+ first=min(first,int(metadata.get('wrist_arrival_frame',first)))
 model=RegisteredModel(refs,c);clock,Q,O,names=model.load();source=Q.copy()
 file=a.worker/'states'/(c['clip']+'_candidate.npz')
 with np.load(file) as z:
