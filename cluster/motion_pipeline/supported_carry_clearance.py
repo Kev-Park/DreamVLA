@@ -24,7 +24,7 @@ def smooth(u):
 
 
 class SupportedCarryProblem(ConstrainedPickupProblem):
-    def __init__(self,model,Q,O,names,first,scenario,output):
+    def __init__(self,model,Q,O,names,first,scenario,output,commanded):
         Problem.__init__(self,model,Q,Q.copy(),O,names,wrists(model,Q,O,names))
         self.output_dir=output;self.edit_first_frame=first;self.edit_last_frame=len(Q)-1
         self.indices=np.r_[0,1,2,np.arange(7,36)];self.k=len(self.indices)
@@ -33,7 +33,8 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
         self.high=np.c_[Q[:,:3]+[.08,.08,.04],np.tile(self.m.jnt_range[self.joints,1],(len(Q),1))]
         self.fingers=np.zeros(self.k,dtype=bool);self.active_variables=np.ones(self.k,dtype=bool)
         self.velocity_limit=np.r_[np.full(3,.3),np.full(29,7.2)];self.tracking_clearance=NativeTrackingClearance(self,scenario)
-        self.wrist_cache={};self.opening=model.clip.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(Q)])[0]
+        self.wrist_cache={};self.opening,self.departure=model.clip['contact_release_evidence']['finger_opening_interval_frames']
+        self.commanded=commanded;self.grasp=model.clip['retained_native_grasp'];self.anchor_time=self.grasp['anchor_time_s']
 
     def spatial(self,body,point=None):return Problem.spatial(self,body,point)
     def add_dense(self,Q):return Problem.add_dense(self,Q)
@@ -51,9 +52,17 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
     def source_wrists(self,i,u):
         key=(i,u)
         if key not in self.wrist_cache:
-            if u:Problem.dense_pose(self,self.seed,i,u)
-            else:self.model.pose(self.seed[i],self.objects[i],self.names,collisions=False)
-            self.wrist_cache[key]={self.m.body(s+'_wrist_yaw_link').id:(self.d.xpos[self.m.body(s+'_wrist_yaw_link').id].copy(),self.d.xmat[self.m.body(s+'_wrist_yaw_link').id].reshape(3,3).copy()) for s in self.model.clip['active_hands']}
+            stamp=(i+u)/30
+            if u:Problem.dense_pose(self,self.commanded,i,u)
+            else:self.model.pose(self.commanded[i],self.objects[i],self.names,collisions=False)
+            targets={self.m.body(s+'_wrist_yaw_link').id:(self.d.xpos[self.m.body(s+'_wrist_yaw_link').id].copy(),self.d.xmat[self.m.body(s+'_wrist_yaw_link').id].reshape(3,3).copy()) for s in self.model.clip['active_hands']}
+            if stamp>self.anchor_time:
+                obj=(1-u)*self.objects[i]+u*self.objects[min(i+1,len(self.seed)-1)];basis=self.objrot(stamp).as_matrix();release=smooth((stamp-self.opening/30)/max((self.departure-self.opening)/30,1/30))
+                for side,r in self.grasp['source_wrist_relation_to_reference_object'].items():
+                    b=self.m.body(side+'_wrist_yaw_link').id;p,B=targets[b]
+                    desired=self.model.R.T@(obj[:3]+basis@np.array(r['position_object'])-self.model.t);want=self.model.R.T@basis@np.array(r['rotation_object'])
+                    targets[b]=((1-release)*desired+release*p,Rotation.from_rotvec(release*Rotation.from_matrix(B@want.T).as_rotvec()).as_matrix()@want)
+            self.wrist_cache[key]=targets
         return self.wrist_cache[key]
 
     def hard_task_rows(self,Q,first,last,jacobian=False):
@@ -82,13 +91,17 @@ def main():
     raw_report=a.probe/'report.json';raw=json.loads(raw_report.read_text());assert raw['complete'] and not raw['policy_evaluated']
     case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data];file=a.probe/a.case_data;assert digest(file)==case['data_sha256']==evidence['source_data_sha256']
     assert case['profile']['playback_rate']==1. and case['profile']['parameters'][6:]==[0.,0.]
-    model=RegisteredModel(refs,c);clock,Q,O,names=model.load();motor=Q[:,36:].copy()
+    model=RegisteredModel(refs,c);clock,Q,O,names=model.load()
+    native_assets=Path(raw['assets_path']);assert digest(native_assets)==raw['assets_sha256'];original_refs=Path(json.loads(native_assets.read_text())['reference_dir']);original_clip=next(v for v in json.loads((original_refs/'manifest.json').read_text())['clips'] if v['clip']==a.clip)
+    original_file=original_refs/original_clip['reference'];assert digest(original_file)==case['reference_sha256']
+    with np.load(original_file) as z:
+        np.testing.assert_array_equal(clock,z['time']);np.testing.assert_array_equal(O,z['object_pose_wxyz']);motor=z['finger_joint_positions'].copy();commanded=np.c_[z['root_pose_wxyz'],z['body_joint_positions'],motor]
     with np.load(file) as z:
         t=z['time'].copy();actual=z['object_pose_wxyz'].copy();fingers=z['qpos'][:,36:].copy();forces=np.linalg.norm(z['object_hand_force'],axis=-1)
     contact=np.ones(len(t),dtype=bool)
     for side in c['active_hands']:contact&=forces[:,[j for j,n in enumerate(raw['contact_filter_bodies']) if n.startswith(side+'_')]].sum(-1)>.1
     acquired=np.flatnonzero(contact&(actual[:,2]-actual[0,2]>.01));assert len(acquired)>3
-    first=int(np.ceil(t[acquired[0]]*30));anchor_index=int(np.argmin(abs(t-anchor)));assert abs(t[anchor_index]-anchor)<1e-6
+    first=int(round(anchor*30))+1;anchor_index=int(np.argmin(abs(t-anchor)));assert abs(t[anchor_index]-anchor)<1e-6 and contact[anchor_index]
     opening,departure=c['contact_release_evidence']['finger_opening_interval_frames'];blend=smooth((clock-opening/30)/max((departure-opening)/30,1/30))
     measured=np.stack([np.interp(clock,t,fingers[:,j]) for j in range(14)],-1);physical=measured.copy();held=fingers[anchor_index]
     later=clock>anchor;physical[later]=(1-blend[later,None])*held+blend[later,None]*measured[later]
@@ -103,13 +116,13 @@ def main():
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
     scenario=a.output/'nearby_object_scenario.npz';np.savez(scenario,time=clock,finger_error=np.zeros_like(physical),finger_names=np.array(names[29:]),object_position_error_world=error,object_rotation_error_wxyz=Rotation.from_rotvec(delta).as_quat()[:,[3,0,1,2]])
     spec=dict(path=str(scenario.resolve()),sha256=digest(scenario),source_reference_sha256=c['reference_sha256'],source_data=str(file.resolve()),source_data_sha256=digest(file),source_report_sha256=digest(raw_report),object_guard_until_s=0.,object_guard_after_s=1e9,method='Measured nearby acquisition prefix; last safe error held through transport and faded during release. Never a changed object reference.')
-    problem=SupportedCarryProblem(model,Q,O,names,first,spec,a.output);problem.add_dense(Q);problem.add_collisions(Q);history=[];result=problem.refine_windows(Q.copy(),history)
+    problem=SupportedCarryProblem(model,Q,O,names,first,spec,a.output,commanded);problem.add_dense(Q);problem.add_collisions(Q);history=[];result=problem.refine_windows(Q.copy(),history)
     np.testing.assert_array_equal(result[:first],source[:first]);np.testing.assert_array_equal(result[:,3:7],source[:,3:7]);np.testing.assert_array_equal(result[:,36:],physical)
     metrics={};cases=[]
     for label,V in [('parent',source),('candidate',result)]:
         metrics[label]=audit(model,clock,V,O,names,True);path=states/(a.clip+'_'+label+'.npz');np.savez(path,time=clock,qpos=V,object_pose_wxyz=O,joint_names=np.array(names));cases.append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=path.name,data_sha256=digest(path),kinematic_calibration=c['kinematic_calibration'],termination=['Supported body trajectory proposal; no physical pickup claim']))
     with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
-    data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_physical_joint_positions=physical);np.testing.assert_array_equal(data['finger_joint_positions'],motor)
+    data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_physical_joint_positions=physical,finger_joint_positions=motor)
     new=copy.deepcopy(manifest);revision=dict(method=__doc__,source_assets_sha256=digest(a.assets),source_case_sha256=digest(file),safe_anchor_time_s=anchor,first_edit_frame=first,root_displacement_bounds_m=[[-.08,-.08,-.06],[.08,.08,.04]],maximum_root_displacement_m=float(np.linalg.norm(result[:,:3]-source[:,:3],axis=1).max()),scene_and_object_fixed=True,motor_commands_bitwise_fixed=True,hand_profile=case['profile'],clearance_scenario=spec,training_gate_passed=False)
     for v in new['clips']:
         target=outrefs/v['reference']
