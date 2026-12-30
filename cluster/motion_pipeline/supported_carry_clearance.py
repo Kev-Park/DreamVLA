@@ -10,6 +10,7 @@ import argparse,copy,json,time
 from pathlib import Path
 import numpy as np
 import mujoco as mj
+from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation,Slerp
 from .reference_diagnostics import RegisteredModel,digest
 from .repair_reference_support import wrists
@@ -81,6 +82,27 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
                 else:rows.append(np.r_[100*(self.d.xpos[b]-p),10*Rotation.from_matrix(B@self.d.xmat[b].reshape(3,3).T).as_rotvec()])
         return np.vstack(rows) if jacobian else np.concatenate(rows)
 
+    def restore_supported_targets(self,Q):
+        """Make endpoint support/reach feasible before local clearance windows."""
+        maximum_position=maximum_angle=0.
+        for i in range(self.edit_first_frame,len(Q)):
+            targets={**self.anchor,**self.source_wrists(i,0.)};prior=Q[i,self.indices].copy()
+            lo=np.maximum(self.low[i],Q[i-1,self.indices]-self.velocity_limit/30);hi=np.minimum(self.high[i],Q[i-1,self.indices]+self.velocity_limit/30);assert (lo<hi).all()
+            def value(v,jac=False):
+                self.pose(v,i);out=[]
+                for b,(p,B) in targets.items():
+                    if jac:
+                        P,A=self.spatial(b);out.extend([1000*P,-100*A])
+                    else:out.extend([1000*(self.d.xpos[b]-p),100*Rotation.from_matrix(B@self.d.xmat[b].reshape(3,3).T).as_rotvec()])
+                weight=np.r_[np.full(3,.1),np.full(29,.01)]
+                out.append(np.diag(weight) if jac else weight*(v-prior));return np.vstack(out) if jac else np.concatenate(out)
+            fit=least_squares(value,np.clip(prior,lo+1e-9,hi-1e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=100,ftol=1e-10,xtol=1e-10,gtol=1e-10)
+            Q[i,self.indices]=fit.x;value(fit.x)
+            for b,(p,B) in targets.items():
+                maximum_position=max(maximum_position,float(np.linalg.norm(self.d.xpos[b]-p)));maximum_angle=max(maximum_angle,float(Rotation.from_matrix(B@self.d.xmat[b].reshape(3,3).T).magnitude()))
+            if i%30==0:print('SUPPORTED_TARGET_RESTORE',i,maximum_position,maximum_angle,flush=True)
+        return Q,dict(maximum_support_or_wrist_position_error_m=maximum_position,maximum_orientation_error_rad=maximum_angle,scope='Endpoint feasibility seed, not a swept collision or pickup certificate')
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -116,14 +138,15 @@ def main():
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
     scenario=a.output/'nearby_object_scenario.npz';np.savez(scenario,time=clock,finger_error=np.zeros_like(physical),finger_names=np.array(names[29:]),object_position_error_world=error,object_rotation_error_wxyz=Rotation.from_rotvec(delta).as_quat()[:,[3,0,1,2]])
     spec=dict(path=str(scenario.resolve()),sha256=digest(scenario),source_reference_sha256=c['reference_sha256'],source_data=str(file.resolve()),source_data_sha256=digest(file),source_report_sha256=digest(raw_report),object_guard_until_s=0.,object_guard_after_s=1e9,method='Measured nearby acquisition prefix; last safe error held through transport and faded during release. Never a changed object reference.')
-    problem=SupportedCarryProblem(model,Q,O,names,first,spec,a.output,commanded);problem.add_dense(Q);problem.add_collisions(Q);history=[];result=problem.refine_windows(Q.copy(),history)
+    problem=SupportedCarryProblem(model,Q,O,names,first,spec,a.output,commanded);initial,initial_report=problem.restore_supported_targets(Q.copy());np.savez(a.output/'supported_target_seed.npz',time=clock,qpos=initial,object_pose_wxyz=O,joint_names=np.array(names));print('SUPPORTED_TARGETS_RESTORED',initial_report,flush=True)
+    problem.add_dense(initial);problem.add_collisions(initial);history=[dict(supported_target_restoration=initial_report)];result=problem.refine_windows(initial.copy(),history)
     np.testing.assert_array_equal(result[:first],source[:first]);np.testing.assert_array_equal(result[:,3:7],source[:,3:7]);np.testing.assert_array_equal(result[:,36:],physical)
     metrics={};cases=[]
     for label,V in [('parent',source),('candidate',result)]:
         metrics[label]=audit(model,clock,V,O,names,True);path=states/(a.clip+'_'+label+'.npz');np.savez(path,time=clock,qpos=V,object_pose_wxyz=O,joint_names=np.array(names));cases.append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=path.name,data_sha256=digest(path),kinematic_calibration=c['kinematic_calibration'],termination=['Supported body trajectory proposal; no physical pickup claim']))
     with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
     data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_physical_joint_positions=physical,finger_joint_positions=motor)
-    new=copy.deepcopy(manifest);revision=dict(method=__doc__,source_assets_sha256=digest(a.assets),source_case_sha256=digest(file),safe_anchor_time_s=anchor,first_edit_frame=first,root_displacement_bounds_m=[[-.08,-.08,-.06],[.08,.08,.04]],maximum_root_displacement_m=float(np.linalg.norm(result[:,:3]-source[:,:3],axis=1).max()),scene_and_object_fixed=True,motor_commands_bitwise_fixed=True,hand_profile=case['profile'],clearance_scenario=spec,training_gate_passed=False)
+    new=copy.deepcopy(manifest);revision=dict(method=__doc__,source_assets_sha256=digest(a.assets),source_case_sha256=digest(file),source_original_motor_reference=str(original_file.resolve()),source_original_motor_reference_sha256=digest(original_file),safe_anchor_time_s=anchor,first_edit_frame=first,root_displacement_bounds_m=[[-.08,-.08,-.06],[.08,.08,.04]],maximum_root_displacement_m=float(np.linalg.norm(result[:,:3]-source[:,:3],axis=1).max()),scene_and_object_fixed=True,original_native_motor_commands_bitwise_preserved=True,hand_profile=case['profile'],clearance_scenario=spec,training_gate_passed=False)
     for v in new['clips']:
         target=outrefs/v['reference']
         if v['clip']!=a.clip:target.symlink_to((refs/v['reference']).resolve());continue
