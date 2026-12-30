@@ -36,7 +36,9 @@ def main():
     def reference(clock,with_closure=False):
         clock=np.minimum(clock,t[-1]);result=np.stack([np.interp(clock,t,base[:,j]) for j in range(14)],-1)
         blend=smooth((clock-(start-duration))/duration) if profile['ramp'] else np.ones_like(clock)
-        lo,hi=np.array(c['contact_release_evidence']['finger_opening_interval_frames'])/30;blend*=1-smooth((clock-lo)/(hi-lo))
+        release=c.get('contact_release_evidence',{}).get('finger_opening_interval_frames')
+        lo,hi=np.array(release)/30 if release else (float(t[-1])+1e6,float(t[-1])+1e6+1.)
+        blend*=1-smooth((clock-lo)/(hi-lo))
         result+=scale*blend[:,None]*bias
         if with_closure:
             closure_start=c['contact_interval'][0]/30+profile.get('closure_time_offset_s',profile['time_offset_s']);closure_duration=profile.get('closure_ramp_duration_s',duration)
@@ -45,7 +47,8 @@ def main():
             result+=np.clip(closure_blend[:,None]*controls[None,:6],-.24975,.24975)@basis
         return result
     with np.load(trace) as z:
-        reconstructed=reference(z['time']);error=float(abs(reconstructed-z['finger_controller_reference']).max());assert error<3e-5,('Native reference reconstruction mismatch',error)
+        reconstructed=reference(z['time']);error=float(abs(reconstructed-z['finger_controller_reference']).max()) if 'finger_controller_reference' in z else None
+        if error is not None:assert error<3e-5,('Native reference reconstruction mismatch',error)
         requested=reference(z['time'],True);target_error=float(abs(np.clip(requested,lower,upper)-z['finger_target']).max());assert target_error<3e-5,('Native target reconstruction mismatch',target_error)
         materialized=reference(t,True);sampled=np.stack([np.interp(z['time'],t,materialized[:,j]) for j in range(14)],-1);interpolation_error=float(abs(sampled-requested).max())
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';outrefs.mkdir();new=copy.deepcopy(manifest)
@@ -53,8 +56,9 @@ def main():
     for v in new['clips']:
         target=outrefs/v['reference']
         if v['clip']!=a.clip:target.symlink_to((refs/v['reference']).resolve());continue
+        data.setdefault('finger_physical_joint_positions',base.copy())
         data['finger_joint_positions']=materialized;np.savez(target,**data);v.update(reference_sha256=digest(target),materialized_contact_preload=record)
-        v['finger_motor_reference']['materialized_contact_preload']=record
+        v.setdefault('finger_motor_reference',dict(method='Motor references materialized from an attributed native closure proposal',physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions'))['materialized_contact_preload']=record
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(outrefs.resolve());b['pickup_probe']=dict(profiles=[dict(label='materialized_contact_preload_repeat'+str(i),parameters=[0.]*8,ramp=False,playback_rate=1.) for i in range(8)])
     if 'diagnostic_preload_timing_probe' in b:b['previous_diagnostic_preload_timing_probe']=b.pop('diagnostic_preload_timing_probe')
     (a.output/'bundle.json').write_text(json.dumps(b,indent=2));(a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,materialized_contact_preload=record),indent=2));print('PROBE_MOTOR_REFERENCE_MATERIALIZED',a.clip,error,interpolation_error,flush=True)

@@ -1,0 +1,8 @@
+[
+ {"clip":"clip01","probe":"pickup_tracking_candidate01_physics_20261230/pickup","case_data":"clip01_profile5_iteration0.npz"},
+ {"clip":"clip02","probe":"pickup_measured02_approach_native_v3_20261230/pickup","case_data":"clip02_profile5_iteration0.npz"},
+ {"clip":"clip03","probe":"pickup_held_grip03_cleared_native_20261230/pickup","case_data":"clip03_profile6_iteration0.npz"},
+ {"clip":"clip04","probe":"pickup_held_grip04_passive_final_native_20261230/pickup","case_data":"clip04_profile1_iteration0.npz"},
+ {"clip":"clip05","probe":"pickup_native_sep05_native_v2_20261230/pickup","case_data":"clip05_profile14_iteration0.npz"},
+ {"clip":"clip06","probe":"pickup_robust_grip06_preload_timing_native_20261230/pickup","case_data":"clip06_profile4_iteration0.npz"}
+]
