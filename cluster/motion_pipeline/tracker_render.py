@@ -28,7 +28,7 @@ def pose_at(time,poses,clock):
     rotation=Slerp(time,Rotation.from_quat(poses[:,[4,5,6,3]]))(clock).as_quat()[:,[3,0,1,2]]
     return np.c_[position,rotation]
 
-def overlay_reference(image,model,data,R,t,position,axes,K):
+def overlay_reference(image,model,data,R,t,position,axes,K,*,measured_object_only=False):
     """X-ray joint-chain overlay, projected from the registered reference FK."""
     root=model.body("pelvis").id
     def belongs(body,owner):
@@ -49,7 +49,7 @@ def overlay_reference(image,model,data,R,t,position,axes,K):
             if ok:cv2.line(layer,u,v,color,2,cv2.LINE_AA)
     for body in range(1,model.nbody):
         parent=int(model.body_parentid[body])
-        if belongs(body,root) and belongs(parent,root):line(camera[parent],camera[body],(40,245,60))
+        if not measured_object_only and belongs(body,root) and belongs(parent,root):line(camera[parent],camera[body],(40,245,60))
     # A reference-oriented object bounding box, distinct from the measured object.
     owner=model.body("demo_object").id
     geoms=[g for g in range(model.ngeom) if belongs(int(model.geom_bodyid[g]),owner) and (model.geom_contype[g] or model.geom_conaffinity[g])]
@@ -66,7 +66,7 @@ def overlay_reference(image,model,data,R,t,position,axes,K):
     box=(box-position)@axes
     for i in range(8):
         for j in range(i+1,8):
-            if np.count_nonzero(signs[i]!=signs[j])==1:line(box[i],box[j],(255,220,30))
+            if np.count_nonzero(signs[i]!=signs[j])==1:line(box[i],box[j],(40,150,255) if measured_object_only else (255,220,30))
     return cv2.addWeighted(image,.35,layer,.65,0)
 
 def main():
@@ -78,7 +78,7 @@ def main():
         renderer_source_sha256=digest(__file__),
         method="Measured Isaac states replayed with joint interpolation and quaternion SLERP for 30-Hz visualization only",
         scene="Authoritative parametric-room display cache; legacy XML static visuals removed. No trajectory correction or additional dynamics.",
-        overlay="Green x-ray joint chains: paired G1 reference. Cyan box: independent reference object bounds. Solid geometry: this case's recorded or candidate state; inspect its protocol.",
+        overlay="Green x-ray joint chains: paired G1 reference. Cyan box: independent reference object bounds. Orange box and solid geometry: this case's recorded or candidate state. Dark crate surfaces can be hard to see against the floor; the orange bounds make a dropped object explicit. Inspect its protocol.",
         success_assessed=False)
     def save():
         (args.output/"render.json").write_text(json.dumps(receipt,indent=2,allow_nan=False))
@@ -203,7 +203,8 @@ def main():
                     image=renderer.render().copy()
                     if float(image.std())<1:
                         raise ValueError("Blank reconstruction panel")
-                    panels.append(overlay_reference(cv2.cvtColor(image,cv2.COLOR_RGB2BGR),reference_model,reference,R,t,position,rotation,K))
+                    actual=overlay_reference(cv2.cvtColor(image,cv2.COLOR_RGB2BGR),m,d,R,t,position,rotation,K,measured_object_only=True)
+                    panels.append(overlay_reference(actual,reference_model,reference,R,t,position,rotation,K))
                 captions=("Source video","Replay + green G1 reference","Alternate + reference") if freeze is None else (f"Held source @ {freeze:.2f}s","Static grip fixture; prescribed body","Alternate fixture; prescribed body")
                 if case.get('review_note'):captions=(captions[0],case['review_note'],case['review_note'])
                 for panel,text in zip(panels,captions):
