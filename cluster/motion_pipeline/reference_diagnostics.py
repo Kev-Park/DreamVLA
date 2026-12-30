@@ -57,6 +57,23 @@ class RegisteredModel:
         rt = json.loads(one('replay_receipt.json').read_text())['rigid_transform']
         self.R, self.t = np.array(rt['rotation']), np.array(rt['translation'])
         self.m = mj.MjModel.from_xml_path(str(self.scene))
+        if clip.get('planning_joint_adjacency'):
+            correction=clip['planning_joint_adjacency'];assert digest(correction['path'])==correction['sha256']
+            evidence=json.loads(Path(correction['path']).read_text())
+            assert evidence['source_scene_sha256']==digest(self.scene)
+            assert evidence['native_robot_sha256']==digest(evidence['native_robot'])
+            native=json.loads(Path(clip['kinematic_calibration']['path']).read_text())['robot_usd']
+            assert Path(native).resolve()==Path(evidence['native_robot']).resolve()
+            spec=mj.MjSpec.from_file(str(self.scene))
+            for pair in evidence['virtual_marker_joint_pairs']:
+                marker,foot=pair['bodies'];body=self.m.body(marker).id;side=marker.split('_')[0]
+                assert marker in [side+'_ankle_intermediate_1_link',side+'_ankle_intermediate_2_link'] and foot==side+'_ankle_roll_link'
+                assert self.m.body_jntnum[body]==0 and self.m.body(self.m.body_parentid[body]).name==side+'_knee_link'
+                geoms=[g for g in range(self.m.ngeom) if self.m.geom_bodyid[g]==body]
+                assert geoms and all(self.m.geom_type[g]==mj.mjtGeom.mjGEOM_SPHERE and abs(self.m.geom_size[g,0]-.01)<1e-8 for g in geoms)
+                assert pair['native_marker_prims']==[]
+                spec.add_exclude(bodyname1=marker,bodyname2=foot)
+            self.m=spec.compile()
         self.calibration_changes=calibrate_model(self.m,clip['kinematic_calibration']) if clip.get('kinematic_calibration') else []
         self.m.opt.disableflags = 0
         self.d = mj.MjData(self.m)
