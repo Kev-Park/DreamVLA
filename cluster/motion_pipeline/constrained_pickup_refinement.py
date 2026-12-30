@@ -80,7 +80,7 @@ class ConstrainedPickupProblem(ContactProblem):
                 # is not a grasp. Preserve required digit proximity while
                 # projecting away penetration; dynamics must still validate it.
                 for a,b in self.contact_pairs(i):
-                    gap,grad=self.gap_gradient(a,b)
+                    gap,grad=self.gap_gradient(a,b,distance_limit=10.)
                     if jacobian:
                         row=np.zeros(size)
                         if first<=i<last:row[(i-first)*self.k:(i-first+1)*self.k]=-100*grad

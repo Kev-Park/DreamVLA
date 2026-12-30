@@ -95,7 +95,11 @@ class ContactProblem(Problem):
         for side in self.model.clip['active_hands']:
             for digit in self.required_digits(side):
                 hit=self.model.gaps(self.model.hands[side][digit])
-                if hit['pair'] is None:raise ValueError('Missing contact geometry')
+                # An optimizer trial outside the 30 cm nearest-surface query
+                # is a large contact violation, not a missing asset. Retain
+                # real geometry and let constraints reject that proposal.
+                if hit['pair'] is None:hit=self.model.gaps(self.model.hands[side][digit],distance_limit=10.)
+                if hit['pair'] is None:raise ValueError('Missing contact geometry even in extended nearest-surface query')
                 pairs.append(tuple(self.m.geom(name).id for name in hit['pair']))
         return pairs
 
@@ -132,8 +136,8 @@ class ContactProblem(Problem):
         for (i,ga,gb),(_,u) in worst.items():self.pairs.add((ga,gb));self.dense.add((i,u,ga,gb))
         return len(self.dense)-before
 
-    def gap_gradient(self,ga,gb):
-        points=np.zeros(6);gap=mj.mj_geomDistance(self.m,self.d,ga,gb,.35,points)
+    def gap_gradient(self,ga,gb,distance_limit=.35):
+        points=np.zeros(6);gap=mj.mj_geomDistance(self.m,self.d,ga,gb,distance_limit,points)
         grad=np.zeros(self.k)
         if abs(gap)>1e-9:
             n=(points[3:]-points[:3])/gap
@@ -151,7 +155,7 @@ class ContactProblem(Problem):
             gap,grad=self.gap_gradient(ga,gb);margin=self.margin(ga,gb)
             rows.append(np.array([100*min(0.,gap-margin)]));jac.append((100*grad if gap<margin else np.zeros(self.k))[None,:])
         for ga,gb in self.contact_pairs(i):
-            gap,grad=self.gap_gradient(ga,gb)
+            gap,grad=self.gap_gradient(ga,gb,distance_limit=10.)
             rows.append(np.array([65*max(0.,gap-.001)]));jac.append((65*grad if gap>.001 else np.zeros(self.k))[None,:])
         from .native_grasp_contacts import skew
         for point,normal,target,want,P,A in self.contact_frames(i):

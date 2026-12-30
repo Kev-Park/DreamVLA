@@ -142,15 +142,15 @@ class RegisteredModel:
             raise ValueError('Unsupported sole collider '+str(self.m.geom(g).name))
         return (local@self.d.geom_xmat[g].reshape(3,3).T+self.d.geom_xpos[g])@self.R.T+self.t
 
-    def gaps(self,geoms):
-        best = .3; pair = None; witness = np.zeros(6)
+    def gaps(self,geoms,distance_limit=.3):
+        best = distance_limit; pair = None; witness = np.zeros(6)
         for a in geoms:
             lower = np.linalg.norm(self.d.geom_xpos[self.object_geoms]-self.d.geom_xpos[a],axis=1)
             lower -= self.m.geom_rbound[self.object_geoms]+self.m.geom_rbound[a]
             for k in np.argsort(lower):
                 if lower[k] > best:break
                 b = self.object_geoms[k];pts = np.zeros(6)
-                value = mj.mj_geomDistance(self.m,self.d,int(a),int(b),.3,pts)
+                value = mj.mj_geomDistance(self.m,self.d,int(a),int(b),distance_limit,pts)
                 if value < best:best,pair,witness = float(value),[self.m.geom(a).name,self.m.geom(b).name],pts.copy()
         return dict(gap_m=best,pair=pair,witness_world=(witness.reshape(2,3)@self.R.T+self.t).tolist() if pair else None)
 
