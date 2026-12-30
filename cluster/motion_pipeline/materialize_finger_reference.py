@@ -1,6 +1,7 @@
 """Turn a tested reference-timing/opposition hypothesis into attributed data.
 
-Body/object trajectories and inactive hands stay exact. Existing six-axis
+Body/object trajectories stay exact. Any tested inactive opposition change is
+recorded explicitly rather than silently dropped. Existing six-axis
 closure corrections remain separate virtual PD commands. No promotion occurs:
 the new physical reference needs geometry, video and fresh native validation.
 """
@@ -44,7 +45,9 @@ def main():
         out[:,0]+=values[6]*blend;out[:,7]+=values[7]*blend
         return out
     finger=reference(clock);candidate=Q.copy();candidate[:,36:]=finger
-    np.testing.assert_array_equal(candidate[:,:36],Q[:,:36]);np.testing.assert_array_equal(candidate[:,36:][:,~mask],Q[:,36:][:,~mask])
+    np.testing.assert_array_equal(candidate[:,:36],Q[:,:36])
+    inactive_change=float(abs(candidate[:,36:][:,~mask]-Q[:,36:][:,~mask]).max(initial=0.))
+    if not any(values[6:]):np.testing.assert_array_equal(candidate[:,36:][:,~mask],Q[:,36:][:,~mask])
     with np.load(source) as z:
         assert 'finger_controller_reference' in z,'Cannot independently reconstruct tested reference'
         expected=reference(z['time']);err=float(abs(expected-z['finger_controller_reference']).max())
@@ -54,7 +57,7 @@ def main():
     a.output.mkdir(parents=True,exist_ok=False);refs=a.output/'references';states=a.output/'states';refs.mkdir();states.mkdir()
     new=copy.deepcopy(manifest);evidence=dict(parent_reference_sha256=c['reference_sha256'],source_probe_report_sha256=digest(a.probe/'report.json'),source_case=case,
         finger_reference_advance_frames=advance,opposition_radians=values[6:],six_axis_virtual_correction_not_baked=values[:6],maximum_tested_reference_reconstruction_error_rad=err,
-        materialized_interpolation_difference_rad=interpolation_error,six_axis_velocity_lead_s_not_baked=profile.get('velocity_lead_s',0.),production_action_law_changed=False,requires_fresh_native_validation=True)
+        materialized_interpolation_difference_rad=interpolation_error,inactive_hand_reference_change_max_rad=inactive_change,inactive_change_reason='Exact reconstruction of the recorded opposition proposal, including an inactive hand when present; no unrecorded change',six_axis_velocity_lead_s_not_baked=profile.get('velocity_lead_s',0.),production_action_law_changed=False,requires_fresh_native_validation=True)
     for meta in new['clips']:
         dst=refs/meta['reference']
         if meta['clip']!=a.clip:dst.symlink_to((parent/meta['reference']).resolve());continue
