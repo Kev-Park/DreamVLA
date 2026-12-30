@@ -9,11 +9,15 @@ import numpy as np
 import mujoco as mj
 from .grasp import Grip,turn
 from .reference_diagnostics import RegisteredModel,digest
+from .native_hand_bounds import planning_bounds
 
 
 def generate(references,number,output):
     manifest=json.loads((references/'manifest.json').read_text());clip=manifest['clips'][number-1]
     model=RegisteredModel(references,clip);clock,Q,objects,names=model.load();index=sum(clip['contact_interval'])//2
+    if clip.get('native_hand_target_limits'):
+        joints=np.array([model.m.joint(n).id for n in names[29:]])
+        model.m.jnt_range[joints]=planning_bounds(model,names[29:])
     model.pose(Q[index],objects[index],names);raw=model.d.qpos.copy();pos=model.d.mocap_pos[model.mocap].copy();quat=model.d.mocap_quat[model.mocap].copy()
     class Adapter:
         def __init__(self):
