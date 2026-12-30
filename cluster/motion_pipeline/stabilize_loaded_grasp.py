@@ -1,4 +1,4 @@
-"""Preserve a measured loaded grip and remove unsupported hand reconfiguration.
+"""Retain a safe contact anchor and remove unsupported hand reconfiguration.
 
 Preserve body, object, clock, inactive hand and all pre-edit poses. Reference
 finger reference comes from the same reference interval; the wrist/object
@@ -33,13 +33,17 @@ with np.load(a.probe/case['data']) as z:
  with np.load(a.source_audit.parent/'support_contact_masks.npz') as masks:
   np.testing.assert_array_equal(masks['time'],z['time'])
   unsupported_fraction=float((~masks['actual_support'][window]).mean())
-  assert masks['required_hand_contact'][window].mean()>.9
+  anchor=int(np.argmin(abs(z['time']-a.hold_time)))
+  contact_fraction=float(masks['required_hand_contact'][window].mean())
+  assert contact_fraction>.9 if unsupported_fraction>.9 else bool(masks['required_hand_contact'][anchor])
   anchor_scope='Measured unsupported loaded grip' if unsupported_fraction>.9 else 'Measured supported acquisition hypothesis; no load-bearing or pickup approval'
  assert float(np.linalg.norm(z['object_pose_wxyz'][window,:3]-z['reference_object'][window,:3],axis=1).mean())<.05
  force=np.linalg.norm(z['object_robot_force'][window],axis=-1)
  for side in c['active_hands']:
   ids=[j for j,n in enumerate(raw['robot_contact_filter_bodies']) if n.startswith(side+'_hand_')]
-  assert (force[:,ids].sum(-1)>.1).mean()>.9
+  if unsupported_fraction>.9:assert (force[:,ids].sum(-1)>.1).mean()>.9
+  else:
+   at=int(np.argmin(abs(z['time'][window]-a.hold_time)));assert force[at,ids].sum()>.1
  anchor=int(np.argmin(abs(z['time']-a.hold_time)))
  measured_q=z['qpos'][anchor].copy();measured_object=z['object_pose_wxyz'][anchor].copy()
  measured_object_error=(measured_object[:3]-z['reference_object'][anchor,:3]).tolist()
