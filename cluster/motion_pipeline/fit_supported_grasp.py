@@ -36,8 +36,13 @@ def main():
         with np.load(a.resume_state) as z:
             np.testing.assert_array_equal(clock,z['time']);np.testing.assert_array_equal(O,z['object_pose_wxyz']);np.testing.assert_array_equal(names,z['joint_names']);initial=z['qpos'].copy()
         np.testing.assert_array_equal(initial[0],Q[0]);np.testing.assert_array_equal(initial[:,3:7],Q[:,3:7]);np.testing.assert_array_equal(initial[:,36:],Q[:,36:])
-        assert (initial[:,problem.indices]>=problem.low-1e-7).all() and (initial[:,problem.indices]<=problem.high+1e-7).all()
-        seed_report=dict(resumed_state=str(a.resume_state.resolve()),resumed_state_sha256=digest(a.resume_state),original_bounds_and_targets_retained=True)
+        values=initial[:,problem.indices];snapped=np.clip(values,problem.low,problem.high);excess=abs(snapped-values)
+        # A prior sparse QP checkpoint can be a few microradians outside an
+        # exact limit at its solver tolerance. Restore the actual bound before
+        # continuing; do not enlarge bounds or inherit its acceptance.
+        assert excess[:,:3].max()<1e-6 and excess[:,3:].max()<5e-5
+        initial[:,problem.indices]=snapped
+        seed_report=dict(resumed_state=str(a.resume_state.resolve()),resumed_state_sha256=digest(a.resume_state),original_bounds_and_targets_retained=True,maximum_numerical_bound_restoration_m=float(excess[:,:3].max()),maximum_numerical_bound_restoration_rad=float(excess[:,3:].max()))
     else:initial,seed_report=problem.restore_supported_targets(Q.copy())
     history=[dict(endpoint_restoration=seed_report)]
     np.savez(a.output/'supported_target_seed.npz',time=clock,qpos=initial,object_pose_wxyz=O,joint_names=np.array(names));print('SUPPORTED_GRASP_TARGETS',seed_report,flush=True)
