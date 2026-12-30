@@ -47,8 +47,8 @@ if dense is not None:
  assert not c.get('finger_motor_reference'),'Restore physical references before motor export'
  bounds_f=planning_bounds(model,names[29:]);desired=np.clip(dense['finger_physical_target'],bounds_f[:,0],bounds_f[:,1])
  mask=np.array([any(n.startswith(s+'_') for s in c['active_hands']) for n in names[29:]])
- Q[first:last+1,36+np.flatnonzero(mask)]=desired[first:last+1,mask]
- finger_revision=dict(from_dense_physical_targets=True,native_bounds_applied=True,interval_frames=[first,last],maximum_change_rad=float(abs(Q[:,36:]-source[:,36:]).max()))
+ Q[:,36+np.flatnonzero(mask)]=desired[:,mask]
+ finger_revision=dict(from_dense_physical_targets=True,native_bounds_applied=True,interval_frames=[0,len(Q)-1],maximum_change_rad=float(abs(Q[:,36:]-source[:,36:]).max()),complete_opening_curve_restored=True)
 allow_waist=any(n.startswith('waist_') for n in c.get('local_repair_dofs',[]))
 cols=np.array([7+j for j,n in enumerate(names) if (any(n.startswith(s+'_') for s in relative) and any(k in n for k in ['shoulder','elbow','wrist'])) or (allow_waist and n.startswith('waist_'))])
 joints=np.array([model.m.joint(names[j-7]).id for j in cols]);dofs=model.m.jnt_dofadr[joints];bounds=model.m.jnt_range[joints]
@@ -78,7 +78,7 @@ for i in range(first,last+1):
  for b,(position,basis) in goals.items():
   maximum_position=max(maximum_position,float(np.linalg.norm(model.d.xpos[b]-position)))
   maximum_angle=max(maximum_angle,float(Rotation.from_matrix(basis@model.d.xmat[b].reshape(3,3).T).magnitude()))
-np.testing.assert_array_equal(Q[:first],source[:first]);np.testing.assert_array_equal(Q[last+1:],source[last+1:]);np.testing.assert_array_equal(Q[:,:7],source[:,:7])
+np.testing.assert_array_equal(Q[:first,:36],source[:first,:36]);np.testing.assert_array_equal(Q[last+1:,:36],source[last+1:,:36]);np.testing.assert_array_equal(Q[:,:7],source[:,:7])
 if finger_revision is None:np.testing.assert_array_equal(Q[:,36:],source[:,36:])
 a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir();metrics={}
 for label,V in [('parent',source),('candidate',Q)]:
