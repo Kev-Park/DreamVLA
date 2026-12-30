@@ -15,6 +15,19 @@ def oriented_box(points):
     points=np.asarray(points,dtype=float)
     if points.shape!=(8,3):return None
     center=points.mean(0);span=float(np.linalg.norm(np.ptp(points,axis=0)));tol=max(1e-6,span*2e-6);best=None
+    def consider(B):
+        nonlocal best
+        B=B.copy()
+        if np.linalg.det(B)<0:B[:,0]*=-1
+        local=(points-center)@B;low,high=local.min(0),local.max(0);half=(high-low)/2;origin=center+B@((low+high)/2)
+        corners=np.array(list(product([-1.,1.],repeat=3)))*half@B.T+origin
+        distances=np.linalg.norm(corners[:,None,:]-points[None,:,:],axis=-1)
+        error=max(float(distances.min(0).max()),float(distances.min(1).max()))
+        if error<=tol and (best is None or error<best[3]):best=(origin,half,B,error)
+    consider(np.eye(3))
+    # Long-axis evidence avoids amplifying micrometre vertex noise along a very
+    # thin edge into a rotation of an otherwise rectangular tabletop.
+    consider(np.linalg.svd(points-center,full_matrices=False)[2].T)
     edges=points[1:]-points[0]
     for ids in combinations(range(7),3):
         E=edges[list(ids)].T;length=np.linalg.norm(E,axis=0)
@@ -22,12 +35,7 @@ def oriented_box(points):
         B=E/length
         if np.max(abs(B.T@B-np.eye(3)))>1e-3:continue
         U,_,V=np.linalg.svd(B);B=U@V
-        if np.linalg.det(B)<0:B[:,0]*=-1
-        local=(points-center)@B;half=(local.max(0)-local.min(0))/2
-        corners=np.array(list(product([-1.,1.],repeat=3)))*half@B.T+center
-        distances=np.linalg.norm(corners[:,None,:]-points[None,:,:],axis=-1)
-        error=max(float(distances.min(0).max()),float(distances.min(1).max()))
-        if error<=tol and (best is None or error<best[3]):best=(center,half,B,error)
+        consider(B)
     return best
 
 
