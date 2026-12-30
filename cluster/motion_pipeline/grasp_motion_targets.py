@@ -21,6 +21,7 @@ def main():
     manifest=json.loads((a.references/'manifest.json').read_text());clip=next(c for c in manifest['clips'] if c['clip']==f'clip{a.clip:02}');model=RegisteredModel(a.references,clip);clock,Q,objects,names=model.load()
     report=json.loads((a.search/'report.json').read_text());assert report['complete'];case=next(c for c in report['cases'] if c['clip']==clip['clip']);assert case.get('geometry',{}).get('valid',True)
     native=a.search/case['data'];assert digest(native)==case['data_sha256']
+    case=dict(case,data=str(native.resolve()))
     with np.load(native) as z:
         held=z['qpos'][-1].copy();held_object=z['object_pose_wxyz'][-1].copy();finger_physical=np.median(z['qpos'][-10:,36:],axis=0);finger_command=z['finger_target'].copy()
         np.testing.assert_array_equal(z['joint_names'],np.array(names))
