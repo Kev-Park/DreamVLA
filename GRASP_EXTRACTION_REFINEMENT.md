@@ -58,6 +58,13 @@ Reject worsening optimizer steps. Audit intermediate interpolation independently
 including newly discovered unsafe times, rather than accepting convergence as
 proof. Keep rejected drafts, parentage and the reason for each change.
 
+Check whether a blocking contact is controllable by the allowed joints. For
+example, an object/pelvis intersection has zero arm-joint clearance derivative;
+more arm windows cannot remove it. An attributed minimum constant body-placement
+proposal can address that obstruction, followed by arm refitting and complete
+support/clearance checks. Escalate a documented unresolved reach failure to the
+next level of the hierarchy rather than repeatedly fitting the same frozen torso.
+
 ## Use physics feedback without disguising it
 
 Replay the complete approach, acquisition, transport and release with a freely
@@ -72,6 +79,13 @@ existing closure controls and timing can test a hypothesis, but must be ranked
 on full replays. Static retention and a low average position error can hide
 knockdowns, loss of contact or a failed release. Recheck incumbents and numerical
 sensitivity; one lucky contact trace is insufficient.
+
+When measured finger motion differs enough from the plan to hit geometry,
+attribute the time-varying error to its exact parent and control proposal. Use
+that error as an additional clearance scenario in the next local optimization:
+robot/self and robot/room throughout, and object clearance before acquisition.
+Retain the nominal checks and intended grasp contacts. This is a local prediction;
+only a new native replay can establish whether the correction worked.
 
 The current probe externally prescribes the root and body while simulating hands
 and object. It tests manipulation under ideal body tracking, **not free-body

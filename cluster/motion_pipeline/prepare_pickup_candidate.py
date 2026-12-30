@@ -23,6 +23,8 @@ for c in physics['clips']:
   finger_speed=float(abs(np.diff(z['qpos'][:,36:],axis=0)/np.diff(z['time'])[:,None]).max())
  good=(m['collision_240hz']['maximum_depth_m']<=1e-6 and finger_speed<=3. and
        max(v['maximum_xy_displacement_from_initial_m'] for v in m['feet'].values())<.001)
+ prediction=d.get('native_tracking_clearance_prediction')
+ if prediction:good=good and prediction['maximum_depth_m']<=1e-6 and prediction['bad_intervals']==0
  if good:(selection/c['clip']).symlink_to(worker.resolve(),target_is_directory=True);passed.append(c['clip'])
  else:rejected.append(dict(clip=c['clip'],maximum_depth_m=m['collision_240hz']['maximum_depth_m'],finger_speed_rad_s=finger_speed))
 if not passed:raise ValueError('No completed worker passes the geometric screen; no native test is staged')
