@@ -121,6 +121,13 @@ class ContactProblem(Problem):
                         rotation=Rotation.from_rotvec(u*Rotation.from_matrix(want@B.T).as_rotvec()).as_matrix()@B
                         self.targets[side][i]=((1-u)*p+u*desired,rotation)
                 self.wrist_weight=100.;self.orientation_weight=5.
+                if self.grasp_lock.get('evidence',{}).get('relation_basis','').startswith('Native loaded wrist'):
+                    # A newly measured grip replaces the prior geometric grip
+                    # hypothesis. Keeping its old point/normal templates can
+                    # pull the observed, load-bearing hand back to a different
+                    # rail face while the wrist target asks it to stay loaded.
+                    self.contact_templates=[]
+                    self.contact_evidence=dict(method='Measured loaded wrist/object relation and retained reference fingers; obsolete grasp-patch hypothesis removed',source=self.grasp_lock['evidence'])
 
     def restore_locked_grasp(self,Q):
         if self.grasp_lock:
