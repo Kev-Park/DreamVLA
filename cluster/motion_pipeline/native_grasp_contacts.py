@@ -12,6 +12,7 @@ def extract(model,names,spec):
     assert digest(path)==case['data_sha256']
     with np.load(path) as z:
         q=z['qpos'][-1];obj=z['object_pose_wxyz'][-1];np.testing.assert_array_equal(z['joint_names'],names)
+        torque=np.median(abs(z['finger_torque'][-10:]),axis=0) if 'finger_torque' in z else None
     model.pose(q,obj,names,collisions=False);O=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix();contacts=list(case.get('native_contact_guides',[]))
     for side in model.clip['active_hands']:
         for digit in ['thumb','index','middle','palm']:
@@ -31,6 +32,19 @@ def extract(model,names,spec):
             contacts.append(dict(side=side,digit=digit,body=model.m.body(body).name,hand_point_body=(B.T@(points[0]-position)).tolist(),
                 normal_body=(B.T@normal).tolist(),object_point=(O.T@(points[1]-obj[:3])).tolist(),normal_object=(O.T@normal).tolist(),native_gap_m=g['gap_m']))
     minimum=1 if len(model.clip['active_hands'])==2 else 2
+    if torque is not None and not case.get('required_contact_digits') and not case.get('native_contact_guides'):
+        # A static fixture can put unused digits near a rail. Do not turn every
+        # nearby surface into a mandatory contact. Prefer the minimum topology
+        # supported by near-contact geometry and measured holding torque; this
+        # is only a hypothesis, never a substitute for native contact validation.
+        selected=[]
+        for side in model.clip['active_hands']:
+            options=[c for c in contacts if c['side']==side and c['digit']!='palm']
+            def load(c):
+                ids=[j for j,n in enumerate(names[29:]) if n.startswith(side+'_hand_'+c['digit']+'_')]
+                return float(np.linalg.norm(torque[ids]))
+            selected.extend(sorted(options,key=load,reverse=True)[:minimum])
+        contacts=selected
     assert all(sum(c['side']==s for c in contacts)>=minimum for s in model.clip['active_hands']), 'Insufficient native contact evidence for a grasp hypothesis'
     return contacts,dict(metadata_path=str(meta_path),metadata_sha256=digest(meta_path),native_data_path=str(path),native_data_sha256=digest(path),
         contacts=contacts,grasp_frame=meta['grasp_frame'],full_pickup_validated=False)
