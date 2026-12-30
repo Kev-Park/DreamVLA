@@ -44,7 +44,8 @@ try:
  all_contact_parts=parts+[name for name in robot_parts if name not in parts]
  cfg.scene.object.spawn.activate_contact_sensors=True
  cfg.scene.pickup_object_contacts=ContactSensorCfg(prim_path='{ENV_REGEX_NS}/Object',update_period=0.,history_length=1,
-     track_contact_points=True,filter_prim_paths_expr=['{ENV_REGEX_NS}/Robot/'+name for name in all_contact_parts])
+     track_contact_points=True,max_contact_data_count_per_prim=512,
+     filter_prim_paths_expr=['{ENV_REGEX_NS}/Robot/'+name for name in all_contact_parts])
  env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped
  robot,obj=env.scene['robot'],env.scene['object'];env.reset()
  body_names=list(env.motion_lib.joint_names);names=body_names+list(FINGER_NAMES)
