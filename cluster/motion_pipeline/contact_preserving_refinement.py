@@ -132,6 +132,7 @@ class ContactProblem(Problem):
                     # pull the observed, load-bearing hand back to a different
                     # rail face while the wrist target asks it to stay loaded.
                     self.contact_templates=[]
+                    self.measured_loaded_grip=True
                     self.contact_evidence=dict(method='Measured loaded wrist/object relation and retained reference fingers; obsolete grasp-patch hypothesis removed',source=self.grasp_lock['evidence'])
 
     def restore_locked_grasp(self,Q):
@@ -156,6 +157,7 @@ class ContactProblem(Problem):
         return [c['digit'] for c in self.contact_templates if c['side']==side] if self.contact_templates else ['thumb','index','middle']
 
     def contact_pairs(self,i):
+        if getattr(self,'measured_loaded_grip',False):return []
         if i not in self.features:return []
         pairs=[]
         for side in self.model.clip['active_hands']:
@@ -179,6 +181,7 @@ class ContactProblem(Problem):
         first,last=self.model.clip['contact_interval'];self.features={}
         if self.contact_templates:last=min(last,self.contact_end)
         for i in range(first,last+1):
+            if getattr(self,'measured_loaded_grip',False):continue
             self.model.pose(Q[i],self.objects[i],self.names,collisions=False)
             pairs=[]
             for side in self.model.clip['active_hands']:

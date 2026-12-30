@@ -52,6 +52,15 @@ for side in c['active_hands']:
  relative[side]=dict(position_object=(object_basis.T@(p-measured_object[:3])).tolist(),rotation_object=(object_basis.T@B).tolist())
 candidate=Q.copy();u=np.clip((clock[first:last+1]-clock[first])/.3,0,1);u=u*u*u*(10+u*(-15+6*u))
 candidate[np.ix_(np.arange(first,last+1),36+selected)]=(1-u[:,None])*Q[first:last+1,36:][:,selected]+u[:,None]*pose
+release=c.get('contact_release_evidence')
+if release:
+ opening,depart=release['finger_opening_interval_frames']
+ assert last==opening
+ # Join the retained loaded posture to the existing opening trajectory,
+ # preserving its timing and neutral endpoint instead of jumping back to the
+ # old loaded hand on the first opening frame.
+ v=np.clip((clock[opening:]-clock[opening])/max(clock[depart]-clock[opening],1e-9),0.,1.);v=v*v*v*(10+v*(-15+6*v))
+ candidate[np.ix_(np.arange(opening,len(Q)),36+selected)]=Q[opening:,36:][:,selected]+(1-v[:,None])*(candidate[opening,36+selected]-Q[opening,36+selected])
 np.testing.assert_array_equal(candidate[:,:36],Q[:,:36]);np.testing.assert_array_equal(candidate[:first],Q[:first])
 a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir();new=copy.deepcopy(manifest);metrics={}
 for label,T in [('parent',Q),('candidate',candidate)]:
@@ -61,7 +70,7 @@ for meta in new['clips']:
  if meta['clip']!=a.clip:file.symlink_to((refs/meta['reference']).resolve());continue
  with np.load(refs/meta['reference']) as z:arrays={k:z[k].copy() for k in z.files}
  arrays['finger_joint_positions']=candidate[:,36:];np.savez(file,**arrays);meta['reference_sha256']=digest(file)
- meta['motion_revision_interval_frames']=[first,last]
+ meta['motion_revision_interval_frames']=[first,len(Q)-1 if release else last]
  meta['grasp_posture_lock']=dict(joint_names=[names[29+j] for j in selected],interval_frames=[first,last],object_relative_wrist=relative,evidence=dict(raw_case=a.case_data,raw_data_sha256=digest(a.probe/a.case_data),hold_time_s=a.hold_time,measured_object_error_world_m=measured_object_error,relation_basis='Native loaded wrist relative to native freely simulated object; reference fingers remain separate from motor commands',reason='Preserve a demonstrated loaded grasp, and correct its tracking offset through robot motion rather than moving the independent object reference'))
  if 'native_tracking_clearance' in meta:meta.setdefault('superseded_tracking_scenarios',[]).append(meta.pop('native_tracking_clearance'))
 new.update(status='Stabilized loaded grasp; pending geometry/video/native pickup validation',training_started=False)
