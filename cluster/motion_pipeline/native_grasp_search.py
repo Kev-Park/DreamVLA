@@ -61,6 +61,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             low=np.r_[low,-.49];high=np.r_[high,7.49];means=np.c_[means,np.full(6,3.5)];means[:,6:8]=0.;std=np.c_[std,np.full(6,2.5)]
     preload=float(document.get('grasp_acquisition_settle_seconds',.7 if planner is not None and planner.pools is not None else .3));assert .2<=preload<=1.5
     rounds=12 if planner is not None and planner.pools is not None else 8
+    loaded_seed_pool=bool(planner is not None and planner.pools is not None and any(any(t.get('loaded_contact_hypothesis') for t in pool) for pool in planner.pools))
+    if loaded_seed_pool:rounds=13
     incumbent_only=bool(document.get('grasp_validate_incumbent_only',False))
     if incumbent_only:
         assert planner is not None and planner.pools is not None
@@ -86,6 +88,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             report['baseline_definition']='Measured native incumbent with exact motor references and zero extra controls when provided; otherwise first template with positive 0.20-rad closing commands. Isolated diagnostic, not a policy.'
     if incumbent_only:
         report.update(search_algorithm='Eight exact measured-incumbent repetitions per selected clip; no search.',incumbent_validation_only=True,raw_states_rate_hz=1/dt,native_link_names=list(robot.body_names))
+    elif loaded_seed_pool:
+        report.update(search_algorithm='Exact synthetic loaded-seed controls first, eight force-direction patterns, then four bounded cross-entropy rounds.',synthetic_loaded_seeds_tested_without_extra_closure=True)
     report['hold_preload']=dict(duration_s=preload,method='Physical support while fingers acquire the object; support then withdraws. Object is initialized once per trial.')
     save()
     for iteration in range(rounds):
@@ -94,10 +98,12 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             samples=np.clip(rng.normal(means[clip],std[clip],size=(8,len(low))),low,high)
             if incumbent_only:
                 samples=np.zeros((8,len(low)))
-            elif planner is not None and planner.pools is not None and iteration<8:
+            elif planner is not None and planner.pools is not None and iteration<(9 if loaded_seed_pool else 8):
                 samples=np.zeros((8,len(low)))
-                signs=np.array([1. if not iteration&(1<<j) else -1. for j in range(3)])
+                pattern=iteration-(1 if loaded_seed_pool else 0)
+                signs=np.array([1. if not pattern&(1<<j) else -1. for j in range(3)])
                 samples[:,:6]=np.tile(signs,2)*.20;samples[:,12]=np.arange(8)
+                if loaded_seed_pool and iteration==0:samples[:,:8]=0.
                 if planner.pools[clip][0].get('measured_native_incumbent'):
                     samples[0]=0. # Exact positive control, including separate screened motor targets.
             elif iteration==0:
