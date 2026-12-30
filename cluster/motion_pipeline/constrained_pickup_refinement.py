@@ -15,6 +15,13 @@ from .coupled_support_clearance import main
 class ConstrainedPickupProblem(ContactProblem):
     description=__doc__
 
+    def __init__(self,*args):
+        super().__init__(*args)
+        self.tracking_clearance=None
+        if self.model.clip.get('native_tracking_clearance'):
+            from .native_tracking_clearance import NativeTrackingClearance
+            self.tracking_clearance=NativeTrackingClearance(self,self.model.clip['native_tracking_clearance'])
+
     def gap_rows(self,Q,locations,pairs,first,last,jacobian=False):
         values=[];rows=[];size=(last-first)*self.k
         for i,u in locations:
@@ -28,6 +35,18 @@ class ConstrainedPickupProblem(ContactProblem):
                     if u and first<=i+1<last:row[(i+1-first)*self.k:(i+2-first)*self.k]+=u*grad
                     rows.append(100*row)
                 else:values.append(100*(gap-margin))
+            if self.tracking_clearance:
+                previous=self.tracking_clearance.apply(i,u)
+                for a,b in pairs:
+                    if not self.tracking_clearance.eligible(a,b):continue
+                    gap,grad=self.gap_gradient(a,b)
+                    if jacobian:
+                        row=np.zeros(size)
+                        if first<=i<last:row[(i-first)*self.k:(i-first+1)*self.k]+=(1-u)*grad
+                        if u and first<=i+1<last:row[(i+1-first)*self.k:(i+2-first)*self.k]+=u*grad
+                        rows.append(100*row)
+                    else:values.append(100*(gap-.00025))
+                self.tracking_clearance.restore(previous)
             if not u:
                 # A clear hand that never establishes opposing digit contacts
                 # is not a grasp. Preserve required digit proximity while
@@ -53,11 +72,16 @@ class ConstrainedPickupProblem(ContactProblem):
         if not hasattr(self,'critical_locations'):self.critical_locations=set()
         for step in range((len(Q)-1)*8+1):
             i=min(step//8,len(Q)-2);u=step/8-i;self.dense_pose(Q,i,u);mj.mj_collision(self.m,self.d)
-            for c in self.d.contact:
-                a,b=int(c.geom1),int(c.geom2)
-                if c.dist>=-1e-6 or 'robot' not in [self.model.kinds[a],self.model.kinds[b]]:continue
-                self.pairs.add((a,b));worst=max(worst,float(-c.dist));bad[i]=max(bad.get(i,0.),float(-c.dist))
-                self.critical_locations.add((i,float(u)))
+            for scenario in range(2 if self.tracking_clearance else 1):
+                if scenario:
+                    previous=self.tracking_clearance.apply(i,u);mj.mj_collision(self.m,self.d)
+                for c in self.d.contact:
+                    a,b=int(c.geom1),int(c.geom2)
+                    if c.dist>=-1e-6 or 'robot' not in [self.model.kinds[a],self.model.kinds[b]]:continue
+                    if scenario and not self.tracking_clearance.eligible(a,b):continue
+                    self.pairs.add((a,b));worst=max(worst,float(-c.dist));bad[i]=max(bad.get(i,0.),float(-c.dist))
+                    self.critical_locations.add((i,float(u)))
+                if scenario:self.tracking_clearance.restore(previous)
         velocity=abs(np.diff(Q[:,self.indices],axis=0))*30
         for i,excess in enumerate((velocity-self.velocity_limit).max(axis=1)):
             if excess>.005:bad[i]=max(bad.get(i,0.),float(excess)*.001)
