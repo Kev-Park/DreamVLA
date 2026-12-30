@@ -26,6 +26,13 @@ b=json.loads(a.target_assets.read_text());refs=Path(b['reference_dir']);manifest
 assert sc['active_hands']==c['active_hands'] and sc['kinematic_calibration']==c['kinematic_calibration']
 source=RegisteredModel(sr,sc);source.pose(q,obj,names);bounds=object_frame_bounds(source,obj);center=bounds.mean(0)
 target=RegisteredModel(refs,c);clock,old,O,n=target.load();assert names==n;at=c['contact_interval'][0];target_obj=O[at].copy();target.pose(old[at],target_obj,names);new_bounds=object_frame_bounds(target,target_obj);new_center=new_bounds.mean(0);scale=(new_bounds[1]-new_bounds[0])/(bounds[1]-bounds[0]);assert abs(scale-1.).max()<.05,'Different geometry requires a new grasp search'
+# A recipient acquisition frame can still rest on the global floor. The hold
+# fixture withdraws its temporary plate, but the fall-catch floor remains.
+# Raise the complete isolated pair, never the eventual task reference, so a
+# retention test actually loads the hands after that plate withdraws.
+original_target_obj=target_obj.copy()
+initial_bottom=min(float(target.vertices(g)[:,2].min()) for g in target.object_geoms)
+isolated_height_shift=max(0.,.5-initial_bottom);target_obj[2]+=isolated_height_shift
 A=Rotation.from_quat(obj[[4,5,6,3]]);B=Rotation.from_quat(target_obj[[4,5,6,3]]);goals={};regions={}
 for side in c['active_hands']:
     source.pose(q,obj,names);body=source.m.body(side+'_wrist_yaw_link').id;pw=source.R@source.d.xpos[body]+source.t;Bw=source.R@source.d.xmat[body].reshape(3,3);points=[]
@@ -46,7 +53,7 @@ for side,(position,basis) in goals.items():
     fit=least_squares(value,np.clip(prior,lo+1e-9,hi-1e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=100,ftol=1e-11,xtol=1e-11,gtol=1e-11);q[cols]=fit.x;value(fit.x);ik[side]=dict(position_error_m=float(np.linalg.norm(target.d.xpos[body]-pgoal)),orientation_error_rad=float(Rotation.from_matrix(Bgoal@target.d.xmat[body].reshape(3,3).T).magnitude()))
 assert max(v['position_error_m'] for v in ik.values())<.0005
 a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';outrefs.mkdir();new=copy.deepcopy(manifest)
-evidence=dict(method=__doc__,source_search_report_sha256=digest(a.search/'report.json'),source_case_sha256=digest(file),source_object_bounds=bounds.tolist(),target_object_bounds=new_bounds.tolist(),bound_scale=scale.tolist(),contact_region_transfer=regions,ik=ik,requires_recipient_native_grasp_and_full_pickup_validation=True)
+evidence=dict(method=__doc__,source_search_report_sha256=digest(a.search/'report.json'),source_case_sha256=digest(file),source_object_bounds=bounds.tolist(),target_object_bounds=new_bounds.tolist(),bound_scale=scale.tolist(),contact_region_transfer=regions,ik=ik,isolated_world_height_shift_m=isolated_height_shift,recipient_source_object_pose_wxyz=original_target_obj.tolist(),initial_fixture_floor_clearance_m=initial_bottom+isolated_height_shift,task_reference_unchanged=True,requires_recipient_native_grasp_and_full_pickup_validation=True)
 for v in new['clips']:
     f=refs/v['reference'];out=outrefs/v['reference']
     if v['clip']!=a.target_clip:out.symlink_to(f.resolve());continue

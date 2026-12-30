@@ -32,6 +32,16 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     from reference_diagnostics import RegisteredModel
     names=list(env.motion_lib.joint_names)+list(FINGER_NAMES)
     collision_models=[RegisteredModel(Path(document['reference_dir']),c) for c in env.motion_lib.manifest['clips']]
+    floor_clearance=[]
+    for clip,ids in enumerate(groups):
+        eid=int(ids[0]);model=collision_models[clip]
+        q=np.r_[initial['root_pos'][eid].cpu().numpy(),initial['root_rot'][eid].cpu().numpy(),fixed_joints[eid].cpu().numpy()]
+        model.pose(q,initial['object_poses'][eid].cpu().numpy(),names,collisions=False)
+        floor_clearance.append(min(float(model.vertices(g)[:,2].min()) for g in model.object_geoms))
+    screen=document.get('static_fixture_provenance',{}).get('screen_clip')
+    selected=[i for i,c in enumerate(env.motion_lib.manifest['clips']) if screen is None or c['clip']==screen]
+    assert selected and min(floor_clearance[i] for i in selected)>.15,'Isolated load screen is invalid: the global fall-catch floor can support the object. Raise the complete isolated pair; never change the task reference.'
+    report['initial_fixture_floor_clearance_m']={c['clip']:floor_clearance[i] for i,c in enumerate(env.motion_lib.manifest['clips'])}
     planner=None
     if settings:
         from native_grasp_geometry import GeometryPlanner
