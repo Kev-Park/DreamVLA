@@ -87,12 +87,22 @@ class ConstrainedPickupProblem(ContactProblem):
         def gradient(v):return weights*(v-seed)+.2*D.T@(D@v)
         constraints=[dict(type='ineq',fun=lambda v:self.gap_rows(make(v),locations,pairs,first,last),
             jac=lambda v:self.gap_rows(make(v),locations,pairs,first,last,True)),LinearConstraint(D,-scale,scale)]
+        edges=[]
+        if first:
+            A=np.zeros((self.k,len(seed)));A[:,:self.k]=np.eye(self.k)
+            center=Q[first-1,self.indices];width=self.velocity_limit/30;edges.append((A,center-width,center+width))
+        if last<len(Q):
+            A=np.zeros((self.k,len(seed)));A[:,-self.k:]=np.eye(self.k)
+            center=Q[last,self.indices];width=self.velocity_limit/30;edges.append((A,center-width,center+width))
+        constraints +=[LinearConstraint(A,lo,hi) for A,lo,hi in edges]
         lo=np.maximum(self.low[first:last].ravel(),seed-.12);hi=np.minimum(self.high[first:last].ravel(),seed+.12)
         fit=minimize(objective,seed,jac=gradient,method='SLSQP',bounds=Bounds(lo,hi),
             constraints=constraints,options=dict(maxiter=35,ftol=1e-9))
         def violation(v):
             g=constraints[0]['fun'](v)/100
-            return max(0.,float(-g.min(initial=1.))),max(0.,float((abs(D@v)-scale).max(initial=0.)))
+            rate=max(0.,float((abs(D@v)-scale).max(initial=0.)))
+            for A,lo,hi in edges:rate=max(rate,float((lo-A@v).max(initial=0.)),float((A@v-hi).max(initial=0.)))
+            return max(0.,float(-g.min(initial=1.))),rate
         before,after=violation(seed),violation(fit.x)
         accepted=after[0]<=before[0]+1e-8 and (after[0]<before[0]-1e-8 or after[1]<=before[1]+1e-8)
         if accepted:Q[first:last,self.indices]=fit.x.reshape(n,self.k)
@@ -109,10 +119,13 @@ class ConstrainedPickupProblem(ContactProblem):
         for i in range(len(Q)):
             row=self.project_frame(Q,i)
             if i%30==0:print('HARD_FRAME_PROJECTION',i,len(Q),row,flush=True)
-        best=Q.copy();best_score=(float('inf'),float('inf'));stalled=0
+        def merit(T,depth):
+            excess=np.maximum(abs(np.diff(T[:,self.indices],axis=0))*30-self.velocity_limit,0.)
+            return depth,float(excess.max(initial=0.)),float(excess.sum())
+        best=Q.copy();best_score=(float('inf'),)*3;stalled=0
         for outer in range(12):
             bad,depth=self.bad_intervals(Q)
-            score=(depth,len(bad))
+            score=merit(Q,depth)
             if score<best_score:best,best_score,stalled=Q.copy(),score,0
             else:stalled+=1
             print('HARD_WINDOW_SCAN',outer,'bad_intervals',len(bad),'maximum_depth_m',depth,flush=True)
@@ -126,7 +139,7 @@ class ConstrainedPickupProblem(ContactProblem):
                 if len(centers)>=8:break
             rows=[self.project_window(Q,i) for i in centers];history.append(dict(hard_window_round=outer,maximum_depth_m=depth,bad_intervals=len(bad),windows=rows))
         bad,depth=self.bad_intervals(Q)
-        if (depth,len(bad))>best_score:Q=best
+        if merit(Q,depth)>best_score:Q=best
         return Q
 
 
