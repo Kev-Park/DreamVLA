@@ -9,6 +9,14 @@ import torch
 from .motion_lib_base import MotionLibBase, JointNamesOrder, quaternion_to_matrix
 
 
+def finger_reference_channels(source):
+    motor = np.asarray(source["finger_joint_positions"])
+    physical = np.asarray(source.get("finger_physical_joint_positions", motor))
+    if motor.shape != (len(source["time"]), 14) or physical.shape != motor.shape or not np.isfinite(motor).all() or not np.isfinite(physical).all():
+        raise ValueError("Invalid physical/motor finger reference channels")
+    return motor, physical
+
+
 class ReconstructionMotionLib(MotionLibBase):
     fixed_scene_references = True
 
@@ -63,7 +71,7 @@ class ReconstructionMotionLib(MotionLibBase):
         chain = pk.build_chain_from_urdf(urdf)
         self.fk_chain=chain
         self.joint_names = list(JointNamesOrder)
-        fields = {k: [] for k in ("transl", "quats", "dof_pos", "finger_pos", "local_keypts",
+        fields = {k: [] for k in ("transl", "quats", "dof_pos", "finger_pos", "finger_physical_pos", "local_keypts",
                                   "global_keypts", "global_keypts_vel", "body_ang_vel", "object_poses")}
         lengths, starts, ends = [], [], []
         for source, meta in zip(self._motion_data_list, self.manifest["clips"]):
@@ -72,6 +80,7 @@ class ReconstructionMotionLib(MotionLibBase):
             time = source["time"]
             np.testing.assert_allclose(time, np.arange(len(time))/30, atol=1e-5)
             q = torch.as_tensor(source["body_joint_positions"], dtype=torch.float32)
+            motor, physical = finger_reference_channels(source)
             root = torch.as_tensor(source["root_pose_wxyz"], dtype=torch.float32)
             local = self.get_keypts(q, self.joint_names, chain)
             world = self.transform_keypts(local, root[:, 3:], root[:, :3])
@@ -80,7 +89,8 @@ class ReconstructionMotionLib(MotionLibBase):
             av[:-1] = self._matrix_to_axisangle(rotation[1:] @ rotation[:-1].transpose(-1, -2)) * 30
             av[-1] = av[-2]
             values = dict(transl=root[:, :3], quats=root[:, 3:], dof_pos=q,
-                          finger_pos=torch.as_tensor(source["finger_joint_positions"], dtype=torch.float32),
+                          finger_pos=torch.as_tensor(motor, dtype=torch.float32),
+                          finger_physical_pos=torch.as_tensor(physical, dtype=torch.float32),
                           local_keypts=local, global_keypts=world,
                           global_keypts_vel=torch.gradient(world, spacing=(1/30,), dim=(0,))[0],
                           body_ang_vel=av,
@@ -112,6 +122,12 @@ class ReconstructionMotionLib(MotionLibBase):
                                        self._motion_num_frames[motion_ids], self._motion_dt[motion_ids])
         result["finger_pos"] = torch.lerp(self.finger_pos[motion_ids, i],
                                           self.finger_pos[motion_ids, j], t.unsqueeze(-1))
+        # User-approved reward target (2026-12-30). Motor targets continue to
+        # supply observations/actuation; loaded drive deflection is not a
+        # desired physical tracking error. Old single-channel files are exact
+        # fallbacks to their existing motor targets.
+        result["finger_physical_pos"] = torch.lerp(self.finger_physical_pos[motion_ids, i],
+                                                   self.finger_physical_pos[motion_ids, j], t.unsqueeze(-1))
         frame = motion_times / self._motion_dt[motion_ids]
         result["is_closed"] = (frame >= self.switch_idxs[motion_ids]) & (frame <= self.release_idxs[motion_ids])
         return result

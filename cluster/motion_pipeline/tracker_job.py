@@ -33,6 +33,8 @@ state=dict(pid=os.getpid(),mode=args.mode,gpu=args.gpu,started=time.time(),statu
            start_ticks=Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(")",1)[1].split()[19],
            revision=subprocess.check_output(["git","rev-parse","HEAD"],cwd=repo,text=True).strip())
 if pickup_validation:state['pickup_validation']=pickup_validation
+if args.mode in ('pilot','train'):
+    state['hand_reward_reference']=dict(channel='finger_physical_pos',legacy_fallback='finger_joint_positions',user_approved='2026-12-30',hand_weight=1.,object_weight=2.,motor_observation_action_law_unchanged=True)
 def save():
     f=args.output/"job.json"
     t=f.with_suffix(".tmp")

@@ -67,7 +67,7 @@ def object_state(env):
 def hand_reward(env):
     from vla_sonic.digit_control import finger_tracking_reward
     return finger_tracking_reward(env.scene["robot"].data.joint_pos[:,finger_ids(env)],
-                                  reference(env)["finger_pos"])
+                                  reference(env)["finger_physical_pos"])
 
 
 def object_reward(env):

@@ -472,8 +472,14 @@ acceptance limit. Do not replace a visual/intersection check with a favorable
 force-only result.
 
 Separate three quantities throughout refinement: the desired physical finger
-pose, the position-drive command, and the measured physical finger pose. A
-loaded position drive can saturate, so its command-to-pose discrepancy is not a
+pose, the position-drive command, and the measured physical finger pose. The
+hand-pose tracking reward uses the physical reference, not the compensated drive
+command (user-approved on2026-12-30). Keep the motor reference for actuation and
+the existing policy observation; keep hand/object reward weights at1/2. Legacy
+single-channel files fall back exactly to their prior finger reference. This
+distinction changes the reward target deliberately and must be recorded in run
+provenance; it is not a behavior-preserving comparison with earlier training.
+A loaded position drive can saturate, so its command-to-pose discrepancy is not a
 constant kinematic offset that remains valid after a large correction. One
 bounded alternative initializes the physical path from the measured fingers,
 repairs contact geometry in short overlapping windows, and reconstructs motor
