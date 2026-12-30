@@ -1,8 +1,10 @@
-"""Remove unsupported hand reconfiguration from an observed rigid-object hold.
+"""Preserve a measured loaded grip and remove unsupported hand reconfiguration.
 
 Preserve body, object, clock, inactive hand and all pre-edit poses. Reference
-finger posture comes from a measured loaded interval of the same motion, never
-from physical joint states confused with virtual motor targets. This produces
+finger reference comes from the same reference interval; the wrist/object
+relation comes from the freely simulated loaded grasp. This can correct a
+persistent object-tracking offset by changing the robot, never the object track.
+Physical joint states are not confused with virtual motor targets. This produces
 an unapproved candidate requiring geometry, paired video and fresh physics.
 """
 import argparse,copy,json
@@ -36,15 +38,18 @@ with np.load(a.probe/case['data']) as z:
  for side in c['active_hands']:
   ids=[j for j,n in enumerate(raw['robot_contact_filter_bodies']) if n.startswith(side+'_hand_')]
   assert (force[:,ids].sum(-1)>.1).mean()>.9
+ anchor=int(np.argmin(abs(z['time']-a.hold_time)))
+ measured_q=z['qpos'][anchor].copy();measured_object=z['object_pose_wxyz'][anchor].copy()
+ measured_object_error=(measured_object[:3]-z['reference_object'][anchor,:3]).tolist()
 selected=np.array([j for j,n in enumerate(names[29:]) if any(n.startswith(s+'_') for s in c['active_hands'])]);first=int(np.searchsorted(clock,a.edit_time));last=c.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(Q)-1])[0]
 assert a.hold_time<a.edit_time and first<last
 pose=np.median(Q[abs(clock-a.hold_time)<=.1,36:][:,selected],axis=0)
-hold=int(np.argmin(abs(clock-a.hold_time)));model.pose(Q[hold],O[hold],names,collisions=False)
+model.pose(measured_q,measured_object,names,collisions=False)
 from scipy.spatial.transform import Rotation
-object_basis=Rotation.from_quat(O[hold,[4,5,6,3]]).as_matrix();relative={}
+object_basis=Rotation.from_quat(measured_object[[4,5,6,3]]).as_matrix();relative={}
 for side in c['active_hands']:
  b=model.m.body(side+'_wrist_yaw_link').id;p=model.R@model.d.xpos[b]+model.t;B=model.R@model.d.xmat[b].reshape(3,3)
- relative[side]=dict(position_object=(object_basis.T@(p-O[hold,:3])).tolist(),rotation_object=(object_basis.T@B).tolist())
+ relative[side]=dict(position_object=(object_basis.T@(p-measured_object[:3])).tolist(),rotation_object=(object_basis.T@B).tolist())
 candidate=Q.copy();u=np.clip((clock[first:last+1]-clock[first])/.3,0,1);u=u*u*u*(10+u*(-15+6*u))
 candidate[np.ix_(np.arange(first,last+1),36+selected)]=(1-u[:,None])*Q[first:last+1,36:][:,selected]+u[:,None]*pose
 np.testing.assert_array_equal(candidate[:,:36],Q[:,:36]);np.testing.assert_array_equal(candidate[:first],Q[:first])
@@ -57,7 +62,7 @@ for meta in new['clips']:
  with np.load(refs/meta['reference']) as z:arrays={k:z[k].copy() for k in z.files}
  arrays['finger_joint_positions']=candidate[:,36:];np.savez(file,**arrays);meta['reference_sha256']=digest(file)
  meta['motion_revision_interval_frames']=[first,last]
- meta['grasp_posture_lock']=dict(joint_names=[names[29+j] for j in selected],interval_frames=[first,last],object_relative_wrist=relative,evidence=dict(raw_case=a.case_data,raw_data_sha256=digest(a.probe/a.case_data),hold_time_s=a.hold_time,reason='Preserve a demonstrated loaded grasp instead of reconfiguring fingers during rigid-object carry'))
+ meta['grasp_posture_lock']=dict(joint_names=[names[29+j] for j in selected],interval_frames=[first,last],object_relative_wrist=relative,evidence=dict(raw_case=a.case_data,raw_data_sha256=digest(a.probe/a.case_data),hold_time_s=a.hold_time,measured_object_error_world_m=measured_object_error,relation_basis='Native loaded wrist relative to native freely simulated object; reference fingers remain separate from motor commands',reason='Preserve a demonstrated loaded grasp, and correct its tracking offset through robot motion rather than moving the independent object reference'))
  if 'native_tracking_clearance' in meta:meta.setdefault('superseded_tracking_scenarios',[]).append(meta.pop('native_tracking_clearance'))
 new.update(status='Stabilized loaded grasp; pending geometry/video/native pickup validation',training_started=False)
 (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));bundle['reference_dir']=str(outrefs.resolve());(a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
