@@ -136,8 +136,9 @@ try:
            finger_target_limits_rad=dict(names=list(FINGER_NAMES),lower=lower[0].cpu().tolist(),upper=upper[0].cpu().tolist()),
            physics_dt_s=dt,finger_gains={k:getattr(robot.data,k)[:,fingers].cpu().tolist() for k in ['joint_stiffness','joint_damping','joint_effort_limits']},
            gravity=list(cfg.sim.gravity),scene_collisions='Unmodified production scene and robot',
-           raw_states_rate_hz=1/dt,native_link_names=list(robot.body_names))
-  save();maximum=int(np.ceil((float((lengths/rates).max())+.75)/dt))
+           raw_states_rate_hz=1/dt,native_link_names=list(robot.body_names),
+           terminal_hold_duration_s=2.,terminal_hold_reference='Unchanged final pose and hand commands; object remains free')
+  save();maximum=int(np.ceil((float((lengths/rates).max())+2.05)/dt))
   # No env.step/reset inside replay: episode termination cannot reset the object.
   for step in range(maximum+1):
    stamp=step*dt;clock=torch.minimum(torch.full((nenv,),stamp,device=env.device)*rates,lengths)
@@ -214,7 +215,7 @@ try:
   r['articulation_kinematics_flushed_before_step']=True
   r['native_contact_separation_scope']='Minimum SDK contact separation per robot-body filter, in meters; +1 sentinel denotes no contact. Collision-stage data and post-step geometry are distinct diagnostics.'
   for eid,profile in enumerate(profiles):
-   c=manifest['clips'][int(assignment[eid])];keep=np.array([v['time']<=c['last_timestamp_s']/profile['playback_rate']+.7 for v in frames])
+   c=manifest['clips'][int(assignment[eid])];keep=np.array([v['time']<=c['last_timestamp_s']/profile['playback_rate']+2. for v in frames])
    data={key:np.stack([v[key][eid] for v in frames])[keep] for key in frames[0] if key!='time'}
    data['time']=np.array([v['time'] for v in frames])[keep];data['joint_names']=np.array(names)
    path=a.output/f"{c['clip']}_profile{int(np.flatnonzero(groups[int(assignment[eid])]==eid)[0])}_iteration{iteration}.npz";np.savez(path,**data)
@@ -238,6 +239,11 @@ try:
    body_forces=np.linalg.norm(data['object_robot_force'][:,non_grasp],axis=-1)
    row['peak_non_hand_robot_contact_force_N']=float(body_forces.max(initial=0.))
    row['non_hand_contact_body_peaks_N']={all_contact_parts[non_grasp[j]]:float(body_forces[:,j].max()) for j in range(len(non_grasp)) if body_forces[:,j].max()>.1}
+   grasp=[j for j,name in enumerate(all_contact_parts) if any(name.startswith(s+'_hand_') or name in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in c['active_hands'])]
+   other=[j for j in range(len(all_contact_parts)) if j not in grasp]
+   depth=np.maximum(0.,-data['native_contact_min_separation'])
+   row['maximum_native_hand_object_penetration_m']=float(depth[:,grasp].max(initial=0.))
+   row['maximum_native_nonhand_object_penetration_m']=float(depth[:,other].max(initial=0.))
    # A diagnostic screen, never the sole promotion criterion. Offline geometry,
    # native support/contact evidence and the video comparison are still required.
    row['numeric_pickup_screen_only']=bool(row['reference_lift_m']>.01 and row['maximum_object_lift_m']>=.8*row['reference_lift_m'] and
