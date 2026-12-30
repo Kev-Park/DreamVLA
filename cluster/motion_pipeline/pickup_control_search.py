@@ -13,23 +13,23 @@ def cost(case):
 
 def proposals(cases, manifest, iteration, count, seed):
     rng=np.random.default_rng(seed+iteration)
-    low=np.r_[np.full(6,-.24),-.45,-.45,-.25,.2]
-    high=np.r_[np.full(6,.24),.45,.45,.5,.65]
+    low=np.r_[np.full(6,-.24),-.45,-.45,-.25,.2,0.]
+    high=np.r_[np.full(6,.24),.45,.45,.5,.65,.15]
     profiles=[dict(label=f'adaptive_{iteration}_{j}',per_clip={},per_clip_timing={}) for j in range(count)]
     for clip in manifest['clips']:
         ranked=sorted([c for c in cases if c['clip']==clip['clip']],key=cost)
         elite=ranked[:min(3,len(ranked))]
         def vector(c):
             p=c['profile']
-            return np.r_[p['parameters'],p.get('time_offset_s',0.),p.get('ramp_duration_s',.65)]
+            return np.r_[p['parameters'],p.get('time_offset_s',0.),p.get('ramp_duration_s',.65),p.get('velocity_lead_s',0.)]
         values=np.array([vector(c) for c in elite]);mean=values.mean(0)
-        spread=np.maximum(values.std(0),np.r_[np.full(6,.035),.055,.055,.08,.06])
-        samples=np.clip(rng.normal(mean,spread,(count,10)),low,high)
+        spread=np.maximum(values.std(0),np.r_[np.full(6,.035),.055,.055,.08,.06,.04])
+        samples=np.clip(rng.normal(mean,spread,(count,11)),low,high)
         samples[0]=np.clip(vector(ranked[0]),low,high)
         # The incumbent retains its exact ramp behavior, including zero commands.
         for j,v in enumerate(samples):
             for side,cols,opposition in [('left',slice(0,3),6),('right',slice(3,6),7)]:
                 if side not in clip['active_hands']:v[cols]=0.;v[opposition]=0.
             profiles[j]['per_clip'][clip['clip']]=v[:8].tolist()
-            profiles[j]['per_clip_timing'][clip['clip']]=dict(time_offset_s=float(v[8]),ramp_duration_s=float(v[9]),ramp=ranked[0]['profile'].get('ramp',False) if j==0 else True)
+            profiles[j]['per_clip_timing'][clip['clip']]=dict(time_offset_s=float(v[8]),ramp_duration_s=float(v[9]),velocity_lead_s=float(v[10]),ramp=ranked[0]['profile'].get('ramp',False) if j==0 else True)
     return profiles

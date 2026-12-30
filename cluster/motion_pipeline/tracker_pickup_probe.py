@@ -65,13 +65,15 @@ try:
   for i in range(nenv):
    clip=int(assignment[i]);slot=int(np.flatnonzero(groups[clip]==i)[0]);profile=settings['profiles'][slot];timing=profile.get('per_clip_timing',{}).get(manifest['clips'][clip]['clip'],profile)
    values=profile.get('per_clip',{}).get(manifest['clips'][clip]['clip'],profile.get('parameters',[0.]*8))
-   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65)))
+   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),velocity_lead_s=timing.get('velocity_lead_s',0.)))
   offset=torch.tensor([v['parameters'][:6] for v in profiles],device=env.device)
   opposition=torch.tensor([v['parameters'][6:] for v in profiles],device=env.device)
   ramp=torch.tensor([v['ramp'] for v in profiles],device=env.device)
   starts=torch.tensor([manifest['clips'][i]['contact_interval'][0]/30 for i in assignment],device=env.device)
   starts+=torch.tensor([v['time_offset_s'] for v in profiles],device=env.device)
   durations=torch.tensor([v['ramp_duration_s'] for v in profiles],device=env.device)
+  leads=torch.tensor([v['velocity_lead_s'] for v in profiles],device=env.device)
+  assert ((leads>=0)&(leads<=.15)).all()
   if (durations<=0).any():raise ValueError('Nonpositive grasp acquisition duration')
   lengths=torch.tensor([manifest['clips'][i]['last_timestamp_s'] for i in assignment],device=env.device)
   sensor=env.scene['pickup_object_contacts'];dt=env.physics_dt;frames=[]
@@ -87,7 +89,18 @@ try:
    later=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+dt,lengths))
    u=torch.clamp((clock-(starts-durations))/durations,0.,1.);blend=u*u*u*(10+u*(-15+6*u));blend=torch.where(ramp,blend,torch.ones_like(blend))
    ref=state['finger_pos'].clone();ref[:,0]+=opposition[:,0]*blend;ref[:,7]+=opposition[:,1]*blend
-   correction=torch.atanh(torch.clamp(offset*blend[:,None]/.25,-.999,.999))
+   # Diagnostic feedforward stays within the existing six closure axes/range.
+   # It compensates actuator lag without prescribing the physical finger state
+   # or changing the stored motion, gains, policy, or production action law.
+   future=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+leads,lengths))['finger_pos']
+   from vla_sonic.digit_control import DIGIT_GROUPS
+   lead_delta=future-state['finger_pos'];feedforward=[]
+   for j,group in enumerate(DIGIT_GROUPS):
+    cols=group[1:] if j%3==0 else group
+    sign=(1. if j%3==0 else -1.)*(1. if j<3 else -1.)
+    feedforward.append(sign*lead_delta[:,list(cols)].mean(-1))
+   requested=offset*blend[:,None]+torch.stack(feedforward,-1)
+   correction=torch.atanh(torch.clamp(requested/.25,-.999,.999))
    target=closure_residual_targets(ref,correction,lower,upper)
    forces=sensor.data.force_matrix_w
    if forces is None:raise ValueError('Missing object-to-hand force filter; cannot establish pickup contact evidence')

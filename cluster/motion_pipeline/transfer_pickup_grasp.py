@@ -35,8 +35,9 @@ model=RegisteredModel(a.target_references,target);clock,Q,O,n=model.load();asser
 frame=sum(target['contact_interval'])//2;new_obj=O[frame].copy()
 rotation=Rotation.from_quat(new_obj[[4,5,6,3]])*Rotation.from_quat(obj[[4,5,6,3]]).inv()
 q[:3]=new_obj[:3]+rotation.apply(q[:3]-obj[:3]);q[3:7]=(rotation*Rotation.from_quat(q[[4,5,6,3]])).as_quat()[[3,0,1,2]]
-seed=q.copy();selected=[j for j,n in enumerate(names[29:]) if any(n.startswith(s+'_') for s in target['active_hands'])]
-columns=36+np.array(selected);joints=np.array([model.m.joint(names[29+j]).id for j in selected]);low=np.maximum(model.m.jnt_range[joints,0],q[columns]-.25);high=np.minimum(model.m.jnt_range[joints,1],q[columns]+.25)
+seed=q.copy();selected=[j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in target['active_hands']) and any(k in n for k in ['shoulder','elbow','wrist','_hand_'])]
+columns=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);low=np.maximum(model.m.jnt_range[joints,0],q[columns]-.25);high=np.minimum(model.m.jnt_range[joints,1],q[columns]+.25)
+retention=np.array([.15 if '_hand_' in names[j] else .4 for j in selected])
 def residual(v):
  probe=q.copy();probe[columns]=v;model.pose(probe,new_obj,names,collisions=False);out=[]
  for side in target['active_hands']:
@@ -44,7 +45,7 @@ def residual(v):
    gap=model.gaps(model.hands[side][digit])['gap_m']
    out.append(300*min(0.,gap-.0001))
    if digit in contact_digits[side]:out.append(150*(gap-.0002))
- return np.r_[out,.15*(v-seed[columns])]
+ return np.r_[out,retention*(v-seed[columns])]
 fit=least_squares(residual,np.clip(q[columns],low+1e-9,high-1e-9),bounds=(low,high),max_nfev=100)
 q[columns]=fit.x;model.pose(q,new_obj,names);gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in target['active_hands']}
 command=q[36:]+data['finger_target'][i]-data['qpos'][i,36:]
