@@ -235,17 +235,18 @@ Clips03/04/05. These views animate the object reference and do not prove pickup.
 
 The goal remains incomplete and training is unconditionally blocked. All paths
 below are under the remote artifact root stated above. Local evidence receipts
-are in `EMBER/out/demo_vid/residual_tracker6_20261227/`; the dashboard indexes 46
-paired runs / 146 clips. These include failed candidates, not 46 approvals.
+are in `EMBER/out/demo_vid/residual_tracker6_20261227/`; the dashboard indexes 54
+paired runs / 154 clips. These include failed candidates, not 46 approvals.
 
 | Clip | Best full-motion evidence | Remaining work |
 | --- | --- | --- |
 | 01 | Original `pickup_tracking_candidate01_physics_20261230`, case5; current audit `pickup_original01_current_audit_20261230` passes, final error 2.264cm, unwanted overlap 0.646mm; visual comparison checked | Preserve original passing reference; repeatability is limited |
 | 02 | `pickup_measured02_approach_native_v3_20261230`, case5; detailed audit passes, unsupported/contact/near-reference fractions 1.0, final error 1.630cm, unwanted 0.675mm / hand-object 0.928mm; paired native video checked | Preserve carry from frame120 exactly |
 | 03 | `pickup_held_grip03_cleared_native_20261230`, case6; `pickup_held_grip03_cleared_audit_20261230` passes, unsupported/contact/near-reference 1.0, final 2.973cm, unwanted 0.051mm / hand-object 0.280mm; full native playback and three-time comparison checked | Local `clip03_pickup_evidence.json` records the feasible trial; no all-six approval |
-| 04 | `pickup_held_grip04_early_native_20261230`: seven of eight replays complete the pickup; selected case4 final 3.272cm, hand-object 0.654mm | Audit still rejects 6.681mm bottle/right-hip-roll intersection. Fresh correlated error scenario and supported-body worker are running; do not promote |
-| 05 | Six-axis isolated static hold `pickup_safe_physical_grip05_six_static_20261230`: retained 1.0, drop 2.888mm, sampled hand overlap 2.722mm. No extra opposition actions | Full-motion fit `pickup_safe_six_grip05_motion_workers_20261230` is running. Prior collision-clear crouch candidate failed all native pickups; old partial hook donor had unsafe penetration and is rejected |
-| 06 | `pickup_loaded_clearance06_rate_restore_workers_20261230` has zero nominal 240Hz overlap with repaired finger rates | Fresh `pickup_loaded_clearance06_rate_native_20261230` failed acquisition in all eight trials; rejected. A safe measured loaded grip is being isolated/retested in `pickup_safe_loaded_grip06_static_20261230` before refitting approach/carry/release |
+| 04 | `pickup_held_grip04_passive_final_native_20261230`, case1; `pickup_held_grip04_passive_final_audit_case1_20261230` passes, unwanted0.754mm / hand-object0.647mm; synchronized native playback and parent/candidate three-time/contact sheets reviewed | Local `clip04_pickup_evidence.json`. Seven of eight lifted/held, but only one passed all stability/clearance gates. Task-level fidelity accepted; deeper bend and passive-arm posture differ from the human |
+| 05 | `pickup_safe_anchor05_workers_20261230` and `pickup_load_supported_grip05_workers_20261230` are nominally clear or near-clear | Static-grip and unmatched-layout full replays failed acquisition. Safe early supported-contact anchor3.8s, repair starts3.6s; nominal zero but first full replay also failed. A controlled parent/candidate replay now keeps the original GPU9, all eight original control profiles and environment layout |
+| 06 | `pickup_safe_anchor06_workers_20261230` has zero nominal overlap; safe unsupported anchor3.4s, repair starts3.2s | Full refits, rebased preload and unmatched-layout stabilization replays failed. Exact source prefix commands/reference arrays match before3.2s, yet physical contacts diverge after2.435s when GPU/layout changes. Controlled parent replay uses original GPU3 and four original profiles; candidate bundle is ready with identical settings |
+
 
 Current loaded-grasp body corrections preserve physical fingers and wrist frames
 while shifting the supported torso and solving planted-leg IK. A hard Cartesian
@@ -273,3 +274,34 @@ object. They are ideal-body-tracking manipulation tests, not free-body balance,
 robustness, trained-policy success, or real-robot executability certificates.
 No action dimensions, policy inputs, rewards, actuator gains or object masses
 were changed. Training recipe remains the accepted one after all-six promotion.
+
+
+The full replay harness is being checked before attributing further motion
+changes. Original Clip06's successful case used24 environments on GPU3; the
+unmatched candidate used48 on GPU9. Before3.2s the object reference, finger
+controller reference and motor targets are bitwise identical; actual fingers
+separate only once contacts begin. There is no Training-tree code change between
+these source and current revisions. Preserve identical complete control lists,
+profile slots, environment count, GPU and physics assets in paired comparisons.
+Do not interpret a changed replay layout as an experimental improvement.
+
+Native early-contact stabilization now distinguishes a supported acquisition
+hypothesis from sustained unsupported load-bearing evidence. A supported anchor
+must have actual required-hand contact at the anchor and safe geometry; it is not
+pickup approval. A loaded anchor additionally needs sustained unsupported/contact
+evidence. Both require a fresh complete native replay. A safe anchor must have
+less than3mm measured hand/object overlap. Original Clip06's11mm burst occurs at
+3.5s, so a repair beginning3.6s was too late and was retired with its data intact.
+
+`materialize_grasp_motor_reference.py` is a labelled, unaccepted data export that
+keeps a tested static motor-reference offset distinct from the settled physical
+finger pose. Its trials also failed full acquisition and must not be promoted.
+It does not change the policy, hand law, rewards or gains. The optional physical
+audit channel is used only for geometric visualization. Static retention never
+qualifies the approach or task.
+
+The training launcher now calls `pickup_training_gate.validate`: it verifies all
+six exact reference files, original native assets and complete raw traces,
+mechanical audits and reviewed video identities before any output directory or
+GPU reservation. Missing and tampered evidence were tested and correctly reject.
+The current all-six evidence bundle does not exist; no training has started.
