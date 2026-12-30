@@ -40,6 +40,17 @@ Human fingers do not directly determine an executable robot hand posture.
 4. A static hold may reject a hypothesis cheaply; it cannot approve a pickup.
    Artificial-support or collider-isolation fixtures must remain labelled and
    separate from the final complete-scene replay.
+   Screen settled simulated finger/object geometry as well as retention: a thin
+   rail can otherwise reward an interpenetrating grip. Reject unsafe donor
+   samples even if their enclosing motion lifted the object. For bimanual hooks,
+   one measured load-bearing digit patch per hand can be legitimate; do not force
+   unsupported extra digits into contact solely to meet a patch count.
+
+   Rebase a successful physical posture separately from its motor target. Any
+   diagnostic opposition already contained in that posture must not be applied
+   twice. Project command-minus-physical preload into the production closure
+   axes, keep unrepresented preload in provenance, and retest through that exact
+   existing interface before fitting a complete motion.
 
 ## Fit the motion with minimal changes
 
@@ -62,6 +73,18 @@ and acceleration costs, geometric clearance, contact proximity and normals.
 Use overlapping local windows and endpoint constraints so a correction cannot
 export a collision or discontinuity just beyond its window. Refresh nearest
 surface witnesses; avoid pinning contacts to arbitrary mesh-band indices.
+When a seed already violates velocity limits, size the restoration trust bound
+from the measured excess: a smaller fixed bound can make the local QP infeasible
+even though a nearby rate-feasible motion exists. Keep actual joint/rate bounds
+hard and evaluate nonlinear geometry independently. Retire stale edit intervals
+and parent-bound tracking-error scenarios when replacing an entire grasp; retain
+their checksummed provenance. A fresh replay must establish the new errors.
+
+For an already working loaded grasp, constrain wrist position/orientation inside
+the arm/waist QP rather than freezing every arm joint. This permits redundancy to
+clear the torso while preserving loaded hand geometry. Include the earliest
+observed object transport if a historical contact interval starts too late.
+Verify task Jacobians numerically; restoration slack cannot certify clearance.
 
 Free passive-arm or waist joints only when an attributed obstruction requires
 them, with stronger retention. After documented arm-only reach failure, a small
@@ -212,6 +235,10 @@ matching time samples; additional acquisition/release views where needed; and
 quantitative collision, continuity, support and contact reports. Inspect full
 playback as well as comparison sheets. Include actual simulation states, not
 only the independently animated reference object.
+Display measured object bounds separately from reference bounds. In the current
+review renderer, orange denotes the measured object and cyan the independent
+reference; this prevents dark dropped objects from disappearing against a dark
+floor while the reference continues along its scripted path.
 
 Publish physical reference trajectories, separate tested control proposals,
 scene/object assets, source and transform provenance, raw physics traces,
