@@ -15,7 +15,13 @@ def project(P,Q,center,radius):
     seed=Q[first:last,P.indices].ravel().copy();weights=np.tile(np.where(P.active_variables,np.where(P.fingers,.3,1.),10.),n)
     D=sp.kron(sp.diags([-np.ones(n-1),np.ones(n-1)],[0,1],shape=(n-1,n)),sp.eye(k),format='csc')
     scale=np.tile(P.velocity_limit/30,n-1);base=D@seed
-    identity=sp.eye(size,format='csc');linear=[identity,D];lower=[np.maximum(P.low[first:last].ravel()-seed,-.12),-scale-base];upper=[np.minimum(P.high[first:last].ravel()-seed,.12),scale-base]
+    # A seed with a large joint jump cannot satisfy hard velocity constraints
+    # inside a smaller fixed trust box. Enlarge only the restoration box from
+    # the observed excess; native joint/rate bounds and exact geometry remain
+    # authoritative. The objective still selects the smallest correction.
+    excess=float(np.maximum(abs(base)-scale,0.).max(initial=0.))
+    step_limit=min(.5,max(.12,1.1*excess))
+    identity=sp.eye(size,format='csc');linear=[identity,D];lower=[np.maximum(P.low[first:last].ravel()-seed,-step_limit),-scale-base];upper=[np.minimum(P.high[first:last].ravel()-seed,step_limit),scale-base]
     for row,neighbor in [(0,first-1),(n-1,last)]:
         if not 0<=neighbor<len(Q):continue
         E=identity[row*k:(row+1)*k];baseline=seed[row*k:(row+1)*k];width=P.velocity_limit/30
@@ -36,7 +42,7 @@ def project(P,Q,center,radius):
         return max(0.,float(-g.min(initial=1.))/100),max(0.,float((lower-lv).max(initial=0.)),float((lv-upper).max(initial=0.)),task_excess),float(np.maximum(-g,0.).sum()/100)
     H=sp.diags(weights,format='csc')+.2*D.T@D;gradient=.2*D.T@base
     def rank(value):return max(0.,value[1]-2e-6),value[0],value[2]
-    v=np.zeros(size);initial=violations(v);best=v.copy();score=rank(initial);history=[];trust=.12
+    v=np.zeros(size);initial=violations(v);best=v.copy();score=rank(initial);history=[];trust=step_limit
     for iteration in range(18):
         T=make(v);g=gaps(v);J=sp.csc_matrix(P.gap_rows(T,locations,pairs,first,last,True));m=len(g)
         A=sp.vstack([sp.hstack([linear,sp.csc_matrix((linear.shape[0],m))]),sp.hstack([J,sp.eye(m)]),sp.hstack([sp.csc_matrix((m,size)),sp.eye(m)]),sp.hstack([identity,sp.csc_matrix((size,m))])],format='csc')
@@ -71,4 +77,4 @@ def project(P,Q,center,radius):
         if trust<.003:break
     after=violations(best);accepted=after[1]<=max(2e-6,initial[1]) and after[0]<=initial[0]+1e-8 and (after[0]<initial[0]-1e-8 or after[2]<initial[2]-1e-8)
     if accepted:Q[first:last,P.indices]=(seed+best).reshape(n,k)
-    return dict(first=first,last=last,parameterization='Sparse full-window sequential QP with exact-geometry filter',variables=size,nearby_pairs=len(pairs),accepted=bool(accepted),before=initial,after=after,restoration_slack_never_approval=True,iterations=history)
+    return dict(first=first,last=last,parameterization='Sparse full-window sequential QP with exact-geometry filter',variables=size,nearby_pairs=len(pairs),accepted=bool(accepted),before=initial,after=after,restoration_slack_never_approval=True,restoration_step_bound_rad=step_limit,seed_velocity_excess_per_frame_rad=excess,iterations=history)
