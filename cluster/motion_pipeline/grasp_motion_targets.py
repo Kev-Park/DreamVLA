@@ -39,10 +39,21 @@ def main():
     rest=np.median(objects[:min(15,len(objects)),:3],axis=0)
     moving=np.flatnonzero(np.linalg.norm(objects[:,:3]-rest,axis=1)>.008)
     if len(moving):start=min(start,int(moving[0]))
-    apertures={};opening_audits={}
+    apertures={};opening_audits={};grip_offsets={};per_hand_held={}
     for side in clip['active_hands']:
-        aperture,check=open_preshape(model,held,held_object,names,side);apertures[side]=aperture;opening_audits[side]=check
+        model.pose(held,held_object,names,collisions=False);b=model.m.body(side+'_wrist_yaw_link').id
+        outward=model.R@(model.d.xpos[b]-model.d.xipos[model.obj]);outward/=np.linalg.norm(outward)
+        # Native compliant contact can settle a palm slightly inside the
+        # geometric surface. Explore the smallest outward wrist displacement
+        # giving a clear insertion; never call this displaced grip validated.
+        for distance in [0.,.003,.006,.009,.012,.015]:
+            probe=held.copy();probe[:3]+=distance*outward
+            aperture,check=open_preshape(model,probe,held_object,names,side)
+            if check['feasible']:break
+        apertures[side]=aperture;opening_audits[side]=check;per_hand_held[side]=probe
+        grip_offsets[side]=(distance*outward).tolist()
         if not check['feasible']:raise ValueError('Native grip has no swept-clear pregrasp aperture: '+str(check))
+        relative[side]=(relative[side][0]+O.T@(distance*outward),relative[side][1])
     change=max(float(abs(finger_physical[[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]-apertures[side][[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]).max()) for side in clip['active_hands'])
     duration=max(.35,1.875*change/2.3);arrival=max(1,start-int(np.ceil(duration*30)));duration=clock[start]-clock[arrival]
     alpha=smooth(clock/max(clock[arrival],1e-6));targets={};arrays={};guess=Q.copy()
@@ -74,10 +85,10 @@ def main():
         command[:,cols]=physical[:,cols]+closing[:,None]*(finger_command[cols]-finger_physical[cols])
     projection={}
     for side in clip['active_hands']:
-        arrays[side+'_position_world'],projection[side]=project_workspace(model,held,held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,arrival)
+        arrays[side+'_position_world'],projection[side]=project_workspace(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,arrival)
     arrays.update(time=clock,finger_physical_target=physical,finger_command_proposal=command,initial_joint_guess=guess[:,7:])
     file=a.output/'targets.npz';np.savez(file,**arrays)
-    metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=digest(a.search/'report.json'),native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,wrist_arrival_frame=arrival,grasp_frame=start,annotated_grasp_frame=annotated_start,closure_duration_s=float(duration),grasp_hypothesis_only=True,full_pickup_validated=False,dense_prior='Previously reviewed robot reference; raw JOSH/Holosoma kept for source comparison')
+    metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=digest(a.search/'report.json'),native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,native_grip_wrist_offset_world_m=grip_offsets,wrist_arrival_frame=arrival,grasp_frame=start,annotated_grasp_frame=annotated_start,closure_duration_s=float(duration),grasp_hypothesis_only=True,full_pickup_validated=False,dense_prior='Previously reviewed robot reference; raw JOSH/Holosoma kept for source comparison')
     (a.output/'targets.json').write_text(json.dumps(metadata,indent=2));refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
     for c in new['clips']:
         (refs/c['reference']).symlink_to((a.references/c['reference']).resolve())
