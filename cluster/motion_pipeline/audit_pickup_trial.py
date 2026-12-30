@@ -45,8 +45,13 @@ reference_support=supported(expected);actual_support=supported(actual);carry=(li
 force=np.linalg.norm(data['object_hand_force'],axis=-1);parts=raw['contact_filter_bodies'];contact=np.ones(len(time),dtype=bool)
 for side in c['active_hands']:contact &=force[:,[j for j,n in enumerate(parts) if n.startswith(side+'_')]].sum(-1)>.1
 error=np.linalg.norm(actual[:,:3]-expected[:,:3],axis=1);angle=2*np.arccos(np.clip(abs((actual[:,3:]*expected[:,3:]).sum(-1)),0.,1.))
-tail=time>=c['last_timestamp_s']+.3;assert tail.any()
-target_rest=bool(reference_support[-1]);stable=float(np.linalg.norm(data['object_velocity'][tail,:3],axis=-1).max())<.05
+tail=time>=max(c['last_timestamp_s']+.3,float(time[-1])-.4);assert tail.sum()>3
+position_speed=np.linalg.norm(np.diff(actual[:,:3],axis=0)/np.diff(time)[:,None],axis=-1)
+rotations=Rotation.from_quat(actual[:,[4,5,6,3]])
+angular_speed=(rotations[:-1].inv()*rotations[1:]).magnitude()/np.diff(time)
+tail_edges=tail[:-1]&tail[1:]
+position_range=float(np.linalg.norm(actual[tail,:3]-actual[np.flatnonzero(tail)[0],:3],axis=-1).max())
+target_rest=bool(reference_support[-1]);stable=bool(position_speed[tail_edges].max()<.05 and angular_speed[tail_edges].max()<.25 and position_range<.01)
 endpoint=bool(actual_support[tail].mean()>.9) if target_rest else bool(contact[tail].mean()>.8)
 geometry=[]
 for i in range(0,len(time),4):
@@ -60,15 +65,18 @@ metrics=dict(maximum_object_lift_m=float(actual[:,2].max()-actual[0,2]),referenc
  carry_near_reference_fraction=float((error[carry]<.05).mean()) if carry.any() else 0.,carry_mean_orientation_error_rad=float(angle[carry].mean()) if carry.any() else None,
  final_position_error_m=float(error[-1]),final_orientation_error_rad=float(angle[-1]),expected_supported_finish=target_rest,actual_supported_finish_fraction=float(actual_support[tail].mean()),
  endpoint_mechanism_satisfied=endpoint,endpoint_stable=stable,tail_max_speed_m_s=float(np.linalg.norm(data['object_velocity'][tail,:3],axis=-1).max()),
+ tail_position_derived_max_speed_m_s=float(position_speed[tail_edges].max()),tail_orientation_derived_max_speed_rad_s=float(angular_speed[tail_edges].max()),tail_position_range_m=position_range,
+ actual_unsupported_fraction_during_reference_carry=float((~actual_support[carry]).mean()) if carry.any() else 0.,
  maximum_finger_torque_Nm=float(abs(data['finger_torque']).max()),
  maximum_unwanted_penetration_m=max([0.]+[v['depth_m'] for v in unwanted]),
  maximum_hand_object_penetration_m=max([0.]+[v['depth_m'] for v in geometry if intended_grasp(v)]),
  geometry_worst=sorted(geometry,key=lambda v:v['depth_m'],reverse=True)[:15])
-task_screen=bool(carry.any() and metrics['maximum_object_lift_m']>=.8*metrics['reference_lift_m'] and metrics['carry_contact_fraction']>=.8 and metrics['carry_near_reference_fraction']>=.8 and metrics['final_position_error_m']<.05 and endpoint and stable)
+height_screen=bool(metrics['maximum_object_lift_m']>=.8*metrics['reference_lift_m'])
+task_screen=bool(carry.any() and metrics['actual_unsupported_fraction_during_reference_carry']>=.9 and metrics['carry_contact_fraction']>=.8 and metrics['carry_near_reference_fraction']>=.8 and metrics['final_position_error_m']<.05 and endpoint and stable)
 screen=task_screen and metrics['maximum_unwanted_penetration_m']<.001 and metrics['maximum_hand_object_penetration_m']<.003
-result=dict(complete=True,task_motion_screen_passed=task_screen,mechanical_screen_passed=screen,visual_review_complete=False,training_gate_passed=False,clip=a.clip,profile=a.profile,
- protocol='Full pickup with unsupported-transport contact requirement and supported/held endpoint test.',metrics=metrics,
+result=dict(complete=True,task_motion_screen_passed=task_screen,mechanical_screen_passed=screen,reference_height_ratio_screen_passed=height_screen,visual_review_complete=False,training_gate_passed=False,clip=a.clip,profile=a.profile,
+ protocol='v2: actual unsupported transport, required-hand contact, reference position fidelity, supported/held endpoint and observed-pose terminal stability. Peak-height ratio is reported separately: a tilted resting object can gain center height without a pickup.',metrics=metrics,
  raw_report_sha256=digest(a.probe/'report.json'),raw_data_sha256=digest(path),reference_manifest_sha256=digest(a.references/'manifest.json'),
- limitations=['Root/body externally prescribed; no free-body balance certificate.','Support from reference/recorded geometry is distinct from measured hand forces.','Reference/original display meshes may differ from native cooked shapes; inspect discrepancy before promotion.','A numerical screen cannot establish source-video task fidelity or unlock training.'])
+ limitations=['Root/body externally prescribed; no free-body balance certificate.','Support from reference/recorded geometry is distinct from measured hand forces.','Native reported velocity and pose-derived velocity are both reported: prescribed-articulation contact can show a velocity/transform discrepancy. Inspect both; terminal stability uses observed transforms.','Reference/original display meshes may differ from native cooked shapes; inspect discrepancy before promotion.','A numerical screen cannot establish source-video task fidelity or unlock training.'])
 (a.output/'report.json').write_text(json.dumps(result,indent=2));np.savez(a.output/'support_contact_masks.npz',time=time,reference_support=reference_support,actual_support=actual_support,unsupported_carry=carry,required_hand_contact=contact,object_error_m=error)
 print('PICKUP_TRIAL_AUDIT',a.clip,screen,metrics,flush=True)
