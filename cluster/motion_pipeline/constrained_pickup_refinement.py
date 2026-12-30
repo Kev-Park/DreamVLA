@@ -111,7 +111,7 @@ class ConstrainedPickupProblem(ContactProblem):
                     self.pairs.add((a,b));worst=max(worst,float(-c.dist));bad[i]=max(bad.get(i,0.),float(-c.dist))
                     if self.time_editable(i,u) and self.pair_controllable(a,b):
                         actionable[i]=max(actionable.get(i,0.),float(-c.dist));actionable_depth=max(actionable_depth,float(-c.dist))
-                    else:immutable.append(dict(frame=i,fraction=float(u),depth_m=float(-c.dist),bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in [a,b]],geoms=[self.m.geom(g).name for g in [a,b]],requires_other_hierarchy_layer=True))
+                    else:immutable.append(dict(frame=i,fraction=float(u),error_scenario_index=scenario,depth_m=float(-c.dist),bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in [a,b]],geoms=[self.m.geom(g).name for g in [a,b]],requires_other_hierarchy_layer=True))
                     self.critical_locations.add((i,float(u)))
                 if scenario:self.tracking_clearance.restore(previous)
         velocity=abs(np.diff(Q[:,self.indices],axis=0))*30
