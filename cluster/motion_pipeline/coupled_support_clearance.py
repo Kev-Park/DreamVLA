@@ -239,6 +239,8 @@ def main(problem_type=Problem):
  else:result,history=problem.solve()
  report['interpolation_only']=a.interpolation_only
  report['optimization_variables_per_frame']=problem.k
+ report['optimization_joint_names']=[names[j-7] for j in problem.indices if j>=7]
+ if hasattr(problem,'hierarchy_evidence'):report['hierarchy_evidence']=problem.hierarchy_evidence
  if hasattr(problem,'placement_attempt'):report['coherent_root_placement']=problem.placement_attempt
  if hasattr(problem,'contact_evidence'):report['native_contact_evidence']=problem.contact_evidence
  report['dense_constraint_features']=[list(v) for v in sorted(problem.dense)]
@@ -261,7 +263,7 @@ def main(problem_type=Problem):
  previous_placement=seed_report.get('coherent_root_placement',{})
  for placement in [previous_placement,getattr(problem,'placement_attempt',{})]:
   if placement.get('accepted') and placement not in placement_history:placement_history.append(placement)
- amended=dict(clip,reference_sha256=digest(file),kinematic_calibration=calibration,repair_parent_sha256=clip['reference_sha256'],root_initial_displacement_world_m=cumulative_root.tolist(),root_placement_history=placement_history)
+ amended=dict(clip,reference_sha256=digest(file),kinematic_calibration=calibration,repair_parent_sha256=clip['reference_sha256'],root_initial_displacement_world_m=cumulative_root.tolist(),root_placement_history=placement_history,local_repair_dofs=report['optimization_joint_names'])
  report['root_placement_history']=placement_history
  newmanifest=copy.deepcopy(manifest);newmanifest.update(clips=[amended],parent_manifest_sha256=report['parent_manifest_sha256'],status='coupled_support_candidate_pending_review',training_started=False)
  (refs/'manifest.json').write_text(json.dumps(newmanifest,indent=2));(states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,success_assessed=False),indent=2))

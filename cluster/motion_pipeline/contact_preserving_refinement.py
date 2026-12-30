@@ -15,16 +15,28 @@ from .reference_diagnostics import digest
 class ContactProblem(Problem):
     compare_seed=True
     rate_metadata=dict(body_velocity_rad_s=7.2,finger_velocity_rad_s=2.6,body_acceleration_rad_s2=220.,finger_acceleration_rad_s2=80.,hard_constraints=False)
-    description='Task-arm/finger contact-preserving trajectory refinement, fixed preceding root/waist/legs/inactive arm, calibrated native frames, positive clearance and stronger per-actuator rate penalties. No dynamic certificate.'
+    description='Hierarchical contact-preserving refinement with fixed lower-body support; active arm/fingers first, strongly regularized passive arm/waist only when a seed collision requires them. Calibrated native frames and independent clearance/rate audits. No dynamic certificate.'
 
     def __init__(self,model,parent,seed,objects,names,targets):
         super().__init__(model,parent,seed,objects,names,targets)
-        selected=[i for i,n in enumerate(names) if any(n.startswith(s+'_') for s in model.clip['active_hands']) and any(p in n for p in ['shoulder','elbow','wrist','_hand_'])]
+        active_sides=model.clip['active_hands'];extra_sides=set();waist=False;evidence=[]
+        for i,row in enumerate(seed):
+            model.pose(row,objects[i],names)
+            for hit in model.collisions():
+                if 'robot' not in hit['category']:continue
+                for body in hit['bodies']:
+                    for side in ['left','right']:
+                        if side not in active_sides and body.startswith(side+'_') and any(k in body for k in ['shoulder','elbow','wrist','hand']):extra_sides.add(side);evidence.append(dict(frame=i,body=body,pair=hit['geoms'],depth_m=hit['depth_m']))
+                    if body=='torso_link' or body.startswith('waist_'):waist=True;evidence.append(dict(frame=i,body=body,pair=hit['geoms'],depth_m=hit['depth_m']))
+        selected=[i for i,n in enumerate(names) if (any(n.startswith(s+'_') for s in set(active_sides)|extra_sides) and any(p in n for p in ['shoulder','elbow','wrist','_hand_'])) or (waist and n.startswith('waist_'))]
+        self.hierarchy_evidence=dict(passive_sides=sorted(extra_sides),waist_free=waist,triggering_collisions=evidence[:30],feet_and_leg_joints_fixed=True)
         self.indices=7+np.array(selected);self.k=len(selected)
         self.joints=np.array([self.m.joint(names[i]).id for i in selected]);self.dofs=self.m.jnt_dofadr[self.joints]
         self.low=np.tile(self.m.jnt_range[self.joints,0],(len(seed),1));self.high=np.tile(self.m.jnt_range[self.joints,1],(len(seed),1))
         self.fingers=np.array(['_hand_' in names[i] for i in selected])
         self.reg=np.array([.003 if '_hand_' in names[i] else .04 if 'shoulder' in names[i] else .015 if 'elbow' in names[i] else .006 for i in selected])
+        self.active_variables=np.array([any(names[i].startswith(s+'_') for s in active_sides) for i in selected])
+        self.reg[~self.active_variables]=.8
         self.targets=wrists(model,seed,objects,names)
         self.anchor={};self.features={};self.temporal=[];self.derivatives=[]
         for order,amount in [(1,.02),(2,.06),(3,.12)]:
@@ -47,7 +59,7 @@ class ContactProblem(Problem):
                 for side in model.clip['active_hands']:
                     p=z[side+'_position_world'];B=z[side+'_rotation_world']
                     self.targets[side]=[(model.R.T@(point-model.t),model.R.T@rotation) for point,rotation in zip(p,B)]
-            self.reg[self.fingers]=.06;self.wrist_weight=20.;self.orientation_weight=.8
+            self.reg[self.fingers & self.active_variables]=.06;self.wrist_weight=20.;self.orientation_weight=.8
             from .native_grasp_contacts import extract
             self.contact_templates,self.contact_evidence=extract(model,names,spec)
             self.contact_start=self.contact_evidence['grasp_frame']

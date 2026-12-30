@@ -50,12 +50,14 @@ class ConstrainedPickupProblem(ContactProblem):
 
     def bad_intervals(self,Q):
         bad={};worst=0.
+        if not hasattr(self,'critical_locations'):self.critical_locations=set()
         for step in range((len(Q)-1)*8+1):
             i=min(step//8,len(Q)-2);u=step/8-i;self.dense_pose(Q,i,u);mj.mj_collision(self.m,self.d)
             for c in self.d.contact:
                 a,b=int(c.geom1),int(c.geom2)
                 if c.dist>=-1e-6 or 'robot' not in [self.model.kinds[a],self.model.kinds[b]]:continue
                 self.pairs.add((a,b));worst=max(worst,float(-c.dist));bad[i]=max(bad.get(i,0.),float(-c.dist))
+                self.critical_locations.add((i,float(u)))
         velocity=abs(np.diff(Q[:,self.indices],axis=0))*30
         for i,excess in enumerate((velocity-self.velocity_limit).max(axis=1)):
             if excess>.005:bad[i]=max(bad.get(i,0.),float(excess)*.001)
@@ -66,7 +68,7 @@ class ConstrainedPickupProblem(ContactProblem):
         for c in self.d.contact:
             a,b=int(c.geom1),int(c.geom2)
             if c.dist<.002 and 'robot' in [self.model.kinds[a],self.model.kinds[b]]:self.pairs.add((a,b))
-        pairs=sorted(self.pairs);target=Q[i,self.indices].copy();weights=np.where(self.fingers,.3,1.)
+        pairs=sorted(self.pairs);target=Q[i,self.indices].copy();weights=np.where(self.active_variables,np.where(self.fingers,.3,1.),10.)
         def make(v):
             T=Q.copy();T[i,self.indices]=v;return T
         constraint=dict(type='ineq',fun=lambda v:self.gap_rows(make(v),[(i,0.)],pairs,i,i+1),jac=lambda v:self.gap_rows(make(v),[(i,0.)],pairs,i,i+1,True))
@@ -84,7 +86,9 @@ class ConstrainedPickupProblem(ContactProblem):
         # move a collision outside the optimized window.
         locations=[(i,0.) for i in range(first,last)]
         locations +=[(i,u) for i in range(max(0,first-1),min(len(Q)-1,last)) for u in [.25,.5,.75]]
-        weights=np.tile(np.where(self.fingers,.3,1.),n);seed=target.ravel()
+        locations +=[(i,u) for i,u in getattr(self,'critical_locations',set()) if max(0,first-1)<=i<min(len(Q)-1,last)]
+        locations=sorted(set(locations))
+        weights=np.tile(np.where(self.active_variables,np.where(self.fingers,.3,1.),10.),n);seed=target.ravel()
         D=kron(diags([-np.ones(n-1),np.ones(n-1)],[0,1],shape=(n-1,n)),eye(self.k)).toarray()
         scale=np.tile(self.velocity_limit/30,n-1)
         def make(v):

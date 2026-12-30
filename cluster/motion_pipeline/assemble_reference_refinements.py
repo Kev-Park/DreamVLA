@@ -36,8 +36,12 @@ def main():
                 delta=np.array(selected['root_initial_displacement_world_m'])-np.array(c.get('root_initial_displacement_world_m',[0.,0.,0.]))
                 np.testing.assert_allclose(displacement,np.tile(delta,(len(displacement),1)),atol=1e-9)
                 assert abs(displacement[:,2]).max()<1e-10 and abs(displacement[:,:2]).max()<=.120001
-            # Waist and legs must remain exact in this active-arm-only correction.
-            immobile=[7+j for j,n in enumerate(x['joint_names']) if not any(k in str(n) for k in ['shoulder','elbow','wrist','_hand_'])]
+            # Preserve every joint outside the attributed hierarchy. Legs remain
+            # fixed; documented passive-arm/waist repairs may occur above them.
+            allowed=set(selected.get('local_repair_dofs',[])) if changed else set()
+            assert not any(any(k in n for k in ['hip_','knee_','ankle_']) for n in allowed)
+            if changed and not allowed:allowed={str(n) for n in x['joint_names'] if any(k in str(n) for k in ['shoulder','elbow','wrist','_hand_'])}
+            immobile=[7+j for j,n in enumerate(x['joint_names']) if str(n) not in allowed]
             np.testing.assert_array_equal(x['qpos'][:,immobile],y['qpos'][:,immobile])
             v=np.diff(y['qpos'][:,36:],axis=0)/np.diff(y['time'])[:,None]
             row['maximum_finger_speed_rad_s']=float(abs(v).max())
