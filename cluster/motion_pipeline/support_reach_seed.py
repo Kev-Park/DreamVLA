@@ -8,7 +8,8 @@ collision audits and the full pickup test, not an executable motion claim.
 import argparse,copy,json,time
 from pathlib import Path
 import numpy as np
-from scipy.ndimage import gaussian_filter1d
+import scipy.sparse as sp
+import osqp
 from .reference_diagnostics import RegisteredModel,digest
 from .stance_lock import solve,audit
 
@@ -29,15 +30,23 @@ for i in range(len(Q)):
  # the more constrained hand above its floor grasp while the other compensates
  # with ordinary elbow flexion. Keep the existing bounded crouch and audits.
  errors.append(np.min(row))
-errors=np.array(errors);assert errors.min()<-.015,'No measured downward reach deficit justifies a crouch'
-profile=np.clip(np.minimum(errors,0.),-.06,0.);profile=gaussian_filter1d(profile,3.)
-# Preserve the original start/end placement and avoid a discontinuous root edit.
-u=np.clip(clock/.5,0.,1.);v=np.clip((clock[-1]-clock)/.5,0.,1.)
-profile*=u*u*(3-2*u)*v*v*(3-2*v)
+errors=np.array(errors);metadata=json.loads(Path(spec['metadata']).read_text());first=metadata['wrist_arrival_frame'];last=target.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(Q)-1])[0]
+assert errors[first:last+1].min()<-.002,'No measured downward grasp-reach deficit justifies a crouch'
+# Blurring a required reach correction can smooth away the very depth that
+# makes the grasp reachable. Use a minimal smooth profile with pointwise
+# acquisition/carry depth constraints, retaining the existing 6cm seed bound.
+n=len(Q);required=np.zeros(n);required[first:last+1]=np.clip(-errors[first:last+1]+.001,0.,.06)
+I=sp.eye(n,format='csc');D=sp.diags([-np.ones(n-1),np.ones(n-1)],[0,1],shape=(n-1,n),format='csc');D2=sp.diags([np.ones(n-2),-2*np.ones(n-2),np.ones(n-2)],[0,1,2],shape=(n-2,n),format='csc')
+upper=np.full(n,.06);upper[0]=upper[-1]=0.;required[0]=required[-1]=0.
+A=sp.vstack([I,-30*D,-900*D2],format='csc');base_velocity=30*D@Q[:,2];base_acceleration=900*D2@Q[:,2]
+solver=osqp.OSQP();solver.setup(P=I+8*D.T@D+80*D2.T@D2,q=np.zeros(n),A=A,l=np.r_[required,-.6-base_velocity,-10.-base_acceleration],u=np.r_[upper,.6-base_velocity,10.-base_acceleration],verbose=False,eps_abs=1e-8,eps_rel=1e-8,polishing=True,max_iter=25000)
+fit=solver.solve();assert fit.info.status_val in [1,2],fit.info.status;depth=fit.x
+assert (depth>=required-2e-7).all() and (depth<=upper+2e-7).all()
+profile=-depth
 model.pose(Q[0],objects[0],names,collisions=False);anchors={s:(model.d.xpos[b].copy(),model.d.xmat[b].reshape(3,3).copy()) for s,b in model.ankles.items()}
 seed=Q.copy();seed[:,2]+=profile;result,history,foot_targets=solve(model,clock,seed,objects,names,anchors_override=anchors)
 np.testing.assert_array_equal(result[:,:2],Q[:,:2]);np.testing.assert_array_equal(result[:,3:7],Q[:,3:7])
-meta=dict(method=__doc__,source_worker=str(a.worker.resolve()),source_report_sha256=digest(a.worker/'report.json'),maximum_downward_wrist_error_m=float(-errors.min()),maximum_root_lowering_m=float(-profile.min()),foot_targets=foot_targets,leg_ik_history=history,training_started=False)
+meta=dict(method=__doc__,source_worker=str(a.worker.resolve()),source_report_sha256=digest(a.worker/'report.json'),maximum_downward_wrist_error_m=float(-errors.min()),maximum_root_lowering_m=float(-profile.min()),reach_constraint_frames=[first,last],profile_solver=fit.info.status,profile_method='Minimum-depth sparse QP with pointwise acquisition/carry reach needs, fixed start/end, total root velocity/acceleration bounds; planted-leg IK follows. Full nonlinear grasp and collision checks remain required.',foot_targets=foot_targets,leg_ik_history=history,training_started=False)
 report=dict(complete=False,accepted=False,executable=False,clips=[],support_reach=meta,started=time.time());review=dict(complete=True,cases=[],policy_evaluated=False)
 for c in out['clips']:
  m=RegisteredModel(source,c);t,old,O,n=m.load();new=result if c['clip']==name else old;metrics={}
@@ -47,7 +56,7 @@ for c in out['clips']:
  if c['clip']==name:
   with np.load(source/c['reference']) as z:data={k:z[k].copy() for k in z.files}
   data.update(root_pose_wxyz=new[:,:7],body_joint_positions=new[:,7:36],finger_joint_positions=new[:,36:]);np.savez(refs/c['reference'],**data)
-  c.update(reference_sha256=digest(refs/c['reference']),supported_reach_revision=meta)
+  c.update(reference_sha256=digest(refs/c['reference']),supported_reach_history=[*c.get('supported_reach_history',[]),*([c['supported_reach_revision']] if c.get('supported_reach_revision') else []),meta],supported_reach_revision=meta)
  else:(refs/c['reference']).symlink_to((source/c['reference']).resolve())
  report['clips'].append(dict(clip=c['clip'],metrics=metrics))
 out.update(status='supported_reach_seed_pending_refinement',training_started=False,parent_manifest_sha256=digest(source/'manifest.json'))
