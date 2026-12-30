@@ -8,10 +8,13 @@ stay fixed. This remains an unpromoted hypothesis requiring fresh native replay.
 """
 import numpy as np
 import mujoco as mj
+import json
+from pathlib import Path
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 from .polish_pickup_constraints import RobustPolishProblem
 from .coupled_support_clearance import main
+from .reference_diagnostics import digest
 
 
 class CartesianBodyProblem(RobustPolishProblem):
@@ -21,14 +24,40 @@ class CartesianBodyProblem(RobustPolishProblem):
         super().__init__(*args)
         self.frozen_fingers = self.seed[:, 36:].copy()
         release = self.model.clip.get('contact_release_evidence')
+        self.preserve_first = self.model.clip['contact_interval'][0]
         self.preserve_until = release['finger_opening_interval_frames'][0] if release else len(self.seed)
         self.preserve_cartesian_hand_geometry = True
+        self.load_bearing_fingers=np.ones(14,dtype=bool)
+        loads={}
+        if self.tracking_clearance:
+            spec=self.tracking_clearance.spec;source=Path(spec['source_data'])
+            assert digest(source)==spec['source_data_sha256']
+            raw=json.loads((source.parent/'report.json').read_text())
+            assert digest(source.parent/'report.json')==spec['source_report_sha256']
+            with np.load(source) as z:
+                take=(z['time']>=self.preserve_first/30)&(z['time']<self.preserve_until/30)
+                take &= z['reference_object'][:,2]-z['reference_object'][0,2]>.01
+                forces=np.linalg.norm(z['object_robot_force'][take],axis=-1)
+            self.load_bearing_fingers[:]=False
+            for side in self.model.clip['active_hands']:
+                loads[side]={}
+                for digit in ['thumb','index','middle']:
+                    ids=[j for j,n in enumerate(raw['robot_contact_filter_bodies']) if n.startswith(side+'_hand_'+digit+'_')]
+                    loads[side][digit]=float(np.median(forces[:,ids].sum(-1)))
+                for digit,force in loads[side].items():
+                    if force>max(.1,.1*max(loads[side].values())):
+                        for j,n in enumerate(self.names[29:]):
+                            if n.startswith(side+'_hand_'+digit+'_'):self.load_bearing_fingers[j]=True
+            assert self.load_bearing_fingers.any(),'No measured load-bearing finger to preserve'
         # Old contact templates encode a previous grip hypothesis. Here the
         # measured wrist frames and complete physical fingers define the grip.
         self.contact_templates = []
         self.contact_evidence = dict(method='Preserve measured wrist frames and physical fingers; no new contact hypothesis')
-        self.low[:self.preserve_until, self.fingers] = self.seed[:self.preserve_until, self.indices[self.fingers]] - 2e-9
-        self.high[:self.preserve_until, self.fingers] = self.seed[:self.preserve_until, self.indices[self.fingers]] + 2e-9
+        locked=np.array([j>=36 and self.load_bearing_fingers[j-36] for j in self.indices])
+        self.locked_slice=np.ix_(np.arange(self.preserve_first,self.preserve_until),36+np.flatnonzero(self.load_bearing_fingers))
+        self.low[self.preserve_first:self.preserve_until, locked] = self.seed[self.preserve_first:self.preserve_until, self.indices[locked]] - 2e-9
+        self.high[self.preserve_first:self.preserve_until, locked] = self.seed[self.preserve_first:self.preserve_until, self.indices[locked]] + 2e-9
+        self.preservation_evidence=dict(first_frame=self.preserve_first,last_exclusive_frame=self.preserve_until,load_bearing_joint_names=[n for n,keep in zip(self.names[29:],self.load_bearing_fingers) if keep],median_digit_load_N=loads)
         self.wrist_weight = 100.
         self.orientation_weight = 10.
 
@@ -97,32 +126,41 @@ class CartesianBodyProblem(RobustPolishProblem):
                 maximum_angle = max(maximum_angle, float(Rotation.from_matrix(basis @ self.d.xmat[body].reshape(3,3).T).magnitude()))
             if i % 30 == 0:
                 print('CARTESIAN_BODY_RESTORE', i, maximum_position, maximum_angle, flush=True)
-        Q[:self.preserve_until, 36:] = self.frozen_fingers[:self.preserve_until]
-        history.append(dict(cartesian_body_restore=True, physical_fingers_bitwise_fixed_until_frame=self.preserve_until,
+        Q[self.locked_slice] = self.seed[self.locked_slice]
+        history.append(dict(cartesian_body_restore=True, preservation=self.preservation_evidence,
                             maximum_wrist_target_error_m=maximum_position,
                             maximum_wrist_target_rotation_error_rad=maximum_angle,
                             requires_fresh_native_replay=True))
+        stage=getattr(self,'cartesian_pass',0);self.cartesian_pass=stage+1
+        file=self.output_dir/f'cartesian_placement_pass_{stage}.npz'
+        np.savez(file,time=self.clock,qpos=Q,object_pose_wxyz=self.objects,joint_names=np.array(self.names))
+        self.last_initialization_file=file
+        history[-1].update(state=str(file),state_sha256=digest(file))
         self.plan_guess = None
         return Q
 
     def project_window(self, Q, *args, **kwargs):
         before = Q.copy()
         row = super().project_window(Q, *args, **kwargs)
-        Q[:self.preserve_until, 36:] = self.frozen_fingers[:self.preserve_until]
+        Q[self.locked_slice] = self.seed[self.locked_slice]
         # Clearance repair must not silently sacrifice the load-bearing wrist
         # frames. Rejection stays explicit and the final audit may still fail.
-        worst_position, worst_angle = 0., 0.
+        worst_position, worst_angle, position_increase, angle_increase = 0., 0., 0., 0.
         for i in range(len(Q)):
-            if i >= self.preserve_until or np.array_equal(before[i], Q[i]):
+            if not self.preserve_first<=i<self.preserve_until or np.array_equal(before[i], Q[i]):
                 continue
             self.model.pose(Q[i], self.objects[i], self.names, collisions=False)
             for side in self.model.clip['active_hands']:
                 b = self.m.body(side+'_wrist_yaw_link').id
                 p, B = self.targets[side][i]
-                worst_position = max(worst_position, float(np.linalg.norm(self.d.xpos[b]-p)))
-                worst_angle = max(worst_angle, float(Rotation.from_matrix(B @ self.d.xmat[b].reshape(3,3).T).magnitude()))
+                error=float(np.linalg.norm(self.d.xpos[b]-p));angle=float(Rotation.from_matrix(B @ self.d.xmat[b].reshape(3,3).T).magnitude())
+                worst_position=max(worst_position,error);worst_angle=max(worst_angle,angle)
+                self.model.pose(before[i], self.objects[i], self.names, collisions=False)
+                position_increase=max(position_increase,error-float(np.linalg.norm(self.d.xpos[b]-p)))
+                angle_increase=max(angle_increase,angle-float(Rotation.from_matrix(B @ self.d.xmat[b].reshape(3,3).T).magnitude()))
+                self.model.pose(Q[i], self.objects[i], self.names, collisions=False)
         row['cartesian_preservation'] = dict(position_error_m=worst_position, rotation_error_rad=worst_angle)
-        if worst_position > .0005 or worst_angle > .005:
+        if (worst_position > .0005 and position_increase > .00005) or (worst_angle > .005 and angle_increase > .0005):
             Q[:] = before
             row.update(accepted=False, cartesian_preservation_rejected=True)
         return row
@@ -131,9 +169,23 @@ class CartesianBodyProblem(RobustPolishProblem):
         return []
 
     def global_refine(self, Q, history):
-        result = super().global_refine(Q, history)
-        result[:self.preserve_until, 36:] = self.frozen_fingers[:self.preserve_until]
-        np.testing.assert_array_equal(result[:self.preserve_until,36:], self.seed[:self.preserve_until,36:])
+        self.add_dense(Q);self.add_collisions(Q)
+        # Clearing one hip can reveal a neighboring lower-body obstruction.
+        # Re-scan the complete geometry and re-use the attributed minimum-shift
+        # hierarchy rather than deleting that newly discovered witness.
+        for attempt in range(3):
+            self.bad_intervals(Q)
+            if not any('demo_object' in hit['bodies'] or any('hand_' in b for b in hit['bodies']) for hit in self.immutable_contacts):break
+            from .coherent_pickup_placement import refine
+            Q,placement=refine(self,Q,history)
+            if not placement.get('accepted'):break
+            if hasattr(self,'placement_attempt'):
+                previous=np.array(self.placement_attempt['translation_world_m'])
+                placement['translation_world_m']=(previous+np.array(placement['translation_world_m'])).tolist()
+            self.placement_attempt=placement
+        result = self.refine_windows(Q.copy(),history)
+        result[self.locked_slice] = self.seed[self.locked_slice]
+        np.testing.assert_array_equal(result[self.locked_slice], self.seed[self.locked_slice])
         return result
 
 
