@@ -402,6 +402,43 @@ acquisition, retention, clearance and supported release separately rather than
 ranking every failure solely by mean object error, which can prefer a motion
 that never lifts the object.
 
+### Attribute failures before changing the grasp
+
+Keep a measured retained grip as an explicit positive control when searching
+new preshapes. Store its contact-deflected physical posture separately from its
+motor position target, retain the exact acquisition/settling protocol, and test
+zero added controls. A generic geometric template search that loses the known
+grip has not established that the object is ungraspable. In an isolated screen,
+score enabled hand/object and hand/self geometry separately from the disabled
+body/room fixture geometry. Preserve both reports: neither a fixture pose nor
+its disabled collisions may be inherited as a valid task body pose. A plate
+withdrawal test must start clear of the global fall-catch floor; otherwise the
+floor can masquerade as hand support.
+
+Use measured native contact forces to identify load-bearing pads. Inspect
+contact-distance derivatives before choosing a digit correction: for a finger
+wrapped around a rail, further closure can increase clearance while opening
+can drive it through the rail. Keep the unchanged source control in the sweep
+and reject corrections that clear geometry by losing the object.
+
+When the measured loaded wrist itself is unsafe, exact wrist preservation is
+the wrong repair constraint. Permit small, pose-preserving arm/waist windows
+around the attributed contacts, while keeping root, legs, independent object,
+scene and motor targets fixed. Constrain proximity of the observed load-bearing
+pad on each required hand. This is a local repair hypothesis, not a claim of
+force closure. If no bounded repair exists, revise the grasp rather than
+relaxing the independent collision gate.
+
+A correlated native-error scenario should include after-step body joint and
+root-pose errors as well as fingers and object. Verify that applying the scenario
+to its exact parent reconstructs recorded native poses at the sampled times;
+check rotations as rotations, not only quaternion coefficients. Small body
+deflections can change a millimeter-scale contact prediction. Verify important
+distance Jacobians against finite differences on recorded bad states before
+spending additional optimization rounds. The scenario remains local to that
+parent and is retired after revision; fresh simulation must measure the new
+errors. Never replace the independent object path with a simulated failure.
+
 ## Promotion evidence and outputs
 
 Every persisted motion candidate needs paired parent/candidate videos with the

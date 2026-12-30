@@ -456,3 +456,33 @@ wrist and middle-finger meshes. No mass, native gains, collision approximations,
 policy inputs, rewards or architecture was changed. Four earlier individual
 witnesses remain preserved, no all-six qualification bundle exists, and no new
 tracker training has begun.
+
+## Contact-attributed continuation (20:43 UTC)
+
+The measured-incumbent preshape screen retained both crates throughout the
+unsupported disturbance test. Clip05's sampled hand/object depth was0.826mm,
+self depth0.655mm and maximum object drop1.71mm. Clip06's corresponding values
+were1.428mm,0.842mm and2.05mm. These isolated results do not approve their
+task-body fixture poses or full trajectories. Earlier unanchored template
+searches found no retained crates; the positive controls exposed that loss of
+the known grip rather than establishing an impossible task.
+
+The signed left-index sweep on Clip06 preserved the late-static preload and
+unchanged source control at slot4. All eight full-task trials failed the endpoint;
+none is promoted. The frozen source case4 remains an individual full-task trial,
+not a repeatability claim. No physics constants or pass thresholds changed.
+
+New bounded contact-window workers for both crates include correlated measured
+body/root errors as well as fingers/object, with an exact parent-state parity
+check before optimization. The loaded wrist may move within0.18rad arm and0.04rad
+waist joint bounds; root/legs and all fourteen motor targets remain fixed.
+Measured load-bearing pad proximity is retained. Both workers are still
+unqualified. Raw-state finite-difference checks of the worst Clip05 middle-finger
+contacts agree with analytic arm distance derivatives to roughly0.0002–0.0006
+meters per radian (float32 state perturbations); no reversed normal was found.
+
+The complete Clip05 task-pass trace was visually inspected in synchronized
+source/source-camera/alternate views through acquisition, standing lift and
+table placement. It preserves the task but is still rejected for21.7mm overlap.
+Its paired videos and quantitative audit are indexed in the one local dashboard.
+Four earlier individual witnesses remain preserved. No new training is running.
