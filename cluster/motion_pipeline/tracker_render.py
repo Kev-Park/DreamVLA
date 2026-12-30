@@ -108,7 +108,8 @@ def main():
         rate=float(case.get('source_time_scale',1.));assert .25<=rate<=1.
         end=float(times[-1]) if freeze is not None else min(float(times[-1])*rate,source["last_timestamp_s"])
         clock=np.arange(int(np.floor(end*30+1e-5))+1)/30
-        source_clock=clock if freeze is None else np.full(len(clock),float(freeze))
+        reference_clock=clock if freeze is None else np.full(len(clock),float(freeze))
+        source_clock=reference_clock.copy()
         state_clock=clock/rate
         root=pose_at(times,q[:,:7],state_clock)
         obj=pose_at(times,objects,state_clock)
@@ -116,16 +117,18 @@ def main():
         reference_file=reference_dir/source["reference"]
         assert digest(reference_file)==source["reference_sha256"]
         with np.load(reference_file) as z:
+            if 'source_video_time_s' in z:
+                source_clock=np.interp(reference_clock,z['time'],z['source_video_time_s'])
             aim=z["root_pose_wxyz"][:,:3].mean(0)
-            refroot=pose_at(z["time"],z["root_pose_wxyz"],source_clock)
-            refobj=pose_at(z["time"],z["object_pose_wxyz"],source_clock)
+            refroot=pose_at(z["time"],z["root_pose_wxyz"],reference_clock)
+            refobj=pose_at(z["time"],z["object_pose_wxyz"],reference_clock)
             refnames=z["body_joint_names"].tolist()+z["finger_joint_names"].tolist()
             # Desired physical posture is distinct from a PD motor target that
             # supplies grasp preload. Display the physical audit channel when
             # explicitly present; solid geometry always uses recorded states.
             physical=z['finger_physical_joint_positions'] if 'finger_physical_joint_positions' in z else z['finger_joint_positions']
             refvalues=np.c_[z["body_joint_positions"],physical]
-            refjoints=np.stack([np.interp(source_clock,z["time"],refvalues[:,refnames.index(n)]) for n in joint_names],-1)
+            refjoints=np.stack([np.interp(reference_clock,z["time"],refvalues[:,refnames.index(n)]) for n in joint_names],-1)
             contact_start=common_source['contact_interval'][0]/30
             height=z['object_pose_wxyz'][:,2]-z['object_pose_wxyz'][0,2]
             lifted=np.flatnonzero(height>=.75*height.max())
@@ -142,12 +145,15 @@ def main():
         direction=aim-alternate;direction/=np.linalg.norm(direction)
         right=np.cross(direction,[0,0,1.]);right/=np.linalg.norm(right)
         cameras=[(C,V),(alternate,np.column_stack([right,np.cross(direction,right),direction]))]
-        filter_graph='fps=30,scale=610:480' if freeze is None else f'select=eq(n\\,{int(round(freeze*30))}),scale=610:480'
+        filter_graph='fps=30,scale=610:480'
+        original_count=int(np.round(float(source_clock.max())*30))+1
         raw=subprocess.check_output(["ffmpeg","-v","error","-threads","1","-i",str(original),
-            "-filter_threads","1","-vf",filter_graph,"-frames:v",str(len(clock) if freeze is None else 1),
+            "-filter_threads","1","-vf",filter_graph,"-frames:v",str(original_count),
             "-threads","1","-f","rawvideo","-pix_fmt","bgr24","-"],timeout=120)
         originals=np.frombuffer(raw,np.uint8).reshape(-1,480,610,3)
-        if freeze is not None:originals=np.repeat(originals,len(clock),axis=0)
+        original_indices=np.rint(source_clock*30).astype(int)
+        assert original_indices.min()>=0 and original_indices.max()<len(originals),'Source clock exceeds the decoded video'
+        originals=originals[original_indices]
         assert len(originals)==len(clock)
         from tracker_visual_scene import build
         cache=args.output/"visual_cache"/clip
@@ -214,6 +220,8 @@ def main():
                 for panel,text in zip(panels,captions):
                     cv2.rectangle(panel,(0,0),(610,27),(0,0,0),-1)
                     timing=f'{stamp:.2f}s' if rate==1. else f'{stamp:.2f}s src/{stamp/rate:.2f}s sim'
+                    if abs(source_clock[i]-reference_clock[i])>1e-4:
+                        timing=f'{source_clock[i]:.2f}s src/{stamp/rate:.2f}s motion'
                     cv2.putText(panel,f"{clip} {label} | {timing} | {text}",(5,19),0,.45,(255,255,255),1)
                 frame=np.hstack(panels)
                 process.stdin.write(frame.tobytes())

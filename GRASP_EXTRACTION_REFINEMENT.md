@@ -104,6 +104,31 @@ then clear that obstruction while planted-foot IK and arm IK preserve the grip.
 Audit the actual resulting pose; the hypothetical gripper placement used by the
 screening query is never installed in native physics.
 
+Preserve a demonstrated acquisition prefix before correcting a later carry.
+Choose a frame with actual required-hand contact and independently checked hand
+geometry. A supported contact frame is only an acquisition hypothesis; sustained
+unsupported contact is stronger load-bearing evidence. Keep all commands and
+references through that frame bitwise unchanged. Derive both wrist frames
+relative to the independent object reference at the same source frame, then move
+them through a shared rigid scaffold. This starts continuously at the source
+wrists rather than snapping toward the displaced simulated object. Retain the
+source finger motor-reference posture, not an unlabelled mixture of physical
+joint positions and motor targets. Blend back to the observed withdrawal only
+after supported load transfer. Measure arm-only reach error before allowing a
+strongly retained waist adjustment; keep the root and planted lower body fixed
+at this level. Persistent reach or geometry failures remain unapproved and
+require the next documented hierarchy level.
+
+Native recorded body states are post-physics-step observations. Even when body
+states are prescribed before each step, contact impulses can cause small body
+deflections. Record those deviations instead of asserting command and realized
+pose equality. Likewise, a replay-conditioned finger-error model can propose
+small smoothed motor-target corrections, but its assumed local response changes
+when contact topology changes. A predicted clearance reduction can lose
+acquisition or create a different collision. Full native replays must accept or
+reject such proposals; do not promote the linear prediction, a static grasp,
+or a visually plausible independently animated object.
+
 Apply temporal bounds in both directions before causal IK. A narrow loaded
 grasp bound implies an earlier approach envelope under the same joint-speed
 limits. Propagate that envelope backward rather than discovering an unreachable
