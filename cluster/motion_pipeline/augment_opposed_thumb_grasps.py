@@ -48,7 +48,7 @@ def fit_thumb(model,q,obj,names,side,along):
     def residual(value):
         gap,g,world,n,depth,self_depth=sample(value)
         error=world[0]-target;error-=.9*tangent*(error@tangent)
-        return np.r_[800*error,.3*(n+normal),3000*max(0.,depth-.00005),3000*max(0.,self_depth-.00005),.01*(value-prior)]
+        return np.r_[400*error,1600*(gap-.00025),.3*(n+normal),3000*max(0.,depth-.00005),3000*max(0.,self_depth-.00005),.01*(value-prior)]
     starts=[prior,prior+np.array([.45,0,0]),prior-np.array([.45,0,0])]
     fits=[least_squares(residual,np.clip(v,limits[:,0]+1e-7,limits[:,1]-1e-7),bounds=(limits[:,0],limits[:,1]),max_nfev=100,diff_step=1e-4,ftol=1e-9,xtol=1e-9,gtol=1e-9) for v in starts]
     best=min(fits,key=lambda f:np.linalg.norm(residual(f.x)));gap,g,world,n,depth,self_depth=sample(best.x)
