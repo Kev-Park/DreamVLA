@@ -9,6 +9,7 @@ for k in ['probe','references','output']:p.add_argument('--'+k,type=Path,require
 p.add_argument('--parent-probe',type=Path)
 p.add_argument('--clips',type=int,nargs='+')
 p.add_argument('--case-data',help='Exact candidate raw-state file for a single selected clip; avoids substituting a lower-cost but failed mechanical trial')
+p.add_argument('--parent-case-data',help='Exact parent raw-state file for the same controlled comparison')
 a=p.parse_args();raw=json.loads((a.probe/'report.json').read_text());assert raw['complete']
 parent=json.loads((a.parent_probe/'report.json').read_text()) if a.parent_probe else raw;assert parent['complete']
 manifest=json.loads((a.references/'manifest.json').read_text());a.output.mkdir(parents=True,exist_ok=False)
@@ -18,6 +19,9 @@ for i,c in enumerate(manifest['clips']):
  if a.clips and i+1 not in a.clips:continue
  trials=[v for v in raw['cases'] if v['clip']==c['clip']]
  baseline=min([v for v in parent['cases'] if v['clip']==c['clip']],key=cost)
+ if a.parent_case_data:
+  assert a.clips and len(a.clips)==1
+  baseline,=[v for v in parent['cases'] if v['clip']==c['clip'] and v['data']==a.parent_case_data]
  if a.case_data:
   assert a.clips and len(a.clips)==1
   trials=[v for v in trials if v['data']==a.case_data];assert len(trials)==1
