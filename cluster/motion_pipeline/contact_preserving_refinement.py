@@ -89,6 +89,17 @@ class ContactProblem(Problem):
             self.low[first:last+1,locked]=seed[first:last+1,self.indices[locked]]-2e-9
             self.high[first:last+1,locked]=seed[first:last+1,self.indices[locked]]+2e-9
             self.posture_target[first:last+1,locked]=seed[first:last+1,self.indices[locked]]
+            if self.grasp_lock.get('object_relative_wrist'):
+                prior=wrists(model,seed,objects,names)
+                axes=Rotation.from_quat(objects[:,[4,5,6,3]]).as_matrix()
+                for side,relative in self.grasp_lock['object_relative_wrist'].items():
+                    for i in range(first,last+1):
+                        u=np.clip((self.clock[i]-self.clock[first])/.3,0.,1.);u=u*u*u*(10+u*(-15+6*u))
+                        p,B=prior[side][i];world=objects[i,:3]+axes[i]@np.array(relative['position_object']);want=model.R.T@axes[i]@np.array(relative['rotation_object'])
+                        desired=model.R.T@(world-model.t)
+                        rotation=Rotation.from_rotvec(u*Rotation.from_matrix(want@B.T).as_rotvec()).as_matrix()@B
+                        self.targets[side][i]=((1-u)*p+u*desired,rotation)
+                self.wrist_weight=100.;self.orientation_weight=5.
 
     def restore_locked_grasp(self,Q):
         if self.grasp_lock:
