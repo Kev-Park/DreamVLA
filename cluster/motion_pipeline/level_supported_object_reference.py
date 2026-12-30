@@ -18,7 +18,8 @@ from .stance_lock import audit
 
 p=argparse.ArgumentParser(description=__doc__)
 for k in ['candidate','visual-evidence','output']:p.add_argument('--'+k,type=Path,required=True)
-p.add_argument('--clip',required=True);p.add_argument('--support-node',required=True);a=p.parse_args()
+p.add_argument('--clip',required=True);p.add_argument('--support-node',required=True)
+p.add_argument('--prior-arm-fit',type=Path,help='Checksummed failed arm-only fit, required to enable bounded waist correction');a=p.parse_args()
 review=json.loads(a.visual_evidence.read_text());assert review['clip']==a.clip and review['observed_supported_release'] and review['source_video_review']
 b=json.loads((a.candidate/'bundle.json').read_text());refs=Path(b['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());c=next(v for v in manifest['clips'] if v['clip']==a.clip);model=RegisteredModel(refs,c);t,_,O,names=model.load()
 with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
@@ -42,15 +43,22 @@ for i,(pose,A) in enumerate(zip(O,rot)):
     old_gaps.append(float((old_points@normal).min()));new_gaps.append(float(((candidate.apply(local_vertices)+newO[i,:3])@normal).min()))
     tilts.append(float(np.arccos(np.clip((old@local_basis[:,2])@normal,-1,1))));new_tilts.append(float(np.arccos(np.clip((candidate.as_matrix()@local_basis[:,2])@normal,-1,1))))
 np.testing.assert_allclose(old_gaps,new_gaps,atol=1e-10);np.testing.assert_array_equal(newO[:start+1],O[:start+1]);assert max(new_tilts[first:])<1e-6
-columns=np.array([7+j for j,n in enumerate(names[:29]) if any(k in n for k in ['shoulder','elbow','wrist'])]);joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints];result=Q.copy();targets={s:[] for s in c['active_hands']}
+waist_allowed=False
+if a.prior_arm_fit:
+    prior=json.loads(a.prior_arm_fit.read_text());assert prior['complete'] and prior['evidence']['source_bundle_sha256']==digest(a.candidate/'bundle.json')
+    assert prior['evidence']['maximum_wrist_position_error_m']>.001;waist_allowed=True
+columns=np.array([7+j for j,n in enumerate(names[:29]) if any(k in n for k in ['shoulder','elbow','wrist']) or (waist_allowed and n.startswith('waist_'))]);joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints];result=Q.copy();targets={s:[] for s in c['active_hands']}
+release_first,release_last=c['contact_release_evidence']['finger_opening_interval_frames'];v=np.clip((t-t[release_first])/(t[release_last]-t[release_first]),0.,1.);hand_strength=1-v*v*v*(10+v*(-15+6*v))
 for i in range(len(t)):
     model.pose(Q[i],O[i],names,collisions=False);delta=Rotation.from_quat(newO[i,[4,5,6,3]])*rot[i].inv()
     for side in targets:
         body=model.m.body(side+'_wrist_yaw_link').id;position=model.R@model.d.xpos[body]+model.t;basis=model.R@model.d.xmat[body].reshape(3,3)
-        targets[side].append((model.R.T@(newO[i,:3]+delta.apply(position-O[i,:3])-model.t),model.R.T@delta.as_matrix()@basis))
+        changed=newO[i,:3]+delta.apply(position-O[i,:3]);blend=hand_strength[i]
+        targets[side].append((model.R.T@(position+blend*(changed-position)-model.t),model.R.T@Rotation.from_rotvec(blend*delta.as_rotvec()).as_matrix()@basis))
 errors=[];previous=np.zeros(len(columns))
 for i in range(start+1,len(t)):
-    prior=Q[i,columns];lower=np.maximum(model.m.jnt_range[joints,0],prior-.18);upper=np.minimum(model.m.jnt_range[joints,1],prior+.18)
+    if hand_strength[i]==0:previous[:]=0.;continue
+    prior=Q[i,columns];width=np.array([.04 if names[j-7].startswith('waist_') else .18 for j in columns]);lower=np.maximum(model.m.jnt_range[joints,0],prior-width);upper=np.minimum(model.m.jnt_range[joints,1],prior+width)
     lower=np.maximum(lower,result[i-1,columns]-7.2/30);upper=np.minimum(upper,result[i-1,columns]+7.2/30);assert (lower<upper).all()
     def value(v,jac=False):
         row=Q[i].copy();row[columns]=v;model.pose(row,newO[i],names,collisions=False);rows=[]
@@ -64,9 +72,10 @@ for i in range(start+1,len(t)):
     seed=np.clip(prior+previous,lower+1e-9,upper-1e-9);fit=least_squares(value,seed,jac=lambda v:value(v,True),bounds=(lower,upper),max_nfev=60,ftol=1e-10,xtol=1e-10,gtol=1e-10);result[i,columns]=fit.x;previous=fit.x-prior;value(fit.x)
     for side in targets:
         body=model.m.body(side+'_wrist_yaw_link').id;point,basis=targets[side][i];errors.append(dict(frame=i,side=side,position_m=float(np.linalg.norm(model.d.xpos[body]-point)),rotation_rad=float(Rotation.from_matrix(basis@model.d.xmat[body].reshape(3,3).T).magnitude())))
-np.testing.assert_array_equal(result[:,:22],Q[:,:22]);np.testing.assert_array_equal(result[:,36:],Q[:,36:]);np.testing.assert_array_equal(result[:start+1],Q[:start+1])
+np.testing.assert_array_equal(result[:,:19],Q[:,:19]);np.testing.assert_array_equal(result[:,36:],Q[:,36:]);np.testing.assert_array_equal(result[:start+1],Q[:start+1]);np.testing.assert_array_equal(result[hand_strength==0],Q[hand_strength==0])
 a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir();new=copy.deepcopy(manifest)
 evidence=dict(method=__doc__,source_bundle_sha256=digest(a.candidate/'bundle.json'),source_reference_sha256=c['reference_sha256'],visual_evidence_sha256=digest(a.visual_evidence),support_receipt_sha256=digest(receipt),base_geom=model.m.geom(base).name,support_normal_world=normal.tolist(),transition_frames=[start,first],original_final_base_tilt_deg=float(np.rad2deg(tilts[-1])),candidate_final_base_tilt_deg=float(np.rad2deg(new_tilts[-1])),maximum_object_translation_m=float(np.linalg.norm(newO[:,:3]-O[:,:3],axis=1).max()),lowest_support_clearance_preserved=True,maximum_arm_change_rad=float(abs(result[:,columns]-Q[:,columns]).max()),maximum_wrist_position_error_m=max(v['position_m'] for v in errors),maximum_wrist_rotation_error_rad=max(v['rotation_rad'] for v in errors),root_legs_waist_physical_fingers_motor_commands_clock_and_scene_unchanged=True,requires_native_and_visual_review=True)
+evidence.update(waist_correction_allowed=waist_allowed,waist_bound_rad=.04 if waist_allowed else 0.,prior_arm_fit_sha256=digest(a.prior_arm_fit) if a.prior_arm_fit else None,hand_object_coupling_removed_over_observed_opening=True,unrelated_post_release_arms_bitwise_preserved=True,root_legs_waist_physical_fingers_motor_commands_clock_and_scene_unchanged=not waist_allowed,root_legs_physical_fingers_motor_commands_clock_and_scene_unchanged=True)
 for v in new['clips']:
     dst=outrefs/v['reference']
     if v['clip']!=a.clip:dst.symlink_to((refs/v['reference']).resolve());continue
