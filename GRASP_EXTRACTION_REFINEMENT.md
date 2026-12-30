@@ -439,6 +439,38 @@ spending additional optimization rounds. The scenario remains local to that
 parent and is retired after revision; fresh simulation must measure the new
 errors. Never replace the independent object path with a simulated failure.
 
+Keep acquisition pressure and later six-axis closure proposals on separate,
+recorded smooth clocks. A load-sharing correction is a time-varying action
+through the existing hand interface; applying it during acquisition tests a
+different hypothesis. Preserve the unchanged control and exact repetitions,
+and report the full population rather than only its best outcome.
+
+After observed stable load transfer to a support, freezing all fingers can
+prevent safe disengagement of a wrapped digit. Permit bounded finger and arm
+windows there, preserve the earlier acquisition/transport prefix, and bake
+physical finger deltas plus the existing damping compensation into fourteen
+motor-reference trajectories. Keep actuator gains, limits and policy outputs
+unchanged. Support proximity, supported force, independent object position and
+the source video must agree about the load transfer; a late support annotation
+can leave an earlier contact unrepairable. Report that remaining contact rather
+than promoting the locally clear suffix.
+
+During native prescribed-body replay, explicitly flush articulation kinematics
+after state writes and before collision solving. Record native contact
+separations alongside independent geometry measurements. Account for their
+collision-stage versus post-step timing. If measurements disagree, check frames,
+geometry cooking and state synchronization before changing the motion or any
+acceptance limit. Do not replace a visual/intersection check with a favorable
+force-only result.
+
+An optional offline synthesis experiment can use bounded object-correlated arm
+corrections to propose a new body trajectory. It is not a fixed-reference pickup
+witness. Record commanded body poses separately, quantify downsampling error,
+freeze them into a new reference, and replay without feedback before considering
+qualification. The training gate rejects feedback-assisted synthesis directly.
+This experiment is not adopted as the default: the tested batch did not pass
+the full mechanical gate.
+
 ## Promotion evidence and outputs
 
 Every persisted motion candidate needs paired parent/candidate videos with the

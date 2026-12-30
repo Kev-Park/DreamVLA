@@ -486,3 +486,39 @@ source/source-camera/alternate views through acquisition, standing lift and
 table placement. It preserves the task but is still rejected for21.7mm overlap.
 Its paired videos and quantitative audit are indexed in the one local dashboard.
 Four earlier individual witnesses remain preserved. No new training is running.
+
+## Continuation through 21:30 UTC: useful task trials, no new qualification
+
+The complete bounded body-only workers finished their repairable geometry
+scopes for both crates. Immutable planning/finger contacts remained. Native
+snapshots, including variants preserving acquisition through8cm of measured
+lift, lost the objects; none was adopted.
+
+A32-proposal post-lift load-sharing bank kept the original body/motor path and
+changed only bounded six-axis finger actions. Clip05 cases29 and15 passed the
+task screen but retained16.49mm/20.54mm hand/object depth, respectively. Case29
+had1.784mm unwanted depth; case15 had0.788mm. Clip06 case23 passed task criteria
+with1.94cm final error but22.17mm hand/object and1.136mm unwanted depth. All were
+rejected mechanically. Their paired source/source-camera/alternate renders and
+three-time/contact/release sheets are local and indexed.
+
+Offline object-feedback arm synthesis was tested separately at bounded gains
+and existing finger actions. The best Clip05 raw outcome was close to its path,
+but the complete audit failed task/mechanics with21.41mm hand/object and6.12mm
+unwanted depth. No Clip06 feedback trial completed the task. No synthesized
+body trajectory was promoted. The freezing tool exists, but a feedback-assisted
+trial cannot pass the training gate.
+
+A Clip06 release-only body repair with a fine left-index bank produced one near
+task trial (case13), but its full audit failed: unsupported fraction0.8944 and
+23.99mm hand/object depth. A Clip05 hand-and-arm disengagement optimizer preserves
+the prefix through a measured stable load-transfer event at10.6s. Its maximum
+earlier contact remains16.39mm near10.12s, outside that scope. A clear suffix
+therefore cannot qualify the full motion. This limitation is explicit.
+
+Native contact-separation instrumentation and explicit pre-step articulation FK
+flushing are now being checked. The first instrumented jobs stopped after one
+step because the telemetry reused the acquisition timing variable; the indices
+were renamed and the jobs relaunched as native_v2. Their failed receipts and
+all parent references remain intact. Four earlier individual witnesses are
+preserved; all-six qualification and new tracker training remain incomplete.
