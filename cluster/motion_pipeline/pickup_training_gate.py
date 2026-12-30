@@ -36,6 +36,7 @@ def validate(assets):
         probe_path=checked(row['probe_report']);probe=json.loads(probe_path.read_text())
         assert probe['complete'] and probe['protocol']=='full_trajectory_dynamic_object_pickup_v1'
         assert probe['body_prescribed'] and not probe['policy_evaluated']
+        assert not probe.get('diagnostic_body_feedback'),'Materialize offline synthesis and qualify a new fixed-reference replay first'
         assert probe['object_pose_writes_after_initialization']==0 and not probe['artificial_support'] and not probe['disabled_colliders']
         assert probe['gravity']==[0.,0.,-9.81]
         cases=[v for v in probe['cases'] if v['clip']==name and v['data']==row['case_data']]

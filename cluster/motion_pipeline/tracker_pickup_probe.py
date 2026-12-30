@@ -89,7 +89,7 @@ try:
   for i in range(nenv):
    clip=int(assignment[i]);slot=int(np.flatnonzero(groups[clip]==i)[0]);profile=settings['profiles'][slot];timing=profile.get('per_clip_timing',{}).get(manifest['clips'][clip]['clip'],profile)
    values=profile.get('per_clip',{}).get(manifest['clips'][clip]['clip'],profile.get('parameters',[0.]*8))
-   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),closure_time_offset_s=timing.get('closure_time_offset_s',timing.get('time_offset_s',0.)),closure_ramp_duration_s=timing.get('closure_ramp_duration_s',timing.get('ramp_duration_s',.65)),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.),finger_reference_advance_frames=timing.get('finger_reference_advance_frames',0),playback_rate=timing.get('playback_rate',profile.get('playback_rate',1.))))
+   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),closure_time_offset_s=timing.get('closure_time_offset_s',timing.get('time_offset_s',0.)),closure_ramp_duration_s=timing.get('closure_ramp_duration_s',timing.get('ramp_duration_s',.65)),diagnostic_body_feedback_gain=profile.get('diagnostic_body_feedback_gain',0.),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.),finger_reference_advance_frames=timing.get('finger_reference_advance_frames',0),playback_rate=timing.get('playback_rate',profile.get('playback_rate',1.))))
   offset=torch.tensor([v['parameters'][:6] for v in profiles],device=env.device)
   opposition=torch.tensor([v['parameters'][6:] for v in profiles],device=env.device)
   ramp=torch.tensor([v['ramp'] for v in profiles],device=env.device)
@@ -126,6 +126,12 @@ try:
    env.sim.forward();env.scene.update(dt=env.physics_dt)
    if advance_frames.any():r['unmaterialized_reference_variant']=dict(kind='Advance active-hand reference joints by an integer number of source frames; body/object clock unchanged',requires_materialized_reference_collision_audit_and_native_replay=True,production_action_law_changed=False)
   sensor=env.scene['pickup_object_contacts'];dt=env.physics_dt;frames=[]
+  body_feedback=None
+  if any(v['diagnostic_body_feedback_gain'] for v in profiles):
+   assert rounds==1
+   from pickup_body_feedback import BodyFeedback
+   body_feedback=BodyFeedback(env,robot,manifest,doc,profiles,assignment,body_names,body)
+   r['diagnostic_body_feedback']=dict(method='Offline bounded object-correlated arm corrections; never a fixed-reference feasibility witness. Materialize commands and replay without feedback.',maximum_joint_offset_rad=.18,maximum_feedback_position_error_m=.05,maximum_feedback_rotation_error_rad=.2,training_control_unchanged=True)
   r.update(joint_names=names,contact_filter_bodies=parts,robot_contact_filter_bodies=all_contact_parts,reference_manifest_sha256=sha(Path(doc['reference_dir'])/'manifest.json'),
            finger_target_limits_rad=dict(names=list(FINGER_NAMES),lower=lower[0].cpu().tolist(),upper=upper[0].cpu().tolist()),
            physics_dt_s=dt,finger_gains={k:getattr(robot.data,k)[:,fingers].cpu().tolist() for k in ['joint_stiffness','joint_damping','joint_effort_limits']},
@@ -159,6 +165,10 @@ try:
    requested=offset*closure_blend[:,None]+torch.stack(feedforward,-1)
    correction=torch.atanh(torch.clamp(requested/.25,-.999,.999))
    target=closure_residual_targets(ref,correction,lower,upper)
+   body_target,body_velocity=(body_feedback.target(state,clock,dt) if body_feedback else (state['dof_pos'],(later['dof_pos']-state['dof_pos'])/dt))
+   if body_feedback:
+    active_feedback=body_feedback.gain*body_feedback.lifted>0
+    body_velocity=torch.where(active_feedback[:,None],body_velocity,(later['dof_pos']-state['dof_pos'])/dt)
    forces=sensor.data.force_matrix_w
    if forces is None:raise ValueError('Missing object-to-hand force filter; cannot establish pickup contact evidence')
    native_links=robot.root_physx_view.get_link_transforms()
@@ -168,7 +178,7 @@ try:
      qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1),
      object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1),
      object_velocity=obj.data.root_state_w[:,7:],reference_object=state['object_poses'],
-     finger_target=target,finger_controller_reference=ref,finger_torque=robot.data.applied_torque[:,fingers],
+     body_target=body_target,finger_target=target,finger_controller_reference=ref,finger_torque=robot.data.applied_torque[:,fingers],
      object_hand_force=forces.squeeze(1)[:,:len(parts)],object_robot_force=forces.squeeze(1),
      object_total_contact_force=sensor.data.net_forces_w.squeeze(1),
      object_environment_contact_force=sensor.data.net_forces_w.squeeze(1)-forces.squeeze(1).sum(dim=1),
@@ -186,8 +196,8 @@ try:
    linear=(later['root_pos']-state['root_pos'])/dt
    angular=math_utils.axis_angle_from_quat(math_utils.quat_mul(later['root_rot'],math_utils.quat_conjugate(state['root_rot'])))/dt
    robot.write_root_pose_to_sim(pose);robot.write_root_velocity_to_sim(torch.cat([linear,angular],dim=-1))
-   robot.write_joint_state_to_sim(state['dof_pos'],(later['dof_pos']-state['dof_pos'])/dt,joint_ids=body)
-   robot.set_joint_position_target(state['dof_pos'],joint_ids=body);robot.set_joint_position_target(target,joint_ids=fingers)
+   robot.write_joint_state_to_sim(body_target,body_velocity,joint_ids=body)
+   robot.set_joint_position_target(body_target,joint_ids=body);robot.set_joint_position_target(target,joint_ids=fingers)
    env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
    if step%400==0:print('PICKUP_PROGRESS',step,maximum,flush=True)
   for eid,profile in enumerate(profiles):
