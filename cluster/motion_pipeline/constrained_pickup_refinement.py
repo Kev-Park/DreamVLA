@@ -28,6 +28,17 @@ class ConstrainedPickupProblem(ContactProblem):
                     if u and first<=i+1<last:row[(i+1-first)*self.k:(i+2-first)*self.k]+=u*grad
                     rows.append(100*row)
                 else:values.append(100*(gap-margin))
+            if not u:
+                # A clear hand that never establishes opposing digit contacts
+                # is not a grasp. Preserve required digit proximity while
+                # projecting away penetration; dynamics must still validate it.
+                for a,b in self.features.get(i,[]):
+                    gap,grad=self.gap_gradient(a,b)
+                    if jacobian:
+                        row=np.zeros(size)
+                        if first<=i<last:row[(i-first)*self.k:(i-first+1)*self.k]=-100*grad
+                        rows.append(row)
+                    else:values.append(100*(.0015-gap))
         return np.array(rows) if jacobian else np.array(values)
 
     def bad_intervals(self,Q):
@@ -88,6 +99,7 @@ class ConstrainedPickupProblem(ContactProblem):
         return dict(first=first,last=last,converged=bool(fit.success),accepted=accepted,before=before,after=after,iterations=int(fit.nit),message=str(fit.message))
 
     def global_refine(self,Q,history):
+        self.add_dense(Q)
         Q=self.initialize_trajectory(Q,history)
         from .coherent_pickup_placement import refine
         Q,self.placement_attempt=refine(self,Q,history)
