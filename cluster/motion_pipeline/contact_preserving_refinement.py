@@ -91,8 +91,9 @@ class ContactProblem(Problem):
                 self.grasp_locked_values[:,self.indices[locked]]=self.posture_target[:,locked]
                 self.wrist_weight=100.;self.orientation_weight=5.
             values=self.grasp_locked_values[first:last+1,self.indices[locked]]
-            self.low[first:last+1,locked]=values-2e-9
-            self.high[first:last+1,locked]=values+2e-9
+            tolerance=max(2e-9,float(self.grasp_lock.get('tolerance_rad',0.)));assert tolerance<=.05
+            self.low[first:last+1,locked]=np.maximum(self.low[first:last+1,locked],values-tolerance)
+            self.high[first:last+1,locked]=np.minimum(self.high[first:last+1,locked],values+tolerance)
             self.posture_target[first:last+1,locked]=values
             if self.grasp_lock.get('object_relative_wrist'):
                 prior=wrists(model,seed,objects,names)
@@ -109,7 +110,8 @@ class ContactProblem(Problem):
     def restore_locked_grasp(self,Q):
         if self.grasp_lock:
             first,last=self.grasp_lock['interval_frames'];cols=[7+j for j,n in enumerate(self.names) if n in self.grasp_lock['joint_names']]
-            Q[np.ix_(np.arange(first,last+1),cols)]=self.grasp_locked_values[np.ix_(np.arange(first,last+1),cols)]
+            take=np.ix_(np.arange(first,last+1),cols);target=self.grasp_locked_values[take];tolerance=float(self.grasp_lock.get('tolerance_rad',0.))
+            Q[take]=np.clip(Q[take],target-tolerance,target+tolerance) if tolerance else target
         return Q
 
     def contact_frames(self,i):
