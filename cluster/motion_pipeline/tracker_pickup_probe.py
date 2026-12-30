@@ -58,7 +58,12 @@ try:
   bank=Path(settings['diagnostic_preload_hypotheses']);bank_report=json.loads((bank/'report.json').read_text());assert bank_report['complete']
   biases=[];evidence=[]
   for c in manifest['clips']:
-   item=next(v for v in bank_report['cases'] if v['clip']==c['clip']);file=bank/item['data'];assert sha(file)==item['data_sha256']
+   items=[v for v in bank_report['cases'] if v['clip']==c['clip']]
+   if not items:
+    biases.append(np.zeros(14));evidence.append(dict(clip=c['clip'],hypothesis=None,command_minus_physical_rad=[0.]*14,reason='No joint-preload hypothesis for this clip; no diagnostic preload applied'))
+    continue
+   assert len(items)==1,'Choose a single attributed preload hypothesis per clip'
+   item=items[0];file=bank/item['data'];assert sha(file)==item['data_sha256']
    with np.load(file) as z:
     np.testing.assert_array_equal(z['joint_names'],names);bias=z['finger_target']-np.median(z['qpos'][-10:,36:],axis=0)
    for j,name in enumerate(FINGER_NAMES):
