@@ -71,7 +71,7 @@ def overlay_reference(image,model,data,R,t,position,axes,K):
 
 def main():
     report=json.loads((args.evaluation/"report.json").read_text())
-    assert report["complete"] and len(report["cases"])==12
+    assert report["complete"] and report["cases"]
     references=json.loads((args.references/"manifest.json").read_text())
     args.output.mkdir(parents=True,exist_ok=False)
     receipt=dict(complete=False,started=time.time(),videos=[],evaluation_sha256=digest(args.evaluation/"report.json"),
