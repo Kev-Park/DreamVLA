@@ -78,7 +78,7 @@ def main():
         renderer_source_sha256=digest(__file__),
         method="Measured Isaac states replayed with joint interpolation and quaternion SLERP for 30-Hz visualization only",
         scene="Authoritative parametric-room display cache; legacy XML static visuals removed. No trajectory correction or additional dynamics.",
-        overlay="Green x-ray joint chains: exact G1 training reference. Cyan box: reference object bounds. Solid geometry: recorded policy state.",
+        overlay="Green x-ray joint chains: paired G1 reference. Cyan box: independent reference object bounds. Solid geometry: this case's recorded or candidate state; inspect its protocol.",
         success_assessed=False)
     def save():
         (args.output/"render.json").write_text(json.dumps(receipt,indent=2,allow_nan=False))
@@ -116,6 +116,12 @@ def main():
             refnames=z["body_joint_names"].tolist()+z["finger_joint_names"].tolist()
             refvalues=np.c_[z["body_joint_positions"],z["finger_joint_positions"]]
             refjoints=np.stack([np.interp(source_clock,z["time"],refvalues[:,refnames.index(n)]) for n in joint_names],-1)
+            contact_start=source['contact_interval'][0]/30
+            height=z['object_pose_wxyz'][:,2]-z['object_pose_wxyz'][0,2]
+            lifted=np.flatnonzero(height>=.75*height.max())
+            lift_time=float(z['time'][lifted[0]]) if len(lifted) else contact_start+.5
+            contact_times=[max(0.,contact_start-.25),contact_start+.1,lift_time]
+            contact_indices=[int(np.argmin(abs(clock-value))) for value in contact_times]
         alternate=C+.85*V[:,0]+[0,0,.3]
         direction=aim-alternate;direction/=np.linalg.norm(direction)
         right=np.cross(direction,[0,0,1.]);right/=np.linalg.norm(right)
@@ -152,7 +158,7 @@ def main():
             "-video_size","1830x480","-framerate","30","-i","-","-threads","1",
             "-c:v","libx264","-preset","veryfast","-crf","20","-pix_fmt","yuv420p",
             "-movflags","+faststart",str(video)],stdin=subprocess.PIPE)
-        sheets=[];depth=[]
+        sheets=[];contact_sheets={};depth=[]
         try:
             for i,stamp in enumerate(clock):
                 d.qpos[:7]=root[i];d.qpos[indices]=joints[i]
@@ -194,6 +200,7 @@ def main():
                 frame=np.hstack(panels)
                 process.stdin.write(frame.tobytes())
                 if i in (0,len(clock)//2,len(clock)-1):sheets.append(frame.copy())
+                if i in contact_indices:contact_sheets[i]=frame.copy()
         finally:
             renderer.close();process.stdin.close()
             result=process.wait(timeout=60)
@@ -207,6 +214,7 @@ def main():
             "-preset","veryfast","-crf","23","-pix_fmt","yuv420p","-movflags","+faststart",str(proxy)],
             check=True,timeout=120)
         cv2.imwrite(str(args.output/(name+".jpg")),np.vstack(sheets))
+        cv2.imwrite(str(args.output/(name+'.contacts.jpg')),np.vstack([contact_sheets[i] for i in contact_indices]))
         probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
             "-show_entries","stream=nb_frames,width,height,r_frame_rate","-of","json",str(video)]))["streams"][0]
         assert (probe["width"],probe["height"],int(probe["nb_frames"]),probe["r_frame_rate"])==(1830,480,len(clock),"30/1")
@@ -218,6 +226,7 @@ def main():
             visual_scene=visual,
             robot_kinematic_calibration=calibration,
             frozen_source_time_s=freeze,
+            contact_comparison_times_s=[float(clock[i]) for i in contact_indices],
             peak_joint_speed_rad_s=float(np.abs(velocity).max()),
             peak_native_replay_contact_depth_mm=None,
             contact_limitations="Display-only room rebuilt from authoritative visual geometry. Physical contact diagnostics are reported separately; no replay collision certificate.",
