@@ -24,12 +24,19 @@ try:
  apply_sonic_physics_overrides(cfg);apply_hand_gain_override(cfg);apply_29dof_waist_override(cfg)
  env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped
  env.reset();robot,obj=env.scene['robot'],env.scene['object']
+ bundle=json.loads(a.assets.read_text());probe=bundle.get('support_probe')
+ if probe:
+  assert probe['pose']=='reference_end'
+  lengths=torch.tensor([c['last_timestamp_s'] for c in env.motion_lib.manifest['clips']],device=env.device)[env.motion_ids]
+  state=env.motion_lib.get_motion_state(env.motion_ids,lengths);pose=state['object_poses'].clone();pose[:,:3]+=env.scene.env_origins;pose[:,2]+=probe['lift_z_m']
+  obj.write_root_pose_to_sim(pose);obj.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
+  r['independent_support_probe']=probe
  # Remove robot/object interactions for this support fixture. No policy is run,
  # and the object's measured initialization and room are left untouched.
  q=robot.data.root_state_w[:,:7].clone();q[:,:3]+=torch.tensor([4.,4.,2.],device=env.device)
  robot.write_root_pose_to_sim(q);robot.write_root_velocity_to_sim(torch.zeros((6,6),device=env.device))
  env.scene.write_data_to_sim();env.sim.forward()
- bundle=json.loads(a.assets.read_text());query=omni.physx.get_physx_scene_query_interface()
+ query=omni.physx.get_physx_scene_query_interface()
  cache=UsdGeom.BBoxCache(Usd.TimeCode.Default(),[UsdGeom.Tokens.default_])
  for i,clip in enumerate(bundle['clips']):
   eid=int((env.motion_ids==i).nonzero()[0,0]);origin=env.scene.env_origins[eid].cpu().numpy()
@@ -46,7 +53,8 @@ try:
    initial_object_local=(obj.data.root_pos_w[eid].cpu().numpy()-origin).tolist(),
    initial_object_velocity=obj.data.root_state_w[eid,7:].cpu().tolist()))
  save()
- for step in range(81):
+ maximum=int(round((probe['duration_s'] if probe else .4)/env.physics_dt))
+ for step in range(maximum+1):
   if step%10==0:
    poses=(obj.data.root_pos_w-env.scene.env_origins).cpu().tolist()
    rays=[]
@@ -54,8 +62,8 @@ try:
     origin=np.array(clip['origin'])+[0.,0.,1.2]
     hit=query.raycast_closest(tuple(map(float,origin)),(0.,0.,-1.),2.)
     rays.append({k:(str(v) if k in ('collision','rigidBody') else list(v) if k in ('position','normal') else v) for k,v in hit.items()})
-   r['samples'].append(dict(time_s=step*env.physics_dt,object_local=poses,center_raycasts=rays));save()
-  if step==80:break
+   r['samples'].append(dict(time_s=step*env.physics_dt,object_local=poses,object_quaternion_wxyz=obj.data.root_quat_w.cpu().tolist(),object_velocity=obj.data.root_state_w[:,7:].cpu().tolist(),center_raycasts=rays));save()
+  if step==maximum:break
   env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=env.physics_dt)
  r.update(complete=True,finished=time.time());save();print('SUPPORT_CHECK_COMPLETE',flush=True)
 except BaseException:

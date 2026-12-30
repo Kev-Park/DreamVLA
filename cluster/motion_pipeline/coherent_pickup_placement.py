@@ -38,7 +38,7 @@ def refine(problem,Q,history):
             for side in active:
                 b=P.m.body(side+'_wrist_yaw_link').id;p,B=P.targets[side][i]
                 rows.extend([20*(P.d.xpos[b]-p),.8*Rotation.from_matrix(B@P.d.xmat[b].reshape(3,3).T).as_rotvec()])
-            rows.append(.003*(q[cols]-Q[i,cols]))
+            rows.append(P.reg[arm]*(q[cols]-Q[i,cols]))
             rows.append(np.array([200*min(0.,mj.mj_geomDistance(P.m,P.d,a,b,.03,None)-.00025) for a,b in pairs]))
         rows.append(.2*v[:2]);return np.concatenate(rows)
     before=float(np.linalg.norm(residual(seed)));fit=least_squares(residual,np.clip(seed,low+1e-9,high-1e-9),jac_sparsity=sparsity.tocsr(),bounds=(low,high),max_nfev=70,ftol=1e-8,xtol=1e-8,gtol=1e-8)
