@@ -8,7 +8,7 @@ from .pickup_control_search import cost
 
 p=argparse.ArgumentParser(description=__doc__)
 for k in ['probe','references','output']:p.add_argument('--'+k,type=Path,required=True)
-p.add_argument('--clip',required=True);p.add_argument('--profile');p.add_argument('--case-data');a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
+p.add_argument('--clip',required=True);p.add_argument('--profile');p.add_argument('--case-data');p.add_argument('--audit',type=Path,help='Exact native geometry audit, used to select the necessary passive-arm/waist hierarchy');a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
 raw=json.loads((a.probe/'report.json').read_text());assert raw['complete'];manifest=json.loads((a.references/'manifest.json').read_text());c=next(v for v in manifest['clips'] if v['clip']==a.clip)
 cases=[v for v in raw['cases'] if v['clip']==a.clip]
 if a.case_data or a.profile:
@@ -50,7 +50,15 @@ release=c.get('contact_release_evidence')
 if release:spec['object_guard_after_s']=release['finger_opening_interval_frames'][1]/30
 if object_guard:spec['scope']+='; correlated measured object error guards all robot/object clearance, including loaded hand penetration; grasp proximity/normals remain separate constraints'
 refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
+hierarchy=None
+if a.audit:
+ audit=json.loads(a.audit.read_text());assert audit['complete'] and audit['clip']==a.clip
+ assert audit['raw_data_sha256']==digest(file) and audit['raw_report_sha256']==digest(a.probe/'report.json')
+ contacts=[dict(frame=int(h['time_s']*30),fraction=0.,error_scenario_index=1,depth_m=h['depth_m'],bodies=h['bodies'],geoms=h['geoms']) for h in audit['metrics']['geometry_worst'] if h['category'] in ['robot_robot','robot_room','object_robot']]
+ hierarchy=dict(source_report=str(a.audit.resolve()),source_report_sha256=digest(a.audit),contacts=contacts,scope='Measured native obstructions select optimization joints; no acceptance or task result inferred')
 for v in new['clips']:
  (refs/v['reference']).symlink_to((a.references/v['reference']).resolve())
- if v['clip']==a.clip:v['native_tracking_clearance']=spec
+ if v['clip']==a.clip:
+  v['native_tracking_clearance']=spec
+  if hierarchy:v['constraint_hierarchy_failure']=hierarchy
 (refs/'manifest.json').write_text(json.dumps(new,indent=2));(a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,method=__doc__,scenario=spec),indent=2));print('NATIVE_TRACKING_SCENARIO',a.clip,case['profile']['label'],flush=True)
