@@ -14,9 +14,10 @@ from .reference_diagnostics import RegisteredModel,digest
 p=argparse.ArgumentParser(description=__doc__)
 for k in ['assets','output']:p.add_argument('--'+k,type=Path,required=True)
 p.add_argument('--searches',type=Path,nargs='+',required=True);p.add_argument('--clips',nargs='+',required=True);a=p.parse_args();assert len(a.searches)==len(a.clips)
-b=json.loads(a.assets.read_text());refs=Path(b['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());root=Path(b['grasp_search_geometry']['template_root']);selected={};provenance=[]
+b=json.loads(a.assets.read_text());refs=Path(b['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());root=Path(b['grasp_search_geometry']['template_root']);selected={};provenance=[];settling=[]
 for search,clip in zip(a.searches,a.clips):
     rp=search/'report.json';raw=json.loads(rp.read_text());assert raw['complete'] and raw['search_complete'];case,=[v for v in raw['cases'] if v['clip']==clip];assert case['retained_fraction']>=.95 and case['hand_geometry_screen_passed']
+    settling.append(float(raw['hold_preload']['duration_s']))
     f=search/case['data'];assert digest(f)==case['data_sha256'];source_assets=Path(raw['assets_path']);assert digest(source_assets)==raw['assets_sha256'];sb=json.loads(source_assets.read_text());sr=Path(sb['reference_dir']);sc=next(v for v in json.loads((sr/'manifest.json').read_text())['clips'] if v['clip']==clip);c=next(v for v in manifest['clips'] if v['clip']==clip);assert sc['kinematic_calibration']==c['kinematic_calibration'] and sc['active_hands']==c['active_hands']
     sa=next(v for v in sb['clips'] if v['clip']==clip);ta=next(v for v in b['clips'] if v['clip']==clip);assert digest(sa['object'])==digest(ta['object']) and sa['mass_kg']==ta['mass_kg']
     with np.load(f) as z:held=z['qpos'][-1].copy();held[36:]=np.median(z['qpos'][-10:,36:],axis=0);obj=z['object_pose_wxyz'][-1].copy();motor=z['finger_target'].copy();names=z['joint_names'].tolist()
@@ -33,4 +34,5 @@ for c in manifest['clips']:
     pool=[selected[c['clip']]]+copy.deepcopy(old['templates'][:7])
     for i,v in enumerate(pool):v['index']=i
     old.update(templates=pool,source_template_report_sha256=digest(src),measured_native_incumbent=selected[c['clip']]['measured_native_incumbent']);(folder/'templates.json').write_text(json.dumps(old,indent=2))
-b['grasp_search_geometry']['template_root']=str(templates.resolve());b['measured_grip_positive_controls']=provenance;(a.output/'bundle.json').write_text(json.dumps(b,indent=2));(a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,measured_grip_positive_controls=provenance),indent=2));print('MEASURED_GRIP_TEMPLATES',a.clips,flush=True)
+assert max(settling)-min(settling)<1e-8,'Positive controls need matching isolated settling protocols'
+b['grasp_acquisition_settle_seconds']=settling[0];b['grasp_search_geometry']['template_root']=str(templates.resolve());b['measured_grip_positive_controls']=provenance;(a.output/'bundle.json').write_text(json.dumps(b,indent=2));(a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,measured_grip_positive_controls=provenance,positive_control_settle_seconds=settling[0]),indent=2));print('MEASURED_GRIP_TEMPLATES',a.clips,flush=True)

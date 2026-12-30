@@ -59,7 +59,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         std=np.tile(np.r_[np.full(6,.065),.12,.12,.018,.012,.018,.35],(6,1))
         if planner.pools is not None:
             low=np.r_[low,-.49];high=np.r_[high,7.49];means=np.c_[means,np.full(6,3.5)];means[:,6:8]=0.;std=np.c_[std,np.full(6,2.5)]
-    preload=.7 if planner is not None and planner.pools is not None else .3
+    preload=float(document.get('grasp_acquisition_settle_seconds',.7 if planner is not None and planner.pools is not None else .3));assert .2<=preload<=1.5
     rounds=12 if planner is not None and planner.pools is not None else 8
     best=[None]*6;baseline=[None]*6
     report.update(search_algorithm='Seeded cross-entropy search: 8 candidates per clip in parallel, 8 bounded rounds; incumbent retained.',
@@ -78,7 +78,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         if planner.pools is not None:
             report['search_variables'].append('preshape_template_index');report['template_root']=settings['template_root']
             report['search_algorithm']='Eight force-direction patterns crossed with eight preshapes, then four bounded cross-entropy refinement rounds; 48 parallel scenes.'
-            report['baseline_definition']='First template with positive 0.20-rad closing commands; isolated diagnostic baseline, not a policy.'
+            report['baseline_definition']='Measured native incumbent with exact motor references and zero extra controls when provided; otherwise first template with positive 0.20-rad closing commands. Isolated diagnostic, not a policy.'
     report['hold_preload']=dict(duration_s=preload,method='Physical support while fingers acquire the object; support then withdraws. Object is initialized once per trial.')
     save()
     for iteration in range(rounds):
