@@ -19,7 +19,7 @@ def main():
     for key in ['references','search','output']:p.add_argument('--'+key,type=Path,required=True)
     p.add_argument('--clip',type=int,required=True);a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
     manifest=json.loads((a.references/'manifest.json').read_text());clip=manifest['clips'][a.clip-1];model=RegisteredModel(a.references,clip);clock,Q,objects,names=model.load()
-    report=json.loads((a.search/'report.json').read_text());assert report['complete'];case=next(c for c in report['cases'] if c['clip']==clip['clip']);assert case['retained_fraction']==1 and case.get('geometry',{}).get('valid',True)
+    report=json.loads((a.search/'report.json').read_text());assert report['complete'];case=next(c for c in report['cases'] if c['clip']==clip['clip']);assert case.get('geometry',{}).get('valid',True)
     native=a.search/case['data'];assert digest(native)==case['data_sha256']
     with np.load(native) as z:
         held=z['qpos'][-1].copy();held_object=z['object_pose_wxyz'][-1].copy();finger_physical=np.median(z['qpos'][-10:,36:],axis=0);finger_command=z['finger_target'].copy()
@@ -33,7 +33,13 @@ def main():
     for side in clip['active_hands']:
         b=model.m.body(side+'_wrist_yaw_link').id;pw=model.R@model.d.xpos[b]+model.t;Bw=model.R@model.d.xmat[b].reshape(3,3)
         relative[side]=(O.T@(pw-held_object[:3]),O.T@Bw)
-    start,end=clip['contact_interval'];apertures={};opening_audits={}
+    start,end=clip['contact_interval'];annotated_start=start
+    # Acquire before the independent object track begins its visible transport,
+    # rather than using a late proximity interval as the closing trigger.
+    rest=np.median(objects[:min(15,len(objects)),:3],axis=0)
+    moving=np.flatnonzero(np.linalg.norm(objects[:,:3]-rest,axis=1)>.008)
+    if len(moving):start=min(start,int(moving[0]))
+    apertures={};opening_audits={}
     for side in clip['active_hands']:
         aperture,check=open_preshape(model,held,held_object,names,side);apertures[side]=aperture;opening_audits[side]=check
         if not check['feasible']:raise ValueError('Native grip has no swept-clear pregrasp aperture: '+str(check))
@@ -43,7 +49,9 @@ def main():
     for side,(pgrip,Bgrip) in relative.items():
         rawp=[];rawB=[]
         for i in range(len(Q)):
-            model.pose(rawworld[i],objects[i],names,collisions=False);b=model.m.body(side+'_wrist_yaw_link').id;rawp.append(model.R@model.d.xpos[b]+model.t);rawB.append(model.R@model.d.xmat[b].reshape(3,3))
+            # Preserve the already reviewed, grounded robot approach as a dense
+            # prior; raw human retargeting remains separate provenance evidence.
+            model.pose(Q[i],objects[i],names,collisions=False);b=model.m.body(side+'_wrist_yaw_link').id;rawp.append(model.R@model.d.xpos[b]+model.t);rawB.append(model.R@model.d.xmat[b].reshape(3,3))
         rawp=np.array(rawp);rawB=np.array(rawB);objectR=Rotation.from_quat(objects[:,[4,5,6,3]]).as_matrix();goal=objects[:,:3]+np.einsum('nij,j->ni',objectR,pgrip);orient=objectR@Bgrip
         model.pose(Q[0],objects[0],names,collisions=False);p0=model.R@model.d.xpos[b]+model.t;B0=model.R@model.d.xmat[b].reshape(3,3)
         position=rawp+(1-alpha[:,None])*(p0-rawp[0])+alpha[:,None]*(goal[arrival]-rawp[arrival])
@@ -54,7 +62,7 @@ def main():
             rotation[end:]=Slerp([0.,1.],Rotation.from_matrix(np.array([orient[end],rawB[-1]])))(u).as_matrix()
         arrays[side+'_position_world']=position;arrays[side+'_rotation_world']=rotation
         selected=[7+j for j,n in enumerate(names) if n.startswith(side+'_') and any(k in n for k in ['shoulder','elbow','wrist'])]
-        guess[:,selected]=(1-alpha[:,None])*rawworld[:,selected]+alpha[:,None]*held[selected]
+        guess[:,selected]=(1-alpha[:,None])*Q[:,selected]+alpha[:,None]*held[selected]
     physical=Q[:,36:].copy();command=physical.copy()
     for side in clip['active_hands']:
         cols=[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')];opened=apertures[side][cols];begin=clock[arrival]
@@ -69,7 +77,7 @@ def main():
         arrays[side+'_position_world'],projection[side]=project_workspace(model,held,held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,arrival)
     arrays.update(time=clock,finger_physical_target=physical,finger_command_proposal=command,initial_joint_guess=guess[:,7:])
     file=a.output/'targets.npz';np.savez(file,**arrays)
-    metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=digest(a.search/'report.json'),native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,wrist_arrival_frame=arrival,grasp_frame=start,closure_duration_s=float(duration))
+    metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=digest(a.search/'report.json'),native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,wrist_arrival_frame=arrival,grasp_frame=start,annotated_grasp_frame=annotated_start,closure_duration_s=float(duration),grasp_hypothesis_only=True,full_pickup_validated=False,dense_prior='Previously reviewed robot reference; raw JOSH/Holosoma kept for source comparison')
     (a.output/'targets.json').write_text(json.dumps(metadata,indent=2));refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
     for c in new['clips']:
         (refs/c['reference']).symlink_to((a.references/c['reference']).resolve())

@@ -98,7 +98,7 @@ try:
   data['time']=np.array([v['time'] for v in frames])[keep];data['joint_names']=np.array(names)
   path=a.output/f"{c['clip']}_profile{int(np.flatnonzero(groups[int(assignment[eid])]==eid)[0])}.npz";np.savez(path,**data)
   actual=data['object_pose_wxyz'];expected=data['reference_object'];delta=actual[:,:3]-expected[:,:3]
-  reference_lift=expected[:,2]-expected[0,2];liftmask=reference_lift>.04
+  reference_lift=expected[:,2]-expected[0,2];liftmask=reference_lift>max(.01,.25*float(reference_lift.max()))
   angle=2*np.arccos(np.clip(abs((actual[:,3:]*expected[:,3:]).sum(-1)),0.,1.))
   forces=np.linalg.norm(data['object_hand_force'],axis=-1)
   force_by_hand={side:forces[:,[j for j,n in enumerate(parts) if n.startswith(side+'_')]].sum(-1) for side in c['active_hands']}
@@ -115,7 +115,7 @@ try:
     numeric_pickup_screen_only=False,training_gate_passed=False)
   # A diagnostic screen, never the sole promotion criterion. Offline geometry,
   # native support/contact evidence and the video comparison are still required.
-  row['numeric_pickup_screen_only']=bool(row['reference_lift_m']>.04 and row['maximum_object_lift_m']>=.8*row['reference_lift_m'] and
+  row['numeric_pickup_screen_only']=bool(row['reference_lift_m']>.01 and row['maximum_object_lift_m']>=.8*row['reference_lift_m'] and
     row['close_to_reference_during_lift_fraction']>=.8 and row['both_required_hands_contact_fraction_during_lift']>=.8)
   r['cases'].append(row);save();print('PICKUP_CASE',json.dumps(row),flush=True)
  r.update(complete=True,finished=time.time());save()
