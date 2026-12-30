@@ -235,12 +235,22 @@ class ContactProblem(Problem):
                     step=self.velocity_limit/30
                     lo=np.maximum(lo,previous-step);hi=np.minimum(hi,previous+step)
                     choices=[previous,guess]
-                # SciPy moves a boundary start into its feasible interior.
-                # An absolute epsilon can invert narrow propagated intervals.
-                starts=[np.clip(v,lo,hi) for v in choices]
-                start=min(starts,key=lambda v:np.linalg.norm(self.value(v,i)))
-                fit=least_squares(lambda v:self.value(v,i),start,jac=lambda v:self.value(v,i,True),bounds=(lo,hi),max_nfev=70,ftol=1e-9,xtol=1e-9,gtol=1e-9)
-                Q[i,self.indices]=fit.x
+                # A rate envelope can meet a posture bound exactly. Eliminate
+                # those fixed variables; least_squares requires strictly open
+                # bound intervals for every variable it receives.
+                rounding=16*np.finfo(float).eps*np.maximum(1.,np.maximum(abs(lo),abs(hi)))
+                if np.any(hi-lo < -rounding):
+                    j=np.flatnonzero(hi-lo < -rounding)[0]
+                    raise ValueError(f'IK rate/posture conflict at frame {i}, {self.names[self.indices[j]-7]}: {lo[j]} > {hi[j]}')
+                fixed=hi-lo<=rounding;free=~fixed;anchor=(lo+hi)/2
+                def expand(v):
+                    out=anchor.copy();out[free]=v;return out
+                starts=[np.clip(v[free],lo[free],hi[free]) for v in choices]
+                if free.any():
+                    start=min(starts,key=lambda v:np.linalg.norm(self.value(expand(v),i)))
+                    fit=least_squares(lambda v:self.value(expand(v),i),start,jac=lambda v:self.value(expand(v),i,True)[:,free],bounds=(lo[free],hi[free]),max_nfev=70,ftol=1e-9,xtol=1e-9,gtol=1e-9)
+                    Q[i,self.indices]=expand(fit.x)
+                else:Q[i,self.indices]=anchor
                 if i%30==0:print('DENSE_GRASP_INITIALIZATION',i,len(Q),flush=True)
             self.parent=Q.copy();stage=getattr(self,'initialization_calls',0);self.initialization_calls=stage+1
             file=self.output_dir/('initialization_draft.npz' if stage==0 else f'initialization_draft_{stage+1}.npz')
