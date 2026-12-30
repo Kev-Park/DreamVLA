@@ -103,7 +103,7 @@ class ContactProblem(Problem):
             rows.append(np.array([65*max(0.,gap-.001)]));jac.append((65*grad if gap>.001 else np.zeros(self.k))[None,:])
         return np.vstack(jac) if jacobian else np.concatenate(rows)
 
-    def global_refine(self,Q,history):
+    def initialize_trajectory(self,Q,history):
         if self.plan_guess is not None:
             from scipy.optimize import least_squares
             for i in range(len(Q)):
@@ -117,6 +117,10 @@ class ContactProblem(Problem):
                 if i%30==0:print('DENSE_GRASP_INITIALIZATION',i,len(Q),flush=True)
             self.parent=Q.copy();history.append(dict(dense_retarget_and_native_grip_initialization=True))
             np.savez(self.output_dir/'initialization_draft.npz',time=self.clock,qpos=Q,object_pose_wxyz=self.objects,joint_names=np.array(self.names))
+        return Q
+
+    def global_refine(self,Q,history):
+        Q=self.initialize_trajectory(Q,history)
         return super().global_refine(Q,history)
 
 

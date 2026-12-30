@@ -14,5 +14,5 @@ for i,c in enumerate(manifest['clips']):
  best=min(trials,key=lambda v:v['mean_error_during_lift_m'] if v['mean_error_during_lift_m'] is not None else v['final_object_error_m'])
  for label,case in [('parent',baseline),('candidate',best)]:
   path=a.probe/case['data'];assert digest(path)==case['data_sha256'];name=c['clip']+'_'+label+'.npz';(a.output/name).symlink_to(path.resolve())
-  out['cases'].append(dict(clip=c['clip'],label=label,motion=i+1,data=name,data_sha256=digest(path),kinematic_calibration=c['kinematic_calibration'],review_note='Free object; native hands/scene; prescribed body',pickup_metrics=case))
+  out['cases'].append(dict(clip=c['clip'],label=label,motion=i+1,data=name,data_sha256=digest(path),termination=['reference_end; no policy'],kinematic_calibration=c['kinematic_calibration'],review_note='Free object; native hands/scene; prescribed body',pickup_metrics=case))
 (a.output/'report.json').write_text(json.dumps(out,indent=2))
