@@ -140,10 +140,7 @@ class ConstrainedPickupProblem(ContactProblem):
         return dict(frame=i,converged=bool(fit.success),accepted=accepted,iterations=int(fit.nit),minimum_constraint=after)
 
     def project_window(self,Q,center,radius=4):
-        if radius>=8:
-            from .sparse_window_projection import project
-            return project(self,Q,center,radius)
-        from .smooth_window_projection import project
+        from .sparse_window_projection import project
         return project(self,Q,center,radius)
 
     def project_pose_window(self,Q,center,radius=4):
@@ -202,12 +199,12 @@ class ConstrainedPickupProblem(ContactProblem):
     def refine_windows(self,Q,history):
         def merit(T,depth):
             excess=np.maximum(abs(np.diff(T[:,self.indices],axis=0))*30-self.velocity_limit,0.)
-            return depth,float(excess.max(initial=0.)),float(excess.sum())
-        best=Q.copy();best_score=(float('inf'),)*3;stalled=0;window_level=0;previous_primary=None
+            return depth,float(sum(self.actionable_bad.values())),float(excess.max(initial=0.)),float(excess.sum())
+        best=Q.copy();best_score=(float('inf'),)*4;stalled=0;window_level=0;previous_primary=None
         for outer in range(12):
             all_bad,all_depth=self.bad_intervals(Q);bad,depth=self.actionable_bad,self.actionable_depth
             score=merit(Q,depth)
-            primary=score[0] if score[0]>1e-6 else score[1]
+            primary=score[0] if score[0]>1e-6 else score[2]
             if previous_primary is not None and previous_primary>1e-8 and primary>.8*previous_primary:window_level=min(2,window_level+1)
             previous_primary=primary
             if score<best_score:best,best_score,stalled=Q.copy(),score,0

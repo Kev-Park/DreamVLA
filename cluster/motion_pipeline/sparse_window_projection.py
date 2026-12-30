@@ -30,9 +30,9 @@ def project(P,Q,center,radius):
     def gaps(v):return P.gap_rows(make(v),locations,pairs,first,last)
     def violations(v):
         g=gaps(v);lv=linear@v
-        return max(0.,float(-g.min(initial=1.))/100),max(0.,float((lower-lv).max(initial=0.)),float((lv-upper).max(initial=0.)))
+        return max(0.,float(-g.min(initial=1.))/100),max(0.,float((lower-lv).max(initial=0.)),float((lv-upper).max(initial=0.))),float(np.maximum(-g,0.).sum()/100)
     H=sp.diags(weights,format='csc')+.2*D.T@D;gradient=.2*D.T@base
-    def rank(value):return max(0.,value[1]-2e-6),value[0]
+    def rank(value):return max(0.,value[1]-2e-6),value[0],value[2]
     v=np.zeros(size);initial=violations(v);best=v.copy();score=rank(initial);history=[];trust=.12
     for iteration in range(18):
         T=make(v);g=gaps(v);J=sp.csc_matrix(P.gap_rows(T,locations,pairs,first,last,True));m=len(g)
@@ -48,7 +48,7 @@ def project(P,Q,center,radius):
         for alpha in [1.,.5,.25,.125]:
             trial=v+alpha*(proposal-v);after=violations(trial)
             # First restore hard feasibility, then reduce exact penetration.
-            if after[1]<=max(2e-6,before[1]) and (after[0]<before[0]-1e-8 or (after[0]<=before[0]+1e-8 and after[1]<before[1]-1e-8)):
+            if after[1]<=max(2e-6,before[1]) and (after[0]<before[0]-1e-8 or (after[0]<=before[0]+1e-8 and (after[2]<before[2]-1e-8 or after[1]<before[1]-1e-8))):
                 chosen=(trial,after,alpha);break
         entry.update(before=before,accepted=chosen is not None)
         if chosen:
@@ -59,6 +59,6 @@ def project(P,Q,center,radius):
             trust*=.5
         history.append(entry)
         if trust<.003:break
-    after=violations(best);accepted=after[1]<=max(2e-6,initial[1]) and after[0]<initial[0]-1e-8
+    after=violations(best);accepted=after[1]<=max(2e-6,initial[1]) and after[0]<=initial[0]+1e-8 and (after[0]<initial[0]-1e-8 or after[2]<initial[2]-1e-8)
     if accepted:Q[first:last,P.indices]=(seed+best).reshape(n,k)
     return dict(first=first,last=last,parameterization='Sparse full-window sequential QP with exact-geometry filter',variables=size,nearby_pairs=len(pairs),accepted=bool(accepted),before=initial,after=after,restoration_slack_never_approval=True,iterations=history)
