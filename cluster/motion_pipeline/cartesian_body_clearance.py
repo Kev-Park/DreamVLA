@@ -85,9 +85,29 @@ class CartesianBodyProblem(RobustPolishProblem):
         # A loaded wrist is preserved only during the carry. After opening,
         # an arm/finger withdrawal can clear its hip without moving the body.
         preserving=i is None or self.preserve_first<=i+u<self.preserve_until
+        if preserving and self.preserved_load_contact(a,b):
+            return False
         if preserving and self.fixed_hand_body_pair(a,b):
             return False
         return super().pair_controllable(a,b,i,u)
+
+    def preserved_load_contact(self,a,b):
+        """Fixed wrist/digit versus object geometry cannot be repaired by IK.
+
+        Keep these contacts in the independent collision audit. This only
+        prevents spending clearance iterations on an invariant measured grip;
+        excessive physical penetration still rejects the pickup.
+        """
+        bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in (a,b)]
+        if 'demo_object' not in bodies:return False
+        body=next(n for n in bodies if n!='demo_object')
+        for side in self.model.clip['active_hands']:
+            if body in [side+'_wrist_yaw_link',side+'_rubber_hand']:return True
+            for digit in ['thumb','index','middle']:
+                prefix=side+'_hand_'+digit+'_'
+                locked=[v for n,v in zip(self.names[29:],self.load_bearing_fingers) if n.startswith(prefix)]
+                if body.startswith(prefix) and locked and all(locked):return True
+        return False
 
     def initialize_trajectory(self, Q, history):
         if self.plan_guess is None:

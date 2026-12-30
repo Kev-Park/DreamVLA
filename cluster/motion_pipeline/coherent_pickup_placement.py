@@ -35,6 +35,7 @@ def refine(problem,Q,history):
             if scenario:previous=P.tracking_clearance.apply(i);mj.mj_collision(P.m,P.d)
             for hit in P.model.collisions():
                 a,b=[P.m.geom(n).id for n in hit['geoms']]
+                if getattr(P,'preserved_load_contact',lambda a,b:False)(a,b):continue
                 preserved_hand_pair=getattr(P,'preserve_cartesian_hand_geometry',False) and P.fixed_hand_body_pair(a,b)
                 if hit['category']!='object_robot' and not preserved_hand_pair:continue
                 if scenario and not P.tracking_clearance.eligible(a,b,i):continue
@@ -44,6 +45,7 @@ def refine(problem,Q,history):
     # video timestamps can leave a body obstruction between two safe poses.
     for hit in getattr(P,'immutable_contacts',[]):
         a,b=[P.m.geom(n).id for n in hit['geoms']]
+        if getattr(P,'preserved_load_contact',lambda a,b:False)(a,b):continue
         preserved_hand_pair=getattr(P,'preserve_cartesian_hand_geometry',False) and P.fixed_hand_body_pair(a,b)
         if 'demo_object' not in hit['bodies'] and not preserved_hand_pair:continue
         if not P.pair_controllable(a,b,hit['frame'],hit['fraction']):

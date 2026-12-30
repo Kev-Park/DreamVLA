@@ -56,6 +56,7 @@ class ConstrainedPickupProblem(ContactProblem):
             if u:self.dense_pose(Q,i,u)
             else:self.model.pose(Q[i],self.objects[i],self.names,collisions=False)
             for a,b in pairs:
+                if not self.pair_controllable(a,b,i,u):continue
                 gap,grad=self.gap_gradient(a,b);margin=.00025
                 if jacobian:
                     row=np.zeros(size)
@@ -66,6 +67,7 @@ class ConstrainedPickupProblem(ContactProblem):
             if self.tracking_clearance:
                 previous=self.tracking_clearance.apply(i,u)
                 for a,b in pairs:
+                    if not self.pair_controllable(a,b,i,u):continue
                     if not self.tracking_clearance.eligible(a,b,i,u):continue
                     gap,grad=self.gap_gradient(a,b)
                     if jacobian:
