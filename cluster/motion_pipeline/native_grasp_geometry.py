@@ -18,6 +18,27 @@ class GeometryPlanner:
         name=model.m.body(model.m.geom_bodyid[g]).name
         return any(name.startswith(side+'_hand_') or name in [side+'_wrist_yaw_link',side+'_rubber_hand'] for side in ['left','right'])
 
+    def refit_isolated_wrists(self,model,q,obj,goals):
+        """Use waist redundancy only after isolated arm IK misses its targets.
+
+        Root/legs stay fixed and the realized body joints are prescribed in the
+        isolated native fixture. This is not a supported task/body-pose approval.
+        """
+        selected=[j for j,n in enumerate(self.names[:29]) if n.startswith('waist_') or (any(n.startswith(side+'_') for side in goals) and any(k in n for k in ['shoulder','elbow','wrist']))]
+        cols=7+np.array(selected);joints=np.array([model.m.joint(self.names[j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints];lo,hi=model.m.jnt_range[joints].T;prior=q[cols].copy()
+        def value(v,jac=False):
+            probe=q.copy();probe[cols]=v;model.pose(probe,obj,self.names,collisions=False);rows=[]
+            for side,(position,basis) in goals.items():
+                body=model.m.body(side+'_wrist_yaw_link').id;p=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3)
+                if jac:
+                    P,A=np.zeros((2,3,model.m.nv));mj.mj_jacBody(model.m,model.d,P,A,body);rows.extend([1000*model.R@P[:,dofs],100*basis.T@model.R@A[:,dofs]])
+                else:rows.extend([1000*(p-position),100*Rotation.from_matrix(basis.T@B).as_rotvec()])
+            rows.append(.001*np.eye(len(v)) if jac else .001*(v-prior));return np.vstack(rows) if jac else np.concatenate(rows)
+        fit=least_squares(value,np.clip(prior,lo+1e-9,hi-1e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=80,ftol=1e-10,xtol=1e-10,gtol=1e-10);q[cols]=fit.x;value(fit.x);errors=[]
+        for side,(position,basis) in goals.items():
+            body=model.m.body(side+'_wrist_yaw_link').id;p=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3);errors.append(dict(side=side,position_m=float(np.linalg.norm(p-position)),orientation_rad=float(Rotation.from_matrix(basis.T@B).magnitude())))
+        return q,errors
+
     def release_fingers(self,model,q,obj):
         selected=[j for j,n in enumerate(self.names[29:]) if any(n.startswith(s+'_') for s in model.clip['active_hands'])];cols=36+np.array(selected)
         joints=np.array([model.m.joint(self.names[29+j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints];prior=q[cols].copy();lo=np.maximum(model.m.jnt_range[joints,0],prior-.30);hi=np.minimum(model.m.jnt_range[joints,1],prior+.30)
@@ -97,12 +118,14 @@ class GeometryPlanner:
             if self.pools is not None:
                 template=self.pools[clip][int(np.clip(round(v[12]),0,len(self.pools[clip])-1))]
                 frames={s:(np.array(f['position']),np.array(f['rotation'])) for s,f in template['wrist_frames'].items()};preshape=np.array(template['reference_fingers'])
+            goals={}
             for side,(wrist,B) in frames.items():
                 inward=obj[:3]-wrist;inward[2]=0;inward/=max(np.linalg.norm(inward),1e-9)
                 along=np.cross([0.,0.,1.],inward);C=Rotation.from_rotvec(v[11]*along)
                 center=wrist+B@np.array([.12,0.,0.])
                 target=center+C.apply(wrist-center)+v[8]*np.array([0,0,1.])+v[9]*inward+v[10]*along
                 orient=C.as_matrix()@B;body=model.m.body(side+'_wrist_yaw_link').id
+                goals[side]=(target,orient)
                 selected=[j for j,n in enumerate(self.names[:29]) if n.startswith(side+'_') and any(p in n for p in ['shoulder','elbow','wrist'])]
                 indices=7+np.array(selected);joints=np.array([model.m.joint(self.names[j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints];lo,hi=model.m.jnt_range[joints].T;seed=q[indices].copy()
                 def value(x,jacobian=False):
@@ -113,6 +136,8 @@ class GeometryPlanner:
                     return np.vstack([model.R@P[:,dofs],.12*orient.T@model.R@A[:,dofs],np.eye(len(x))*.0001])
                 fit=least_squares(value,np.clip(seed,lo+1e-9,hi-1e-9),jac=lambda x:value(x,True),bounds=(lo,hi),max_nfev=35,ftol=1e-9,xtol=1e-9,gtol=1e-9)
                 q[indices]=fit.x;error=value(fit.x);errors.append(dict(side=side,position_m=float(np.linalg.norm(error[:3])),orientation_rad=float(np.linalg.norm(error[3:6])/.12)))
+            arm_errors=errors;waist_ik=any(e['position_m']>.0005 or e['orientation_rad']>.005 for e in errors)
+            if waist_ik:q,errors=self.refit_isolated_wrists(model,q,obj,goals)
             # Back away from each actual contact normal. Uniform negative
             # closure can move a wrapped digit into the opposite rail face.
             q[36:]=preshape
@@ -130,7 +155,7 @@ class GeometryPlanner:
             hand_depth=max([0.]+[h['depth_m'] for h in hand_hits]);isolated_valid=hand_depth<=1e-6 and ik_valid
             # Preserve the full-body failure in provenance. It cannot certify
             # a task pose, but is not part of this isolated screening physics.
-            plans.append(q if isolated_valid else self.q[clip].copy());rows.append(dict(valid=bool(depth<=1e-6 and ik_valid),isolated_hand_geometry_valid=bool(isolated_valid),isolated_hand_penetration_m=hand_depth,full_body_support_validated=False,initial_penetration_m=depth,ik=errors,template_index=template['index'] if template else None,initial_collision_pairs=sorted(hits,key=lambda h:h['depth_m'],reverse=True)[:4]))
+            plans.append(q if isolated_valid else self.q[clip].copy());rows.append(dict(valid=bool(depth<=1e-6 and ik_valid),isolated_hand_geometry_valid=bool(isolated_valid),isolated_hand_penetration_m=hand_depth,full_body_support_validated=False,initial_penetration_m=depth,ik=errors,preceding_arm_only_ik=arm_errors,isolated_waist_ik_used=waist_ik,template_index=template['index'] if template else None,initial_collision_pairs=sorted(hits,key=lambda h:h['depth_m'],reverse=True)[:4]))
         return np.array(plans),rows
 
     def command_references(self,profiles):
