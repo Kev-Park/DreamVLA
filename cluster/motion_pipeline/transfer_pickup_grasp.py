@@ -1,0 +1,58 @@
+"""Transfer an object-relative grip from a measured complete pickup.
+
+Only the grip hypothesis transfers: never the donor's task path or timing.
+The receiving object geometry is used to refit physical finger contact. The
+result is explicitly unvalidated until its own complete native replay passes.
+"""
+import argparse,json
+from pathlib import Path
+import numpy as np
+from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
+from .reference_diagnostics import RegisteredModel,digest
+
+p=argparse.ArgumentParser(description=__doc__)
+for k in ['probe','source-references','target-references','output']:p.add_argument('--'+k,type=Path,required=True)
+p.add_argument('--source-clip',required=True);p.add_argument('--target-clip',required=True)
+p.add_argument('--profile',default='reference');p.add_argument('--time',type=float,required=True)
+a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
+raw=json.loads((a.probe/'report.json').read_text());assert raw['complete']
+assert raw['object_pose_writes_after_initialization']==0 and not raw['artificial_support'] and not raw['disabled_colliders']
+case=next(c for c in raw['cases'] if c['clip']==a.source_clip and c['profile']['label']==a.profile)
+path=a.probe/case['data'];assert digest(path)==case['data_sha256']
+with np.load(path) as z:data={k:z[k].copy() for k in z.files}
+i=int(np.argmin(abs(data['time']-a.time)));q=data['qpos'][i].copy();obj=data['object_pose_wxyz'][i].copy();names=data['joint_names'].tolist()
+source_manifest=json.loads((a.source_references/'manifest.json').read_text());source=next(c for c in source_manifest['clips'] if c['clip']==a.source_clip)
+assert source['reference_sha256']==case['reference_sha256']
+target_manifest=json.loads((a.target_references/'manifest.json').read_text());target=next(c for c in target_manifest['clips'] if c['clip']==a.target_clip)
+assert source['active_hands']==target['active_hands'],'A different contact topology needs a new hypothesis'
+source_model=RegisteredModel(a.source_references,source);source_model.pose(q,obj,names)
+contact_digits={s:[d for d in ['thumb','index','middle','palm'] if source_model.gaps(source_model.hands[s][d])['gap_m']<=.003] for s in source['active_hands']}
+assert all(len(v)>=2 for v in contact_digits.values()),'Donor frame lacks sufficient contact patches'
+forces=np.linalg.norm(data['object_hand_force'][i],axis=-1)
+assert all(forces[[j for j,n in enumerate(raw['contact_filter_bodies']) if n.startswith(s+'_')]].sum()>.1 for s in source['active_hands'])
+model=RegisteredModel(a.target_references,target);clock,Q,O,n=model.load();assert n==names
+frame=sum(target['contact_interval'])//2;new_obj=O[frame].copy()
+rotation=Rotation.from_quat(new_obj[[4,5,6,3]])*Rotation.from_quat(obj[[4,5,6,3]]).inv()
+q[:3]=new_obj[:3]+rotation.apply(q[:3]-obj[:3]);q[3:7]=(rotation*Rotation.from_quat(q[[4,5,6,3]])).as_quat()[[3,0,1,2]]
+seed=q.copy();selected=[j for j,n in enumerate(names[29:]) if any(n.startswith(s+'_') for s in target['active_hands'])]
+columns=36+np.array(selected);joints=np.array([model.m.joint(names[29+j]).id for j in selected]);low=np.maximum(model.m.jnt_range[joints,0],q[columns]-.25);high=np.minimum(model.m.jnt_range[joints,1],q[columns]+.25)
+def residual(v):
+ probe=q.copy();probe[columns]=v;model.pose(probe,new_obj,names,collisions=False);out=[]
+ for side in target['active_hands']:
+  for digit in ['thumb','index','middle','palm']:
+   gap=model.gaps(model.hands[side][digit])['gap_m']
+   out.append(300*min(0.,gap-.0001))
+   if digit in contact_digits[side]:out.append(150*(gap-.0002))
+ return np.r_[out,.15*(v-seed[columns])]
+fit=least_squares(residual,np.clip(q[columns],low+1e-9,high-1e-9),bounds=(low,high),max_nfev=100)
+q[columns]=fit.x;model.pose(q,new_obj,names);gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in target['active_hands']}
+command=q[36:]+data['finger_target'][i]-data['qpos'][i,36:]
+file=a.output/(a.target_clip+'_transferred_hypothesis.npz')
+np.savez(file,time=np.arange(10)*.005,qpos=np.tile(q,(10,1)),object_pose_wxyz=np.tile(new_obj,(10,1)),finger_target=command,joint_names=np.array(names))
+entry=dict(clip=a.target_clip,data=str(file.resolve()),data_sha256=digest(file),parameters=case['profile']['parameters'],geometry=dict(valid=True),
+          transferred_hypothesis=True,physically_validated_on_target=False,contact_gaps_m=gaps)
+report=dict(complete=True,accepted=False,method=__doc__,cases=[entry],source_case=case,source_data_sha256=digest(path),source_frame=i,source_time_s=float(data['time'][i]),
+            source_manifest_sha256=digest(a.source_references/'manifest.json'),target_manifest_sha256=digest(a.target_references/'manifest.json'),contact_digits=contact_digits,
+            finger_refit_evaluations=fit.nfev,training_gate_passed=False)
+(a.output/'report.json').write_text(json.dumps(report,indent=2));print('TRANSFERRED_GRIP_HYPOTHESIS',a.target_clip,gaps,flush=True)
