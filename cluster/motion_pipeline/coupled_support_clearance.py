@@ -217,6 +217,8 @@ def main(problem_type=Problem):
  with np.load(source) as z:
   np.testing.assert_array_equal(clock,z['time']);np.testing.assert_array_equal(objects,z['object_pose_wxyz']);seed=z['qpos'].copy()
  calibration=seed_report['calibration'];meta=dict(clip,kinematic_calibration=calibration)
+ if seed_report.get('unresolved_immutable_contacts'):
+  meta['constraint_hierarchy_failure']=dict(source_report=str((a.seed_worker/'report.json').resolve()),source_report_sha256=digest(a.seed_worker/'report.json'),contacts=seed_report['unresolved_immutable_contacts'])
  failed_reach=seed_report.get('coherent_root_placement',{}).get('arm_only_evidence',{})
  if not seed_report.get('coherent_root_placement',{}).get('accepted',False) and failed_reach.get('arm_only_maximum_sampled_wrist_error_m',0.)>.015:
   meta['arm_reach_failure_evidence']=dict(source_report=str((a.seed_worker/'report.json').resolve()),source_report_sha256=digest(a.seed_worker/'report.json'),**failed_reach)

@@ -20,6 +20,15 @@ class ContactProblem(Problem):
     def __init__(self,model,parent,seed,objects,names,targets):
         super().__init__(model,parent,seed,objects,names,targets)
         active_sides=model.clip['active_hands'];extra_sides=set();waist=False;evidence=[]
+        escalation=model.clip.get('constraint_hierarchy_failure')
+        if escalation:
+            assert digest(escalation['source_report'])==escalation['source_report_sha256']
+            for hit in escalation['contacts']:
+                for body in hit['bodies']:
+                    for side in ['left','right']:
+                        if side not in active_sides and body.startswith(side+'_') and any(k in body for k in ['shoulder','elbow','wrist','hand']):extra_sides.add(side)
+                    if body=='torso_link' or body.startswith('waist_'):waist=True
+                evidence.append(dict(**hit,evidence='Previously unresolved constraint, including native tracking scenario'))
         for i,row in enumerate(seed):
             model.pose(row,objects[i],names)
             for hit in model.collisions():
@@ -36,7 +45,7 @@ class ContactProblem(Problem):
         inherited_waist=any(n.startswith('waist_') for n in model.clip.get('local_repair_dofs',[]))
         waist=waist or semantic_return or bool(reach_failure) or inherited_waist
         selected=[i for i,n in enumerate(names) if (any(n.startswith(s+'_') for s in set(active_sides)|extra_sides) and any(p in n for p in ['shoulder','elbow','wrist','_hand_'])) or (waist and n.startswith('waist_'))]
-        self.hierarchy_evidence=dict(passive_sides=sorted(extra_sides),waist_free=waist,inherited_waist_permission=inherited_waist,arm_reach_failure_evidence=reach_failure,source_reviewed_neutral_return=semantic_return,triggering_collisions=evidence[:30],feet_and_leg_joints_fixed=True)
+        self.hierarchy_evidence=dict(passive_sides=sorted(extra_sides),waist_free=waist,inherited_waist_permission=inherited_waist,arm_reach_failure_evidence=reach_failure,constraint_hierarchy_failure=escalation,source_reviewed_neutral_return=semantic_return,triggering_collisions=evidence[:30],feet_and_leg_joints_fixed=True)
         self.indices=7+np.array(selected);self.k=len(selected)
         self.joints=np.array([self.m.joint(names[i]).id for i in selected]);self.dofs=self.m.jnt_dofadr[self.joints]
         self.low=np.tile(self.m.jnt_range[self.joints,0],(len(seed),1));self.high=np.tile(self.m.jnt_range[self.joints,1],(len(seed),1))
