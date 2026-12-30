@@ -9,6 +9,7 @@ import mujoco as mj
 from scipy.optimize import least_squares
 from scipy.sparse import lil_matrix
 from scipy.spatial.transform import Rotation
+from .reference_diagnostics import digest
 
 
 def refine(problem,Q,history):
@@ -20,7 +21,7 @@ def refine(problem,Q,history):
         for side in P.model.clip['active_hands']:
             b=P.m.body(side+'_wrist_yaw_link').id
             worst_wrist=max(worst_wrist,float(np.linalg.norm(P.d.xpos[b]-P.targets[side][i][0])))
-    evidence=dict(arm_only_maximum_depth_m=depth,arm_only_maximum_sampled_wrist_error_m=worst_wrist,arm_only_initialization=str(P.output_dir/'initialization_draft.npz'))
+    evidence=dict(arm_only_maximum_depth_m=depth,arm_only_maximum_sampled_wrist_error_m=worst_wrist,arm_only_initialization=str(P.last_initialization_file),arm_only_initialization_sha256=digest(P.last_initialization_file))
     if depth<.005 and worst_wrist<.015:
         return Q,dict(attempted=False,arm_only_evidence=evidence,translation_world_m=[0.,0.,0.])
     arm=np.flatnonzero(~P.fingers);cols=P.indices[arm];k=len(cols);pairs=sorted(P.pairs);active=P.model.clip['active_hands']

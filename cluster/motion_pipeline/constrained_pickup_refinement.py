@@ -101,6 +101,8 @@ class ConstrainedPickupProblem(ContactProblem):
     def global_refine(self,Q,history):
         self.add_dense(Q)
         Q=self.initialize_trajectory(Q,history)
+        self.add_dense(Q)
+        Q=self.initialize_trajectory(Q,history)
         from .coherent_pickup_placement import refine
         Q,self.placement_attempt=refine(self,Q,history)
         self.add_collisions(Q)

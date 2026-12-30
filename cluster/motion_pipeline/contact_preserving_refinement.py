@@ -122,8 +122,11 @@ class ContactProblem(Problem):
                 fit=least_squares(lambda v:self.value(v,i),start,jac=lambda v:self.value(v,i,True),bounds=(lo,hi),max_nfev=70,ftol=1e-9,xtol=1e-9,gtol=1e-9)
                 Q[i,self.indices]=fit.x
                 if i%30==0:print('DENSE_GRASP_INITIALIZATION',i,len(Q),flush=True)
-            self.parent=Q.copy();history.append(dict(dense_retarget_and_native_grip_initialization=True))
-            np.savez(self.output_dir/'initialization_draft.npz',time=self.clock,qpos=Q,object_pose_wxyz=self.objects,joint_names=np.array(self.names))
+            self.parent=Q.copy();stage=getattr(self,'initialization_calls',0);self.initialization_calls=stage+1
+            file=self.output_dir/('initialization_draft.npz' if stage==0 else f'initialization_draft_{stage+1}.npz')
+            np.savez(file,time=self.clock,qpos=Q,object_pose_wxyz=self.objects,joint_names=np.array(self.names))
+            self.last_initialization_file=file
+            history.append(dict(dense_retarget_and_native_grip_initialization=True,path=str(file),sha256=digest(file),candidate_accepted=False))
         return Q
 
     def global_refine(self,Q,history):
