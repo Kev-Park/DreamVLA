@@ -38,9 +38,12 @@ def project(P,Q,center,radius):
         T=make(v);g=gaps(v);J=sp.csc_matrix(P.gap_rows(T,locations,pairs,first,last,True));m=len(g)
         A=sp.vstack([sp.hstack([linear,sp.csc_matrix((linear.shape[0],m))]),sp.hstack([J,sp.eye(m)]),sp.hstack([sp.csc_matrix((m,size)),sp.eye(m)]),sp.hstack([identity,sp.csc_matrix((size,m))])],format='csc')
         lo=np.r_[lower,J@v-g,np.zeros(m),v-trust];hi=np.r_[upper,np.full(m,np.inf),np.full(m,np.inf),v+trust]
-        solver=osqp.OSQP();solver.setup(P=sp.block_diag([H,sp.eye(m)*1e-6],format='csc'),q=np.r_[gradient,np.full(m,1000.)],A=A,l=lo,u=hi,verbose=False,eps_abs=1e-6,eps_rel=1e-6,max_iter=12000,polishing=True)
-        fit=solver.solve();entry=dict(iteration=iteration,status=fit.info.status,trust_rad=trust)
-        if fit.x is None or fit.info.status_val not in (1,2):history.append(entry);break
+        solver=osqp.OSQP();solver.setup(P=sp.block_diag([H,sp.eye(m)*.1],format='csc'),q=np.r_[gradient,np.full(m,10.)],A=A,l=lo,u=hi,verbose=False,eps_abs=1e-7,eps_rel=1e-7,max_iter=12000,polishing=True)
+        fit=solver.solve();entry=dict(iteration=iteration,status=fit.info.status,trust_rad=trust,qp_primal_residual=float(fit.info.prim_res),qp_dual_residual=float(fit.info.dual_res))
+        # An iteration-limited QP may still propose an exactly useful step.
+        # Its status is never a certificate: the independent filter below
+        # checks hard feasibility and freshly evaluated nonlinear geometry.
+        if fit.x is None or not np.isfinite(fit.x).all() or fit.info.status_val not in (1,2,7):history.append(entry);break
         proposal=fit.x[:size];chosen=None;before=violations(v)
         for alpha in [1.,.5,.25,.125]:
             trial=v+alpha*(proposal-v);after=violations(trial)
