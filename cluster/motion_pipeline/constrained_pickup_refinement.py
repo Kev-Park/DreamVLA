@@ -123,6 +123,10 @@ class ConstrainedPickupProblem(ContactProblem):
         return dict(frame=i,converged=bool(fit.success),accepted=accepted,iterations=int(fit.nit),minimum_constraint=after)
 
     def project_window(self,Q,center,radius=4):
+        from .smooth_window_projection import project
+        return project(self,Q,center,radius)
+
+    def project_pose_window(self,Q,center,radius=4):
         first=max(0,center-radius+1);last=min(len(Q),center+radius+1);n=last-first;target=Q[first:last,self.indices].copy();pairs=sorted(self.pairs)
         # Include endpoint-adjacent interpolation so a local fix cannot simply
         # move a collision outside the optimized window.
