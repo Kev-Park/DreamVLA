@@ -56,11 +56,26 @@ target reachability.
    one measured load-bearing digit patch per hand can be legitimate; do not force
    unsupported extra digits into contact solely to meet a patch count.
 
-   Rebase a successful physical posture separately from its motor target. Any
-   diagnostic opposition already contained in that posture must not be applied
-   twice. Project command-minus-physical preload into the production closure
-   axes, keep unrepresented preload in provenance, and retest through that exact
-   existing interface before fitting a complete motion.
+   Rebase a successful physical posture separately from its fourteen motor
+   targets. Diagnostic opposition already contained in that posture must not
+   be applied twice. Bake a screened command into the existing reference-data
+   interface exactly once; keep the six residual closure axes separate. Validate
+   a new complete replay with zero extra closure commands before promotion.
+
+   An isolated hold must actually load the hands: check the object against the
+   global fall-catch floor as well as the withdrawn temporary support. Raise the
+   complete diagnostic robot/object pair together when necessary, preserving
+   relative geometry. Never install that isolated placement in a task motion.
+   Screen small six-dimensional load disturbances and inspect native finger,
+   object and self-contact geometry. A settled equilibrium can have a small
+   attributed registration bias relative to an initially supported pose; report
+   that bias separately from disturbance response and retain the original score.
+   Do not register away a drop, drift, or unsupported large orientation error.
+
+   Reject body/room failures in the isolated pose as body seeds. An independently
+   measured safe native hand/object grip can remain a labelled grip hypothesis;
+   its new task body pose still needs full retargeting, support and clearance.
+   This distinction never transfers acceptance to the complete trajectory.
 
 ## Fit the motion with minimal changes
 
@@ -143,8 +158,12 @@ Separate free-motion posture tracking from contact preload. A motor-target bias
 that holds a loaded object is not automatically appropriate along an unladen
 approach. Preserve the fitted physical posture as a separate audit channel.
 An acquisition-settling candidate can stop smoothly at the grasp on natural
-support, first settle physical hand tracking, then ramp in the exact motor
-target minus settled-finger offset from a screened native hold. Bake any tested
+support and settle physical hand tracking. Apply a screened loaded motor-minus-
+physical offset as reference lift-off loads the hands, rather than applying
+object-weight compensation while the object still rests on its support. Preserve
+an explicit load schedule and remove that offset during supported transfer.
+Native replay must verify this schedule; reference height is a proposal, not a
+measurement of actual contact state. Bake any tested
 closure offsets into the existing motor-reference data exactly once and qualify
 the resulting reference with zero additional hand residuals. Resume transport
 only after the settling interval; remove preload with the supported release.
@@ -179,9 +198,12 @@ the knees. Preserve source placement outside that support interval and report
 foot drift, root displacement, speed and acceleration. Refit a later release
 against this new body reference, preserving acquisition and carry exactly.
 
-Opening and withdrawal have different actuator constraints. Keep the wrist
-stationary relative to the supported object while reaching a swept-clear hand
-aperture, then follow the observed withdrawal route. Time a smooth aperture
+Opening and withdrawal have different actuator constraints. Reverse the verified insertion offset as the hand opens, then follow the
+observed withdrawal route. Check the intermediate aperture poses too: a clear
+fully open hand does not establish a collision-free opening sweep. Preserve the
+loaded prefix exactly and use a bounded minimal geometric correction of the
+observed withdrawal when its arc crosses the object. Verify the resulting arm
+IK and swept geometry; target-space clearance alone is insufficient. Time a smooth aperture
 change using the real finger velocity limit; do not require fully straight
 fingers if a smaller clear aperture suffices. Attribute any timing adaptation
 relative to the source annotations and verify the departure visually.
@@ -204,6 +226,34 @@ more arm windows cannot remove it. An attributed minimum constant body-placement
 proposal can address that obstruction, followed by arm refitting and complete
 support/clearance checks. Escalate a documented unresolved reach failure to the
 next level of the hierarchy rather than repeatedly fitting the same frozen torso.
+
+
+The supported-body solver can allow smooth pelvis translation and body-joint
+changes after documented arm/waist failure, while hard foot and wrist-frame
+constraints preserve contact geometry. Restore endpoint feasibility before
+linearized clearance windows; infeasible window boundaries cannot be fixed by
+repeating the same local QP. Check quarter-frame foot and wrist targets as well
+as full-frame IK. Physical finger curves stay fixed in this stage. Skip only
+optimizer rows invariant under its actual variables, such as fixed hand/object
+contacts; retain every contact in independent audits and repair unsafe hand
+geometry in a subsequent hand-editable window.
+
+Preserve the entire attributed opening curve when registering a new grip.
+Copying a new loaded posture only until release and then reverting to an old
+opening curve introduces a boundary jump. Similarly, register a constant closed-
+posture offset during release instead of blending each opening sample back to
+its closed posture: that would inadvertently ease the opening twice. Native
+float32 command identity checks need float32-scale numerical tolerances; this
+does not relax physical collision, continuity or task thresholds.
+
+Independent object support calibration is a separate reconstruction stage.
+When synchronized video establishes that a prop is resting on a surface while
+its estimated track floats, correct only its support-normal position against
+that fixed surface, with a smooth attributed transition. Verify the support
+footprint and preserve horizontal motion, orientation, source clock and scene.
+Keep parent/candidate three-view comparisons and record the displacement. Then
+retire old object-bound targets and regenerate them against the new fixed track.
+Never replace the object reference with a failed simulator trajectory.
 
 ## Use physics feedback without disguising it
 

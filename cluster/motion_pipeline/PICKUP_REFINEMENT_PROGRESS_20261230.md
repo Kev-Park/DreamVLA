@@ -362,3 +362,61 @@ measured contacts. It now identifies those invariant constraints explicitly,
 retains them in independent audits, and spends its IK updates on editable body
 collisions. Existing task/contact/penetration gates remain unchanged. This is
 a reconstruction optimizer repair, not a claim that either box now passes.
+
+
+## Loaded grip, release and support corrections (continuation)
+
+The goal remains incomplete: clips01?04 have individual measured witnesses;
+clips05/06 remain unqualified and no tracker training has launched. The native
+body is externally prescribed throughout these manipulation checks. A passing
+trial is not a free-body balance or trained-policy robustness certificate.
+
+Two real export defects were corrected with evidence preserved: physical finger
+restoration now retains the complete new opening curve instead of jumping back
+to an old grip at release; retiming now registers the closed posture offset
+without inadvertently applying the opening easing twice. Static motor targets
+are compared at float32-scale tolerance; physical task and collision limits are
+unchanged. An explicit loaded-offset schedule separates unloaded acquisition,
+lift-off and supported release. It does not replace native validation.
+
+Clip05's new source grip passed a six-dimensional isolated disturbance screen
+(after a small, separately reported equilibrium registration). The acquisition
+was fitted with supported body motion after the documented arm/waist reach
+failure. Reversing the verified insertion offset during opening and minimally
+clearing the dense source withdrawal reduced planned release intersections.
+The final kinematic candidate had about0.26mm unwanted depth and2.57mm intended
+hand/object depth. Nevertheless its full native replay failed: some trials
+lifted the crate, but measured finger deflection and deep contacts increased
+through transport and the object was lost. These are negative results, not
+training inputs. The raw traces, paired views and all parentage are retained in
+pickup_robust_grip05_reverse_*_20261230.
+
+Clip06's first transferred isolated fixture was placed at its recipient floor
+acquisition frame. Its global fall-catch floor therefore interfered with the
+intended unsupported disturbance test. Only that diagnostic pair is now raised
+clear of the floor; the task reference is unchanged by fixture placement.
+The screen checks initial floor clearance, including analytic cylinder/capsule
+support heights. The corrected elevated test found a grip with100% retained
+samples, maximum sampled hand/object depth2.41mm and self depth0.85mm.
+This is an isolated grip hypothesis only; fresh complete fitting is in progress.
+The earlier unraised tests remain marked unqualified and are not reused as load
+certificates. The Clip05 donor fixture was independently checked and already
+had roughly0.45?0.49m of actual floor clearance during the disturbance.
+
+A synchronized Clip06 source-video review found the crate on the tabletop near
+6.9s while its independent track still had about20.5mm of support gap. The
+separate object-support calibration preserves scene, horizontal track,
+orientation, time and robot; a smooth normal correction overframes199?208 is
+at most29.3mm, then the reconstructed bottom stays0.3mm above the fixed table.
+The support footprint is checked. Parent/candidate original/source/alternate
+three-time comparisons are local in pickup_object_support06_review_20261230.
+The old object-bound targets were retired; new grasp targets are regenerated
+against this versioned independent track. No failed simulator object trace was
+adopted as a reference, and no native mass, gains, geometry or acceptance limits
+were changed.
+
+The general procedure is maintained in the root GRASP_EXTRACTION_REFINEMENT.md;
+this dated journal and out/demo_vid/residual_tracker6_20261227 hold capture-specific
+results. The training launcher still requires all six exact checked references,
+complete native traces, mechanical audits and visual evidence before allocating
+training resources. No all-six qualification bundle exists yet.
