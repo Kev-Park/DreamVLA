@@ -18,9 +18,10 @@ def smooth(x):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['probe','output']:p.add_argument('--'+k,type=Path,required=True)
-    p.add_argument('--clip',required=True);p.add_argument('--profile',required=True)
+    p.add_argument('--clip',required=True);choice=p.add_mutually_exclusive_group(required=True);choice.add_argument('--profile');choice.add_argument('--case-data')
     a=p.parse_args();raw=json.loads((a.probe/'report.json').read_text());assert raw['complete']
-    case=next(c for c in raw['cases'] if c['clip']==a.clip and c['profile']['label']==a.profile)
+    matches=[c for c in raw['cases'] if c['clip']==a.clip and (c['data']==a.case_data if a.case_data else c['profile']['label']==a.profile)]
+    assert len(matches)==1,'Select an exact unique native trial';case=matches[0]
     source=a.probe/case['data'];assert digest(source)==case['data_sha256']
     assets=Path(raw['assets_path']);assert digest(assets)==raw['assets_sha256'];bundle=json.loads(assets.read_text())
     parent=Path(bundle['reference_dir']);manifest=json.loads((parent/'manifest.json').read_text())
@@ -28,7 +29,8 @@ def main():
     c=next(v for v in manifest['clips'] if v['clip']==a.clip);model=RegisteredModel(parent,c);clock,Q,O,names=model.load()
     assert c['reference_sha256']==case['reference_sha256'];profile=case['profile'];values=profile['parameters']
     advance=profile.get('finger_reference_advance_frames',0);assert int(advance)==advance and 0<=advance<=4
-    assert profile.get('diagnostic_preload_scale',0.)==0. and profile.get('velocity_lead_s',0.)==0.,'Unsupported command-space hypothesis'
+    assert profile.get('diagnostic_preload_scale',0.)==0.,'Independent fourteen-axis preload cannot be materialized as a physical reference'
+    assert not (advance and profile.get('velocity_lead_s',0.)),'Unsupported combined lag proposals'
     mask=np.array([any(n.startswith(s+'_') for s in c['active_hands']) for n in names[29:]])
     start=c['contact_interval'][0]/30+profile.get('time_offset_s',0.);duration=profile.get('ramp_duration_s',.65)
     def reference(t):
@@ -51,7 +53,7 @@ def main():
     a.output.mkdir(parents=True,exist_ok=False);refs=a.output/'references';states=a.output/'states';refs.mkdir();states.mkdir()
     new=copy.deepcopy(manifest);evidence=dict(parent_reference_sha256=c['reference_sha256'],source_probe_report_sha256=digest(a.probe/'report.json'),source_case=case,
         finger_reference_advance_frames=advance,opposition_radians=values[6:],six_axis_virtual_correction_not_baked=values[:6],maximum_tested_reference_reconstruction_error_rad=err,
-        materialized_interpolation_difference_rad=interpolation_error,production_action_law_changed=False,requires_fresh_native_validation=True)
+        materialized_interpolation_difference_rad=interpolation_error,six_axis_velocity_lead_s_not_baked=profile.get('velocity_lead_s',0.),production_action_law_changed=False,requires_fresh_native_validation=True)
     for meta in new['clips']:
         dst=refs/meta['reference']
         if meta['clip']!=a.clip:dst.symlink_to((parent/meta['reference']).resolve());continue
