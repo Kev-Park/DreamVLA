@@ -119,7 +119,7 @@ class ContactProblem(Problem):
             if np.any(self.low>=self.high):
                 frame,j=np.argwhere(self.low>=self.high)[0]
                 raise ValueError(f'Grasp posture and joint/rate bounds conflict at frame {frame}: {names[self.indices[j]-7]}')
-            if self.grasp_lock.get('object_relative_wrist'):
+            if self.grasp_lock.get('object_relative_wrist') and not self.grasp_lock.get('from_grasp_targets'):
                 prior=wrists(model,seed,objects,names)
                 axes=Rotation.from_quat(objects[:,[4,5,6,3]]).as_matrix()
                 for side,relative in self.grasp_lock['object_relative_wrist'].items():

@@ -20,12 +20,12 @@ a=p.parse_args();receipt=a.worker/'report.json';prior=json.loads(receipt.read_te
 refs=a.worker/'references';manifest=json.loads((refs/'manifest.json').read_text());assert len(manifest['clips'])==1
 c=manifest['clips'][0];lock=c['grasp_posture_lock'];first,last=lock['interval_frames'];dense=None
 relative=lock.get('object_relative_wrist')
-if relative is None:
- assert lock.get('from_grasp_targets'),'No attributed rigid or dense loaded-grasp target'
+if lock.get('from_grasp_targets'):
  spec=c['grasp_motion_targets'];assert digest(spec['path'])==spec['sha256'];dense=np.load(spec['path'])
  with np.load(refs/c['reference']) as z:pose=z['object_pose_wxyz'][first].copy()
  basis=Rotation.from_quat(pose[[4,5,6,3]]).as_matrix()
  relative={s:dict(position_object=(basis.T@(dense[s+'_position_world'][first]-pose[:3])).tolist(),rotation_object=(basis.T@dense[s+'_rotation_world'][first]).tolist()) for s in c['active_hands']}
+elif relative is None:raise ValueError('No attributed rigid or dense loaded-grasp target')
 if dense is not None:
  metadata=json.loads(Path(c['grasp_motion_targets']['metadata']).read_text())
  first=min(first,int(metadata.get('wrist_arrival_frame',first)))
