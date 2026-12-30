@@ -262,3 +262,25 @@ reconstructions visually against source video and iterate on scene coherence,
 contacts, and task semantics without waiting for user behavioral review. All
 parent/candidate evidence and quantitative gates above remain required.
 Visual acceptance is not proof of dynamic feasibility or policy performance.
+
+Pre-training pickup prerequisite (user instruction, 2026-12-30):
+
+Every retargeted motion included in the manipulation training set must first
+demonstrate its intended object pickup in simulation. Replay the approach,
+contact acquisition and lift with the actual robot/hand geometry and actuation,
+gravity, native scene collisions and a freely simulated object at the documented
+mass/inertia. The object must leave its original support through robot contact
+and remain carried through the intended lift. Replaying the object pose,
+resetting its state after initialization, attaching it to the hand, introducing
+an artificial support or disabling relevant collisions cannot satisfy this gate.
+An isolated static hold, wrist proximity or collision-free kinematic animation
+is insufficient. Preserve each clip's task semantics and the independent video-
+derived object track as comparison evidence, not as a command to the object.
+
+Save complete raw states, contact/support evidence, quantitative collision and
+continuity reports, and synchronized parent/candidate three-panel videos for
+each included motion. Bind validation to the exact references, assets, masses
+and controller. Report any prescribed robot-body motion explicitly; a pickup
+under prescribed body motion does not establish free-body balance or trained-
+policy success. All six current clips remain unvalidated against this gate.
+Do not begin pilot training or retraining before the prerequisite is satisfied.

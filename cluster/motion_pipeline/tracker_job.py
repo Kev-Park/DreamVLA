@@ -18,6 +18,11 @@ parser.add_argument("--evaluation-dir",type=Path)
 parser.add_argument("--assets",type=Path,default=Path.home()/"kevin/eval_videos/residual_tracker6_20261227/scenes_analytic_boxes/bundle.json")
 parser.add_argument("--num-envs",type=int,default=768)
 args=parser.parse_args()
+# The current references have only isolated hold probes, not a validated pickup.
+# Deliberately fail closed until a full-trajectory pickup validator is integrated.
+# Do not replace this hold with a flag or an unchecked manifest assertion.
+if args.mode in ("pilot", "train"):
+    parser.error("Training blocked: the retargeted motions have not passed full-trajectory physical pickup validation. Isolated holds and scripted object replay do not satisfy the 2026-12-30 prerequisite.")
 repo=Path(__file__).resolve().parents[2]
 args.output=args.output.expanduser().resolve()
 args.output.mkdir(parents=True,exist_ok=False)

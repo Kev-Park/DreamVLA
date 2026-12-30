@@ -345,3 +345,22 @@ unpromoted continuity-aware repairs and 24 hand-isolation/preload probes.
 The old checks did not establish executable stance or force-realizable grasps.
 Neither completed policy was retrained or silently reinterpreted during this
 investigation. New candidates remain separate from production training inputs.
+
+## Mandatory pickup gate, 2026-12-30
+
+The user requires actual object pickup by every included retargeted motion before
+training can begin. This has not been achieved. Current bottle successes are
+isolated body-prescribed hold probes; the crate grasps remain unresolved. None
+constitutes a complete approach/contact/lift validation with native scene
+collisions and a freely simulated object. The motion01 swept-approach worker
+completed unaccepted, with maximum interpolated penetration approximately
+1.052 mm. Do not promote it or infer successful pickup from completion.
+
+`tracker_job.py` now rejects both `pilot` and `train` before creating output or
+reserving a GPU. This is an intentional temporary fail-closed hold, with no bypass
+flag. It must remain until a complete, asset/reference-bound pickup validator and
+passing per-motion evidence replace it. No old hold receipt or manifest boolean
+can unlock training. Reconstruction, mechanical diagnostics and rendering remain
+available. Earlier completed training predates this requirement and is preserved
+as historical evidence, not as proof that the new prerequisite was met. See the
+canonical scene reconstruction contract for the required test conditions.
