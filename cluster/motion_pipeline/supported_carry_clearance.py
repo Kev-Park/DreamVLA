@@ -53,6 +53,13 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
         # but cannot repair hand/object or hand/hand intersections. Keep those
         # in independent audits and route them to the subsequent hand window.
         if ('demo_object' in bodies and any(hand(b) for b in bodies)) or all(hand(b) for b in bodies):return False
+        # Once the object is released, a hand/hip obstruction belongs to the
+        # hand-editable withdrawal layer. Holding the wrist fixed and repeatedly
+        # moving a planted pelvis wastes the available redundancy. The contact
+        # remains in the independent audit; this body stage cannot approve it.
+        released=i is not None and i+u>=self.opening
+        if released and all(self.model.kinds[g]=='robot' for g in [a,b]) and any(hand(b) for b in bodies):return False
+        if any(hand(b) for b in bodies) and 'room' in [self.model.kinds[a],self.model.kinds[b]]:return False
         if self.model.kinds[a]!=self.model.kinds[b] and 'robot' in [self.model.kinds[a],self.model.kinds[b]]:return True
         return super().pair_controllable(a,b,i,u)
 

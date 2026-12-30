@@ -16,6 +16,7 @@ from .supported_carry_clearance import SupportedCarryProblem
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['assets','worker','output']:p.add_argument('--'+k,type=Path,required=True)
+    p.add_argument('--resume-state',type=Path,help='Attributed checkpoint from this exact physical worker; retains the original bounds and targets')
     a=p.parse_args();prior=json.loads((a.worker/'report.json').read_text());assert prior['complete'];name=prior['clips'][0]['clip']
     b=json.loads(a.assets.read_text());refs=Path(b['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());c=next(c for c in manifest['clips'] if c['clip']==name)
     model=RegisteredModel(refs,c);clock,parent,O,names=model.load()
@@ -30,14 +31,22 @@ def main():
     for key in ['grasp_motion_targets','grasp_posture_lock','local_repair_dofs','rigid_grasp_restoration']:
         if key in wc:c[key]=wc[key]
     model=RegisteredModel(refs,c);a.output.mkdir(parents=True,exist_ok=False);states=a.output/'states';outrefs=a.output/'references';states.mkdir();outrefs.mkdir()
-    problem=SupportedCarryProblem(model,Q,O,names,1,None,a.output,Q.copy());initial,seed_report=problem.restore_supported_targets(Q.copy());history=[dict(endpoint_restoration=seed_report)]
+    problem=SupportedCarryProblem(model,Q,O,names,1,None,a.output,Q.copy())
+    if a.resume_state:
+        with np.load(a.resume_state) as z:
+            np.testing.assert_array_equal(clock,z['time']);np.testing.assert_array_equal(O,z['object_pose_wxyz']);np.testing.assert_array_equal(names,z['joint_names']);initial=z['qpos'].copy()
+        np.testing.assert_array_equal(initial[0],Q[0]);np.testing.assert_array_equal(initial[:,3:7],Q[:,3:7]);np.testing.assert_array_equal(initial[:,36:],Q[:,36:])
+        assert (initial[:,problem.indices]>=problem.low-1e-7).all() and (initial[:,problem.indices]<=problem.high+1e-7).all()
+        seed_report=dict(resumed_state=str(a.resume_state.resolve()),resumed_state_sha256=digest(a.resume_state),original_bounds_and_targets_retained=True)
+    else:initial,seed_report=problem.restore_supported_targets(Q.copy())
+    history=[dict(endpoint_restoration=seed_report)]
     np.savez(a.output/'supported_target_seed.npz',time=clock,qpos=initial,object_pose_wxyz=O,joint_names=np.array(names));print('SUPPORTED_GRASP_TARGETS',seed_report,flush=True)
     problem.add_dense(initial);problem.add_collisions(initial);result=problem.refine_windows(initial.copy(),history)
     np.testing.assert_array_equal(result[0],Q[0]);np.testing.assert_array_equal(result[:,3:7],Q[:,3:7]);np.testing.assert_array_equal(result[:,36:],Q[:,36:])
     metrics={};cases=[]
     for label,V in [('parent',Q),('candidate',result)]:
         metrics[label]=audit(model,clock,V,O,names,True);file=states/(name+'_'+label+'.npz');np.savez(file,time=clock,qpos=V,object_pose_wxyz=O,joint_names=np.array(names));cases.append(dict(clip=name,label=label,motion=int(name[-2:]),data=file.name,data_sha256=digest(file),kinematic_calibration=c['kinematic_calibration'],termination=['Supported grasp fit only; not physical pickup']))
-    new=copy.deepcopy(manifest);evidence=dict(method=__doc__,source_worker_report=str((a.worker/'report.json').resolve()),source_worker_report_sha256=digest(a.worker/'report.json'),arm_only_maximum_wrist_error_m=reach,arm_only_maximum_collision_depth_m=obstruction,initial_root_bitwise_fixed=True,scene_object_clock_and_physical_fingers_fixed=True,maximum_root_trajectory_change_m=float(np.linalg.norm(result[:,:3]-Q[:,:3],axis=1).max()),training_gate_passed=False)
+    new=copy.deepcopy(manifest);evidence=dict(method=__doc__,source_worker_report=str((a.worker/'report.json').resolve()),source_worker_report_sha256=digest(a.worker/'report.json'),arm_only_maximum_wrist_error_m=reach,arm_only_maximum_collision_depth_m=obstruction,initial_root_bitwise_fixed=True,scene_object_clock_and_physical_fingers_fixed=True,maximum_root_trajectory_change_m=float(np.linalg.norm(result[:,:3]-Q[:,:3],axis=1).max()),release_hand_body_contacts_deferred_to_hand_editable_windows=True,endpoint_seed=seed_report,training_gate_passed=False)
     for v in new['clips']:
         target=outrefs/v['reference']
         if v['clip']!=name:target.symlink_to((refs/v['reference']).resolve());continue
