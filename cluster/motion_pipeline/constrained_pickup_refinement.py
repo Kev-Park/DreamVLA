@@ -22,6 +22,23 @@ class ConstrainedPickupProblem(ContactProblem):
             from .native_tracking_clearance import NativeTrackingClearance
             self.tracking_clearance=NativeTrackingClearance(self,self.model.clip['native_tracking_clearance'])
 
+    def nearby_pairs(self,Q,locations):
+        # Lazy constraint generation: avoid thousands of inactive constraints
+        # from geometry touched at unrelated times. Independent full-scene scans
+        # after every round discover any newly active pairs before acceptance.
+        candidates=sorted(self.pairs);selected=set()
+        for i,u in locations:
+            if u:self.dense_pose(Q,i,u)
+            else:self.model.pose(Q[i],self.objects[i],self.names,collisions=False)
+            for scenario in range(2 if self.tracking_clearance else 1):
+                if scenario:previous=self.tracking_clearance.apply(i,u)
+                for a,b in candidates:
+                    if (a,b) in selected:continue
+                    if scenario and not self.tracking_clearance.eligible(a,b,i,u):continue
+                    if mj.mj_geomDistance(self.m,self.d,a,b,.025,None)<.025:selected.add((a,b))
+                if scenario:self.tracking_clearance.restore(previous)
+        return sorted(selected)
+
     def gap_rows(self,Q,locations,pairs,first,last,jacobian=False):
         values=[];rows=[];size=(last-first)*self.k
         for i,u in locations:
@@ -92,7 +109,7 @@ class ConstrainedPickupProblem(ContactProblem):
         for c in self.d.contact:
             a,b=int(c.geom1),int(c.geom2)
             if c.dist<.002 and 'robot' in [self.model.kinds[a],self.model.kinds[b]]:self.pairs.add((a,b))
-        pairs=sorted(self.pairs);target=Q[i,self.indices].copy();weights=np.where(self.active_variables,np.where(self.fingers,.3,1.),10.)
+        pairs=self.nearby_pairs(Q,[(i,0.)]);target=Q[i,self.indices].copy();weights=np.where(self.active_variables,np.where(self.fingers,.3,1.),10.)
         def make(v):
             T=Q.copy();T[i,self.indices]=v;return T
         constraint=dict(type='ineq',fun=lambda v:self.gap_rows(make(v),[(i,0.)],pairs,i,i+1),jac=lambda v:self.gap_rows(make(v),[(i,0.)],pairs,i,i+1,True))
@@ -112,6 +129,7 @@ class ConstrainedPickupProblem(ContactProblem):
         locations +=[(i,u) for i in range(max(0,first-1),min(len(Q)-1,last)) for u in [.25,.5,.75]]
         locations +=[(i,u) for i,u in getattr(self,'critical_locations',set()) if max(0,first-1)<=i<min(len(Q)-1,last)]
         locations=sorted(set(locations))
+        pairs=self.nearby_pairs(Q,locations)
         weights=np.tile(np.where(self.active_variables,np.where(self.fingers,.3,1.),10.),n);seed=target.ravel()
         D=kron(diags([-np.ones(n-1),np.ones(n-1)],[0,1],shape=(n-1,n)),eye(self.k)).toarray()
         scale=np.tile(self.velocity_limit/30,n-1)
@@ -178,7 +196,18 @@ class ConstrainedPickupProblem(ContactProblem):
             for i in sorted(bad,key=bad.get,reverse=True):
                 if all(abs(i-j)>2*radius-2 for j in centers):centers.append(i)
                 if len(centers)>=(8 if radius==4 else 4):break
-            rows=[self.project_window(Q,i,radius) for i in centers];history.append(dict(hard_window_round=outer,window_radius=radius,maximum_depth_m=depth,bad_intervals=len(bad),windows=rows))
+            rows=[]
+            for i in centers:
+                rows.append(self.project_window(Q,i,radius))
+                if hasattr(self,'output_dir'):
+                    from pathlib import Path
+                    import json
+                    file=self.output_dir/'window_checkpoint.npz';temp=file.with_name('window_checkpoint.tmp.npz')
+                    np.savez(temp,time=self.clock,qpos=Q,object_pose_wxyz=self.objects,joint_names=np.array(self.names));temp.replace(file)
+                    receipt=dict(optimizer_complete=False,valid_snapshot_export=True,state_sha256=__import__('hashlib').sha256(file.read_bytes()).hexdigest(),round=outer,window_center=i,
+                                 reference_metadata=self.model.clip,coherent_root_placement=getattr(self,'placement_attempt',None),training_gate_passed=False)
+                    target=self.output_dir/'window_checkpoint.json';pending=target.with_suffix('.tmp');pending.write_text(json.dumps(receipt,indent=2));pending.replace(target)
+            history.append(dict(hard_window_round=outer,window_radius=radius,maximum_depth_m=depth,bad_intervals=len(bad),windows=rows))
         bad,depth=self.bad_intervals(Q)
         if merit(Q,depth)>best_score:Q=best
         return Q
