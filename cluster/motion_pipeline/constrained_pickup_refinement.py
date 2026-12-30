@@ -32,7 +32,7 @@ class ConstrainedPickupProblem(ContactProblem):
                 # A clear hand that never establishes opposing digit contacts
                 # is not a grasp. Preserve required digit proximity while
                 # projecting away penetration; dynamics must still validate it.
-                for a,b in self.features.get(i,[]):
+                for a,b in self.contact_pairs(i):
                     gap,grad=self.gap_gradient(a,b)
                     if jacobian:
                         row=np.zeros(size)

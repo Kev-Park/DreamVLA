@@ -14,8 +14,11 @@ def extract(model,names,spec):
         q=z['qpos'][-1];obj=z['object_pose_wxyz'][-1];np.testing.assert_array_equal(z['joint_names'],names)
     model.pose(q,obj,names,collisions=False);O=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix();contacts=[]
     for side in model.clip['active_hands']:
-        for digit in ['thumb','index','middle']:
+        for digit in ['thumb','index','middle','palm']:
             g=model.gaps(model.hands[side][digit]);assert g['pair'] is not None
+            # Transfer measured near-contact surfaces, including the palm when
+            # it carries load. Do not force an unused thumb onto a hooked rail.
+            if g['gap_m']>.003:continue
             a,b=[model.m.geom(name).id for name in g['pair']];body=int(model.m.geom_bodyid[a])
             points=np.array(g['witness_world']);normal=points[1]-points[0]
             if abs(g['gap_m'])>1e-8:normal/=g['gap_m']
@@ -25,6 +28,7 @@ def extract(model,names,spec):
             B=model.R@model.d.xmat[body].reshape(3,3);position=model.R@model.d.xpos[body]+model.t
             contacts.append(dict(side=side,digit=digit,body=model.m.body(body).name,hand_point_body=(B.T@(points[0]-position)).tolist(),
                 normal_body=(B.T@normal).tolist(),object_point=(O.T@(points[1]-obj[:3])).tolist(),normal_object=(O.T@normal).tolist(),native_gap_m=g['gap_m']))
+    assert all(sum(c['side']==s for c in contacts)>=2 for s in model.clip['active_hands']), 'Insufficient native contact evidence for a grasp hypothesis'
     return contacts,dict(metadata_path=str(meta_path),metadata_sha256=digest(meta_path),native_data_path=str(path),native_data_sha256=digest(path),
         contacts=contacts,grasp_frame=meta['grasp_frame'],full_pickup_validated=False)
 

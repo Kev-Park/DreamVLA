@@ -64,6 +64,19 @@ class ContactProblem(Problem):
             P,A=self.spatial(body,point)
             yield point,normal,expected_point,expected_normal,P,A
 
+    def required_digits(self,side):
+        return [c['digit'] for c in self.contact_templates if c['side']==side] if self.contact_templates else ['thumb','index','middle']
+
+    def contact_pairs(self,i):
+        if i not in self.features:return []
+        pairs=[]
+        for side in self.model.clip['active_hands']:
+            for digit in self.required_digits(side):
+                hit=self.model.gaps(self.model.hands[side][digit])
+                if hit['pair'] is None:raise ValueError('Missing contact geometry')
+                pairs.append(tuple(self.m.geom(name).id for name in hit['pair']))
+        return pairs
+
     def spatial(self,body,point=None):
         P,A=np.zeros((2,3,self.m.nv))
         if point is None:mj.mj_jacBody(self.m,self.d,P,A,body)
@@ -76,7 +89,7 @@ class ContactProblem(Problem):
             self.model.pose(Q[i],self.objects[i],self.names,collisions=False)
             pairs=[]
             for side in self.model.clip['active_hands']:
-                for digit in ['thumb','index','middle']:
+                for digit in self.required_digits(side):
                     g=self.model.gaps(self.model.hands[side][digit])
                     if g['pair'] is None:raise ValueError('No object evidence for required digit contact')
                     pairs.append(tuple(self.m.geom(name).id for name in g['pair']))
@@ -114,13 +127,17 @@ class ContactProblem(Problem):
         for ga,gb in sorted(self.pairs):
             gap,grad=self.gap_gradient(ga,gb);margin=self.margin(ga,gb)
             rows.append(np.array([100*min(0.,gap-margin)]));jac.append((100*grad if gap<margin else np.zeros(self.k))[None,:])
-        for ga,gb in self.features.get(i,[]):
+        for ga,gb in self.contact_pairs(i):
             gap,grad=self.gap_gradient(ga,gb)
             rows.append(np.array([65*max(0.,gap-.001)]));jac.append((65*grad if gap>.001 else np.zeros(self.k))[None,:])
         from .native_grasp_contacts import skew
         for point,normal,target,want,P,A in self.contact_frames(i):
-            rows.extend([20*(target-point),.18*(want-normal)])
-            jac.extend([-20*P,.18*skew(normal)@A])
+            # A contact patch can slide tangentially along the same surface.
+            # Keep its normal and closure tight without pinning a digit to one
+            # tiny mesh/frustum band from the static initialization.
+            W=2*np.eye(3)+18*np.outer(want,want)
+            rows.extend([W@(target-point),.18*(want-normal)])
+            jac.extend([-W@P,.18*skew(normal)@A])
         return np.vstack(jac) if jacobian else np.concatenate(rows)
 
     def initialize_trajectory(self,Q,history):
