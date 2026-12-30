@@ -120,7 +120,11 @@ def main():
             refroot=pose_at(z["time"],z["root_pose_wxyz"],source_clock)
             refobj=pose_at(z["time"],z["object_pose_wxyz"],source_clock)
             refnames=z["body_joint_names"].tolist()+z["finger_joint_names"].tolist()
-            refvalues=np.c_[z["body_joint_positions"],z["finger_joint_positions"]]
+            # Desired physical posture is distinct from a PD motor target that
+            # supplies grasp preload. Display the physical audit channel when
+            # explicitly present; solid geometry always uses recorded states.
+            physical=z['finger_physical_joint_positions'] if 'finger_physical_joint_positions' in z else z['finger_joint_positions']
+            refvalues=np.c_[z["body_joint_positions"],physical]
             refjoints=np.stack([np.interp(source_clock,z["time"],refvalues[:,refnames.index(n)]) for n in joint_names],-1)
             contact_start=common_source['contact_interval'][0]/30
             height=z['object_pose_wxyz'][:,2]-z['object_pose_wxyz'][0,2]
