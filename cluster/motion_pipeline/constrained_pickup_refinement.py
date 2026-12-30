@@ -238,7 +238,7 @@ class ConstrainedPickupProblem(ContactProblem):
                     file=self.output_dir/'window_checkpoint.npz';temp=file.with_name('window_checkpoint.tmp.npz')
                     np.savez(temp,time=self.clock,qpos=Q,object_pose_wxyz=self.objects,joint_names=np.array(self.names));temp.replace(file)
                     receipt=dict(optimizer_complete=False,valid_snapshot_export=True,state_sha256=hashlib.sha256(file.read_bytes()).hexdigest(),round=outer,window_center=i,
-                                 reference_metadata=self.model.clip,coherent_root_placement=getattr(self,'placement_attempt',None),training_gate_passed=False)
+                                 reference_metadata=self.model.clip,coherent_root_placement=getattr(self,'placement_attempt',None),last_window_result=rows[-1],training_gate_passed=False)
                     target=self.output_dir/'window_checkpoint.json';pending=target.with_suffix('.tmp');pending.write_text(json.dumps(receipt,indent=2));pending.replace(target)
             history.append(dict(hard_window_round=outer,window_radius=radius,maximum_depth_m=depth,bad_intervals=len(bad),windows=rows))
         self.bad_intervals(Q)

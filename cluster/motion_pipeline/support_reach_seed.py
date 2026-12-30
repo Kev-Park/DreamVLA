@@ -25,7 +25,10 @@ for i in range(len(Q)):
  model.pose(Q[i],objects[i],names,collisions=False);row=[]
  for side in target['active_hands']:
   b=model.m.body(side+'_wrist_yaw_link').id;actual=model.R@model.d.xpos[b]+model.t;row.append(plan[side+'_position_world'][i,2]-actual[2])
- errors.append(np.median(row))
+ # The lower body must make both active hands reachable. A median can leave
+ # the more constrained hand above its floor grasp while the other compensates
+ # with ordinary elbow flexion. Keep the existing bounded crouch and audits.
+ errors.append(np.min(row))
 errors=np.array(errors);assert errors.min()<-.015,'No measured downward reach deficit justifies a crouch'
 profile=np.clip(np.minimum(errors,0.),-.06,0.);profile=gaussian_filter1d(profile,3.)
 # Preserve the original start/end placement and avoid a discontinuous root edit.
