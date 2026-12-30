@@ -66,7 +66,7 @@ class MeasuredTaskProblem(PolishProblem):
         return np.vstack([base,extra]) if jacobian else np.r_[base,extra]
 
 
-def main():
+def main(problem_type=MeasuredTaskProblem):
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['candidate','probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
@@ -92,8 +92,13 @@ def main():
     pd={k:v.copy() for k,v in data.items()};pd['finger_joint_positions']=data['finger_physical_joint_positions'].copy();pf=planning/c['reference'];np.savez(pf,**pd)
     spec=dict(path=str(scenario.resolve()),sha256=digest(scenario),source_reference_sha256=digest(pf),source_data=str(trace.resolve()),source_data_sha256=digest(trace),source_report_sha256=digest(a.probe/'report.json'),object_guard_until_s=0.,object_guard_after_s=0.)
     meta=copy.deepcopy(c);meta.update(reference_sha256=digest(pf),native_tracking_clearance=spec,measured_task_contacts=dict(load_bodies=load_bodies));meta.pop('finger_motor_reference',None);meta.pop('grasp_posture_lock',None);meta.pop('grasp_motion_targets',None)
+    editable_fingers=getattr(problem_type,'editable_fingers',False)
+    if editable_fingers:
+        acquired=np.flatnonzero((actual[:,2]-np.median(actual[:15,2])>.08)&(np.linalg.norm(actual[:,:3]-O[:,:3],axis=1)<.05))
+        assert len(acquired)
+        meta['measured_acquired_frame']=int(np.ceil((t[acquired[0]]+.1)*30))
     pm=copy.deepcopy(manifest);pm['clips']=[meta];(planning/'manifest.json').write_text(json.dumps(pm,indent=2))
-    model=RegisteredModel(planning,meta);problem=MeasuredTaskProblem(model,Q,Q.copy(),O,names,wrists(model,Q,O,names));problem.output_dir=a.output
+    model=RegisteredModel(planning,meta);problem=problem_type(model,Q,Q.copy(),O,names,wrists(model,Q,O,names));problem.output_dir=a.output
     # Exact timestamp check of the error scenario before any optimization.
     for i in range(len(t)):
         model.pose(Q[i],O[i],names,collisions=False);prev=problem.tracking_clearance.apply(i)
@@ -101,14 +106,22 @@ def main():
         assert (world_rotation*Rotation.from_quat(physical[i,[4,5,6,3]]).inv()).magnitude()<2e-7
         predicted=np.r_[model.R@model.d.qpos[:3]+model.t,physical[i,3:7],[model.d.qpos[model.m.jnt_qposadr[model.m.joint(n).id]] for n in names]]
         np.testing.assert_allclose(predicted,physical[i],atol=2e-7);problem.tracking_clearance.restore(prev)
-    history=[];result=problem.global_refine(Q.copy(),history);result[:,36:]=Q[:,36:]
+    history=[];result=problem.global_refine(Q.copy(),history)
+    if not editable_fingers:result[:,36:]=Q[:,36:]
+    np.testing.assert_array_equal(result[:problem.edit_first_frame],Q[:problem.edit_first_frame])
     np.testing.assert_array_equal(result[:,:7],Q[:,:7]);np.testing.assert_array_equal(result[:,7:19],Q[:,7:19])
     refsout=a.output/'references';states=a.output/'states';refsout.mkdir();states.mkdir();new=copy.deepcopy(manifest)
-    evidence=dict(method=__doc__,source_case_sha256=digest(trace),source_task_audit_sha256=digest(a.audit),load_bodies=load_bodies,tracking_scenario=spec,root_legs_motor_scene_object_unchanged=True,maximum_body_joint_change_rad=float(abs(result[:,7:36]-Q[:,7:36]).max()),fresh_native_required=True)
+    evidence=dict(method=problem_type.__doc__ or __doc__,source_case_sha256=digest(trace),source_task_audit_sha256=digest(a.audit),load_bodies=load_bodies,tracking_scenario=spec,root_legs_scene_object_unchanged=True,all_motor_references_unchanged=not editable_fingers,acquisition_prefix_fixed_until_frame=problem.edit_first_frame,maximum_body_joint_change_rad=float(abs(result[:,7:36]-Q[:,7:36]).max()),fresh_native_required=True)
     for v in new['clips']:
         dst=refsout/v['reference']
         if v['clip']!=a.clip:dst.symlink_to((refs/v['reference']).resolve());continue
-        data['body_joint_positions']=result[:,7:36];np.savez(dst,**data);v.update(reference_sha256=digest(dst),measured_task_contact_refinement=evidence)
+        data['body_joint_positions']=result[:,7:36]
+        if editable_fingers:
+            delta=result[:,36:]-Q[:,36:];gain=np.array(c['finger_motor_reference']['velocity_feedforward']['kd_over_kp_seconds'])
+            extra_ff=np.gradient(delta,t,axis=0)*gain;extra_ff[:problem.edit_first_frame]=0.
+            data['finger_physical_joint_positions']=result[:,36:];data['finger_joint_positions']+=delta+extra_ff;data['finger_velocity_feedforward_rad']+=extra_ff
+            evidence.update(maximum_physical_finger_change_rad=float(abs(delta).max()),maximum_motor_reference_change_rad=float(abs(delta+extra_ff).max()),physical_delta_and_existing_damping_feedforward_baked=True)
+        np.savez(dst,**data);v.update(reference_sha256=digest(dst),measured_task_contact_refinement=evidence)
     metrics={};cases=[]
     for label,V in [('parent',Q),('candidate',result)]:
         f=states/(a.clip+'_'+label+'.npz');np.savez(f,time=t,qpos=V,object_pose_wxyz=O,joint_names=np.array(names));metrics[label]=audit(model,t,V,O,names,True);cases.append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=f.name,data_sha256=digest(f),kinematic_calibration=c['kinematic_calibration'],termination=['Measured contact-window hypothesis; native certification pending']))
