@@ -52,6 +52,8 @@ assert source['reference_sha256']==case['reference_sha256']
 target_manifest=json.loads((a.target_references/'manifest.json').read_text());target=next(c for c in target_manifest['clips'] if c['clip']==a.target_clip)
 assert source['active_hands']==target['active_hands'],'A different contact topology needs a new hypothesis'
 source_model=RegisteredModel(a.source_references,source);source_model.pose(q,obj,names)
+source_hand_depth=max([0.]+[h['depth_m'] for h in source_model.collisions() if h['category']=='object_robot' and any('_hand_' in b or b.endswith('_wrist_yaw_link') for b in h['bodies'])])
+assert source_hand_depth<=.003,'The measured source grip contains excessive hand/object penetration; choose a safe loaded frame'
 assert 'object_robot_force' in data,'Load-bearing contact transfer requires attributed full-body contact filters'
 force_window=np.linalg.norm(data['object_robot_force'][max(0,i-10):i+11],axis=-1);parts=raw['robot_contact_filter_bodies'];contact_digits={};loads={}
 for side in source['active_hands']:
@@ -61,7 +63,8 @@ for side in source['active_hands']:
   load=float(np.median(force_window[:,ids].sum(-1))) if ids else 0.;loads[side][digit]=load
  for digit in ['thumb','index','middle','palm']:
   if loads[side][digit]>max(.1,.1*max(loads[side].values())) and source_model.gaps(source_model.hands[side][digit])['gap_m']<=.003:contact_digits[side].append(digit)
-assert all(len(v)>=2 for v in contact_digits.values()),'Donor frame lacks sufficient contact patches'
+minimum_digits=1 if len(source['active_hands'])==2 else 2
+assert all(len(v)>=minimum_digits for v in contact_digits.values()),'Donor frame lacks sufficient contact patches'
 forces=np.linalg.norm(data['object_hand_force'][i],axis=-1)
 assert all(forces[[j for j,n in enumerate(raw['contact_filter_bodies']) if n.startswith(s+'_')]].sum()>.1 for s in source['active_hands'])
 model=RegisteredModel(a.target_references,target);clock,Q,O,n=model.load();assert n==names
@@ -104,10 +107,12 @@ for side,base in [('left',0),('right',7)]:
   six.append(float(np.clip(sign*preload[cols].mean(),-.24,.24)) if side in target['active_hands'] else 0.)
 file=a.output/(a.target_clip+'_transferred_hypothesis.npz')
 np.savez(file,time=np.arange(10)*.005,qpos=np.tile(q,(10,1)),object_pose_wxyz=np.tile(new_obj,(10,1)),finger_target=command,joint_names=np.array(names))
-hand_geometry_valid=all(min(v.values())>=-.003 and sum(abs(g)<.003 for g in v.values())>=2 for v in gaps.values())
+hand_geometry_valid=all(min(v.values())>=-.003 and sum(abs(g)<.003 for g in v.values())>=minimum_digits for v in gaps.values())
 entry=dict(clip=a.target_clip,data=str(file.resolve()),data_sha256=digest(file),parameters=six+[0.,0.],required_contact_digits=contact_digits,unrepresented_opposition_preload_rad=[float(preload[0]),float(preload[7])],geometry=dict(valid=hand_geometry_valid,scope='Hand/object gaps only; not scene clearance or physical validation'),
           transferred_hypothesis=True,physically_validated_on_target=False,contact_gaps_m=gaps,native_contact_guides=guides,native_contact_guide_audit=guide_audit)
 report=dict(complete=True,accepted=False,method=__doc__,cases=[entry],source_case=case,source_data_sha256=digest(path),source_frame=i,source_time_s=float(data['time'][i]),selected_load_segment=segment_evidence,donor_evidence_scope='Whole-motion mechanical screen passed' if audit['mechanical_screen_passed'] else ('Full near-reference carry hypothesis; donor clearance/release not approved' if carry_evidence else 'Local measured load-bearing segment only; complete donor motion failed'),
             source_manifest_sha256=digest(a.source_references/'manifest.json'),target_manifest_sha256=digest(a.target_references/'manifest.json'),contact_digits=contact_digits,
             source_mechanical_audit_sha256=digest(a.source_audit),source_mechanical_audit=str(a.source_audit.resolve()),source_mechanical_screen_passed=audit['mechanical_screen_passed'],source_scope='Measured load-bearing grip hypothesis only; no donor motion, release or clearance approval transfers',median_digit_load_N=loads,geometry_registration=dict(source_body_frame_bounds=source_bounds.tolist(),target_body_frame_bounds=target_bounds.tolist(),source_anchor_world=source_anchor.tolist(),target_anchor_world=target_anchor.tolist(),method='Match geometry centers in explicit object axes; body-frame origins need not agree'),controller_seed='Project measured command-minus-physical-state preload into existing six closure axes; opposition is already represented in the physical grip pose and is not added twice',finger_refit_evaluations=fit.nfev,training_gate_passed=False)
+report['source_loaded_hand_penetration_m']=source_hand_depth
+report['topology_basis']='Single-hand opposition needs at least two loaded digits; bimanual hooks may use one load-bearing digit on each hand. Digit count is not a force-closure certificate; target native retention/geometry and full pickup must still pass.'
 (a.output/'report.json').write_text(json.dumps(report,indent=2));print('TRANSFERRED_GRIP_HYPOTHESIS',a.target_clip,gaps,flush=True)
