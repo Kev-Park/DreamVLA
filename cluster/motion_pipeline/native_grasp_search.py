@@ -84,7 +84,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             else:
                 samples[0]=best[clip]['parameters'];samples[1]=means[clip]
             active=env.motion_lib.manifest['clips'][clip]['active_hands']
-            if proposals:samples[:,6:8]=0. # Physical posture contains opposition; validate the existing six-command interface.
+            if proposals and not robust:samples[:,6:8]=0. # Robust proposals are later baked into fourteen references and retested with six-axis controls only.
             for side,cols,opposition in [('left',slice(0,3),6),('right',slice(3,6),7)]:
                 if side not in active:samples[:,cols]=0.;samples[:,opposition]=0.
             profiles[ids]=samples

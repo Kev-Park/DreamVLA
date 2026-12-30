@@ -1,0 +1,123 @@
+"""Clear a carried object's body obstruction without changing acquisition.
+
+After an attributed native acquisition, allow bounded pelvis translation and
+body-joint windows while keeping feet planted and the source wrist trajectories
+fixed in world space. Preserve every finger motor command and the original
+scene/object track. Measured fingers and a held nearby object-error scenario
+guide clearance only; neither is a new object reference or success claim.
+"""
+import argparse,copy,json,time
+from pathlib import Path
+import numpy as np
+import mujoco as mj
+from scipy.spatial.transform import Rotation,Slerp
+from .reference_diagnostics import RegisteredModel,digest
+from .repair_reference_support import wrists
+from .coupled_support_clearance import Problem
+from .constrained_pickup_refinement import ConstrainedPickupProblem
+from .native_tracking_clearance import NativeTrackingClearance
+from .stance_lock import audit
+
+
+def smooth(u):
+    u=np.clip(u,0.,1.);return u*u*u*(10+u*(-15+6*u))
+
+
+class SupportedCarryProblem(ConstrainedPickupProblem):
+    def __init__(self,model,Q,O,names,first,scenario,output):
+        Problem.__init__(self,model,Q,Q.copy(),O,names,wrists(model,Q,O,names))
+        self.output_dir=output;self.edit_first_frame=first;self.edit_last_frame=len(Q)-1
+        self.indices=np.r_[0,1,2,np.arange(7,36)];self.k=len(self.indices)
+        self.joints=np.array([self.m.joint(n).id for n in names[:29]]);self.dofs=self.m.jnt_dofadr[self.joints]
+        self.low=np.c_[Q[:,:3]-[.08,.08,.06],np.tile(self.m.jnt_range[self.joints,0],(len(Q),1))]
+        self.high=np.c_[Q[:,:3]+[.08,.08,.04],np.tile(self.m.jnt_range[self.joints,1],(len(Q),1))]
+        self.fingers=np.zeros(self.k,dtype=bool);self.active_variables=np.ones(self.k,dtype=bool)
+        self.velocity_limit=np.r_[np.full(3,.3),np.full(29,7.2)];self.tracking_clearance=NativeTrackingClearance(self,scenario)
+        self.wrist_cache={};self.opening=model.clip.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(Q)])[0]
+
+    def spatial(self,body,point=None):return Problem.spatial(self,body,point)
+    def add_dense(self,Q):return Problem.add_dense(self,Q)
+    def contact_pairs(self,i):return []
+    def contact_frames(self,i):return []
+
+    def pair_controllable(self,a,b,i=None,u=0.):
+        bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in (a,b)]
+        def hand(n):return any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in self.model.clip['active_hands'])
+        loaded=i is None or self.model.clip['contact_interval'][0]<=i+u<self.opening
+        if loaded and (('demo_object' in bodies and any(hand(b) for b in bodies)) or all(hand(b) for b in bodies)):return False
+        if self.model.kinds[a]!=self.model.kinds[b] and 'robot' in [self.model.kinds[a],self.model.kinds[b]]:return True
+        return super().pair_controllable(a,b,i,u)
+
+    def source_wrists(self,i,u):
+        key=(i,u)
+        if key not in self.wrist_cache:
+            if u:Problem.dense_pose(self,self.seed,i,u)
+            else:self.model.pose(self.seed[i],self.objects[i],self.names,collisions=False)
+            self.wrist_cache[key]={self.m.body(s+'_wrist_yaw_link').id:(self.d.xpos[self.m.body(s+'_wrist_yaw_link').id].copy(),self.d.xmat[self.m.body(s+'_wrist_yaw_link').id].reshape(3,3).copy()) for s in self.model.clip['active_hands']}
+        return self.wrist_cache[key]
+
+    def hard_task_rows(self,Q,first,last,jacobian=False):
+        rows=[];size=(last-first)*self.k
+        locations=[(i,0.) for i in range(first,last)]+[(i,u) for i in range(max(0,first-1),min(last,len(Q)-1)) for u in [.25,.5,.75]]
+        for i,u in locations:
+            targets={**self.anchor,**self.source_wrists(i,u)}
+            if u:self.dense_pose(Q,i,u)
+            else:self.model.pose(Q[i],self.objects[i],self.names,collisions=False)
+            for b,(p,B) in targets.items():
+                if jacobian:
+                    P,A=self.spatial(b);J=np.vstack([100*P,-10*A]);block=np.zeros((6,size))
+                    if first<=i<last:block[:,(i-first)*self.k:(i-first+1)*self.k]+=(1-u)*J
+                    if u and first<=i+1<last:block[:,(i+1-first)*self.k:(i+2-first)*self.k]+=u*J
+                    rows.append(block)
+                else:rows.append(np.r_[100*(self.d.xpos[b]-p),10*Rotation.from_matrix(B@self.d.xmat[b].reshape(3,3).T).as_rotvec()])
+        return np.vstack(rows) if jacobian else np.concatenate(rows)
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for field in ['assets','probe','output']:p.add_argument('--'+field,type=Path,required=True)
+    p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
+    bundle=json.loads(a.assets.read_text());refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());c=next(v for v in manifest['clips'] if v['clip']==a.clip)
+    evidence=c['retained_native_grasp'];anchor=evidence['anchor_time_s'];assert evidence['acquisition_prefix_bitwise_preserved']
+    raw_report=a.probe/'report.json';raw=json.loads(raw_report.read_text());assert raw['complete'] and not raw['policy_evaluated']
+    case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data];file=a.probe/a.case_data;assert digest(file)==case['data_sha256']==evidence['source_data_sha256']
+    assert case['profile']['playback_rate']==1. and case['profile']['parameters'][6:]==[0.,0.]
+    model=RegisteredModel(refs,c);clock,Q,O,names=model.load();motor=Q[:,36:].copy()
+    with np.load(file) as z:
+        t=z['time'].copy();actual=z['object_pose_wxyz'].copy();fingers=z['qpos'][:,36:].copy();forces=np.linalg.norm(z['object_hand_force'],axis=-1)
+    contact=np.ones(len(t),dtype=bool)
+    for side in c['active_hands']:contact&=forces[:,[j for j,n in enumerate(raw['contact_filter_bodies']) if n.startswith(side+'_')]].sum(-1)>.1
+    acquired=np.flatnonzero(contact&(actual[:,2]-actual[0,2]>.01));assert len(acquired)>3
+    first=int(np.ceil(t[acquired[0]]*30));anchor_index=int(np.argmin(abs(t-anchor)));assert abs(t[anchor_index]-anchor)<1e-6
+    opening,departure=c['contact_release_evidence']['finger_opening_interval_frames'];blend=smooth((clock-opening/30)/max((departure-opening)/30,1/30))
+    measured=np.stack([np.interp(clock,t,fingers[:,j]) for j in range(14)],-1);physical=measured.copy();held=fingers[anchor_index]
+    later=clock>anchor;physical[later]=(1-blend[later,None])*held+blend[later,None]*measured[later]
+    Q[:,36:]=physical;source=Q.copy()
+    # Use only the nearby acquisition prefix, never the later dropped object.
+    sample_time=np.minimum(clock,anchor);position=np.stack([np.interp(sample_time,t,actual[:,j]) for j in range(3)],-1)
+    actual_rotation=Slerp(t,Rotation.from_quat(actual[:,[4,5,6,3]]))(sample_time)
+    reference_position=np.stack([np.interp(sample_time,clock,O[:,j]) for j in range(3)],-1)
+    reference_rotation=Slerp(clock,Rotation.from_quat(O[:,[4,5,6,3]]))(sample_time)
+    error=position-reference_position;delta=(actual_rotation*reference_rotation.inv()).as_rotvec();error*=1-blend[:,None];delta*=1-blend[:,None]
+    assert np.linalg.norm(error,axis=1).max()<.05,'Do not use a remote/dropped object as a clearance scenario'
+    a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
+    scenario=a.output/'nearby_object_scenario.npz';np.savez(scenario,time=clock,finger_error=np.zeros_like(physical),finger_names=np.array(names[29:]),object_position_error_world=error,object_rotation_error_wxyz=Rotation.from_rotvec(delta).as_quat()[:,[3,0,1,2]])
+    spec=dict(path=str(scenario.resolve()),sha256=digest(scenario),source_reference_sha256=c['reference_sha256'],source_data=str(file.resolve()),source_data_sha256=digest(file),source_report_sha256=digest(raw_report),object_guard_until_s=0.,object_guard_after_s=1e9,method='Measured nearby acquisition prefix; last safe error held through transport and faded during release. Never a changed object reference.')
+    problem=SupportedCarryProblem(model,Q,O,names,first,spec,a.output);problem.add_dense(Q);problem.add_collisions(Q);history=[];result=problem.refine_windows(Q.copy(),history)
+    np.testing.assert_array_equal(result[:first],source[:first]);np.testing.assert_array_equal(result[:,3:7],source[:,3:7]);np.testing.assert_array_equal(result[:,36:],physical)
+    metrics={};cases=[]
+    for label,V in [('parent',source),('candidate',result)]:
+        metrics[label]=audit(model,clock,V,O,names,True);path=states/(a.clip+'_'+label+'.npz');np.savez(path,time=clock,qpos=V,object_pose_wxyz=O,joint_names=np.array(names));cases.append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=path.name,data_sha256=digest(path),kinematic_calibration=c['kinematic_calibration'],termination=['Supported body trajectory proposal; no physical pickup claim']))
+    with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
+    data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_physical_joint_positions=physical);np.testing.assert_array_equal(data['finger_joint_positions'],motor)
+    new=copy.deepcopy(manifest);revision=dict(method=__doc__,source_assets_sha256=digest(a.assets),source_case_sha256=digest(file),safe_anchor_time_s=anchor,first_edit_frame=first,root_displacement_bounds_m=[[-.08,-.08,-.06],[.08,.08,.04]],maximum_root_displacement_m=float(np.linalg.norm(result[:,:3]-source[:,:3],axis=1).max()),scene_and_object_fixed=True,motor_commands_bitwise_fixed=True,hand_profile=case['profile'],clearance_scenario=spec,training_gate_passed=False)
+    for v in new['clips']:
+        target=outrefs/v['reference']
+        if v['clip']!=a.clip:target.symlink_to((refs/v['reference']).resolve());continue
+        np.savez(target,**data);v.update(reference_sha256=digest(target),supported_carry_revision=revision)
+    (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));bundle['reference_dir']=str(outrefs.resolve());(a.output/'bundle.json').write_text(json.dumps(bundle,indent=2));(states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,policy_evaluated=False),indent=2))
+    report=dict(complete=True,accepted=False,executable=False,method=__doc__,finished=time.time(),supported_carry_revision=revision,history=history,unresolved_immutable_contacts=problem.immutable_contacts,clips=[dict(clip=a.clip,metrics=metrics)])
+    (a.output/'report.json').write_text(json.dumps(report,indent=2));print('SUPPORTED_CARRY_CLEARANCE',a.clip,revision['maximum_root_displacement_m'],metrics['candidate']['collision_240hz']['maximum_depth_m'],flush=True)
+
+
+if __name__=='__main__':main()
