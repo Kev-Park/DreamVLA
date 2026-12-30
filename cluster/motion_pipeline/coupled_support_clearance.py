@@ -216,7 +216,11 @@ def main(problem_type=Problem):
  source=a.seed_worker/'states'/(name+'_candidate.npz')
  with np.load(source) as z:
   np.testing.assert_array_equal(clock,z['time']);np.testing.assert_array_equal(objects,z['object_pose_wxyz']);seed=z['qpos'].copy()
- calibration=seed_report['calibration'];meta=dict(clip,kinematic_calibration=calibration);model=RegisteredModel(a.references,meta)
+ calibration=seed_report['calibration'];meta=dict(clip,kinematic_calibration=calibration)
+ failed_reach=seed_report.get('coherent_root_placement',{}).get('arm_only_evidence',{})
+ if failed_reach.get('arm_only_maximum_sampled_wrist_error_m',0.)>.015:
+  meta['arm_reach_failure_evidence']=dict(source_report=str((a.seed_worker/'report.json').resolve()),source_report_sha256=digest(a.seed_worker/'report.json'),**failed_reach)
+ model=RegisteredModel(a.references,meta)
  targets=wrists(original,parent,objects,names)
  report=dict(complete=False,accepted=False,executable=False,started=time.time(),clips=[],calibration=calibration,
    parent_manifest_sha256=digest(a.references/'manifest.json'),revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),

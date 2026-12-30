@@ -32,7 +32,7 @@ def main():
             displacement=y['qpos'][:,:3]-x['qpos'][:,:3]
             if np.max(abs(displacement))>1e-10:
                 history=selected.get('root_placement_history') or [wr['coherent_root_placement']]
-                assert any(v['accepted'] and v['scene_and_object_fixed'] and (v['arm_only_evidence']['arm_only_maximum_depth_m']>=.005 or v['arm_only_evidence']['arm_only_maximum_sampled_wrist_error_m']>=.015) for v in history)
+                assert any(v['accepted'] and v['scene_and_object_fixed'] and (v['arm_only_evidence']['arm_only_maximum_depth_m']>=.005 or v['arm_only_evidence']['arm_only_maximum_sampled_wrist_error_m']>=.015 or v.get('fixed_body_blockers')) for v in history)
                 delta=np.array(selected['root_initial_displacement_world_m'])-np.array(c.get('root_initial_displacement_world_m',[0.,0.,0.]))
                 np.testing.assert_allclose(displacement,np.tile(delta,(len(displacement),1)),atol=1e-9)
                 assert abs(displacement[:,2]).max()<1e-10 and abs(displacement[:,:2]).max()<=.120001

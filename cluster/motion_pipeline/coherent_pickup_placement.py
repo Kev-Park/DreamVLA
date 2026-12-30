@@ -22,6 +22,40 @@ def refine(problem,Q,history):
             b=P.m.body(side+'_wrist_yaw_link').id
             worst_wrist=max(worst_wrist,float(np.linalg.norm(P.d.xpos[b]-P.targets[side][i][0])))
     evidence=dict(arm_only_maximum_depth_m=depth,arm_only_maximum_sampled_wrist_error_m=worst_wrist,arm_only_initialization=str(P.last_initialization_file),arm_only_initialization_sha256=digest(P.last_initialization_file))
+    # Some object/body collisions have exactly zero derivative with respect to
+    # every allowed arm/finger joint. Repeated arm windows cannot repair them.
+    blockers=[]
+    for i in range(len(Q)):
+        P.model.pose(Q[i],P.objects[i],P.names)
+        for hit in P.model.collisions():
+            if hit['category']!='object_robot':continue
+            a,b=[P.m.geom(n).id for n in hit['geoms']];gap,gradient=P.gap_gradient(a,b)
+            if np.linalg.norm(gradient)<1e-8:blockers.append((i,a,b))
+    if blockers:
+        def fixed_residual(v):
+            values=[];last=None
+            for i,a,b in blockers:
+                if i!=last:
+                    q=Q[i].copy();q[:2]+=v;P.model.pose(q,P.objects[i],P.names,collisions=False);last=i
+                values.append(200*min(0.,mj.mj_geomDistance(P.m,P.d,a,b,.03,None)-.0005))
+            return np.r_[values,.1*v]
+        fit=least_squares(fixed_residual,np.zeros(2),bounds=(-.12,.12),max_nfev=60,ftol=1e-10,xtol=1e-10,gtol=1e-10)
+        after=float(min(fixed_residual(fit.x)[:-2],default=0.)/200+.0005)
+        accepted=bool(after>=-1e-6 and np.linalg.norm(fit.x)>.0001)
+        meta=dict(attempted=True,accepted=accepted,arm_only_evidence=evidence,
+                  fixed_body_blockers=[dict(frame=i,geoms=[P.m.geom(a).name,P.m.geom(b).name],active_joint_gap_gradient_norm=0.) for i,a,b in blockers],
+                  method='Minimum constant XY placement for object/body contacts uncontrollable by the active arm/finger joints.',
+                  translation_world_m=np.r_[fit.x,0.].tolist() if accepted else [0.,0.,0.],
+                  proposed_translation_world_m=np.r_[fit.x,0.].tolist(),minimum_blocker_gap_lower_bound_m=after,
+                  bound_per_axis_m=.12,scene_and_object_fixed=True,evaluations=fit.nfev)
+        history.append(dict(coherent_root_placement=meta));print('FIXED_BODY_PLACEMENT',meta,flush=True)
+        if accepted:
+            offset=np.r_[fit.x,0.];Q=Q.copy();Q[:,:3]+=offset;P.seed=P.seed.copy();P.seed[:,:3]+=offset
+            arrival=max(1,first-12);u=np.clip(P.clock/max(P.clock[arrival],1e-6),0.,1.);blend=u*u*u*(10+u*(-15+6*u));delta=P.model.R.T@offset
+            for side in P.model.clip['active_hands']:
+                P.targets[side]=[(p+(1-blend[i])*delta,B) for i,(p,B) in enumerate(P.targets[side])]
+            P.plan_guess=Q[:,P.indices].copy();Q=P.initialize_trajectory(Q,history)
+            return Q,meta
     if depth<.005 and worst_wrist<.015:
         return Q,dict(attempted=False,arm_only_evidence=evidence,translation_world_m=[0.,0.,0.])
     arm=np.flatnonzero(~P.fingers);cols=P.indices[arm];k=len(cols);pairs=sorted(P.pairs);active=P.model.clip['active_hands']
