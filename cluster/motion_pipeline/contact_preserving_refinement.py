@@ -28,8 +28,11 @@ class ContactProblem(Problem):
                     for side in ['left','right']:
                         if side not in active_sides and body.startswith(side+'_') and any(k in body for k in ['shoulder','elbow','wrist','hand']):extra_sides.add(side);evidence.append(dict(frame=i,body=body,pair=hit['geoms'],depth_m=hit['depth_m']))
                     if body=='torso_link' or body.startswith('waist_'):waist=True;evidence.append(dict(frame=i,body=body,pair=hit['geoms'],depth_m=hit['depth_m']))
+        release=model.clip.get('contact_release_evidence',{})
+        semantic_return=release.get('neutral_pose_source')=='initial_reviewed_standing_pose'
+        waist=waist or semantic_return
         selected=[i for i,n in enumerate(names) if (any(n.startswith(s+'_') for s in set(active_sides)|extra_sides) and any(p in n for p in ['shoulder','elbow','wrist','_hand_'])) or (waist and n.startswith('waist_'))]
-        self.hierarchy_evidence=dict(passive_sides=sorted(extra_sides),waist_free=waist,triggering_collisions=evidence[:30],feet_and_leg_joints_fixed=True)
+        self.hierarchy_evidence=dict(passive_sides=sorted(extra_sides),waist_free=waist,source_reviewed_neutral_return=semantic_return,triggering_collisions=evidence[:30],feet_and_leg_joints_fixed=True)
         self.indices=7+np.array(selected);self.k=len(selected)
         self.joints=np.array([self.m.joint(names[i]).id for i in selected]);self.dofs=self.m.jnt_dofadr[self.joints]
         self.low=np.tile(self.m.jnt_range[self.joints,0],(len(seed),1));self.high=np.tile(self.m.jnt_range[self.joints,1],(len(seed),1))
@@ -56,6 +59,7 @@ class ContactProblem(Problem):
                 np.testing.assert_array_equal(z['time'],self.clock)
                 self.plan_guess=z['initial_joint_guess'][:,self.indices-7].copy()
                 self.posture_target[:,self.fingers]=z['finger_physical_target'][:,np.array(selected)[self.fingers]-29]
+                if 'body_posture_target' in z:self.posture_target[:,~self.fingers]=z['body_posture_target'][:,np.array(selected)[~self.fingers]]
                 for side in model.clip['active_hands']:
                     p=z[side+'_position_world'];B=z[side+'_rotation_world']
                     self.targets[side]=[(model.R.T@(point-model.t),model.R.T@rotation) for point,rotation in zip(p,B)]
@@ -63,10 +67,12 @@ class ContactProblem(Problem):
             from .native_grasp_contacts import extract
             self.contact_templates,self.contact_evidence=extract(model,names,spec)
             self.contact_start=self.contact_evidence['grasp_frame']
+            self.contact_end=model.clip['contact_interval'][1]
+            if release:self.contact_end=min(self.contact_end,release['finger_opening_interval_frames'][0]-1)
             self.object_axes=Rotation.from_quat(objects[:,[4,5,6,3]]).as_matrix()
 
     def contact_frames(self,i):
-        if not self.contact_templates or i<self.contact_start or i>self.model.clip['contact_interval'][1]:return
+        if not self.contact_templates or i<self.contact_start or i>self.contact_end:return
         O=self.object_axes[i]
         for c in self.contact_templates:
             body=self.m.body(c['body']).id;B=self.d.xmat[body].reshape(3,3)
@@ -97,6 +103,7 @@ class ContactProblem(Problem):
 
     def add_dense(self,Q):
         first,last=self.model.clip['contact_interval'];self.features={}
+        if self.contact_templates:last=min(last,self.contact_end)
         for i in range(first,last+1):
             self.model.pose(Q[i],self.objects[i],self.names,collisions=False)
             pairs=[]

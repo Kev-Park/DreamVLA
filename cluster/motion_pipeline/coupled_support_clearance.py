@@ -240,6 +240,9 @@ def main(problem_type=Problem):
  report['interpolation_only']=a.interpolation_only
  report['optimization_variables_per_frame']=problem.k
  report['optimization_joint_names']=[names[j-7] for j in problem.indices if j>=7]
+ if getattr(problem,'tracking_clearance',None):
+  bad,depth=problem.bad_intervals(result)
+  report['native_tracking_clearance_prediction']=dict(scenario=problem.tracking_clearance.spec,bad_intervals=len(bad),maximum_depth_m=depth,requires_new_native_replay=True)
  if hasattr(problem,'hierarchy_evidence'):report['hierarchy_evidence']=problem.hierarchy_evidence
  if hasattr(problem,'placement_attempt'):report['coherent_root_placement']=problem.placement_attempt
  if hasattr(problem,'contact_evidence'):report['native_contact_evidence']=problem.contact_evidence

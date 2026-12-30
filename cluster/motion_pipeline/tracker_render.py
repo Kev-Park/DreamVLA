@@ -125,6 +125,10 @@ def main():
             lift_time=float(z['time'][lifted[0]]) if len(lifted) else contact_start+.5
             contact_times=[max(0.,contact_start-.25),contact_start+.1,lift_time]
             contact_indices=[int(np.argmin(abs(clock-value))) for value in contact_times]
+        # Both cases share one alternate camera even when root placement changed.
+        common_source=next(c for c in references['clips'] if c['clip']==clip)
+        with np.load(args.references/common_source['reference']) as common:
+            aim=common['root_pose_wxyz'][:,:3].mean(0)
         alternate=C+.85*V[:,0]+[0,0,.3]
         direction=aim-alternate;direction/=np.linalg.norm(direction)
         right=np.cross(direction,[0,0,1.]);right/=np.linalg.norm(right)

@@ -45,7 +45,9 @@ def main():
         # grasp-fitted endpoint can itself be contaminated by an overlong hold.
         for side in clip['active_hands']:
             cols=[7+j for j,n in enumerate(names) if n.startswith(side+'_') and any(k in n for k in ['shoulder','elbow','wrist'])]
-            neutral[:,cols]=rawworld[:,cols]
+            neutral[:,cols]=Q[0,cols] if release.get('neutral_pose_source')=='initial_reviewed_standing_pose' else rawworld[:,cols]
+        if release.get('neutral_pose_source')=='initial_reviewed_standing_pose':
+            cols=[7+j for j,n in enumerate(names) if n.startswith('waist_')];neutral[:,cols]=Q[0,cols]
     # Acquire before the independent object track begins its visible transport,
     # rather than using a late proximity interval as the closing trigger.
     rest=np.median(objects[:min(15,len(objects)),:3],axis=0)
@@ -105,6 +107,9 @@ def main():
     for side in clip['active_hands']:
         arrays[side+'_position_world'],projection[side]=project_workspace(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,arrival)
     arrays.update(time=clock,finger_physical_target=physical,finger_command_proposal=command,initial_joint_guess=guess[:,7:])
+    if release:
+        u=smooth((clock-clock[end])/max(clock[returned]-clock[end],1e-9))
+        arrays['body_posture_target']=(1-u[:,None])*Q[:,7:]+u[:,None]*neutral[:,7:]
     file=a.output/'targets.npz';np.savez(file,**arrays)
     metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=digest(a.search/'report.json'),native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,native_grip_wrist_offset_world_m=grip_offsets,wrist_arrival_frame=arrival,grasp_frame=start,annotated_grasp_frame=annotated_start,closure_duration_s=float(duration),contact_release_evidence=release,grasp_hypothesis_only=True,full_pickup_validated=False,dense_prior='Previously reviewed robot reference; raw JOSH/Holosoma supplies reviewed neutral arm return when explicit release evidence is present')
     (a.output/'targets.json').write_text(json.dumps(metadata,indent=2));refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
