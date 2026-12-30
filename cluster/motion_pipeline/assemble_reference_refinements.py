@@ -5,6 +5,28 @@ import numpy as np
 from .reference_diagnostics import digest
 
 
+def ancestral_repair_scope(worker, parent, clip):
+    """Accumulate attributed freedoms only until the exact paired parent.
+
+    A later arm-only polish inherits an earlier documented passive-arm repair;
+    it does not turn that earlier repair into an unexplained changed joint.
+    Unconnected ancestry fails instead of widening permissions by tolerance.
+    """
+    wanted=digest(parent);allowed=set();history=[];visited=set()
+    for _ in range(64):
+        path=worker/'report.json';key=str(path.resolve())
+        if key in visited:raise ValueError('Cyclic refinement ancestry')
+        visited.add(key);report=json.loads(path.read_text());assert report['complete']
+        allowed.update(report.get('optimization_joint_names',[]))
+        history.append(dict(report=str(path.resolve()),sha256=digest(path),joint_names=report.get('optimization_joint_names',[])))
+        source=report.get('initialization',{});file=Path(source.get('path',''))
+        if not file.is_file():raise ValueError('Refinement lineage does not reach the exact paired parent: '+key)
+        assert digest(file)==source['sha256']
+        if digest(file)==wanted:return allowed,history
+        worker=file.parent.parent
+    raise ValueError('Unbounded refinement ancestry')
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for key in ['parent','workers','output']:p.add_argument('--'+key,type=Path,required=True)
@@ -39,6 +61,10 @@ def main():
             # Preserve every joint outside the attributed hierarchy. Legs remain
             # fixed; documented passive-arm/waist repairs may occur above them.
             allowed=set(selected.get('local_repair_dofs',[])) if changed else set()
+            if changed and wr.get('optimization_joint_names'):
+                allowed,lineage=ancestral_repair_scope(worker,parent,name)
+                selected['refinement_dof_history']=lineage
+                selected['local_repair_dofs']=sorted(allowed)
             assert not any(any(k in n for k in ['hip_','knee_','ankle_']) for n in allowed)
             if changed and not allowed:allowed={str(n) for n in x['joint_names'] if any(k in str(n) for k in ['shoulder','elbow','wrist','_hand_'])}
             immobile=[7+j for j,n in enumerate(x['joint_names']) if str(n) not in allowed]
