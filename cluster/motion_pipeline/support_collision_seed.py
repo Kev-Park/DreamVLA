@@ -18,10 +18,11 @@ c=manifest['clips'][0];model=RegisteredModel(a.references,c);clock,Q,O,names=mod
 with np.load(a.worker/'states'/(c['clip']+'_candidate.npz')) as z:np.testing.assert_array_equal(Q,z['qpos']);np.testing.assert_array_equal(O,z['object_pose_wxyz'])
 pairs=set();evidence=[]
 def leg(b):return any(k in b for k in ['hip_','knee_','ankle_'])
+def support_body(b):return leg(b) or 'pelvis' in b
 for i in range(len(Q)):
  model.pose(Q[i],O[i],names)
  for hit in model.collisions():
-  if hit['category']=='robot_robot' and all(leg(b) for b in hit['bodies']):
+  if hit['category']=='robot_robot' and all(support_body(b) for b in hit['bodies']):
    pairs.add(tuple(model.m.geom(n).id for n in hit['geoms']));evidence.append(dict(frame=i,**hit))
 assert pairs,'No attributed leg-only collision to repair'
 model.pose(Q[0],O[0],names,collisions=False);anchors={s:(model.d.xpos[b].copy(),model.d.xmat[b].reshape(3,3).copy()) for s,b in model.ankles.items()}
