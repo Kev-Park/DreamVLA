@@ -13,6 +13,7 @@ def ancestral_repair_scope(worker, parent, clip):
     Unconnected ancestry fails instead of widening permissions by tolerance.
     """
     wanted=digest(parent);allowed=set();history=[];visited=set()
+    with np.load(parent) as z:paired={k:z[k].copy() for k in ['time','qpos','object_pose_wxyz','joint_names']}
     for _ in range(64):
         path=worker/'report.json';key=str(path.resolve())
         if key in visited:raise ValueError('Cyclic refinement ancestry')
@@ -22,7 +23,12 @@ def ancestral_repair_scope(worker, parent, clip):
         source=report.get('initialization',{});file=Path(source.get('path',''))
         if not file.is_file():raise ValueError('Refinement lineage does not reach the exact paired parent: '+key)
         assert digest(file)==source['sha256']
-        if digest(file)==wanted:return allowed,history
+        with np.load(file) as z:
+            exact_arrays=all(np.array_equal(z[k],v) for k,v in paired.items())
+        if digest(file)==wanted or exact_arrays:
+            history[-1]['paired_parent_state_sha256']=wanted
+            history[-1]['paired_parent_arrays_bitwise_equal']=exact_arrays
+            return allowed,history
         worker=file.parent.parent
     raise ValueError('Unbounded refinement ancestry')
 
