@@ -95,6 +95,21 @@ class ContactProblem(Problem):
             self.low[first:last+1,locked]=np.maximum(self.low[first:last+1,locked],values-tolerance)
             self.high[first:last+1,locked]=np.minimum(self.high[first:last+1,locked],values+tolerance)
             self.posture_target[first:last+1,locked]=values
+            # A future loaded-grasp bound also constrains the approach. Without
+            # backward propagation, causal IK can choose an otherwise legal
+            # preceding pose that cannot reach that bound in one video frame.
+            # This is the same velocity constraint, applied before IK rather
+            # than discovering incompatible bounds partway through the solve.
+            step=self.velocity_limit/30
+            for i in range(len(seed)-2,-1,-1):
+                self.low[i]=np.maximum(self.low[i],self.low[i+1]-step)
+                self.high[i]=np.minimum(self.high[i],self.high[i+1]+step)
+            for i in range(1,len(seed)):
+                self.low[i]=np.maximum(self.low[i],self.low[i-1]-step)
+                self.high[i]=np.minimum(self.high[i],self.high[i-1]+step)
+            if np.any(self.low>=self.high):
+                frame,j=np.argwhere(self.low>=self.high)[0]
+                raise ValueError(f'Grasp posture and joint/rate bounds conflict at frame {frame}: {names[self.indices[j]-7]}')
             if self.grasp_lock.get('object_relative_wrist'):
                 prior=wrists(model,seed,objects,names)
                 axes=Rotation.from_quat(objects[:,[4,5,6,3]]).as_matrix()
