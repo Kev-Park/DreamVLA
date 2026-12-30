@@ -54,6 +54,10 @@ class ContactProblem(Problem):
         self.indices=7+np.array(selected);self.k=len(selected)
         self.joints=np.array([self.m.joint(names[i]).id for i in selected]);self.dofs=self.m.jnt_dofadr[self.joints]
         self.low=np.tile(self.m.jnt_range[self.joints,0],(len(seed),1));self.high=np.tile(self.m.jnt_range[self.joints,1],(len(seed),1))
+        if model.clip.get('native_hand_target_limits'):
+            from .native_hand_bounds import planning_bounds
+            native=planning_bounds(model,[names[i] for i in selected])
+            self.low=np.maximum(self.low,native[:,0]);self.high=np.minimum(self.high,native[:,1])
         self.fingers=np.array(['_hand_' in names[i] for i in selected])
         self.reg=np.array([.003 if '_hand_' in names[i] else .04 if 'shoulder' in names[i] else .015 if 'elbow' in names[i] else .006 for i in selected])
         self.active_variables=np.array([any(names[i].startswith(s+'_') for s in active_sides) for i in selected])

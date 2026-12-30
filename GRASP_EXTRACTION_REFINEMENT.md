@@ -16,6 +16,16 @@ The dense body motion initializes and regularizes the solution. It is evidence,
 not ground truth: retargeting can introduce reach, support and contact errors.
 Human fingers do not directly determine an executable robot hand posture.
 
+Bind both hardware joint ranges and the native controller's actual position-
+target bounds. A soft command clamp can exclude straight or maximally opposed
+finger poses that remain legal in the URDF. Planning a clear aperture at such a
+pose does not make it commandable. Project unladen poses into the measured native
+target range and re-audit swept geometry, leaving any screened loaded pose
+unchanged only when it already lies in that range. Refit approach and withdrawal
+inside those same bounds; do not enlarge the controller limits to excuse a
+planning mismatch. Keep physical contact deflection distinct from free-motion
+target reachability.
+
 ## Ground objects and establish contacts
 
 1. Verify scene support with contact-free settling. A visible surface or collider

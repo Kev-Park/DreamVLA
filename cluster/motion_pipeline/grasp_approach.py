@@ -11,6 +11,9 @@ def open_preshape(model,held,object_pose,names,side):
     p=model.R@model.d.xpos[wrist]+model.t;center=model.R@model.d.xipos[model.obj]+model.t;out=p-center;out/=np.linalg.norm(out)
     selected=[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')];cols=36+np.array(selected);joints=np.array([model.m.joint(names[29+j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints]
     prior=q[cols].copy();lo,hi=model.m.jnt_range[joints].T;pairs=set();hand=np.concatenate(list(model.hands[side].values()))
+    if model.clip.get('native_hand_target_limits'):
+        from .native_hand_bounds import planning_bounds
+        lo,hi=planning_bounds(model,[names[29+j] for j in selected]).T
     distances=np.linspace(0,.16,9)
     for outer in range(3):
         model.pose(q,object_pose,names)
