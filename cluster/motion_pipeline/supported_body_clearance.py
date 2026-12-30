@@ -24,12 +24,17 @@ class SupportedBodyProblem(CartesianBodyProblem):
     description=__doc__
 
     def global_refine(self,Q,history):
-        source=Q.copy();evidence=self.model.clip['supported_body_placement_seed'];file=Path(evidence['path'])
-        assert digest(file)==evidence['sha256'];prior=json.loads(file.read_text());placement=prior['coherent_root_placement'];assert placement['accepted']
-        with np.load(prior['initialization']['path']) as z:
-            assert digest(prior['initialization']['path'])==prior['initialization']['sha256']
-            for k,v in [('time',self.clock),('qpos',source),('object_pose_wxyz',self.objects),('joint_names',self.names)]:np.testing.assert_array_equal(z[k],v)
-        direction=np.array(placement['translation_world_m'])
+        source=Q.copy();evidence=self.model.clip.get('supported_body_placement_seed')
+        if evidence:
+            file=Path(evidence['path']);assert digest(file)==evidence['sha256'];prior=json.loads(file.read_text());placement=prior['coherent_root_placement'];assert placement['accepted']
+            with np.load(prior['initialization']['path']) as z:
+                assert digest(prior['initialization']['path'])==prior['initialization']['sha256']
+                for k,v in [('time',self.clock),('qpos',source),('object_pose_wxyz',self.objects),('joint_names',self.names)]:np.testing.assert_array_equal(z[k],v)
+            direction=np.array(placement['translation_world_m'])
+        else:
+            assert self.tracking_clearance and self.tracking_clearance.object_error is not None,'A direct body edit needs an attributed measured object/body obstruction'
+            file=Path(self.tracking_clearance.spec['source_data']).parent/'report.json';assert digest(file)==self.tracking_clearance.spec['source_report_sha256']
+            direction=np.zeros(3)
         self.model.pose(source[0],self.objects[0],self.names,collisions=False)
         anchors={s:(self.d.xpos[b].copy(),self.d.xmat[b].reshape(3,3).copy()) for s,b in self.model.ankles.items()}
         leg_columns=np.array([7+j for j,n in enumerate(self.names) if any(k in n for k in ['hip_','knee_','ankle_'])])
