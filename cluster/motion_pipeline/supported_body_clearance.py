@@ -12,6 +12,8 @@ import numpy as np
 import mujoco as mj
 import osqp
 from scipy.sparse import eye,diags,csc_matrix
+from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
 from .cartesian_body_clearance import CartesianBodyProblem
 from .coupled_support_clearance import main
 from .stance_lock import solve as leg_ik
@@ -27,21 +29,52 @@ class SupportedBodyProblem(CartesianBodyProblem):
         with np.load(prior['initialization']['path']) as z:
             assert digest(prior['initialization']['path'])==prior['initialization']['sha256']
             for k,v in [('time',self.clock),('qpos',source),('object_pose_wxyz',self.objects),('joint_names',self.names)]:np.testing.assert_array_equal(z[k],v)
-        direction=np.array(placement['translation_world_m'])[:2]
+        direction=np.array(placement['translation_world_m'])
+        self.model.pose(source[0],self.objects[0],self.names,collisions=False)
+        anchors={s:(self.d.xpos[b].copy(),self.d.xmat[b].reshape(3,3).copy()) for s,b in self.model.ankles.items()}
+        leg_columns=np.array([7+j for j,n in enumerate(self.names) if any(k in n for k in ['hip_','knee_','ankle_'])])
+        leg_joints=np.array([self.m.joint(self.names[j-7]).id for j in leg_columns]);leg_dofs=self.m.jnt_dofadr[leg_joints];leg_limits=self.m.jnt_range[leg_joints]
         self.bad_intervals(Q)
         witnesses=set()
         for hit in self.immutable_contacts:
             a,b=[self.m.geom(n).id for n in hit['geoms']]
             if 'demo_object' in hit['bodies'] or self.fixed_hand_body_pair(a,b):witnesses.add((hit['frame'],hit['fraction'],a,b,hit.get('error_scenario_index',0)))
+        failure=self.model.clip.get('supported_body_profile_failure')
+        if failure:
+            assert digest(failure['path'])==failure['sha256'];failed=json.loads(Path(failure['path']).read_text())
+            with np.load(failed['initialization']['path']) as z:np.testing.assert_array_equal(z['qpos'],source)
+            for hit in failed.get('unresolved_immutable_contacts',[]):
+                a,b=[self.m.geom(n).id for n in hit['geoms']]
+                if 'demo_object' in hit['bodies'] or self.fixed_hand_body_pair(a,b):witnesses.add((hit['frame'],hit['fraction'],a,b,hit.get('error_scenario_index',0)))
         witnesses=sorted(witnesses);assert witnesses,'No attributed immutable obstruction needs a body edit'
+        pose_cache={};support_error_cache={}
 
         def gap(row,offset):
             i,u,a,b,scenario=row;j=min(i+1,len(Q)-1);stamp=(i+u)/30
-            pose=(1-u)*source[i]+u*source[j];pose[:2]+=offset;pose[3:7]=self.rootrot(stamp).as_quat()[[3,0,1,2]]
             obj=(1-u)*self.objects[i]+u*self.objects[j];obj[3:]=self.objrot(stamp).as_quat()[[3,0,1,2]]
+            key=(i,u,np.asarray(offset).tobytes())
+            if key not in pose_cache:
+                pose=(1-u)*source[i]+u*source[j];pose[:3]+=offset;pose[3:7]=self.rootrot(stamp).as_quat()[[3,0,1,2]]
+                # Root shifts move knees through planted-leg IK. Ignoring that
+                # motion can clear a hip while introducing a knee obstruction.
+                for iteration in range(12):
+                    self.model.pose(pose,obj,self.names,collisions=False);errors=[];jac=[]
+                    for side,body in self.model.ankles.items():
+                        p,B=anchors[side];P,A=np.zeros((2,3,self.m.nv));mj.mj_jacBody(self.m,self.d,P,A,body)
+                        errors.extend([p-self.d.xpos[body],.1*Rotation.from_matrix(B@self.d.xmat[body].reshape(3,3).T).as_rotvec()]);jac.extend([P[:,leg_dofs],.1*A[:,leg_dofs]])
+                    error=np.concatenate(errors)
+                    if abs(error).max()<1e-8:break
+                    step=np.linalg.lstsq(np.vstack(jac),error,rcond=1e-9)[0]
+                    pose[leg_columns]=np.clip(pose[leg_columns]+np.clip(step,-.15,.15),leg_limits[:,0]+1e-9,leg_limits[:,1]-1e-9)
+                self.model.pose(pose,obj,self.names,collisions=False)
+                support_error=max(np.linalg.norm(anchors[s][0]-self.d.xpos[b]) for s,b in self.model.ankles.items())
+                pose_cache[key]=pose.copy();support_error_cache[key]=float(support_error)
+                if len(pose_cache)>4096:
+                    pose_cache.clear();support_error_cache.clear();pose_cache[key]=pose.copy();support_error_cache[key]=float(support_error)
+            pose=pose_cache[key]
             self.model.pose(pose,obj,self.names,collisions=False)
             if scenario:previous=self.tracking_clearance.apply(i,u)
-            delta=self.model.R.T@np.r_[offset,0.]
+            delta=self.model.R.T@offset
             for side in self.model.clip['active_hands']:
                 geoms=np.unique(np.concatenate(list(self.model.hands[side].values())))
                 self.d.geom_xpos[geoms]-=delta
@@ -50,16 +83,22 @@ class SupportedBodyProblem(CartesianBodyProblem):
             return value
 
         margin=.003
-        for scale in [1.25,1.5,2.]:
-            delta=direction*scale
-            if abs(delta).max()>.12:continue
-            if min(gap(row,delta) for row in witnesses)>=margin-1e-6:break
-        else:raise ValueError('Evidenced placement direction does not clear the blocking body contacts')
+        def residual(v):
+            rows=[]
+            for row in witnesses:
+                rows.extend([200*min(0.,gap(row,v)-margin),200*max(0.,support_error_cache[(row[0],row[1],np.asarray(v).tobytes())]-1e-6)])
+            return np.r_[rows,.1*v]
+        def jacobian(v):
+            return np.column_stack([(residual(v+np.eye(3)[j]*1e-5)-residual(v-np.eye(3)[j]*1e-5))/2e-5 for j in range(3)])
+        fit=least_squares(residual,np.clip(direction*1.25,[-.119,-.119,-.019],[.119,.119,.019]),jac=jacobian,bounds=([-.12,-.12,-.02],[.12,.12,.02]),max_nfev=45,ftol=1e-9,xtol=1e-9,gtol=1e-9)
+        delta=fit.x
+        if min(gap(row,delta) for row in witnesses)<margin-1e-5:raise ValueError('Supported body-placement direction cannot clear the attributed contacts')
         grouped={}
         for row in witnesses:grouped.setdefault(row[0],[]).append(row)
         required=np.zeros(len(Q))
         for i,rows in grouped.items():
-            lo,hi=0.,1.
+            levels=np.linspace(0,1,21);unsafe=[k for k,v in enumerate(levels) if min(gap(row,v*delta) for row in rows)<margin-1e-5]
+            lo=levels[max(unsafe)] if unsafe else 0.;hi=levels[min(max(unsafe)+1,20)] if unsafe else 0.
             for _ in range(18):
                 mid=(lo+hi)/2
                 if min(gap(row,mid*delta) for row in rows)>=margin:hi=mid
@@ -71,17 +110,15 @@ class SupportedBodyProblem(CartesianBodyProblem):
             coeff=np.diff(np.eye(order+1),n=order,axis=0)[0];D=diags(coeff,np.arange(order+1),shape=(n-order,n),format='csc');H+=weight*(D.T@D)
         qp=osqp.OSQP();qp.setup(P=csc_matrix(2*H),q=np.zeros(n),A=eye(n,format='csc'),l=required,u=allowed.astype(float),eps_abs=1e-8,eps_rel=1e-8,max_iter=20000,polishing=True,verbose=False)
         solution=qp.solve();assert solution.info.status.lower() in ['solved','solved inaccurate'],solution.info.status
-        alpha=np.clip(solution.x,required,allowed.astype(float));offset=np.c_[alpha[:,None]*delta,np.zeros(n)]
+        alpha=np.clip(solution.x,required,allowed.astype(float));offset=alpha[:,None]*delta
         shifted=source.copy();shifted[:,:3]+=offset
-        self.model.pose(source[0],self.objects[0],self.names,collisions=False)
-        anchors={s:(self.d.xpos[b].copy(),self.d.xmat[b].reshape(3,3).copy()) for s,b in self.model.ankles.items()}
         Q,legs,foot_targets=leg_ik(self.model,self.clock,shifted,self.objects,self.names,anchors_override=anchors)
         Q[~allowed]=source[~allowed]
         self.seed=Q.copy();self.plan_guess=Q[:,self.indices].copy();Q=self.initialize_trajectory(Q,history)
         Q[:,36:]=source[:,36:];Q[~allowed]=source[~allowed]
         np.testing.assert_array_equal(Q[:,36:],source[:,36:]);np.testing.assert_array_equal(Q[~allowed],source[~allowed])
         path=self.output_dir/'supported_body_profile.npz';np.savez(path,time=self.clock,root_offset_world=offset,required_fraction=required,applied_fraction=alpha,allowed_frames=allowed)
-        details=dict(method=__doc__,source_placement_report=str(file),source_report_sha256=digest(file),profile=str(path),profile_sha256=digest(path),scene_and_object_fixed=True,fingers_bitwise_fixed=True,outside_supported_interval_bitwise_fixed=True,source_reference_sha256=self.model.clip['reference_sha256'],placement_direction_world_m=np.r_[delta,0.].tolist(),maximum_root_displacement_m=float(np.linalg.norm(offset,axis=1).max()),maximum_root_speed_m_s=float(np.linalg.norm(np.diff(offset,axis=0)*30,axis=1).max()),maximum_root_acceleration_m_s2=float(np.linalg.norm(np.diff(offset,n=2,axis=0)*900,axis=1).max()),foot_targets=foot_targets,leg_ik_history=legs,leg_joint_names=[n for n in self.names if any(k in n for k in ['hip_','knee_','ankle_'])],constraint_margin_m=margin,blocking_witnesses=[dict(frame=i,fraction=u,geoms=[self.m.geom(a).name,self.m.geom(b).name],error_scenario_index=s) for i,u,a,b,s in witnesses],training_gate_passed=False)
+        details=dict(method=__doc__,source_placement_report=str(file),source_report_sha256=digest(file),profile=str(path),profile_sha256=digest(path),scene_and_object_fixed=True,fingers_bitwise_fixed=True,outside_supported_interval_bitwise_fixed=True,source_reference_sha256=self.model.clip['reference_sha256'],placement_direction_world_m=delta.tolist(),support_aware_direction_evaluations=fit.nfev,maximum_root_displacement_m=float(np.linalg.norm(offset,axis=1).max()),maximum_root_speed_m_s=float(np.linalg.norm(np.diff(offset,axis=0)*30,axis=1).max()),maximum_root_acceleration_m_s2=float(np.linalg.norm(np.diff(offset,n=2,axis=0)*900,axis=1).max()),foot_targets=foot_targets,leg_ik_history=legs,leg_joint_names=[n for n in self.names if any(k in n for k in ['hip_','knee_','ankle_'])],constraint_margin_m=margin,blocking_witnesses=[dict(frame=i,fraction=u,geoms=[self.m.geom(a).name,self.m.geom(b).name],error_scenario_index=s) for i,u,a,b,s in witnesses],training_gate_passed=False)
         self.bad_intervals(Q)
         remaining=[hit for hit in self.immutable_contacts if 'demo_object' in hit['bodies'] or any('hand_' in b for b in hit['bodies'])]
         details['remaining_immutable_body_contact_count']=len(remaining)
