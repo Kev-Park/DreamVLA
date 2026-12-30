@@ -74,23 +74,58 @@ legs/feet fixed, and includes the actually observed unsafe interpolation times.
 Constant XY body placement remains conditional on documented fixed-root failure;
 its displacement and genealogy are preserved explicitly.
 
-## Destination support investigation
+## Destination support investigation ? corrected attribution
 
-Clip06's tabletop remained a thin convex mesh while the other five tabletops
-were cubes. Its displayed bounds and collision-enabled flag did not establish
-native support. `primitive_collider_repair.py` recognizes eight-corner cuboids in
-arbitrary local bases, preserves transforms/materials and records vertex error.
-`pickup_primitives_v2_20261230/` holds independent replacement room assets, with
-the clip06 tabletop matching to approximately 1.1 micrometres. Other recognized
-room parts have bounded numerical conversion errors recorded in the report.
-Visual room assets remain the original parametric reconstruction.
+The broad `pickup_primitives_v2_20261230` conversion did **not** replace clip06's
+actual tabletop. The first gravity-drop comparison caught the object on the
+underframe and was not evidence of tabletop support. That interpretation was
+rejected; those assets and reports remain preserved, unpromoted.
 
-`pickup_table_drop_old_20261230/` and `pickup_table_drop_new_20261230/` compare
-gravity-only destination support with the robot moved away. Objects are placed
-once above the final reference pose; this fixture is **not a pickup**. Interpret
-table support only for clips whose task ends on the table. Compare these receipts
-before attributing the placement failure to the collider, then rerun the same
-complete pickup against the corrected native geometry.
+`pickup_table_only_v2_20261230` changes exactly clip06's `/Asset/Geom_0300` to a
+USD Cube, preserving its transform and vertices within 0.15 micrometres. No other
+collider changes. `pickup_table_only_drop_20261230` verifies actual table-height
+support. `pickup_table_only_full_20261230` and `pickup_native_contact_20261230`
+then repeat the unchanged full motion: zero extra hand command can pick up,
+carry and place the crate. The latter trial lifts 0.71723 m versus 0.71678 m in
+the reference, has 97.88% required-hand contact during unsupported carry, mean
+carry error 1.54 cm and final error 1.63 cm, with a stable supported finish.
+
+**This is not an approved motion.** Geometry reports find substantial hand and
+hip overlap in the measured trial; source comparison also finds an overlong
+hold and missing arm withdrawal. Native mesh auditing shows that hips have no
+enabled native collision shapes, so zero measured hip force cannot establish
+visual clearance. Hand collision geometry does match the planning meshes. Some
+repeated trials with identical controls fail: contact is fragile. A single
+successful trace is insufficient. Preserve and review repeated trials, geometry,
+actuator limits, source fidelity and the complete release, not just object error.
+
+## Current refinement fronts
+
+- `pickup_hierarchy_polish_workers_20261230`: clips01/02/04 have clear nominal
+  geometry after conditional passive-arm/waist repair and exact unsafe subframe
+  cuts. Their native pickups still fail; nominal clearance is not acquisition.
+- `pickup_supported_reach_20261230`: clip03's measured downward wrist deficit
+  motivates a smooth root lowering of at most 5.54 cm. Leg IK preserves planted
+  feet (approximately 2e-8 m drift). This is an unpromoted seed requiring arm and
+  contact fitting, not a solved trajectory.
+- `pickup_support_consistent_20261230`: replaces the earlier height-faded object
+  calibration with one constant object-frame correction. The original rotations
+  were constant priors, not measured motion. Explicitly rebased bodies are in
+  `pickup_consistent_rebased_20261230`; refits are under
+  `pickup_consistent_workers_20261230`. Unrefitted rebases fail native tests.
+- `pickup_complete_search_20261230`: four bounded full-replay control-search
+  rounds, 192 complete trials. No promotion. No production controller, policy
+  interface, reward, mass or gain changes.
+- `pickup_lag_control_20261230`: diagnostic future-reference compensation stays
+  within the existing six closure axes and their 0.25-rad range. It has not
+  solved the pickups. Virtual PD commands remain distinct from physical poses.
+- `pickup_transferred_grip05_v2_20261230`: object-relative contact hypothesis
+  from a recorded clip06 carry, refitted on clip05 geometry. Only the grip
+  transfers; clip05 keeps its own path/timing and must pass its own full replay.
+- `pickup_release_metadata_20261230`: direct source review puts clip06's supported
+  touchdown near 6.87 s, hand opening around 7.2?7.53 s, withdrawal around 7.87 s,
+  and neutral posture by 8.2 s. The release candidate opens before retreat and
+  restores the raw source-retargeted neutral arm, with full collision/rate checks.
 
 ## Continuation
 

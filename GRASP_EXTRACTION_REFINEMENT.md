@@ -1,0 +1,102 @@
+# Video-grounded grasp extraction and refinement
+
+This is the task-agnostic reconstruction procedure in development. It does not
+declare the six December 2026 demonstrations executable: their training gate is
+still closed. Capture-specific results belong in the dated progress journal.
+
+## Inputs and coordinate contract
+
+Keep the source video and timestamps, camera calibration, global scene and
+object tracks, dense human/robot retargeting, robot kinematics and collision
+shapes, joint/actuator limits, and object mass/inertia/material assumptions.
+Bind every input by checksum. Keep camera, scene, object and robot transforms
+explicit; never repair a grasp by silently moving its object or obstacle.
+
+The dense body motion initializes and regularizes the solution. It is evidence,
+not ground truth: retargeting can introduce reach, support and contact errors.
+Human fingers do not directly determine an executable robot hand posture.
+
+## Ground objects and establish contacts
+
+1. Verify scene support with contact-free settling. A visible surface or collider
+   flag is insufficient. Test the actual destination support as well as the start.
+   If an estimated object frame needs calibration, apply an attributed, coherent
+   correction to the complete track; do not blend between incompatible frames.
+2. Review synchronized original/source-camera/alternate-camera views. Attribute
+   the manipulated object and active hands, acquisition, unsupported transport,
+   load transfer and withdrawal. Resolve occlusion with geometry and neighboring
+   frames. Record uncertainty and the source evidence for contact annotations.
+3. Generate embodiment-specific object-relative grip hypotheses. Fit opposing
+   contact surfaces/normals with the actual hand geometry and joint limits. Keep
+   the approach aperture clear. Reuse a measured grip only on compatible geometry,
+   refit it there, and transfer neither the donor's task trajectory nor its timing.
+4. A static hold may reject a hypothesis cheaply; it cannot approve a pickup.
+   Artificial-support or collider-isolation fixtures must remain labelled and
+   separate from the final complete-scene replay.
+
+## Fit the motion with minimal changes
+
+Construct dense wrist, physical-finger and contact-patch targets from the source
+motion and object-relative hypothesis. Preserve distinct approach directions,
+task ordering and timing. Do not replace all demonstrations with one template.
+Open before retracting after supported load transfer; use the source-retargeted
+neutral posture rather than an endpoint already contaminated by a previous hold.
+
+Optimize active arm/finger joints first with bounds, pose retention, velocity
+and acceleration costs, geometric clearance, contact proximity and normals.
+Use overlapping local windows and endpoint constraints so a correction cannot
+export a collision or discontinuity just beyond its window. Refresh nearest
+surface witnesses; avoid pinning contacts to arbitrary mesh-band indices.
+
+Free passive-arm or waist joints only when an attributed obstruction requires
+them, with stronger retention. After documented arm-only reach failure, a small
+coherent body placement correction or supported crouch can be proposed. Preserve
+world scene/object references, explicitly record root displacement, solve planted
+foot support and audit the complete motion. Do not independently shift each pose.
+
+Reject worsening optimizer steps. Audit intermediate interpolation independently,
+including newly discovered unsafe times, rather than accepting convergence as
+proof. Keep rejected drafts, parentage and the reason for each change.
+
+## Use physics feedback without disguising it
+
+Replay the complete approach, acquisition, transport and release with a freely
+simulated object, gravity and all intended scene collisions. Initialize the
+object once per trial; never attach it, reposition it during transport, or add
+hidden supports. Keep physical finger states distinct from virtual PD commands.
+Record the exact command proposal and its actuator/range limits.
+
+Diagnose failures from actual object motion, filtered contact forces, measured
+finger motion/torque, support and collision geometry. A bounded search over the
+existing closure controls and timing can test a hypothesis, but must be ranked
+on full replays. Static retention and a low average position error can hide
+knockdowns, loss of contact or a failed release. Recheck incumbents and numerical
+sensitivity; one lucky contact trace is insufficient.
+
+The current probe externally prescribes the root and body while simulating hands
+and object. It tests manipulation under ideal body tracking, **not free-body
+balance, a trained policy, or real-robot executability**. Preserve that limitation
+in every report. Any missing native collision shapes also remain explicit:
+absence of measured force does not prove visual nonintersection.
+
+## Promotion evidence and outputs
+
+Every persisted motion candidate needs paired parent/candidate videos with the
+same synchronized original, source-camera and alternate-camera panels; three
+matching time samples; additional acquisition/release views where needed; and
+quantitative collision, continuity, support and contact reports. Inspect full
+playback as well as comparison sheets. Include actual simulation states, not
+only the independently animated reference object.
+
+Publish physical reference trajectories, separate tested control proposals,
+scene/object assets, source and transform provenance, raw physics traces,
+checksummed reports, and review artifacts. Promote only when the full task
+matches the video and the physical/contact/clearance checks agree. Bind approval
+to those exact references and assets. Start tracker training only after every
+included motion passes; preserve the accepted training recipe and the parent
+motions for comparison.
+
+Implementation entry points are under `cluster/motion_pipeline/`:
+`grasp_motion_targets.py`, `native_grasp_contacts.py`,
+`constrained_pickup_refinement.py`, `transfer_pickup_grasp.py`,
+`tracker_pickup_probe.py`, `audit_pickup_trial.py`, and `tracker_render.py`.
