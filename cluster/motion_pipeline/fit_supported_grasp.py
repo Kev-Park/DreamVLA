@@ -1,0 +1,52 @@
+"""Fit attributed grip targets with planted feet after arm-only failure.
+
+Reuse the same bounded body-window solver for fresh grasp hypotheses. Keep
+physical fingers, independent object/scene, source clock and initial placement
+fixed. Pelvis/body motion is allowed after the documented arm-only reach or
+body-obstruction diagnostic. Native pickup validation is still mandatory.
+"""
+import argparse,copy,json,time
+from pathlib import Path
+import numpy as np
+from .reference_diagnostics import RegisteredModel,digest
+from .stance_lock import audit
+from .supported_carry_clearance import SupportedCarryProblem
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for k in ['assets','worker','output']:p.add_argument('--'+k,type=Path,required=True)
+    a=p.parse_args();prior=json.loads((a.worker/'report.json').read_text());assert prior['complete'];name=prior['clips'][0]['clip']
+    b=json.loads(a.assets.read_text());refs=Path(b['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());c=next(c for c in manifest['clips'] if c['clip']==name)
+    model=RegisteredModel(refs,c);clock,parent,O,names=model.load()
+    with np.load(a.worker/'states'/(name+'_candidate.npz')) as z:
+        np.testing.assert_array_equal(clock,z['time']);np.testing.assert_array_equal(O,z['object_pose_wxyz']);Q=z['qpos'].copy()
+    reach=prior.get('rigid_grasp_restoration',{}).get('maximum_wrist_position_error_m',0.)
+    obstruction=prior['clips'][0]['metrics']['candidate']['collision_240hz']['maximum_depth_m']
+    assert reach>.0005 or obstruction>.001,'A body escalation needs an attributed preceding failure'
+    # Preserve physical target metadata from the already restored worker.
+    wc=json.loads((a.worker/'references/manifest.json').read_text())['clips'][0]
+    c=copy.deepcopy(c)
+    for key in ['grasp_motion_targets','grasp_posture_lock','local_repair_dofs','rigid_grasp_restoration']:
+        if key in wc:c[key]=wc[key]
+    model=RegisteredModel(refs,c);a.output.mkdir(parents=True,exist_ok=False);states=a.output/'states';outrefs=a.output/'references';states.mkdir();outrefs.mkdir()
+    problem=SupportedCarryProblem(model,Q,O,names,1,None,a.output,Q.copy());initial,seed_report=problem.restore_supported_targets(Q.copy());history=[dict(endpoint_restoration=seed_report)]
+    np.savez(a.output/'supported_target_seed.npz',time=clock,qpos=initial,object_pose_wxyz=O,joint_names=np.array(names));print('SUPPORTED_GRASP_TARGETS',seed_report,flush=True)
+    problem.add_dense(initial);problem.add_collisions(initial);result=problem.refine_windows(initial.copy(),history)
+    np.testing.assert_array_equal(result[0],Q[0]);np.testing.assert_array_equal(result[:,3:7],Q[:,3:7]);np.testing.assert_array_equal(result[:,36:],Q[:,36:])
+    metrics={};cases=[]
+    for label,V in [('parent',Q),('candidate',result)]:
+        metrics[label]=audit(model,clock,V,O,names,True);file=states/(name+'_'+label+'.npz');np.savez(file,time=clock,qpos=V,object_pose_wxyz=O,joint_names=np.array(names));cases.append(dict(clip=name,label=label,motion=int(name[-2:]),data=file.name,data_sha256=digest(file),kinematic_calibration=c['kinematic_calibration'],termination=['Supported grasp fit only; not physical pickup']))
+    new=copy.deepcopy(manifest);evidence=dict(method=__doc__,source_worker_report=str((a.worker/'report.json').resolve()),source_worker_report_sha256=digest(a.worker/'report.json'),arm_only_maximum_wrist_error_m=reach,arm_only_maximum_collision_depth_m=obstruction,initial_root_bitwise_fixed=True,scene_object_clock_and_physical_fingers_fixed=True,maximum_root_trajectory_change_m=float(np.linalg.norm(result[:,:3]-Q[:,:3],axis=1).max()),training_gate_passed=False)
+    for v in new['clips']:
+        target=outrefs/v['reference']
+        if v['clip']!=name:target.symlink_to((refs/v['reference']).resolve());continue
+        with np.load(refs/v['reference']) as z:data={k:z[k].copy() for k in z.files}
+        assert 'finger_physical_joint_positions' not in data,'Fit physical targets before motor export'
+        data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_joint_positions=result[:,36:]);np.savez(target,**data)
+        v.update(c,reference_sha256=digest(target),supported_grasp_fit=evidence,local_repair_dofs=names[:29])
+    (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(outrefs.resolve());(a.output/'bundle.json').write_text(json.dumps(b,indent=2));(states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,policy_evaluated=False),indent=2))
+    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,executable=False,method=__doc__,finished=time.time(),supported_grasp_fit=evidence,history=history,unresolved_immutable_contacts=problem.immutable_contacts,clips=[dict(clip=name,metrics=metrics)]),indent=2));print('SUPPORTED_GRASP_FIT',name,evidence['maximum_root_trajectory_change_m'],metrics['candidate']['collision_240hz']['maximum_depth_m'],flush=True)
+
+
+if __name__=='__main__':main()

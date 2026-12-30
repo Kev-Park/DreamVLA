@@ -33,9 +33,12 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
         self.low=np.c_[Q[:,:3]-[.08,.08,.06],np.tile(self.m.jnt_range[self.joints,0],(len(Q),1))]
         self.high=np.c_[Q[:,:3]+[.08,.08,.04],np.tile(self.m.jnt_range[self.joints,1],(len(Q),1))]
         self.fingers=np.zeros(self.k,dtype=bool);self.active_variables=np.ones(self.k,dtype=bool)
-        self.velocity_limit=np.r_[np.full(3,.3),np.full(29,7.2)];self.tracking_clearance=NativeTrackingClearance(self,scenario)
+        self.velocity_limit=np.r_[np.full(3,.3),np.full(29,7.2)];self.tracking_clearance=NativeTrackingClearance(self,scenario) if scenario else None
         self.wrist_cache={};self.opening,self.departure=model.clip['contact_release_evidence']['finger_opening_interval_frames']
         self.commanded=commanded;self.grasp=model.clip.get('retained_native_grasp');self.anchor_time=self.grasp['anchor_time_s'] if self.grasp else None
+        self.dense_grasp=None
+        if model.clip.get('grasp_motion_targets'):
+            spec=model.clip['grasp_motion_targets'];assert digest(spec['path'])==spec['sha256'];self.dense_grasp=dict(np.load(spec['path']))
 
     def spatial(self,body,point=None):return Problem.spatial(self,body,point)
     def add_dense(self,Q):return Problem.add_dense(self,Q)
@@ -57,6 +60,13 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
         key=(i,u)
         if key not in self.wrist_cache:
             stamp=(i+u)/30
+            if self.dense_grasp is not None:
+                j=min(i+1,len(self.seed)-1);targets={}
+                for side in self.model.clip['active_hands']:
+                    b=self.m.body(side+'_wrist_yaw_link').id;p=(1-u)*self.dense_grasp[side+'_position_world'][i]+u*self.dense_grasp[side+'_position_world'][j]
+                    B0=self.dense_grasp[side+'_rotation_world'][i];B1=self.dense_grasp[side+'_rotation_world'][j];B=Rotation.from_rotvec(u*Rotation.from_matrix(B1@B0.T).as_rotvec()).as_matrix()@B0
+                    targets[b]=(self.model.R.T@(p-self.model.t),self.model.R.T@B)
+                self.wrist_cache[key]=targets;return targets
             if u:Problem.dense_pose(self,self.commanded,i,u)
             else:self.model.pose(self.commanded[i],self.objects[i],self.names,collisions=False)
             targets={self.m.body(s+'_wrist_yaw_link').id:(self.d.xpos[self.m.body(s+'_wrist_yaw_link').id].copy(),self.d.xmat[self.m.body(s+'_wrist_yaw_link').id].reshape(3,3).copy()) for s in self.model.clip['active_hands']}

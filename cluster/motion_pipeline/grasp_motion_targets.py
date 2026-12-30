@@ -9,6 +9,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation,Slerp
 from .reference_diagnostics import RegisteredModel,digest
 from .grasp_approach import open_preshape,project_workspace
+from .stance_lock import audit
 
 
 def smooth(x):x=np.clip(x,0,1);return x*x*x*(10+x*(-15+6*x))
@@ -172,7 +173,24 @@ def main():
                 c['contact_release_evidence']=release;c['contact_interval'][1]=departure
                 # This module replaces the complete grip/approach hypothesis.
                 # A preceding release-only repair boundary cannot constrain it.
-    (refs/'manifest.json').write_text(json.dumps(new,indent=2));print('DENSE_GRASP_TARGETS',clip['clip'])
+    (refs/'manifest.json').write_text(json.dumps(new,indent=2))
+    # Expose the ordinary immutable candidate/seed contract. Physical source
+    # files are unchanged at this target-generation step; report completion
+    # describes the export, never successful fitting or pickup.
+    prior=a.references.parent/'report.json';receipt=json.loads(prior.read_text()) if prior.exists() else {}
+    rows=[]
+    for c in new['clips']:
+        row=next((v for v in receipt.get('clips',[]) if v['clip']==c['clip']),None)
+        metrics=row.get('metrics',{}).get('candidate') if row else None
+        if metrics is None:
+            m=RegisteredModel(a.references,c);t,V,O,n=m.load();metrics=audit(m,t,V,O,n,True)
+        rows.append(dict(clip=c['clip'],metrics=dict(candidate=metrics)))
+    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,executable=False,training_gate_passed=False,method='Dense target export only; source physical references unchanged',calibration=clip['kinematic_calibration'],source_manifest_sha256=digest(a.references/'manifest.json'),clips=rows),indent=2))
+    source_bundle=a.references.parent/'bundle.json'
+    if source_bundle.exists():
+        bundle=json.loads(source_bundle.read_text());assert Path(bundle['reference_dir']).resolve()==a.references.resolve()
+        bundle['reference_dir']=str(refs.resolve());bundle['dense_grasp_target_export_sha256']=digest(a.output/'report.json');(a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
+    print('DENSE_GRASP_TARGETS',clip['clip'])
 
 
 if __name__=='__main__':main()
