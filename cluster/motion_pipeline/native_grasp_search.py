@@ -46,8 +46,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                 bottoms.append(float(center[2]-abs(axis[2])*half-(radius if typ==3 else radius*np.sqrt(max(0.,1-axis[2]**2)))))
             else:bottoms.append(float(model.vertices(g)[:,2].min()))
         floor_clearance.append(min(bottoms))
-    screen=document.get('static_fixture_provenance',{}).get('screen_clip')
-    selected=[i for i,c in enumerate(env.motion_lib.manifest['clips']) if screen is None or c['clip']==screen]
+    fixture=document.get('static_fixture_provenance',{});screen=fixture.get('screen_clip');screens=fixture.get('screen_clips',[screen] if screen else None)
+    selected=[i for i,c in enumerate(env.motion_lib.manifest['clips']) if screens is None or c['clip'] in screens]
     assert selected and min(floor_clearance[i] for i in selected)>.15,'Isolated load screen is invalid: the global fall-catch floor can support the object. Raise the complete isolated pair; never change the task reference.'
     report['initial_fixture_floor_clearance_m']={c['clip']:floor_clearance[i] for i,c in enumerate(env.motion_lib.manifest['clips'])}
     planner=None
@@ -185,7 +185,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     self_depth[eid]=max(self_depth[eid],max([h['depth_m'] for h in model.collisions() if h['category']=='robot_robot' and any('_hand_' in b for b in h['bodies'])],default=0.))
         score+=100*np.maximum(hand_depth-.003,0.)
         if robust:score+=100*np.maximum(self_depth-.001,0.)
-        if geometry:score+=np.array([0. if g['valid'] else 1000.+g['initial_penetration_m']*1000 for g in geometry])
+        if geometry:score+=np.array([0. if g.get('isolated_hand_geometry_valid',g['valid']) else 1000.+g.get('isolated_hand_penetration_m',g['initial_penetration_m'])*1000 for g in geometry])
         for clip,ids in enumerate(groups):
             ordered=ids[np.argsort(score[ids])];elite=profiles[ordered[:3]]
             means[clip]=.4*means[clip]+.6*elite.mean(0);std[clip]=np.maximum(.02,.6*std[clip]+.4*elite.std(0))

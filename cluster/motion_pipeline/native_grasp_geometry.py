@@ -13,6 +13,11 @@ class GeometryPlanner:
     lower=[-.055,-.025,-.035,-.85]
     upper=[.035,.025,.035,.85]
 
+    @staticmethod
+    def hand_geometry(model,g):
+        name=model.m.body(model.m.geom_bodyid[g]).name
+        return any(name.startswith(side+'_hand_') or name in [side+'_wrist_yaw_link',side+'_rubber_hand'] for side in ['left','right'])
+
     def release_fingers(self,model,q,obj):
         selected=[j for j,n in enumerate(self.names[29:]) if any(n.startswith(s+'_') for s in model.clip['active_hands'])];cols=36+np.array(selected)
         joints=np.array([model.m.joint(self.names[29+j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints];prior=q[cols].copy();lo=np.maximum(model.m.jnt_range[joints,0],prior-.30);hi=np.minimum(model.m.jnt_range[joints,1],prior+.30)
@@ -25,7 +30,11 @@ class GeometryPlanner:
         for outer in range(2):
             model.pose(q,obj,self.names)
             for hit in model.collisions():
-                if hit['category']=='robot_robot':avoid.add(tuple(model.m.geom(name).id for name in hit['geoms']))
+                geoms=tuple(model.m.geom(name).id for name in hit['geoms'])
+                # This optimizer runs only in the explicitly isolated native
+                # hand/object fixture. Its disabled hips, knees and room must
+                # not distort a finger aperture or reject a wrist proposal.
+                if hit['category']=='robot_robot' and all(self.hand_geometry(model,g) for g in geoms):avoid.add(geoms)
             def value(v,jacobian=False):
                 probe=q.copy();probe[cols]=v;model.pose(probe,obj,self.names,collisions=False);rows=[];jac=[]
                 for a,b,margin,weight in [(a,b,.004,100.) for a,b in pairs]+[(a,b,.00015,200.) for a,b in sorted(avoid)]:
@@ -113,8 +122,15 @@ class GeometryPlanner:
             for j,name in enumerate(self.names[29:],36):
                 q[j]=np.clip(q[j],*model.m.jnt_range[model.m.joint(name).id])
             q=self.release_fingers(model,q,obj)
-            model.pose(q,obj,self.names);hits=model.collisions();depth=max([0.]+[h['depth_m'] for h in hits]);valid=depth<=1e-6 and all(e['position_m']<.003 and e['orientation_rad']<.04 for e in errors)
-            plans.append(q if valid else self.q[clip].copy());rows.append(dict(valid=bool(valid),initial_penetration_m=depth,ik=errors,template_index=template['index'] if template else None,initial_collision_pairs=sorted(hits,key=lambda h:h['depth_m'],reverse=True)[:4]))
+            model.pose(q,obj,self.names);hits=model.collisions();depth=max([0.]+[h['depth_m'] for h in hits]);ik_valid=all(e['position_m']<.003 and e['orientation_rad']<.04 for e in errors)
+            hand_hits=[]
+            for h in hits:
+                ids=[model.m.geom(name).id for name in h['geoms']]
+                if (h['category']=='robot_robot' and all(self.hand_geometry(model,g) for g in ids)) or (h['category']=='object_robot' and any(self.hand_geometry(model,g) for g in ids)):hand_hits.append(h)
+            hand_depth=max([0.]+[h['depth_m'] for h in hand_hits]);isolated_valid=hand_depth<=1e-6 and ik_valid
+            # Preserve the full-body failure in provenance. It cannot certify
+            # a task pose, but is not part of this isolated screening physics.
+            plans.append(q if isolated_valid else self.q[clip].copy());rows.append(dict(valid=bool(depth<=1e-6 and ik_valid),isolated_hand_geometry_valid=bool(isolated_valid),isolated_hand_penetration_m=hand_depth,full_body_support_validated=False,initial_penetration_m=depth,ik=errors,template_index=template['index'] if template else None,initial_collision_pairs=sorted(hits,key=lambda h:h['depth_m'],reverse=True)[:4]))
         return np.array(plans),rows
 
     def command_references(self,profiles):
