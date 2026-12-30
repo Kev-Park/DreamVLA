@@ -1,0 +1,74 @@
+"""Bounded, measured-contact proposals for full-motion native hand refinement.
+
+Rank finger chains by their actual SDK contact separation, then test small
+opening drive offsets after grasp acquisition. Preserve body, scene, independent
+object evidence and source timing. These are diagnostic motor-reference data,
+not policy actions or accepted motion; freeze and replay any selected result.
+"""
+import argparse,copy,json,subprocess,sys
+from pathlib import Path
+import numpy as np
+from .reference_diagnostics import digest
+
+
+def smooth(x):
+    x=np.clip(x,0.,1.);return x*x*x*(10+x*(-15+6*x))
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for k in ['probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
+    p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
+    raw=json.loads((a.probe/'report.json').read_text());assert raw['complete']
+    case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data]
+    trace=a.probe/case['data'];assert digest(trace)==case['data_sha256']
+    audit=json.loads(a.audit.read_text());assert audit['task_motion_screen_passed'] and audit['raw_data_sha256']==digest(trace)
+    bundle=json.loads(Path(raw['assets_path']).read_text());assert digest(Path(raw['assets_path']))==raw['assets_sha256']
+    a.output.mkdir(parents=True,exist_ok=False);source=a.output/'source'
+    subprocess.run([sys.executable,'-m','cluster.motion_pipeline.materialize_probe_motor_reference','--probe',str(a.probe),'--clip',a.clip,'--case-data',a.case_data,'--output',str(source)],check=True)
+    manifest=json.loads((source/'references/manifest.json').read_text());c=next(v for v in manifest['clips'] if v['clip']==a.clip)
+    with np.load(source/'references'/c['reference']) as z:data={k:z[k].copy() for k in z.files}
+    t=data['time'];base=data['finger_joint_positions'];names=data['finger_joint_names'].tolist()
+    with np.load(trace) as z:separation=np.maximum(0.,-z['native_contact_min_separation']);clock=z['time'].copy()
+    chains={}
+    for j,name in enumerate(raw['robot_contact_filter_bodies']):
+        if '_hand_' not in name:continue
+        side,digit=name.split('_hand_');digit=digit.split('_')[0]
+        if side not in c['active_hands']:continue
+        key=side+'_hand_'+digit
+        if key not in chains:chains[key]=np.zeros(len(clock))
+        chains[key]=np.maximum(chains[key],separation[:,j])
+    selected=sorted(chains,key=lambda k:chains[k].max(),reverse=True)[:2]
+    # These two proximal flexion coordinates provide the largest opening lever.
+    # Thumb opposition is not altered by this experiment.
+    assert all(not k.endswith('thumb') for k in selected),selected
+    columns=[names.index(k+'_0_joint') for k in selected]
+    signs=np.array([1. if k.startswith('left') else -1. for k in selected])
+    with np.load(a.audit.parent/'support_contact_masks.npz') as z:
+        ok=z['unsupported_carry']&~z['actual_support']&z['required_hand_contact']&(z['object_error_m']<.05)
+        interval=max(1,int(round(.1/np.median(np.diff(z['time'])))))
+        first=next(i for i in range(len(ok)-interval) if ok[i:i+interval].all())
+        transfer=float(z['time'][first])
+    neutral=c.get('contact_release_evidence',{}).get('neutral_return_frame',len(t)+15)/30
+    records=[];profiles=[];bank=a.output/'motor_references';bank.mkdir()
+    recipes=[(0.,'both',0.)]
+    recipes.extend((amount,mode,lead) for lead in [0.,.4] for mode in ['both','first','second'] for amount in [.03,.07,.14,.28,.45])
+    assert len(recipes)==31
+    limits=raw['finger_target_limits_rad'];lower=np.array(limits['lower']);upper=np.array(limits['upper'])
+    for i,(amount,mode,lead) in enumerate(recipes):
+        values=base.copy();weight=smooth((t-(transfer-lead-.25))/.25)*(1-smooth((t-neutral)/.35))
+        active=[0,1] if mode=='both' else [0 if mode=='first' else 1]
+        for j in active:values[:,columns[j]]+=signs[j]*amount*weight
+        values=np.clip(values,lower,upper)
+        path=bank/f'variant{i}.npz';np.savez(path,time=t,finger_joint_positions=values,finger_joint_names=np.array(names))
+        spec=dict(path=str(path.resolve()),sha256=digest(path),label=f'open_{amount}_{mode}_lead{lead}')
+        profiles.append(dict(label=spec['label'],parameters=[0.]*8,ramp=False,playback_rate=1.,finger_reference_variants={a.clip:spec}))
+        records.append(dict(profile=i,opening_offset_rad=amount,chains=[selected[j] for j in active],lead_s=lead,reference=spec))
+    source_bundle=json.loads((source/'bundle.json').read_text());source_bundle['pickup_probe']=dict(profiles=profiles,search_rounds=1)
+    (a.output/'bundle.json').write_text(json.dumps(source_bundle,indent=2))
+    evidence=dict(method=__doc__,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),selected_chains=selected,chain_peak_native_depth_m={k:float(v.max()) for k,v in chains.items()},load_transfer_s=transfer,variants=records,body_scene_object_and_clock_unchanged=True,requires_materialization_and_zero_residual_replay=True)
+    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence),indent=2))
+    print('MEASURED_CONTACT_COMMAND_BANK',a.clip,selected,transfer,len(profiles),flush=True)
+
+
+if __name__=='__main__':main()
