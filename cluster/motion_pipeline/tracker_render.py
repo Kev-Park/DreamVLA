@@ -89,6 +89,7 @@ def main():
         if case.get('reference_manifest_sha256'):assert digest(reference_dir/'manifest.json')==case['reference_manifest_sha256']
         paired_references=json.loads((reference_dir/'manifest.json').read_text()) if reference_dir!=args.references else references
         source=next(c for c in paired_references["clips"] if c["clip"]==clip)
+        common_source=next(c for c in references['clips'] if c['clip']==clip)
         def one(name):
             p,=[Path(k) for k in source["capture_inputs"] if Path(k).name==name]
             assert digest(p)==source["capture_inputs"][str(p)],str(p)
@@ -119,17 +120,16 @@ def main():
             refnames=z["body_joint_names"].tolist()+z["finger_joint_names"].tolist()
             refvalues=np.c_[z["body_joint_positions"],z["finger_joint_positions"]]
             refjoints=np.stack([np.interp(source_clock,z["time"],refvalues[:,refnames.index(n)]) for n in joint_names],-1)
-            contact_start=source['contact_interval'][0]/30
+            contact_start=common_source['contact_interval'][0]/30
             height=z['object_pose_wxyz'][:,2]-z['object_pose_wxyz'][0,2]
             lifted=np.flatnonzero(height>=.75*height.max())
             lift_time=float(z['time'][lifted[0]]) if len(lifted) else contact_start+.5
             contact_times=[max(0.,contact_start-.25),contact_start+.1,lift_time]
             contact_indices=[int(np.argmin(abs(clock-value))) for value in contact_times]
-            release=source.get('contact_release_evidence')
+            release=common_source.get('contact_release_evidence')
             release_times=([*release['finger_opening_interval_frames'],release['neutral_return_frame']] if release else [])
             release_indices=[int(np.argmin(abs(clock-value/30))) for value in release_times]
         # Both cases share one alternate camera even when root placement changed.
-        common_source=next(c for c in references['clips'] if c['clip']==clip)
         with np.load(args.references/common_source['reference']) as common:
             aim=common['root_pose_wxyz'][:,:3].mean(0)
         alternate=C+.85*V[:,0]+[0,0,.3]
