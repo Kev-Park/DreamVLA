@@ -197,14 +197,50 @@ class CartesianBodyProblem(RobustPolishProblem):
     def contact_pairs(self, i):
         return []
 
+    def interpolated_grasp_target(self,side,i,u):
+        if not u:return self.targets[side][i]
+        j=min(i+1,len(self.seed)-1)
+        obj0=Rotation.from_quat(self.objects[i,[4,5,6,3]]).as_matrix()
+        obj1=Rotation.from_quat(self.objects[j,[4,5,6,3]]).as_matrix()
+        p0,B0=self.targets[side][i];p1,B1=self.targets[side][j]
+        rel0=obj0.T@(self.model.R@p0+self.model.t-self.objects[i,:3]);rel1=obj1.T@(self.model.R@p1+self.model.t-self.objects[j,:3])
+        A0=obj0.T@self.model.R@B0;A1=obj1.T@self.model.R@B1
+        A=Rotation.from_rotvec(u*Rotation.from_matrix(A1@A0.T).as_rotvec()).as_matrix()@A0
+        obj=self.objrot((i+u)/30).as_matrix();center=(1-u)*self.objects[i,:3]+u*self.objects[j,:3]
+        return self.model.R.T@(center+obj@((1-u)*rel0+u*rel1)-self.model.t),self.model.R.T@obj@A
+
+    def bad_intervals(self,Q):
+        bad,worst=super().bad_intervals(Q);maximum_position=maximum_angle=0.
+        # Accurate video-frame IK does not imply accurate joint interpolation.
+        # A fixed loaded grasp must remain object-relative between frames too.
+        for i in range(self.preserve_first,min(self.preserve_until,len(Q)-1)):
+            for u in [.25,.5,.75]:
+                self.dense_pose(Q,i,u)
+                for side in self.model.clip['active_hands']:
+                    b=self.m.body(side+'_wrist_yaw_link').id;p,B=self.interpolated_grasp_target(side,i,u)
+                    position=float(np.linalg.norm(self.d.xpos[b]-p));angle=float(Rotation.from_matrix(B@self.d.xmat[b].reshape(3,3).T).magnitude())
+                    maximum_position=max(maximum_position,position);maximum_angle=max(maximum_angle,angle)
+                    excess=max(position-.0001,.1*(angle-.001))
+                    if excess>1e-6 and self.time_editable(i,u):
+                        bad[i]=max(bad.get(i,0.),excess);self.actionable_bad[i]=max(self.actionable_bad.get(i,0.),excess)
+                        self.actionable_depth=max(self.actionable_depth,excess);self.critical_locations.add((i,u))
+        self.interpolated_grasp_tracking=dict(maximum_position_error_m=maximum_position,maximum_orientation_error_rad=maximum_angle,scope='Quarter-frame wrist/object-relative preservation; no change to independent collision or physics gates')
+        return bad,worst
+
     def hard_task_rows(self,Q,first,last,jacobian=False):
         rows=[];size=(last-first)*self.k
-        for i in range(max(first,self.preserve_first),min(last,self.preserve_until)):
-            self.model.pose(Q[i],self.objects[i],self.names,collisions=False)
+        locations=[(i,0.) for i in range(max(first,self.preserve_first),min(last,self.preserve_until))]
+        locations +=[(i,u) for i in range(max(first-1,self.preserve_first),min(last,self.preserve_until,len(Q)-1)) for u in [.25,.5,.75]]
+        for i,u in locations:
+            if u:self.dense_pose(Q,i,u)
+            else:self.model.pose(Q[i],self.objects[i],self.names,collisions=False)
             for side in self.model.clip['active_hands']:
-                body=self.m.body(side+'_wrist_yaw_link').id;p,B=self.targets[side][i]
+                body=self.m.body(side+'_wrist_yaw_link').id;p,B=self.interpolated_grasp_target(side,i,u)
                 if jacobian:
-                    P,A=self.spatial(body);block=np.zeros((6,size));block[:,(i-first)*self.k:(i-first+1)*self.k]=np.vstack([100*P,-10*A]);rows.append(block)
+                    P,A=self.spatial(body);block=np.zeros((6,size));J=np.vstack([100*P,-10*A])
+                    if first<=i<last:block[:,(i-first)*self.k:(i-first+1)*self.k]+=(1-u)*J
+                    if u and first<=i+1<last:block[:,(i+1-first)*self.k:(i+2-first)*self.k]+=u*J
+                    rows.append(block)
                 else:rows.append(np.r_[100*(self.d.xpos[body]-p),10*Rotation.from_matrix(B@self.d.xmat[body].reshape(3,3).T).as_rotvec()])
         return np.vstack(rows) if jacobian and rows else np.concatenate(rows) if rows else np.zeros((0,size)) if jacobian else np.zeros(0)
 
