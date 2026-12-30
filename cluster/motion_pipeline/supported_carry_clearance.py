@@ -35,7 +35,7 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
         self.fingers=np.zeros(self.k,dtype=bool);self.active_variables=np.ones(self.k,dtype=bool)
         self.velocity_limit=np.r_[np.full(3,.3),np.full(29,7.2)];self.tracking_clearance=NativeTrackingClearance(self,scenario)
         self.wrist_cache={};self.opening,self.departure=model.clip['contact_release_evidence']['finger_opening_interval_frames']
-        self.commanded=commanded;self.grasp=model.clip['retained_native_grasp'];self.anchor_time=self.grasp['anchor_time_s']
+        self.commanded=commanded;self.grasp=model.clip.get('retained_native_grasp');self.anchor_time=self.grasp['anchor_time_s'] if self.grasp else None
 
     def spatial(self,body,point=None):return Problem.spatial(self,body,point)
     def add_dense(self,Q):return Problem.add_dense(self,Q)
@@ -57,7 +57,7 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
             if u:Problem.dense_pose(self,self.commanded,i,u)
             else:self.model.pose(self.commanded[i],self.objects[i],self.names,collisions=False)
             targets={self.m.body(s+'_wrist_yaw_link').id:(self.d.xpos[self.m.body(s+'_wrist_yaw_link').id].copy(),self.d.xmat[self.m.body(s+'_wrist_yaw_link').id].reshape(3,3).copy()) for s in self.model.clip['active_hands']}
-            if stamp>self.anchor_time:
+            if self.grasp and stamp>self.anchor_time:
                 obj=(1-u)*self.objects[i]+u*self.objects[min(i+1,len(self.seed)-1)];basis=self.objrot(stamp).as_matrix();release=smooth((stamp-self.opening/30)/max((self.departure-self.opening)/30,1/30))
                 for side,r in self.grasp['source_wrist_relation_to_reference_object'].items():
                     b=self.m.body(side+'_wrist_yaw_link').id;p,B=targets[b]
@@ -109,9 +109,12 @@ def main():
     for field in ['assets','probe','output']:p.add_argument('--'+field,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
     bundle=json.loads(a.assets.read_text());refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());c=next(v for v in manifest['clips'] if v['clip']==a.clip)
-    evidence=c['retained_native_grasp'];anchor=evidence['anchor_time_s'];assert evidence['acquisition_prefix_bitwise_preserved']
+    evidence=c.get('retained_native_grasp');anchor=evidence['anchor_time_s'] if evidence else None
+    if evidence:assert evidence['acquisition_prefix_bitwise_preserved']
     raw_report=a.probe/'report.json';raw=json.loads(raw_report.read_text());assert raw['complete'] and not raw['policy_evaluated']
-    case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data];file=a.probe/a.case_data;assert digest(file)==case['data_sha256']==evidence['source_data_sha256']
+    case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data];file=a.probe/a.case_data;assert digest(file)==case['data_sha256']
+    if evidence:assert digest(file)==evidence['source_data_sha256']
+    else:assert case['close_to_reference_during_lift_fraction']>=.8 and case['final_object_error_m']<.05,'Only a complete nearby carry may supply a full tracking scenario'
     assert case['profile']['playback_rate']==1. and case['profile']['parameters'][6:]==[0.,0.]
     model=RegisteredModel(refs,c);clock,Q,O,names=model.load()
     native_assets=Path(raw['assets_path']);assert digest(native_assets)==raw['assets_sha256'];original_refs=Path(json.loads(native_assets.read_text())['reference_dir']);original_clip=next(v for v in json.loads((original_refs/'manifest.json').read_text())['clips'] if v['clip']==a.clip)
@@ -123,17 +126,22 @@ def main():
     contact=np.ones(len(t),dtype=bool)
     for side in c['active_hands']:contact&=forces[:,[j for j,n in enumerate(raw['contact_filter_bodies']) if n.startswith(side+'_')]].sum(-1)>.1
     acquired=np.flatnonzero(contact&(actual[:,2]-actual[0,2]>.01));assert len(acquired)>3
-    first=int(round(anchor*30))+1;anchor_index=int(np.argmin(abs(t-anchor)));assert abs(t[anchor_index]-anchor)<1e-6 and contact[anchor_index]
+    if anchor is None:
+        valid=contact&(actual[:,2]-actual[0,2]>.01);sustained=np.flatnonzero(np.convolve(valid.astype(int),np.ones(10,dtype=int),mode='valid')==10);assert len(sustained)
+        anchor=float(t[sustained[0]])
+    first=int(np.ceil(anchor*30))+1;anchor_index=int(np.argmin(abs(t-anchor)));assert abs(t[anchor_index]-anchor)<1e-6 and contact[anchor_index]
     opening,departure=c['contact_release_evidence']['finger_opening_interval_frames'];blend=smooth((clock-opening/30)/max((departure-opening)/30,1/30))
     measured=np.stack([np.interp(clock,t,fingers[:,j]) for j in range(14)],-1);physical=measured.copy();held=fingers[anchor_index]
-    later=clock>anchor;physical[later]=(1-blend[later,None])*held+blend[later,None]*measured[later]
+    later=clock>anchor
+    if evidence:physical[later]=(1-blend[later,None])*held+blend[later,None]*measured[later]
     Q[:,36:]=physical;source=Q.copy()
     # Use only the nearby acquisition prefix, never the later dropped object.
-    sample_time=np.minimum(clock,anchor);position=np.stack([np.interp(sample_time,t,actual[:,j]) for j in range(3)],-1)
+    sample_time=np.minimum(clock,anchor) if evidence else clock;position=np.stack([np.interp(sample_time,t,actual[:,j]) for j in range(3)],-1)
     actual_rotation=Slerp(t,Rotation.from_quat(actual[:,[4,5,6,3]]))(sample_time)
     reference_position=np.stack([np.interp(sample_time,clock,O[:,j]) for j in range(3)],-1)
     reference_rotation=Slerp(clock,Rotation.from_quat(O[:,[4,5,6,3]]))(sample_time)
-    error=position-reference_position;delta=(actual_rotation*reference_rotation.inv()).as_rotvec();error*=1-blend[:,None];delta*=1-blend[:,None]
+    error=position-reference_position;delta=(actual_rotation*reference_rotation.inv()).as_rotvec()
+    if evidence:error*=1-blend[:,None];delta*=1-blend[:,None]
     assert np.linalg.norm(error,axis=1).max()<.05,'Do not use a remote/dropped object as a clearance scenario'
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
     scenario=a.output/'nearby_object_scenario.npz';np.savez(scenario,time=clock,finger_error=np.zeros_like(physical),finger_names=np.array(names[29:]),object_position_error_world=error,object_rotation_error_wxyz=Rotation.from_rotvec(delta).as_quat()[:,[3,0,1,2]])
