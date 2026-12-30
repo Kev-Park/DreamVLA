@@ -50,7 +50,7 @@ for c in manifest['clips']:
   for key in ['root_initial_displacement_world_m','supported_reach_revision','local_repair_dofs','planning_joint_adjacency']:
    if key in body_meta:new[key]=body_meta[key]
   if body_source:
-   for key in ['grasp_motion_targets','contact_release_evidence','motion_revision_interval_frames','native_tracking_clearance','arm_reach_failure_evidence']:
+   for key in ['grasp_motion_targets','contact_release_evidence','motion_revision_interval_frames','native_tracking_clearance','arm_reach_failure_evidence','finger_reference_revision','superseded_tracking_scenario','constraint_hierarchy_failure']:
     if key in body_meta:
      assert same_object_track,'Cannot reuse contact targets against a different object track; regenerate paired targets'
      new[key]=body_meta[key]

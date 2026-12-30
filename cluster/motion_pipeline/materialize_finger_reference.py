@@ -59,6 +59,8 @@ def main():
         if meta['clip']!=a.clip:dst.symlink_to((parent/meta['reference']).resolve());continue
         with np.load(parent/meta['reference']) as z:data={k:z[k].copy() for k in z.files}
         data['finger_joint_positions']=finger;np.savez(dst,**data);meta.update(reference_sha256=digest(dst),finger_reference_revision=evidence)
+        if 'native_tracking_clearance' in meta:
+            meta['superseded_tracking_scenario']=dict(reason='Finger reference changed; regenerate from fresh native replay',evidence=meta.pop('native_tracking_clearance'))
     new.update(parent_manifest_sha256=digest(parent/'manifest.json'),status='materialized_finger_candidate_pending_geometry_video_native_validation',training_started=False)
     (refs/'manifest.json').write_text(json.dumps(new,indent=2));metrics={};cases=[]
     for label,q in [('parent',Q),('candidate',candidate)]:
