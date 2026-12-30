@@ -65,7 +65,7 @@ def main():
     # Static load compensation is inappropriate before the hand has entered
     # the grasp. First settle at the fitted physical pose on natural support,
     # then apply the separately tested pressure target without moving the object.
-    u=np.clip((clock-(stop+.2))/(hold-.3),0.,1.);strength=u*u*u*(10+u*(-15+6*u))
+    u=np.clip((clock-(stop+.2*hold))/(.7*hold),0.,1.);strength=u*u*u*(10+u*(-15+6*u))
     if clip.get('contact_release_evidence'):
         lo,hi=[forward(x/30) for x in clip['contact_release_evidence']['finger_opening_interval_frames']]
         u=np.clip((clock-lo)/(hi-lo),0.,1.);strength*=1-u*u*u*(10+u*(-15+6*u))
@@ -84,7 +84,7 @@ def main():
         c['motion_revision_interval_frames']=[0,len(clock)-1]
         c['contact_settling_retiming']=dict(method=__doc__,source_reference=str(source.resolve()),source_reference_sha256=digest(source),source_grasp_metadata_sha256=digest(metadata),source_grasp_frame=plan['grasp_frame'],settle_seconds=hold,stop_transition_seconds=2*shoulder,resume_transition_seconds=2*shoulder,new_pause_interval_seconds=[stop,restart],source_contact_interval=clip['contact_interval'],source_release_annotations=original_release,source_video_clock_field='source_video_time_s',new_reference_clock_field='time',requires_native_replay=True)
         c['previous_motor_reference_export']=c['finger_motor_reference']
-        c['finger_motor_reference']=dict(method=__doc__,source_static_data=str(static_file.resolve()),source_static_data_sha256=digest(static_file),command_minus_settled_physical_rad=preload.tolist(),preload_starts_at_motion_time_s=stop+.2,preload_full_by_motion_time_s=restart-.1,physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',six_axis_controls_baked_into_motor_reference=True,qualification_actor_residual=[0.]*6,requires_fresh_native_full_motion_test=True)
+        c['finger_motor_reference']=dict(method=__doc__,source_static_data=str(static_file.resolve()),source_static_data_sha256=digest(static_file),command_minus_settled_physical_rad=preload.tolist(),preload_starts_at_motion_time_s=stop+.2*hold,preload_full_by_motion_time_s=restart-.1*hold,physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',six_axis_controls_baked_into_motor_reference=True,qualification_actor_residual=[0.]*6,requires_fresh_native_full_motion_test=True)
         for key in ['grasp_motion_targets','grasp_posture_lock','native_tracking_clearance']:
             if key in c:c.setdefault('superseded_timing_bound_specs',[]).append(dict(field=key,evidence=c.pop(key)))
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));bundle['reference_dir']=str(outrefs.resolve())

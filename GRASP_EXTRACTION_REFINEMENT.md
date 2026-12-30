@@ -129,6 +129,20 @@ acquisition or create a different collision. Full native replays must accept or
 reject such proposals; do not promote the linear prediction, a static grasp,
 or a visually plausible independently animated object.
 
+Separate free-motion posture tracking from contact preload. A motor-target bias
+that holds a loaded object is not automatically appropriate along an unladen
+approach. Preserve the fitted physical posture as a separate audit channel.
+An acquisition-settling candidate can stop smoothly at the grasp on natural
+support, first settle physical hand tracking, then ramp in the exact motor
+target minus settled-finger offset from a screened native hold. Bake any tested
+closure offsets into the existing motor-reference data exactly once and qualify
+the resulting reference with zero additional hand residuals. Resume transport
+only after the settling interval; remove preload with the supported release.
+This is a proposed timing/control-reference refinement, not proof of a grasp.
+Maintain an explicit source-video time map so a pause or retiming cannot hide
+source misalignment in the three-panel comparisons. New full native physics,
+clearance, continuity and visual checks remain mandatory.
+
 Apply temporal bounds in both directions before causal IK. A narrow loaded
 grasp bound implies an earlier approach envelope under the same joint-speed
 limits. Propagate that envelope backward rather than discovering an unreachable

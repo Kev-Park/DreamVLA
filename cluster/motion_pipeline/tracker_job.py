@@ -40,8 +40,13 @@ def save():
     t.replace(f)
 save()
 slots=repo/"cluster/gpu_slots.py"
+reservation_mb=32000 if args.mode=="train" else 8000 if args.mode=="pickup-check" else 12000
+# Full six-scene/48-environment pickup probes measured about 3.4GiB. Retain
+# over twice that footprint rather than reserving 12GiB for this bounded mode.
+# GPU/account reviews remain mandatory; this does not enforce or change caps.
+state['reservation_mb']=reservation_mb;save()
 reserve=[sys.executable,str(slots),"reserve","--owner",str(os.getpid()),
-         "--count","1","--mb",str(32000 if args.mode=="train" else 12000),"--gpu",str(args.gpu)]
+         "--count","1","--mb",str(reservation_mb),"--gpu",str(args.gpu)]
 selected=subprocess.check_output(reserve,text=True).strip()
 if selected!=str(args.gpu):
     state.update(status="no_reservation",finished=time.time())
