@@ -58,6 +58,14 @@ Reject worsening optimizer steps. Audit intermediate interpolation independently
 including newly discovered unsafe times, rather than accepting convergence as
 proof. Keep rejected drafts, parentage and the reason for each change.
 
+For a late correction, declare its editable time interval and preserve all
+outside poses bitwise. A withdrawal should follow the dense source arc rather
+than a straight chord through its obstacle. If a compact smooth correction basis
+stalls, use a sparse full-window restoration with the same joint, rate and edge
+bounds. Temporary linearization slack helps solve an infeasible initialization;
+it never relaxes the final exact clearance audit. Record solver residuals and
+re-evaluate nonlinear geometry after every proposed step.
+
 Check whether a blocking contact is controllable by the allowed joints. For
 example, an object/pelvis intersection has zero arm-joint clearance derivative;
 more arm windows cannot remove it. An attributed minimum constant body-placement
@@ -79,6 +87,20 @@ existing closure controls and timing can test a hypothesis, but must be ranked
 on full replays. Static retention and a low average position error can hide
 knockdowns, loss of contact or a failed release. Recheck incumbents and numerical
 sensitivity; one lucky contact trace is insufficient.
+
+Proposal ranking must include lift/transport progress and contact retention:
+position error alone can favor a short failed hop near the initial support.
+Ranking remains a search heuristic, separate from the mechanical gate. Reusing
+controls from an older motion supplies hypotheses only; rerun every outcome on
+the exact new reference/asset hashes. Use immutable source exports during jobs.
+
+A tested timing or thumb-opposition adjustment can be materialized into the
+fourteen reference finger joints. Preserve body/object clocks and inactive hands,
+reconstruct its recorded controller reference numerically, and keep six-axis
+virtual closure commands separate. Then repeat geometric/video checks and fresh
+native replay with the diagnostic timing/opposition shortcut removed. An
+equivalent command trace alone is insufficient: changed initial velocities and
+contact sensitivity can change the physical outcome.
 
 When measured finger motion differs enough from the plan to hit geometry,
 attribute the time-varying error to its exact parent and control proposal. Use
