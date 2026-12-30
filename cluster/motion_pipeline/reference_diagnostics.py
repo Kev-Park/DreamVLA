@@ -18,6 +18,24 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def object_frame_bounds(model,pose):
+    """Exact axis-aligned bounds in the prop body frame, not an assumed origin."""
+    inverse=Rotation.from_quat(pose[[4,5,6,3]]).as_matrix().T;bounds=[]
+    for g in model.object_geoms:
+        kind=model.m.geom_type[g];size=model.m.geom_size[g]
+        center=inverse@(model.R@model.d.geom_xpos[g]+model.t-pose[:3])
+        axes=inverse@model.R@model.d.geom_xmat[g].reshape(3,3)
+        if kind==mj.mjtGeom.mjGEOM_CYLINDER:
+            extent=size[0]*np.sqrt(np.maximum(0.,1-axes[:,2]**2))+size[1]*abs(axes[:,2])
+        elif kind==mj.mjtGeom.mjGEOM_CAPSULE:extent=size[0]+size[1]*abs(axes[:,2])
+        elif kind==mj.mjtGeom.mjGEOM_SPHERE:extent=np.full(3,size[0])
+        elif kind==mj.mjtGeom.mjGEOM_ELLIPSOID:extent=np.sqrt((axes**2)@(size**2))
+        else:
+            points=(model.vertices(g)-pose[:3])@inverse.T;bounds.extend([points.min(0),points.max(0)]);continue
+        bounds.extend([center-extent,center+extent])
+    points=np.array(bounds);return np.array([points.min(0),points.max(0)])
+
+
 def calibrate_model(model,spec):
     """Bind reconstruction joint origins to independently measured native USD.
 

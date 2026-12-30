@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
-from .reference_diagnostics import RegisteredModel,digest
+from .reference_diagnostics import RegisteredModel,digest,object_frame_bounds
 
 p=argparse.ArgumentParser(description=__doc__)
 for k in ['probe','source-references','target-references','output']:p.add_argument('--'+k,type=Path,required=True)
@@ -37,16 +37,25 @@ for side in source['active_hands']:
  for digit in ['thumb','index','middle','palm']:
   ids=[j for j,n in enumerate(parts) if n.startswith(side+'_hand_'+digit+'_') or (digit=='palm' and n in [side+'_wrist_yaw_link',side+'_rubber_hand'])]
   load=float(np.median(force_window[:,ids].sum(-1))) if ids else 0.;loads[side][digit]=load
-  if load>.1 and source_model.gaps(source_model.hands[side][digit])['gap_m']<=.003:contact_digits[side].append(digit)
+ for digit in ['thumb','index','middle','palm']:
+  if loads[side][digit]>max(.1,.1*max(loads[side].values())) and source_model.gaps(source_model.hands[side][digit])['gap_m']<=.003:contact_digits[side].append(digit)
 assert all(len(v)>=2 for v in contact_digits.values()),'Donor frame lacks sufficient contact patches'
 forces=np.linalg.norm(data['object_hand_force'][i],axis=-1)
 assert all(forces[[j for j,n in enumerate(raw['contact_filter_bodies']) if n.startswith(s+'_')]].sum()>.1 for s in source['active_hands'])
 model=RegisteredModel(a.target_references,target);clock,Q,O,n=model.load();assert n==names
 frame=sum(target['contact_interval'])//2;new_obj=O[frame].copy()
+source_bounds=object_frame_bounds(source_model,obj);source_center=source_bounds.mean(0)
+model.pose(Q[frame],new_obj,names,collisions=False);target_bounds=object_frame_bounds(model,new_obj);target_center=target_bounds.mean(0)
 rotation=Rotation.from_quat(new_obj[[4,5,6,3]])*Rotation.from_quat(obj[[4,5,6,3]]).inv()
-q[:3]=new_obj[:3]+rotation.apply(q[:3]-obj[:3]);q[3:7]=(rotation*Rotation.from_quat(q[[4,5,6,3]])).as_quat()[[3,0,1,2]]
+source_anchor=obj[:3]+Rotation.from_quat(obj[[4,5,6,3]]).apply(source_center)
+target_anchor=new_obj[:3]+Rotation.from_quat(new_obj[[4,5,6,3]]).apply(target_center)
+q[:3]=target_anchor+rotation.apply(q[:3]-source_anchor);q[3:7]=(rotation*Rotation.from_quat(q[[4,5,6,3]])).as_quat()[[3,0,1,2]]
 seed=q.copy();selected=[j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in target['active_hands']) and any(k in n for k in ['shoulder','elbow','wrist','_hand_'])]
 columns=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);low=np.maximum(model.m.jnt_range[joints,0],q[columns]-.25);high=np.minimum(model.m.jnt_range[joints,1],q[columns]+.25)
+limits=raw['finger_target_limits_rad'];assert limits['names']==names[29:]
+for k,j in enumerate(selected):
+ if j>=29:
+  low[k]=max(model.m.jnt_range[joints[k],0],limits['lower'][j-29]);high[k]=min(model.m.jnt_range[joints[k],1],limits['upper'][j-29])
 retention=np.array([.15 if '_hand_' in names[j] else .4 for j in selected])
 def residual(v):
  probe=q.copy();probe[columns]=v;model.pose(probe,new_obj,names,collisions=False);out=[]
@@ -71,5 +80,5 @@ entry=dict(clip=a.target_clip,data=str(file.resolve()),data_sha256=digest(file),
           transferred_hypothesis=True,physically_validated_on_target=False,contact_gaps_m=gaps)
 report=dict(complete=True,accepted=False,method=__doc__,cases=[entry],source_case=case,source_data_sha256=digest(path),source_frame=i,source_time_s=float(data['time'][i]),
             source_manifest_sha256=digest(a.source_references/'manifest.json'),target_manifest_sha256=digest(a.target_references/'manifest.json'),contact_digits=contact_digits,
-            source_mechanical_audit_sha256=digest(a.source_audit),source_mechanical_audit=str(a.source_audit.resolve()),median_digit_load_N=loads,controller_seed='Project measured command-minus-physical-state preload into existing six closure axes; opposition is already represented in the physical grip pose and is not added twice',finger_refit_evaluations=fit.nfev,training_gate_passed=False)
+            source_mechanical_audit_sha256=digest(a.source_audit),source_mechanical_audit=str(a.source_audit.resolve()),median_digit_load_N=loads,geometry_registration=dict(source_body_frame_bounds=source_bounds.tolist(),target_body_frame_bounds=target_bounds.tolist(),source_anchor_world=source_anchor.tolist(),target_anchor_world=target_anchor.tolist(),method='Match geometry centers in explicit object axes; body-frame origins need not agree'),controller_seed='Project measured command-minus-physical-state preload into existing six closure axes; opposition is already represented in the physical grip pose and is not added twice',finger_refit_evaluations=fit.nfev,training_gate_passed=False)
 (a.output/'report.json').write_text(json.dumps(report,indent=2));print('TRANSFERRED_GRIP_HYPOTHESIS',a.target_clip,gaps,flush=True)
