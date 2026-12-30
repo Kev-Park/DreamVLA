@@ -86,7 +86,15 @@ def main():
     # screened static grasp. Reusing its old preload at a changed posture is
     # not the same motor command. Reconcile to the measured settled posture
     # during the pressure ramp, so steady hold reproduces the tested command.
-    arrays['finger_physical_joint_positions'][:,active]=(1-strength[:,None])*fitted_physical[:,active]+strength[:,None]*static_physical[None,active]
+    correction=static_physical[None,:]-fitted_physical
+    if clip.get('contact_release_evidence'):
+        # Register the loaded posture, not the entire opening curve. Blending
+        # each opening pose back toward the static closed pose would apply the
+        # release easing twice and delay opening while the wrist withdraws.
+        release_at=forward(clip['contact_release_evidence']['finger_opening_interval_frames'][0]/30)
+        at_release=np.array([np.interp(release_at,clock,fitted_physical[:,j]) for j in range(14)])
+        correction[clock>=release_at]=static_physical-at_release
+    arrays['finger_physical_joint_positions'][:,active]=fitted_physical[:,active]+strength[:,None]*correction[:,active]
     physical_velocity=np.gradient(arrays['finger_physical_joint_positions'],clock,axis=0)
     feedforward=physical_velocity*(kd[0]/kp[0])[None,:]
     arrays['finger_velocity_feedforward_rad']=feedforward
