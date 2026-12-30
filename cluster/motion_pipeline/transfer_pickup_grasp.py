@@ -71,6 +71,8 @@ model.pose(Q[frame],new_obj,names,collisions=False);target_bounds=object_frame_b
 rotation=Rotation.from_quat(new_obj[[4,5,6,3]])*Rotation.from_quat(obj[[4,5,6,3]]).inv()
 source_anchor=obj[:3]+Rotation.from_quat(obj[[4,5,6,3]]).apply(source_center)
 target_anchor=new_obj[:3]+Rotation.from_quat(new_obj[[4,5,6,3]]).apply(target_center)
+from .measured_grasp_patches import extract as measured_patches
+guides,guide_audit=measured_patches(source_model,data,i,names,parts,contact_digits,source_bounds,target_bounds)
 q[:3]=target_anchor+rotation.apply(q[:3]-source_anchor);q[3:7]=(rotation*Rotation.from_quat(q[[4,5,6,3]])).as_quat()[[3,0,1,2]]
 seed=q.copy();selected=[j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in target['active_hands']) and any(k in n for k in ['shoulder','elbow','wrist','_hand_'])]
 columns=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);low=np.maximum(model.m.jnt_range[joints,0],q[columns]-.25);high=np.minimum(model.m.jnt_range[joints,1],q[columns]+.25)
@@ -85,7 +87,12 @@ def residual(v):
   for digit in ['thumb','index','middle','palm']:
    gap=model.gaps(model.hands[side][digit])['gap_m']
    out.append(300*min(0.,gap-.0001))
-   if digit in contact_digits[side]:out.append(150*(gap-.0002))
+   if digit in contact_digits[side] and not any(g['side']==side and g['digit']==digit for g in guides):out.append(150*(gap-.0002))
+ for guide in guides:
+  b=model.m.body(guide['body']).id;B=model.R@model.d.xmat[b].reshape(3,3);point=model.R@model.d.xpos[b]+model.t+B@np.array(guide['hand_point_body'])
+  O=Rotation.from_quat(new_obj[[4,5,6,3]]).as_matrix();normal=O@np.array(guide['normal_object']);want=new_obj[:3]+O@np.array(guide['object_point'])-.0002*normal
+  W=2*np.eye(3)+100*np.outer(normal,normal)
+  out.extend(W@(point-want));out.extend(2*(B@np.array(guide['normal_body'])-normal))
  return np.r_[out,retention*(v-seed[columns])]
 fit=least_squares(residual,np.clip(q[columns],low+1e-9,high-1e-9),bounds=(low,high),max_nfev=100)
 q[columns]=fit.x;model.pose(q,new_obj,names);gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in target['active_hands']}
@@ -99,7 +106,7 @@ file=a.output/(a.target_clip+'_transferred_hypothesis.npz')
 np.savez(file,time=np.arange(10)*.005,qpos=np.tile(q,(10,1)),object_pose_wxyz=np.tile(new_obj,(10,1)),finger_target=command,joint_names=np.array(names))
 hand_geometry_valid=all(min(v.values())>=-.003 and sum(abs(g)<.003 for g in v.values())>=2 for v in gaps.values())
 entry=dict(clip=a.target_clip,data=str(file.resolve()),data_sha256=digest(file),parameters=six+[0.,0.],required_contact_digits=contact_digits,unrepresented_opposition_preload_rad=[float(preload[0]),float(preload[7])],geometry=dict(valid=hand_geometry_valid,scope='Hand/object gaps only; not scene clearance or physical validation'),
-          transferred_hypothesis=True,physically_validated_on_target=False,contact_gaps_m=gaps)
+          transferred_hypothesis=True,physically_validated_on_target=False,contact_gaps_m=gaps,native_contact_guides=guides,native_contact_guide_audit=guide_audit)
 report=dict(complete=True,accepted=False,method=__doc__,cases=[entry],source_case=case,source_data_sha256=digest(path),source_frame=i,source_time_s=float(data['time'][i]),selected_load_segment=segment_evidence,donor_evidence_scope='Whole-motion mechanical screen passed' if audit['mechanical_screen_passed'] else ('Full near-reference carry hypothesis; donor clearance/release not approved' if carry_evidence else 'Local measured load-bearing segment only; complete donor motion failed'),
             source_manifest_sha256=digest(a.source_references/'manifest.json'),target_manifest_sha256=digest(a.target_references/'manifest.json'),contact_digits=contact_digits,
             source_mechanical_audit_sha256=digest(a.source_audit),source_mechanical_audit=str(a.source_audit.resolve()),source_mechanical_screen_passed=audit['mechanical_screen_passed'],source_scope='Measured load-bearing grip hypothesis only; no donor motion, release or clearance approval transfers',median_digit_load_N=loads,geometry_registration=dict(source_body_frame_bounds=source_bounds.tolist(),target_body_frame_bounds=target_bounds.tolist(),source_anchor_world=source_anchor.tolist(),target_anchor_world=target_anchor.tolist(),method='Match geometry centers in explicit object axes; body-frame origins need not agree'),controller_seed='Project measured command-minus-physical-state preload into existing six closure axes; opposition is already represented in the physical grip pose and is not added twice',finger_refit_evaluations=fit.nfev,training_gate_passed=False)

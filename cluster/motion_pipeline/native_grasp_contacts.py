@@ -12,9 +12,10 @@ def extract(model,names,spec):
     assert digest(path)==case['data_sha256']
     with np.load(path) as z:
         q=z['qpos'][-1];obj=z['object_pose_wxyz'][-1];np.testing.assert_array_equal(z['joint_names'],names)
-    model.pose(q,obj,names,collisions=False);O=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix();contacts=[]
+    model.pose(q,obj,names,collisions=False);O=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix();contacts=list(case.get('native_contact_guides',[]))
     for side in model.clip['active_hands']:
         for digit in ['thumb','index','middle','palm']:
+            if any(c['side']==side and c['digit']==digit for c in contacts):continue
             if case.get('required_contact_digits') and digit not in case['required_contact_digits'][side]:continue
             g=model.gaps(model.hands[side][digit]);assert g['pair'] is not None
             # Transfer measured near-contact surfaces, including the palm when
