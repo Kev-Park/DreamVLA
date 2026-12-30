@@ -27,7 +27,7 @@ class CartesianBodyProblem(RobustPolishProblem):
         self.preserve_first = self.model.clip['contact_interval'][0]
         self.preserve_until = release['finger_opening_interval_frames'][0] if release else len(self.seed)
         self.preserve_cartesian_hand_geometry = True
-        self.load_bearing_fingers=np.ones(14,dtype=bool)
+        self.load_bearing_fingers=np.array([any(n.startswith(s+'_') for s in self.model.clip['active_hands']) for n in self.names[29:]])
         loads={}
         if self.tracking_clearance:
             spec=self.tracking_clearance.spec;source=Path(spec['source_data'])
