@@ -50,7 +50,8 @@ q[columns]=fit.x;model.pose(q,new_obj,names);gaps={s:{d:model.gaps(model.hands[s
 command=q[36:]+data['finger_target'][i]-data['qpos'][i,36:]
 file=a.output/(a.target_clip+'_transferred_hypothesis.npz')
 np.savez(file,time=np.arange(10)*.005,qpos=np.tile(q,(10,1)),object_pose_wxyz=np.tile(new_obj,(10,1)),finger_target=command,joint_names=np.array(names))
-entry=dict(clip=a.target_clip,data=str(file.resolve()),data_sha256=digest(file),parameters=case['profile']['parameters'],geometry=dict(valid=True),
+hand_geometry_valid=all(min(v.values())>=-.003 and sum(abs(g)<.003 for g in v.values())>=2 for v in gaps.values())
+entry=dict(clip=a.target_clip,data=str(file.resolve()),data_sha256=digest(file),parameters=case['profile']['parameters'],geometry=dict(valid=hand_geometry_valid,scope='Hand/object gaps only; not scene clearance or physical validation'),
           transferred_hypothesis=True,physically_validated_on_target=False,contact_gaps_m=gaps)
 report=dict(complete=True,accepted=False,method=__doc__,cases=[entry],source_case=case,source_data_sha256=digest(path),source_frame=i,source_time_s=float(data['time'][i]),
             source_manifest_sha256=digest(a.source_references/'manifest.json'),target_manifest_sha256=digest(a.target_references/'manifest.json'),contact_digits=contact_digits,
