@@ -165,7 +165,10 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             robot.write_root_pose_to_sim(roots[step] if robust else fixed_root);robot.write_root_velocity_to_sim(velocities[step] if robust else torch.zeros((n,6),device=device))
             robot.write_joint_state_to_sim(episode_body,torch.zeros_like(episode_body),joint_ids=body)
             robot.set_joint_position_target(episode_body,joint_ids=body);robot.set_joint_position_target(targets,joint_ids=fingers)
-            env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
+            env.scene.write_data_to_sim()
+            env.sim.physics_sim_view.update_articulations_kinematic()
+            report['articulation_kinematics_flushed_before_step']=True
+            env.sim.step(render=False);env.scene.update(dt=dt)
         times=np.array([f['time'] for f in frames]);poses=np.stack([f['object_pose_wxyz'] for f in frames]);qposes=np.stack([f['qpos'] for f in frames]);torques=np.stack([f['finger_torque'] for f in frames])
         free=times>=.2;expected=np.stack([f['expected_object'] for f in frames])
         error=np.linalg.norm(poses[:,:,:3]-expected[:,:,:3],axis=-1)

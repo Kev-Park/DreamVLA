@@ -38,7 +38,9 @@ def validate(env,robot,obj,body,fingers,hold_times,support_pose,report,output,so
         if step%4==0:frames.append(dict(time=stamp,qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1).cpu().numpy(),object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy()))
         if step==int(round(2.7/dt)):break
         robot.write_root_pose_to_sim(fixed_root);robot.write_root_velocity_to_sim(torch.zeros((n,6),device=env.device));robot.write_joint_state_to_sim(initial['dof_pos'],torch.zeros_like(initial['dof_pos']),joint_ids=body)
-        robot.set_joint_position_target(initial['dof_pos'],joint_ids=body);robot.set_joint_position_target(targets,joint_ids=fingers);env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
+        robot.set_joint_position_target(initial['dof_pos'],joint_ids=body);robot.set_joint_position_target(targets,joint_ids=fingers);env.scene.write_data_to_sim()
+        env.sim.physics_sim_view.update_articulations_kinematic();report['articulation_kinematics_flushed_before_step']=True
+        env.sim.step(render=False);env.scene.update(dt=dt)
     times=np.array([f['time'] for f in frames]);poses=np.stack([f['object_pose_wxyz'] for f in frames]);Q=np.stack([f['qpos'] for f in frames]);torques=np.stack([f['finger_torque'] for f in frames]);free=times>=.2;expected=initial['object_poses'].cpu().numpy();error=np.linalg.norm(poses[:,:,:3]-expected[None,:,:3],axis=-1);angles=2*np.arccos(np.clip(abs((poses[:,:,3:]*expected[None,:,3:]).sum(-1)),0,1));drop=np.maximum(0.,expected[:,2]-poses[free,:,2].min(0));score=error[free].mean(0)+2*drop+.03*angles[free].mean(0)
     for clip,ids in enumerate(groups):
         name=env.motion_lib.manifest['clips'][clip]['clip']

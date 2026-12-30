@@ -136,7 +136,9 @@ try:
   for _ in range(20):
    robot.write_root_pose_to_sim(pose);robot.write_root_velocity_to_sim(torch.zeros((nenv,6),device=env.device))
    robot.write_joint_state_to_sim(initial['dof_pos'],torch.zeros_like(initial['dof_pos']),joint_ids=body)
-   env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
+   env.scene.write_data_to_sim();env.sim.physics_sim_view.update_articulations_kinematic()
+   r['articulation_kinematics_flushed_before_step']=True
+   env.sim.step(render=False);env.scene.update(dt=dt)
    peak=torch.maximum(peak,torch.linalg.vector_norm(sensor.data.net_forces_w[:,contactids],dim=-1).max(-1).values)
   for item in control:item['peak_finger_net_contact_force_N']=float(peak[item['env_id']].item())
   r['positive_contact_control']=control;save();print('CONTACT_POSITIVE_CONTROL',json.dumps(control),flush=True)
@@ -183,7 +185,9 @@ try:
    robot.write_joint_state_to_sim(state['dof_pos'],(later['dof_pos']-state['dof_pos'])/dt,joint_ids=body)
    robot.set_joint_position_target(state['dof_pos'],joint_ids=body)
    robot.set_joint_position_target(target,joint_ids=fingers)
-   env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
+   env.scene.write_data_to_sim();env.sim.physics_sim_view.update_articulations_kinematic()
+   r['articulation_kinematics_flushed_before_step']=True
+   env.sim.step(render=False);env.scene.update(dt=dt)
    if step%400==0:print('FIXTURE_PROGRESS',bias,step,maxsteps,flush=True)
   for i,clip in enumerate(manifest['clips']):
    eid=int((env.motion_ids==i).nonzero()[0,0]);end=1.2 if a.protocol=='hold' else clip['last_timestamp_s']+.4
