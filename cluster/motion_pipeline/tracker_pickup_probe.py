@@ -44,7 +44,7 @@ try:
  all_contact_parts=parts+[name for name in robot_parts if name not in parts]
  cfg.scene.object.spawn.activate_contact_sensors=True
  cfg.scene.pickup_object_contacts=ContactSensorCfg(prim_path='{ENV_REGEX_NS}/Object',update_period=0.,history_length=1,
-     filter_prim_paths_expr=['{ENV_REGEX_NS}/Robot/'+name for name in all_contact_parts])
+     track_contact_points=True,filter_prim_paths_expr=['{ENV_REGEX_NS}/Robot/'+name for name in all_contact_parts])
  env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped
  robot,obj=env.scene['robot'],env.scene['object'];env.reset()
  body_names=list(env.motion_lib.joint_names);names=body_names+list(FINGER_NAMES)
@@ -157,7 +157,8 @@ try:
      finger_target=target,finger_controller_reference=ref,finger_torque=robot.data.applied_torque[:,fingers],
      object_hand_force=forces.squeeze(1)[:,:len(parts)],object_robot_force=forces.squeeze(1),
      object_total_contact_force=sensor.data.net_forces_w.squeeze(1),
-     object_environment_contact_force=sensor.data.net_forces_w.squeeze(1)-forces.squeeze(1).sum(dim=1))
+     object_environment_contact_force=sensor.data.net_forces_w.squeeze(1)-forces.squeeze(1).sum(dim=1),
+     object_robot_contact_position=sensor.data.contact_pos_w.squeeze(1)-env.scene.env_origins[:,None,:])
    assert len({v.dtype for v in tensors.values()})==1
    packed=torch.cat([v.reshape(nenv,-1) for v in tensors.values()],dim=-1).cpu().numpy()
    snapshot={};cursor=0
