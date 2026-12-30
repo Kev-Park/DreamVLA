@@ -53,6 +53,10 @@ def main():
             supports.append(directions@center+value)
         support=np.max(supports,axis=0);error=abs((points@directions.T).max(0)-support)
         rows.append(dict(body=name,native_primitives=sources[name],native_vertices=len(points),mujoco_shape_types=[int(model.m.geom_type[g]) for g in geoms],maximum_sampled_support_error_m=float(error.max()),native_bounds=np.array([points.min(0),points.max(0)]).tolist(),mujoco_bounds=np.array([-support[-3:],support[-6:-3]]).tolist()))
+    for name in a.bodies or []:
+        if name not in native:
+            rows.append(dict(body=name,native_collision_primitives=[],native_collision_geometry_absent=True,
+                limitation='No enabled native collision shape found. This does not establish visual-mesh clearance.'))
     result=dict(complete=True,native_usd=audit['robot_usd'],native_audit_sha256=digest(a.native_audit),reference_manifest_sha256=digest(a.references/'manifest.json'),directions=len(directions),bodies=rows,method=__doc__)
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(result,indent=2));print([(v['body'],round(v.get('maximum_sampled_support_error_m',-1)*1000,4)) for v in rows])
 
