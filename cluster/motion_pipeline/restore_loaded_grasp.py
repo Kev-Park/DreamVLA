@@ -28,7 +28,11 @@ if lock.get('from_grasp_targets'):
 elif relative is None:raise ValueError('No attributed rigid or dense loaded-grasp target')
 if dense is not None:
  metadata=json.loads(Path(c['grasp_motion_targets']['metadata']).read_text())
- first=min(first,int(metadata.get('wrist_arrival_frame',first)))
+ # A supported root repair also moves the open-hand approach. Waiting until
+ # wrist arrival to restore it leaves that approach displaced and creates a
+ # discontinuity precisely when acquisition begins. Dense targets already
+ # preserve the attributed approach, so fit them from the first frame.
+ first=0
 model=RegisteredModel(refs,c);clock,Q,O,names=model.load();source=Q.copy()
 file=a.worker/'states'/(c['clip']+'_candidate.npz')
 with np.load(file) as z:
