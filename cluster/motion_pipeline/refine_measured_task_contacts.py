@@ -120,6 +120,7 @@ def main(problem_type=MeasuredTaskProblem):
         np.testing.assert_allclose(predicted,physical[i],atol=2e-7);problem.tracking_clearance.restore(prev)
     history=[];result=problem.global_refine(Q.copy(),history)
     if not editable_fingers:result[:,36:]=Q[:,36:]
+    if getattr(problem_type,'freeze_body',False):result[:,7:36]=Q[:,7:36]
     np.testing.assert_array_equal(result[:problem.edit_first_frame],Q[:problem.edit_first_frame])
     np.testing.assert_array_equal(result[:,:7],Q[:,:7]);np.testing.assert_array_equal(result[:,7:19],Q[:,7:19])
     refsout=a.output/'references';states=a.output/'states';refsout.mkdir();states.mkdir();new=copy.deepcopy(manifest)

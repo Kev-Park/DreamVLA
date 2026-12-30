@@ -13,6 +13,7 @@ from .refine_measured_task_contacts import main
 
 class FingerFirstProblem(InverseDriveProblem):
     __doc__=__doc__
+    freeze_body=True
 
     def __init__(self,*args):
         super().__init__(*args)
