@@ -420,3 +420,39 @@ this dated journal and out/demo_vid/residual_tracker6_20261227 hold capture-spec
 results. The training launcher still requires all six exact checked references,
 complete native traces, mechanical audits and visual evidence before allocating
 training resources. No all-six qualification bundle exists yet.
+
+
+## Complete crate-task trials; mechanical qualification still pending
+
+Both crate motions now have complete task-screen trials, but neither is approved
+for training. Clip05's baked60% contact-preload reference, replayed without any
+additional load increment (loaded-preload probe case0), had98.1% required-hand
+contact,93.2% unsupported carry,100% near-reference carry and1.38cm stable final
+placement error. Its audit rejected21.7mm middle-finger/object overlap and7.23mm
+unwanted overlap. Added load-stage compensation did not improve this baseline.
+
+Clip06's late-preload trial (timing probe case4) had98.6% required-hand contact,
+98.4% unsupported carry,100% near-reference carry,0.79cm mean carry error and
+4.76cm stable final placement error. Its audit rejected6.79mm hand/object depth;
+unwanted depth was0.913mm. Most severe contacts were at the released wrist, but
+a later complete scenario scan also identified a smaller loaded index contact.
+The object briefly oscillated about12cm during supported release before settling;
+that transient was retained in the evidence and not substituted into its reference.
+
+The first direct Cartesian release correction was rejected: it produced a15.9cm
+IK residual,2.85rad arm changes and new collisions. Its immutable negative outputs
+remain in pickup_robust_grip06_measured_release_20261230. The replacement reuses
+bounded pose-preserving windows on physical states, freezes all finger commands,
+root and legs, limits arms to0.18rad and waist to0.04rad, and preserves every
+acquisition/carry pose. Its largest change was0.12rad. It is a hypothesis awaiting
+fresh native verification, not an accepted replacement. Post-acquisition digit
+opening probes now test the audited middle/index intersections through the
+unchanged six-axis hand interface. No acceptance threshold was relaxed.
+
+The physical screen now records native object masses and checks them against the
+manifest: the four bottle objects are0.7kg and the two crates are2kg. These checks
+passed. The native hand USD explicitly uses convexHull colliders for the sampled
+wrist and middle-finger meshes. No mass, native gains, collision approximations,
+policy inputs, rewards or architecture was changed. Four earlier individual
+witnesses remain preserved, no all-six qualification bundle exists, and no new
+tracker training has begun.

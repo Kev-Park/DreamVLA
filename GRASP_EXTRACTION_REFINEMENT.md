@@ -158,12 +158,14 @@ Separate free-motion posture tracking from contact preload. A motor-target bias
 that holds a loaded object is not automatically appropriate along an unladen
 approach. Preserve the fitted physical posture as a separate audit channel.
 An acquisition-settling candidate can stop smoothly at the grasp on natural
-support and settle physical hand tracking. Apply a screened loaded motor-minus-
-physical offset as reference lift-off loads the hands, rather than applying
-object-weight compensation while the object still rests on its support. Preserve
-an explicit load schedule and remove that offset during supported transfer.
-Native replay must verify this schedule; reference height is a proposal, not a
-measurement of actual contact state. Bake any tested
+support and settle hand tracking. A static motor-minus-physical offset contains
+contact preload as well as load-dependent compensation; do not assume the whole
+offset should be zero on support or fully applied along an unladen approach.
+Compare explicit acquisition and loaded-stage schedules in complete replays.
+A gentler acquisition preload may work while an additional loaded increment
+hurts. Reference height can locate a diagnostic ramp, but does not measure actual
+contact state. Keep the complete motor trajectory explicit through opening so
+removing preload cannot inadvertently command reclosure. Bake any tested
 closure offsets into the existing motor-reference data exactly once and qualify
 the resulting reference with zero additional hand residuals. Resume transport
 only after the settling interval; remove preload with the supported release.
@@ -254,6 +256,47 @@ footprint and preserve horizontal motion, orientation, source clock and scene.
 Keep parent/candidate three-view comparisons and record the displacement. Then
 retire old object-bound targets and regenerate them against the new fixed track.
 Never replace the object reference with a failed simulator trajectory.
+
+## Bounded measured-error windows
+
+Keep physical finger planning states separate from the fourteen PD reference
+commands. A clearance solver must add native finger tracking error to the
+physical channel, not add it to an already biased virtual motor target. Build a
+checksummed physical planning view and restore the exact original motor commands
+when exporting a body-only correction. Otherwise a solver can appear to remove
+collisions by changing a finger state that the controller never executes.
+
+For a successful nearby carry with an unsafe supported release, preserve the
+acquisition and carry exactly. Use the recorded physical fingers and correlated
+object pose as a local obstacle scenario. Keep the independent object track
+unchanged. The source task audit must establish the actual carry and stable
+endpoint; report any supported-release oscillation explicitly instead of hiding
+it in a changed reference. Reuse overlapping arm/waist windows with small
+parent-relative joint bounds and exact finger/root/leg retention. Skip invariant
+same-hand self-contact rows in this body-only layer, but retain them in audits.
+Reject a pointwise IK result with a large residual or a large joint excursion,
+even if its Cartesian target is clear. A bounded failure is preferable to an
+unrecognizable motion. Native replays must verify a window's prediction.
+
+If an individual digit wraps through a thin feature while the other contacts
+carry the prop, test small post-acquisition opening changes using the existing
+per-digit axes. Infer the offending digit from geometric reports and inspect
+its load participation. Retention alone cannot justify a penetrating hook.
+Opening one digit can also lose the object, so compare complete parallel trials
+and audit each promising one. Do not modify torque limits or collision geometry
+to make a trial pass.
+
+Materialize selected preload or digit-control hypotheses into the fourteen
+reference targets only after reconstructing their recorded controller reference
+and native clamped targets numerically. Keep the physical plan separately and
+report the interpolation error introduced by the 30-Hz export. Remove the
+unmaterialized diagnostic shortcut, replay with zero additional hand controls,
+and recheck mechanics and synchronized source fidelity. Equivalent samples do
+not guarantee equivalent contacts. A changed interpolation or environment slot
+can alter a marginal grasp, so preserve replay layout and report repeatability.
+The existing training interface/reward is unchanged: its main fourteen-joint
+field is a motor reference, while the optional physical channel supports audits
+and rendering. Do not silently reinterpret one as the other.
 
 ## Use physics feedback without disguising it
 
