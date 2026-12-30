@@ -88,7 +88,10 @@ class ConstrainedPickupProblem(ContactProblem):
         return dict(first=first,last=last,converged=bool(fit.success),accepted=accepted,before=before,after=after,iterations=int(fit.nit),message=str(fit.message))
 
     def global_refine(self,Q,history):
-        Q=self.initialize_trajectory(Q,history);self.add_collisions(Q)
+        Q=self.initialize_trajectory(Q,history)
+        from .coherent_pickup_placement import refine
+        Q,self.placement_attempt=refine(self,Q,history)
+        self.add_collisions(Q)
         for i in range(len(Q)):
             row=self.project_frame(Q,i)
             if i%30==0:print('HARD_FRAME_PROJECTION',i,len(Q),row,flush=True)

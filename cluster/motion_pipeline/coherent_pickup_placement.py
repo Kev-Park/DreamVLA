@@ -1,0 +1,59 @@
+"""Conditional constant XY placement after an attributed arm-only failure.
+
+Scene and object trajectories remain fixed. The same displacement applies to
+the complete robot trajectory, including both planted feet. This is a candidate
+construction step; final floor/support/collision and video checks remain required.
+"""
+import numpy as np
+import mujoco as mj
+from scipy.optimize import least_squares
+from scipy.sparse import lil_matrix
+from scipy.spatial.transform import Rotation
+
+
+def refine(problem,Q,history):
+    P=problem;P.add_collisions(Q);bad,depth=P.bad_intervals(Q)
+    first,last=P.model.clip['contact_interval'];samples=np.unique(np.r_[np.linspace(0,len(Q)-1,10,dtype=int),sorted(bad,key=bad.get,reverse=True)[:4]])
+    worst_wrist=0.
+    for i in samples:
+        P.model.pose(Q[i],P.objects[i],P.names,collisions=False)
+        for side in P.model.clip['active_hands']:
+            b=P.m.body(side+'_wrist_yaw_link').id
+            worst_wrist=max(worst_wrist,float(np.linalg.norm(P.d.xpos[b]-P.targets[side][i][0])))
+    evidence=dict(arm_only_maximum_depth_m=depth,arm_only_maximum_sampled_wrist_error_m=worst_wrist,arm_only_initialization=str(P.output_dir/'initialization_draft.npz'))
+    if depth<.005 and worst_wrist<.015:
+        return Q,dict(attempted=False,arm_only_evidence=evidence,translation_world_m=[0.,0.,0.])
+    arm=np.flatnonzero(~P.fingers);cols=P.indices[arm];k=len(cols);pairs=sorted(P.pairs);active=P.model.clip['active_hands']
+    seed=np.r_[0.,0.,Q[samples[:,None],cols].ravel()]
+    low=np.r_[-.12,-.12,P.low[samples[:,None],arm].ravel()];high=np.r_[.12,.12,P.high[samples[:,None],arm].ravel()]
+    count=6*len(active)+k+len(pairs);sparsity=lil_matrix((len(samples)*count+2,len(seed)),dtype=int)
+    for j in range(len(samples)):
+        sparsity[j*count:(j+1)*count,:2]=1;sparsity[j*count:(j+1)*count,2+j*k:2+(j+1)*k]=1
+    sparsity[-2:,:2]=1
+    def residual(v):
+        rows=[]
+        for j,i in enumerate(samples):
+            q=Q[i].copy();q[:2]+=v[:2];q[cols]=v[2+j*k:2+(j+1)*k];P.model.pose(q,P.objects[i],P.names,collisions=False)
+            for side in active:
+                b=P.m.body(side+'_wrist_yaw_link').id;p,B=P.targets[side][i]
+                rows.extend([20*(P.d.xpos[b]-p),.8*Rotation.from_matrix(B@P.d.xmat[b].reshape(3,3).T).as_rotvec()])
+            rows.append(.003*(q[cols]-Q[i,cols]))
+            rows.append(np.array([200*min(0.,mj.mj_geomDistance(P.m,P.d,a,b,.03,None)-.00025) for a,b in pairs]))
+        rows.append(.2*v[:2]);return np.concatenate(rows)
+    before=float(np.linalg.norm(residual(seed)));fit=least_squares(residual,np.clip(seed,low+1e-9,high-1e-9),jac_sparsity=sparsity.tocsr(),bounds=(low,high),max_nfev=70,ftol=1e-8,xtol=1e-8,gtol=1e-8)
+    after=float(np.linalg.norm(residual(fit.x)));offset=np.r_[fit.x[:2],0.]
+    accepted=bool(after<before*.9 and np.linalg.norm(offset)>.001)
+    meta=dict(attempted=True,accepted=accepted,arm_only_evidence=evidence,sample_frames=samples.tolist(),before_residual_norm=before,after_residual_norm=after,
+              evaluations=fit.nfev,translation_world_m=offset.tolist() if accepted else [0.,0.,0.],bound_per_axis_m=.12,scene_and_object_fixed=True)
+    history.append(dict(coherent_root_placement=meta));print('COHERENT_PLACEMENT',meta,flush=True)
+    if not accepted:return Q,meta
+    Q=Q.copy();Q[:,:3]+=offset;P.seed=P.seed.copy();P.seed[:,:3]+=offset
+    for j,col in enumerate(cols):Q[:,col]=np.interp(P.clock,P.clock[samples],fit.x[2:].reshape(len(samples),k)[:,j])
+    # Initial neutral posture follows the new body placement. Acquisition and
+    # transport targets remain tied to the independent world object trajectory.
+    arrival=max(1,first-12);u=np.clip(P.clock/max(P.clock[arrival],1e-6),0.,1.);blend=u*u*u*(10+u*(-15+6*u))
+    delta=P.model.R.T@offset
+    for side in active:P.targets[side]=[(p+(1-blend[i])*delta,B) for i,(p,B) in enumerate(P.targets[side])]
+    P.plan_guess=Q[:,P.indices].copy()
+    Q=P.initialize_trajectory(Q,history)
+    return Q,meta
