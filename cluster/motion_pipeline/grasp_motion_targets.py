@@ -123,7 +123,9 @@ def main():
             command[:,cols]-=release_strength[:,None]*closing[:,None]*(finger_command[cols]-finger_physical[cols])
     projection={}
     for side in clip['active_hands']:
-        arrays[side+'_position_world'],projection[side]=project_workspace(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,arrival)
+        reachable,projection[side]=project_workspace(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,arrival)
+        arrays[side+'_workspace_initialization_world']=reachable
+        projection[side]['application']='Reach diagnostic/initialization only. Loaded grip targets remain fixed; unresolved reach must escalate the supported-body hierarchy.'
     arrays.update(time=clock,finger_physical_target=physical,finger_command_proposal=command,initial_joint_guess=guess[:,7:])
     if release:
         u=smooth((clock-clock[opening_start])/max(clock[returned]-clock[opening_start],1e-9))

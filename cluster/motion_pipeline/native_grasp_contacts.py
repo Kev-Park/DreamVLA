@@ -15,6 +15,7 @@ def extract(model,names,spec):
     model.pose(q,obj,names,collisions=False);O=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix();contacts=[]
     for side in model.clip['active_hands']:
         for digit in ['thumb','index','middle','palm']:
+            if case.get('required_contact_digits') and digit not in case['required_contact_digits'][side]:continue
             g=model.gaps(model.hands[side][digit]);assert g['pair'] is not None
             # Transfer measured near-contact surfaces, including the palm when
             # it carries load. Do not force an unused thumb onto a hooked rail.
