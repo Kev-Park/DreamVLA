@@ -57,9 +57,9 @@ def main():
     for side in clip['active_hands']:
         model.pose(held,held_object,names,collisions=False);b=model.m.body(side+'_wrist_yaw_link').id
         outward=model.R@(model.d.xpos[b]-model.d.xipos[model.obj]);outward/=np.linalg.norm(outward)
-        # Native compliant contact can settle a palm slightly inside the
-        # geometric surface. Explore the smallest outward wrist displacement
-        # giving a clear insertion; never call this displaced grip validated.
+        # Find a clear open insertion pose separately from the closed grip.
+        # An approach offset must not displace the load-bearing grasp throughout
+        # the carry or contradict its object-relative contact-patch targets.
         for distance in [0.,.003,.006,.009,.012,.015]:
             probe=held.copy();probe[:3]+=distance*outward
             aperture,check=open_preshape(model,probe,held_object,names,side)
@@ -67,7 +67,6 @@ def main():
         apertures[side]=aperture;opening_audits[side]=check;per_hand_held[side]=probe
         grip_offsets[side]=(distance*outward).tolist()
         if not check['feasible']:raise ValueError('Native grip has no swept-clear pregrasp aperture: '+str(check))
-        relative[side]=(relative[side][0]+O.T@(distance*outward),relative[side][1])
     change=max(float(abs(finger_physical[[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]-apertures[side][[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]).max()) for side in clip['active_hands'])
     duration=max(.35,1.875*change/2.3);arrival=max(1,start-int(np.ceil(duration*30)));duration=clock[start]-clock[arrival]
     alpha=smooth(clock/max(clock[arrival],1e-6));targets={};arrays={};guess=Q.copy()
@@ -80,10 +79,12 @@ def main():
             if release:
                 model.pose(rawworld[i],objects[i],names,collisions=False);sourcep.append(model.R@model.d.xpos[b]+model.t);sourceB.append(model.R@model.d.xmat[b].reshape(3,3))
         rawp=np.array(rawp);rawB=np.array(rawB);objectR=Rotation.from_quat(objects[:,[4,5,6,3]]).as_matrix();goal=objects[:,:3]+np.einsum('nij,j->ni',objectR,pgrip);orient=objectR@Bgrip
+        pregrasp_offset=np.einsum('nij,j->ni',objectR,O.T@np.array(grip_offsets[side]))
+        closing=smooth((clock-clock[arrival])/duration)
         model.pose(Q[0],objects[0],names,collisions=False);p0=model.R@model.d.xpos[b]+model.t;B0=model.R@model.d.xmat[b].reshape(3,3)
-        position=rawp+(1-alpha[:,None])*(p0-rawp[0])+alpha[:,None]*(goal[arrival]-rawp[arrival])
+        position=rawp+(1-alpha[:,None])*(p0-rawp[0])+alpha[:,None]*(goal[arrival]+pregrasp_offset[arrival]-rawp[arrival])
         correction=Slerp([0.,1.],Rotation.from_matrix(np.array([B0@rawB[0].T,orient[arrival]@rawB[arrival].T])))
-        rotation=correction(alpha).as_matrix()@rawB;position[arrival:end+1]=goal[arrival:end+1];rotation[arrival:end+1]=orient[arrival:end+1]
+        rotation=correction(alpha).as_matrix()@rawB;position[arrival:end+1]=goal[arrival:end+1]+(1-closing[arrival:end+1,None])*pregrasp_offset[arrival:end+1];rotation[arrival:end+1]=orient[arrival:end+1]
         if end<len(Q)-1:
             finish=returned if release else len(Q)-1
             model.pose(neutral[finish],objects[finish],names,collisions=False);neutral_p=model.R@model.d.xpos[b]+model.t;neutral_B=model.R@model.d.xmat[b].reshape(3,3)
@@ -129,6 +130,7 @@ def main():
         arrays['body_posture_target']=(1-u[:,None])*Q[:,7:]+u[:,None]*neutral[:,7:]
     file=a.output/'targets.npz';np.savez(file,**arrays)
     metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=digest(a.search/'report.json'),native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,native_grip_wrist_offset_world_m=grip_offsets,wrist_arrival_frame=arrival,grasp_frame=start,annotated_grasp_frame=annotated_start,closure_duration_s=float(duration),contact_release_evidence=release,grasp_hypothesis_only=True,full_pickup_validated=False,dense_prior='Previously reviewed robot reference; raw JOSH/Holosoma supplies reviewed neutral arm return when explicit release evidence is present')
+    metadata['wrist_offset_application']='Pregrasp insertion only; fades to zero during closure. Original object-relative closed grip is preserved.'
     (a.output/'targets.json').write_text(json.dumps(metadata,indent=2));refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
     for c in new['clips']:
         (refs/c['reference']).symlink_to((a.references/c['reference']).resolve())
