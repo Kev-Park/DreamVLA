@@ -227,6 +227,53 @@ freedoms. Hash differences caused solely by state export serialization may use
 exact equality of time, qpos, object pose and joint-name arrays. No coordinate
 tolerance or blanket joint permission was introduced.
 
-Review dashboard: `EMBER/out/reports/dashboard.html`, 32 indexed runs after the
+Review dashboard: `EMBER/out/reports/dashboard.html`, 38 indexed runs after the
 latest pull, including paired three-panel/three-time geometric views for
 Clips03/04/05. These views animate the object reference and do not prove pickup.
+
+## Current continuation, 2026-12-30
+
+The goal is incomplete; training is still unconditionally blocked. Clip01's
+original `clip01_profile5_iteration0.npz` from
+`pickup_tracking_candidate01_physics_20261230` passes the current detailed audit
+(`pickup_original01_current_audit_20261230`): unsupported carry and required-hand
+contact both 1.0, final error 2.264 cm, unwanted penetration 0.646 mm. Its selected
+native playback was visually checked against the video; identical replay
+robustness is limited. Do not replace it with the failed whole-motion self-grip
+reinitialization.
+
+Clip02's local approach correction preserves the carry from frame120 onward.
+`pickup_measured02_approach_native_v3_20261230`, exact
+`clip02_profile5_iteration0.npz`, passes `pickup_measured02_approach_audit_v3_20261230`:
+unsupported carry/contact/near-reference fractions 1.0, final error 1.630 cm,
+unwanted penetration 0.675 mm and hand/object penetration 0.928 mm. Paired native
+reviews are local in `pickup_measured02_final_review_v2_20261230`; the synchronized
+three-panel playback and three-time sheets preserve tabletop grasp and carry
+toward the body. Neither result alone unlocks the all-six training gate.
+
+Clip03's stabilized fingers still drop the bottle. FK inspection attributes an
+8.6 cm wrist deviation near8.2s to collision avoidance, despite a rigid-grip
+target. `restore_loaded_grasp.py` exposes the pelvis/thumb obstruction without
+collision penalties; the arm alone retains about2cm position/reach error.
+`pickup_supported_grip03_workers_v2_20261230` tests the supported-body hierarchy
+against the requested wrist geometry. The opposition-only control sweep failed.
+
+Clip04's successful one-off `six_plus_opposition` case includes a tiny inactive
+left opposition correction, so the materializer correctly refused to claim the
+inactive hand stayed unchanged. Eight active-hand-only replays in
+`pickup_active_opposition04_native_20261230` did not complete the task; no result
+was promoted.
+
+Clip05's stronger six-axis hook briefly lifts about0.62m but drops the crate.
+The native-patch fit reconfigures its loaded fingers. A bounded grasp-posture
+lock is being tested in `pickup_locked_grip05_workers_v3_20261230`; predecessor
+attempts exposed causal IK bound propagation/interior-start bugs, now fixed.
+No policy action dimension or reward was changed.
+
+Clip06's supported body profile plus separately refitted release is nominally
+collision-clear (`pickup_supported_release06_workers_v4_20261230`). Its fresh
+native replay `pickup_supported_release06_native_20261230` has one full task
+case, profile3: carry unsupported0.925/contact0.893, stable supported finish,
+final4.07cm. However the detailed audit still fails on8.61mm unwanted and20.32mm
+hand/object penetration. Paired review is `pickup_supported_release06_review_20261230`.
+This is not an approved pickup. All raw traces and failed attempts remain.

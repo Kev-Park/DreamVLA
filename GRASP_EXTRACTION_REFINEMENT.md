@@ -69,6 +69,39 @@ coherent body placement correction or supported crouch can be proposed. Preserve
 world scene/object references, explicitly record root displacement, solve planted
 foot support and audit the complete motion. Do not independently shift each pose.
 
+During a rigid-object carry, preserve a demonstrated loaded finger posture and
+object-relative wrist frame unless the video actually requires regrasping. A
+collision optimizer can otherwise obtain a clean geometric result by opening
+the fingers or moving the wrist away from the object. Record wrist-target error
+throughout the carry and inspect its peaks beside the video. A soft target is
+not an enforced grasp. Restore the requested wrist without collision penalties
+as an explicitly failed diagnostic when necessary: this exposes the body
+obstruction that the arm-only solve was hiding. The supported-body layer can
+then clear that obstruction while planted-foot IK and arm IK preserve the grip.
+Audit the actual resulting pose; the hypothetical gripper placement used by the
+screening query is never installed in native physics.
+
+Apply temporal bounds in both directions before causal IK. A narrow loaded
+grasp bound implies an earlier approach envelope under the same joint-speed
+limits. Propagate that envelope backward rather than discovering an unreachable
+one-frame transition after fitting the preceding poses. Reject conflicting
+joint/posture/rate bounds explicitly. Do not enlarge physical limits or add an
+absolute interior epsilon that can invert a narrow feasible interval.
+
+When a constant placement correction breaks a floor reach, use a smooth,
+localized root correction around attributed blocking contacts. Include the
+planted-leg response while choosing its direction: moving the pelvis also moves
+the knees. Preserve source placement outside that support interval and report
+foot drift, root displacement, speed and acceleration. Refit a later release
+against this new body reference, preserving acquisition and carry exactly.
+
+Opening and withdrawal have different actuator constraints. Keep the wrist
+stationary relative to the supported object while reaching a swept-clear hand
+aperture, then follow the observed withdrawal route. Time a smooth aperture
+change using the real finger velocity limit; do not require fully straight
+fingers if a smaller clear aperture suffices. Attribute any timing adaptation
+relative to the source annotations and verify the departure visually.
+
 Reject worsening optimizer steps. Audit intermediate interpolation independently,
 including newly discovered unsafe times, rather than accepting convergence as
 proof. Keep rejected drafts, parentage and the reason for each change.
@@ -163,6 +196,13 @@ and object. It tests manipulation under ideal body tracking, **not free-body
 balance, a trained policy, or real-robot executability**. Preserve that limitation
 in every report. Any missing native collision shapes also remain explicit:
 absence of measured force does not prove visual nonintersection.
+
+Distinguish feasible-trial evidence from repeatability. Preserve all identical
+replays and report failures as well as a passing case. A selected successful
+trace does not establish a robust policy or deterministic simulation. Diagnose
+acquisition, retention, clearance and supported release separately rather than
+ranking every failure solely by mean object error, which can prefer a motion
+that never lifts the object.
 
 ## Promotion evidence and outputs
 
