@@ -111,7 +111,9 @@ def main():
     arrays['finger_loaded_motor_offset_fraction']=loaded_strength
     steady=np.flatnonzero((loaded_strength[1:-1]==1.)&(loaded_strength[:-2]==1.)&(loaded_strength[2:]==1.))+1
     assert len(steady)>3
-    np.testing.assert_allclose(arrays['finger_joint_positions'][np.ix_(steady,np.flatnonzero(active))],np.tile(static_command[active],(len(steady),1)),atol=1e-10)
+    # Native samples are float32. Subtracting their measured physical posture
+    # and adding it back in float64 can differ by one float32 ulp.
+    np.testing.assert_allclose(arrays['finger_joint_positions'][np.ix_(steady,np.flatnonzero(active))],np.tile(static_command[active],(len(steady),1)),atol=1e-7,rtol=0.)
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';outrefs.mkdir();new=copy.deepcopy(manifest)
     for c in new['clips']:
         dest=outrefs/c['reference']

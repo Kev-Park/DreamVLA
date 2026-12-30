@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation,Slerp
 from .reference_diagnostics import RegisteredModel,digest
-from .grasp_approach import open_preshape,project_workspace
+from .grasp_approach import open_preshape,project_workspace,project_release
 from .stance_lock import audit
 
 
@@ -124,6 +124,9 @@ def main():
             adjustment=Slerp([0.,1.],Rotation.from_matrix(np.array([np.eye(3),neutral_B@endpointB.T])))(u).as_matrix()
             rotation[depart:]=adjustment@routeB
             position[finish:]=neutral_p;rotation[finish:]=neutral_B
+            opening=smooth((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9))
+            position[opening_start:departure]+=opening[opening_start:departure,None]*pregrasp_offset[opening_start:departure]
+            position[departure:]+=(1-u[:,None])*pregrasp_offset[departure:]
         arrays[side+'_position_world']=position;arrays[side+'_rotation_world']=rotation
         selected=[7+j for j,n in enumerate(names) if n.startswith(side+'_') and any(k in n for k in ['shoulder','elbow','wrist'])]
         guess[:,selected]=(1-alpha[:,None])*Q[:,selected]+alpha[:,None]*held[selected]
@@ -152,13 +155,15 @@ def main():
         arrays[side+'_workspace_initialization_world']=reachable
         arrays[side+'_position_world']=reachable
         projection[side]['application']='Open-hand approach clearance before wrist arrival only. Loaded grasp targets are bitwise unchanged; this is not an arm-reach projection.'
+        if release:
+            arrays[side+'_position_world'],projection[side]['release']=project_release(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,opening_start,departure)
     arrays.update(time=clock,finger_physical_target=physical,finger_command_proposal=command,initial_joint_guess=guess[:,7:])
     if release:
         u=smooth((clock-clock[opening_start])/max(clock[returned]-clock[opening_start],1e-9))
         arrays['body_posture_target']=(1-u[:,None])*Q[:,7:]+u[:,None]*neutral[:,7:]
     file=a.output/'targets.npz';np.savez(file,**arrays)
     metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=digest(a.search/'report.json'),native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,native_grip_wrist_offset_world_m=grip_offsets,wrist_arrival_frame=arrival,grasp_frame=start,annotated_grasp_frame=annotated_start,closure_duration_s=float(duration),contact_release_evidence=release,grasp_hypothesis_only=True,full_pickup_validated=False,dense_prior='Previously reviewed robot reference; raw JOSH/Holosoma supplies reviewed neutral arm return when explicit release evidence is present')
-    metadata['wrist_offset_application']='Pregrasp insertion only; fades to zero during closure. Original object-relative closed grip is preserved.'
+    metadata['wrist_offset_application']='Pregrasp insertion fades to zero during closure, reverses during supported opening, and joins a cleared withdrawal. Original object-relative closed grip is preserved.'
     (a.output/'targets.json').write_text(json.dumps(metadata,indent=2));refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
     for c in new['clips']:
         (refs/c['reference']).symlink_to((a.references/c['reference']).resolve())

@@ -72,3 +72,56 @@ def project_workspace(model,held,held_object,names,side,position,rotation,finger
             if gap(i,shift[i])>=.001:break
             shift[i]+=.001
     return position+shift[:,None]*directions,dict(maximum_workspace_correction_m=float(shift.max()),corrected_frames=int((shift>1e-6).sum()),method='Conservative radial signed-distance projection of the dense retargeting prior; swept-aperture preshape. No object trajectory changes.')
+
+
+def project_release(model,held,held_object,names,side,position,rotation,finger,objects,opening,departure):
+    """Clear the changing aperture and observed withdrawal in object space.
+
+    This is a wrist target proposal, not an IK or native-physics certificate.
+    Keep the loaded prefix fixed. Permit the screened contact tolerance while
+    opening, then require an open-hand gap. Preserve the dense observed route
+    except for the smallest sampled outward displacement that clears the prop.
+    """
+    model.pose(held,held_object,names,collisions=False)
+    wrist=model.m.body(side+'_wrist_yaw_link').id
+    origin=model.R@model.d.xpos[wrist]+model.t
+    basis=model.R@model.d.xmat[wrist].reshape(3,3)
+    hand=np.concatenate(list(model.hands[side].values()))
+    direction=position-objects[:,:3]
+    direction/=np.maximum(np.linalg.norm(direction,axis=1,keepdims=True),1e-9)
+    shift=np.zeros(len(position));minimum=[]
+    def gap(i,delta):
+        p=position[i]+delta*direction[i];relative=rotation[i].T
+        ghost=np.r_[origin+basis@relative@(objects[i,:3]-p),(Rotation.from_matrix(basis@relative)*Rotation.from_quat(objects[i,[4,5,6,3]])).as_quat()[[3,0,1,2]]]
+        q=held.copy();q[36:]=finger[i];model.pose(q,ghost,names,collisions=False)
+        return model.gaps(hand)['gap_m']
+    for i in range(opening,len(position)):
+        u=np.clip((i-opening)/max(departure-opening,1),0,1);u=u*u*u*(10+u*(-15+6*u))
+        margin=-.0025+.004*u
+        if gap(i,0)>=margin:continue
+        safe=.20
+        if gap(i,safe)<margin:raise ValueError('No bounded collision-free release workspace')
+        # Scan inward from a safe exterior; do not assume a hollow prop has a
+        # globally monotone signed distance along the ray.
+        for delta in np.linspace(.20,0,41)[1:]:
+            if gap(i,delta)<margin:
+                lo,hi=delta,safe
+                for _ in range(10):
+                    mid=(lo+hi)/2
+                    if gap(i,mid)>=margin:hi=mid
+                    else:lo=mid
+                shift[i]=hi;break
+            safe=delta
+    shift[opening:]=gaussian_filter1d(maximum_filter1d(shift[opening:],5),1.)
+    # A smooth conservative envelope can overshoot the loaded boundary. Keep
+    # it exact and check rather than silently perturbing the prior carry.
+    shift[opening]=0.
+    for i in range(opening+1,len(position)):
+        u=np.clip((i-opening)/max(departure-opening,1),0,1);u=u*u*u*(10+u*(-15+6*u))
+        margin=-.0025+.004*u
+        while gap(i,shift[i])<margin and shift[i]<.201:shift[i]+=.0005
+        if shift[i]>.20:raise ValueError('Release projection exceeded its 20cm bound')
+        minimum.append(gap(i,shift[i]))
+    result=position+shift[:,None]*direction
+    np.testing.assert_array_equal(result[:opening+1],position[:opening+1])
+    return result,dict(method=project_release.__doc__,maximum_workspace_correction_m=float(shift.max()),corrected_frames=int((shift>1e-6).sum()),opening_frame=opening,fully_open_frame=departure,minimum_sampled_gap_after_open_m=float(min(gap(i,shift[i]) for i in range(departure,len(position)))),requires_arm_ik_collision_and_native_validation=True)
