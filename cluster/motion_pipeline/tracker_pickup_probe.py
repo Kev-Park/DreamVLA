@@ -1,0 +1,126 @@
+"""Full approach/lift diagnostic with dynamic hands/object and native scene.
+
+The root and 29 body joints follow the candidate exactly. Fingers retain native
+PD actuation and the object is initialized once, then freely simulated. This
+tests manipulation under ideal body tracking, not robot balance or a policy.
+No temporary supports, collider exclusions or object attachments are installed.
+"""
+import argparse, hashlib, json, os, time, traceback
+from pathlib import Path
+from isaaclab.app import AppLauncher
+
+p=argparse.ArgumentParser(description=__doc__)
+p.add_argument('--assets',type=Path,required=True)
+p.add_argument('--output',type=Path,required=True)
+AppLauncher.add_app_launcher_args(p)
+a=p.parse_args();a.assets=a.assets.resolve();os.environ['HS_RECONSTRUCTION_ASSETS']=str(a.assets)
+doc=json.loads(a.assets.read_text());settings=doc['pickup_probe'];count=len(settings['profiles'])
+assert count>0 and count<=8
+nenv=6*count;a.output.mkdir(parents=True,exist_ok=False)
+def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+r=dict(complete=False,started=time.time(),protocol='full_trajectory_dynamic_object_pickup_v1',
+       purpose=__doc__,assets_path=str(a.assets),assets_sha256=sha(a.assets),
+       object_pose_writes_after_initialization=0,artificial_support=False,
+       disabled_colliders=[],body_prescribed=True,policy_evaluated=False,
+       training_gate_passed=False,profiles=settings['profiles'],cases=[])
+def save():(a.output/'report.json').write_text(json.dumps(r,indent=2,allow_nan=False))
+save();app=AppLauncher(a).app;env=None
+try:
+ import torch,numpy as np,gymnasium as gym,isaaclab_tasks
+ from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
+ from vla_sonic.physics_overrides import apply_sonic_physics_overrides,apply_hand_gain_override
+ from vla_sonic.robot_29dof import apply_29dof_waist_override
+ from vla_sonic.digit_control import FINGER_NAMES,closure_residual_targets
+ import isaaclab.utils.math as math_utils
+ from isaaclab.sensors import ContactSensorCfg
+ cfg=parse_env_cfg('Isaac-Motion-Tracking-Reconstruction-v0',device=a.device,num_envs=nenv)
+ cfg.seed=0;apply_sonic_physics_overrides(cfg);apply_hand_gain_override(cfg);apply_29dof_waist_override(cfg)
+ # One sensed rigid object against individual hand bodies: supported one-to-many
+ # contact filtering, rather than an ambiguous multi-body net-force sum.
+ parts=[f'{s}_hand_{d}_{j}_link' for s in ['left','right'] for d,n in [('thumb',3),('index',2),('middle',2)] for j in range(n)]
+ cfg.scene.object.spawn.activate_contact_sensors=True
+ cfg.scene.pickup_object_contacts=ContactSensorCfg(prim_path='{ENV_REGEX_NS}/Object',update_period=0.,history_length=1,
+     filter_prim_paths_expr=['{ENV_REGEX_NS}/Robot/'+name for name in parts])
+ env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped
+ robot,obj=env.scene['robot'],env.scene['object'];env.reset()
+ body_names=list(env.motion_lib.joint_names);names=body_names+list(FINGER_NAMES)
+ body=torch.tensor([robot.joint_names.index(n) for n in body_names],device=env.device)
+ fingers=torch.tensor([robot.joint_names.index(n) for n in FINGER_NAMES],device=env.device)
+ allidx=torch.cat([body,fingers]);lower=robot.data.soft_joint_pos_limits[:,fingers,0];upper=robot.data.soft_joint_pos_limits[:,fingers,1]
+ manifest=env.motion_lib.manifest;assignment=env.motion_ids.cpu().numpy()
+ groups=[np.flatnonzero(assignment==i) for i in range(6)];assert all(len(g)==count for g in groups)
+ profiles=[]
+ for i in range(nenv):
+  clip=int(assignment[i]);slot=int(np.flatnonzero(groups[clip]==i)[0]);profile=settings['profiles'][slot]
+  values=profile.get('per_clip',{}).get(manifest['clips'][clip]['clip'],profile.get('parameters',[0.]*8))
+  assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=profile.get('ramp',False),time_offset_s=profile.get('time_offset_s',0.)))
+ offset=torch.tensor([v['parameters'][:6] for v in profiles],device=env.device)
+ opposition=torch.tensor([v['parameters'][6:] for v in profiles],device=env.device)
+ ramp=torch.tensor([v['ramp'] for v in profiles],device=env.device)
+ starts=torch.tensor([manifest['clips'][i]['contact_interval'][0]/30 for i in assignment],device=env.device)
+ starts+=torch.tensor([v['time_offset_s'] for v in profiles],device=env.device)
+ lengths=torch.tensor([manifest['clips'][i]['last_timestamp_s'] for i in assignment],device=env.device)
+ sensor=env.scene['pickup_object_contacts'];dt=env.physics_dt;frames=[]
+ r.update(joint_names=names,contact_filter_bodies=parts,reference_manifest_sha256=sha(Path(doc['reference_dir'])/'manifest.json'),
+          physics_dt_s=dt,finger_gains={k:getattr(robot.data,k)[:,fingers].cpu().tolist() for k in ['joint_stiffness','joint_damping','joint_effort_limits']},
+          gravity=list(cfg.sim.gravity),scene_collisions='Unmodified production scene and robot',
+          raw_states_rate_hz=1/dt)
+ save();maximum=int(np.ceil((float(lengths.max())+.75)/dt))
+ # No env.step/reset inside replay: episode termination cannot reset the object.
+ for step in range(maximum+1):
+  stamp=step*dt;clock=torch.minimum(torch.full((nenv,),stamp,device=env.device),lengths)
+  state=env.motion_lib.get_motion_state(env.motion_ids,clock)
+  later=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+dt,lengths))
+  u=torch.clamp((clock-(starts-.65))/.65,0.,1.);blend=u*u*u*(10+u*(-15+6*u));blend=torch.where(ramp,blend,torch.ones_like(blend))
+  ref=state['finger_pos'].clone();ref[:,0]+=opposition[:,0]*blend;ref[:,7]+=opposition[:,1]*blend
+  correction=torch.atanh(torch.clamp(offset*blend[:,None]/.25,-.999,.999))
+  target=closure_residual_targets(ref,correction,lower,upper)
+  forces=sensor.data.force_matrix_w
+  if forces is None:raise ValueError('Missing object-to-hand force filter; cannot establish pickup contact evidence')
+  frames.append(dict(time=stamp,
+    qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1).cpu().numpy(),
+    object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),
+    object_velocity= obj.data.root_state_w[:,7:].cpu().numpy(),reference_object=state['object_poses'].cpu().numpy(),
+    finger_target=target.cpu().numpy(),finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy(),
+    object_hand_force=forces.squeeze(1).cpu().numpy()))
+  if step==maximum:break
+  pose=torch.cat([state['root_pos']+env.scene.env_origins,state['root_rot']],dim=-1)
+  linear=(later['root_pos']-state['root_pos'])/dt
+  angular=math_utils.axis_angle_from_quat(math_utils.quat_mul(later['root_rot'],math_utils.quat_conjugate(state['root_rot'])))/dt
+  robot.write_root_pose_to_sim(pose);robot.write_root_velocity_to_sim(torch.cat([linear,angular],dim=-1))
+  robot.write_joint_state_to_sim(state['dof_pos'],(later['dof_pos']-state['dof_pos'])/dt,joint_ids=body)
+  robot.set_joint_position_target(state['dof_pos'],joint_ids=body);robot.set_joint_position_target(target,joint_ids=fingers)
+  env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
+  if step%400==0:print('PICKUP_PROGRESS',step,maximum,flush=True)
+ for eid,profile in enumerate(profiles):
+  c=manifest['clips'][int(assignment[eid])];keep=np.array([v['time']<=c['last_timestamp_s']+.7 for v in frames])
+  data={key:np.stack([v[key][eid] for v in frames])[keep] for key in frames[0] if key!='time'}
+  data['time']=np.array([v['time'] for v in frames])[keep];data['joint_names']=np.array(names)
+  path=a.output/f"{c['clip']}_profile{int(np.flatnonzero(groups[int(assignment[eid])]==eid)[0])}.npz";np.savez(path,**data)
+  actual=data['object_pose_wxyz'];expected=data['reference_object'];delta=actual[:,:3]-expected[:,:3]
+  reference_lift=expected[:,2]-expected[0,2];liftmask=reference_lift>.04
+  angle=2*np.arccos(np.clip(abs((actual[:,3:]*expected[:,3:]).sum(-1)),0.,1.))
+  forces=np.linalg.norm(data['object_hand_force'],axis=-1)
+  force_by_hand={side:forces[:,[j for j,n in enumerate(parts) if n.startswith(side+'_')]].sum(-1) for side in c['active_hands']}
+  contact=np.logical_and.reduce([v>.1 for v in force_by_hand.values()])
+  row=dict(clip=c['clip'],env_id=eid,profile=profile,data=path.name,data_sha256=sha(path),
+    maximum_object_lift_m=float(actual[:,2].max()-actual[0,2]),reference_lift_m=float(reference_lift.max()),
+    lift_frames=int(liftmask.sum()),mean_error_during_lift_m=float(np.linalg.norm(delta[liftmask],axis=-1).mean()) if liftmask.any() else None,
+    close_to_reference_during_lift_fraction=float((np.linalg.norm(delta[liftmask],axis=-1)<.05).mean()) if liftmask.any() else None,
+    mean_orientation_error_during_lift_rad=float(angle[liftmask].mean()) if liftmask.any() else None,
+    both_required_hands_contact_fraction_during_lift=float(contact[liftmask].mean()) if liftmask.any() else None,
+    peak_object_contact_force_N={side:float(v.max()) for side,v in force_by_hand.items()},
+    final_object_error_m=float(np.linalg.norm(delta[-1])),reference_sha256=c['reference_sha256'],
+    object_asset_sha256=sha(doc['clips'][int(assignment[eid])]['object']),room_asset_sha256=sha(doc['clips'][int(assignment[eid])]['room']),
+    numeric_pickup_screen_only=False,training_gate_passed=False)
+  # A diagnostic screen, never the sole promotion criterion. Offline geometry,
+  # native support/contact evidence and the video comparison are still required.
+  row['numeric_pickup_screen_only']=bool(row['reference_lift_m']>.04 and row['maximum_object_lift_m']>=.8*row['reference_lift_m'] and
+    row['close_to_reference_during_lift_fraction']>=.8 and row['both_required_hands_contact_fraction_during_lift']>=.8)
+  r['cases'].append(row);save();print('PICKUP_CASE',json.dumps(row),flush=True)
+ r.update(complete=True,finished=time.time());save()
+except BaseException:
+ r['error']=traceback.format_exc();save();print(r['error'],flush=True);raise
+finally:
+ if env is not None:env.close()
+ app.close()
