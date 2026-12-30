@@ -1,0 +1,61 @@
+"""Sparse sequential-QP restoration for a stalled local correction window.
+
+Joint/rate/boundary constraints stay hard. Linearized geometry uses temporary
+nonnegative restoration slack, never a clearance certificate. Re-evaluate exact
+geometry after every step and retain the independent complete-trajectory audit.
+"""
+import numpy as np
+import scipy.sparse as sp
+import osqp
+
+
+def project(P,Q,center,radius):
+    first=max(getattr(P,'edit_first_frame',0),center-radius+1)
+    last=min(getattr(P,'edit_last_frame',len(Q)-1)+1,center+radius+1);n=last-first;k=P.k;size=n*k
+    seed=Q[first:last,P.indices].ravel().copy();weights=np.tile(np.where(P.active_variables,np.where(P.fingers,.3,1.),10.),n)
+    D=sp.kron(sp.diags([-np.ones(n-1),np.ones(n-1)],[0,1],shape=(n-1,n)),sp.eye(k),format='csc')
+    scale=np.tile(P.velocity_limit/30,n-1);base=D@seed
+    identity=sp.eye(size,format='csc');linear=[identity,D];lower=[np.maximum(P.low[first:last].ravel()-seed,-.12),-scale-base];upper=[np.minimum(P.high[first:last].ravel()-seed,.12),scale-base]
+    for row,neighbor in [(0,first-1),(n-1,last)]:
+        if not 0<=neighbor<len(Q):continue
+        E=identity[row*k:(row+1)*k];baseline=seed[row*k:(row+1)*k];width=P.velocity_limit/30
+        linear.append(E);lower.append(Q[neighbor,P.indices]-width-baseline);upper.append(Q[neighbor,P.indices]+width-baseline)
+    linear=sp.vstack(linear,format='csc');lower=np.concatenate(lower);upper=np.concatenate(upper)
+    locations=[(i,0.) for i in range(first,last)]
+    locations.extend((i,u) for i in range(max(0,first-1),min(len(Q)-1,last)) for u in [.25,.5,.75])
+    locations.extend((i,u) for i,u in getattr(P,'critical_locations',set()) if max(0,first-1)<=i<min(len(Q)-1,last))
+    locations=sorted(set(locations));pairs=P.nearby_pairs(Q,locations)
+    def make(v):
+        T=Q.copy();T[first:last,P.indices]=(seed+v).reshape(n,k);return T
+    def gaps(v):return P.gap_rows(make(v),locations,pairs,first,last)
+    def violations(v):
+        g=gaps(v);lv=linear@v
+        return max(0.,float(-g.min(initial=1.))/100),max(0.,float((lower-lv).max(initial=0.)),float((lv-upper).max(initial=0.)))
+    H=sp.diags(weights,format='csc')+.2*D.T@D;gradient=.2*D.T@base
+    def rank(value):return max(0.,value[1]-2e-6),value[0]
+    v=np.zeros(size);initial=violations(v);best=v.copy();score=rank(initial);history=[];trust=.12
+    for iteration in range(18):
+        T=make(v);g=gaps(v);J=sp.csc_matrix(P.gap_rows(T,locations,pairs,first,last,True));m=len(g)
+        A=sp.vstack([sp.hstack([linear,sp.csc_matrix((linear.shape[0],m))]),sp.hstack([J,sp.eye(m)]),sp.hstack([sp.csc_matrix((m,size)),sp.eye(m)]),sp.hstack([identity,sp.csc_matrix((size,m))])],format='csc')
+        lo=np.r_[lower,J@v-g,np.zeros(m),v-trust];hi=np.r_[upper,np.full(m,np.inf),np.full(m,np.inf),v+trust]
+        solver=osqp.OSQP();solver.setup(P=sp.block_diag([H,sp.eye(m)*1e-6],format='csc'),q=np.r_[gradient,np.full(m,1000.)],A=A,l=lo,u=hi,verbose=False,eps_abs=1e-6,eps_rel=1e-6,max_iter=12000,polishing=True)
+        fit=solver.solve();entry=dict(iteration=iteration,status=fit.info.status,trust_rad=trust)
+        if fit.x is None or fit.info.status_val not in (1,2):history.append(entry);break
+        proposal=fit.x[:size];chosen=None;before=violations(v)
+        for alpha in [1.,.5,.25,.125]:
+            trial=v+alpha*(proposal-v);after=violations(trial)
+            # First restore hard feasibility, then reduce exact penetration.
+            if after[1]<=max(2e-6,before[1]) and (after[0]<before[0]-1e-8 or (after[0]<=before[0]+1e-8 and after[1]<before[1]-1e-8)):
+                chosen=(trial,after,alpha);break
+        entry.update(before=before,accepted=chosen is not None)
+        if chosen:
+            v,after,alpha=chosen;entry.update(after=after,alpha=alpha)
+            if rank(after)<score:best,score=v.copy(),rank(after)
+            if after[0]<=1e-8 and after[1]<=2e-6:history.append(entry);break
+        else:
+            trust*=.5
+        history.append(entry)
+        if trust<.003:break
+    after=violations(best);accepted=after[1]<=max(2e-6,initial[1]) and after[0]<initial[0]-1e-8
+    if accepted:Q[first:last,P.indices]=(seed+best).reshape(n,k)
+    return dict(first=first,last=last,parameterization='Sparse full-window sequential QP with exact-geometry filter',variables=size,nearby_pairs=len(pairs),accepted=bool(accepted),before=initial,after=after,restoration_slack_never_approval=True,iterations=history)

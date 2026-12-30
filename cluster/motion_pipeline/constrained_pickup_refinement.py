@@ -140,6 +140,9 @@ class ConstrainedPickupProblem(ContactProblem):
         return dict(frame=i,converged=bool(fit.success),accepted=accepted,iterations=int(fit.nit),minimum_constraint=after)
 
     def project_window(self,Q,center,radius=4):
+        if radius>=8:
+            from .sparse_window_projection import project
+            return project(self,Q,center,radius)
         from .smooth_window_projection import project
         return project(self,Q,center,radius)
 

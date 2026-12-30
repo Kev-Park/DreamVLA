@@ -26,5 +26,14 @@ class TargetedProblem(ConstrainedPickupProblem):
         history.append(dict(edited_interval_frames=[self.edit_first_frame,self.edit_last_frame],outside_interval_bitwise_unchanged=True,root_and_legs_unchanged=True))
         return Q,history
 
+    def global_refine(self,Q,history):
+        # Continuation must retain the same locked interval as a fresh solve.
+        before=Q.copy();self.add_dense(Q);self.add_collisions(Q)
+        for i in range(self.edit_first_frame,self.edit_last_frame+1):self.project_frame(Q,i)
+        Q=self.refine_windows(Q,history)
+        np.testing.assert_array_equal(Q[:self.edit_first_frame],before[:self.edit_first_frame])
+        np.testing.assert_array_equal(Q[self.edit_last_frame+1:],before[self.edit_last_frame+1:])
+        return Q
+
 
 if __name__=='__main__':main(TargetedProblem)
