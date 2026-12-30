@@ -70,9 +70,6 @@ def main():
     # The existing position drive has a zero velocity target. Its damping
     # otherwise produces approximately (kd/kp)*qdot of free-motion lag. Bake
     # the analytical compensation into the reference, not a new controller.
-    physical_velocity=np.gradient(arrays['finger_physical_joint_positions'],clock,axis=0)
-    feedforward=physical_velocity*(kd[0]/kp[0])[None,:]
-    arrays['finger_velocity_feedforward_rad']=feedforward
     # Static load compensation is inappropriate before the hand has entered
     # the grasp. First settle at the fitted physical pose on natural support,
     # then apply the separately tested pressure target without moving the object.
@@ -81,7 +78,19 @@ def main():
         lo,hi=[forward(x/30) for x in clip['contact_release_evidence']['finger_opening_interval_frames']]
         u=np.clip((clock-lo)/(hi-lo),0.,1.);strength*=1-u*u*u*(10+u*(-15+6*u))
     active=np.array([any(str(n).startswith(s+'_') for s in clip['active_hands']) for n in arrays['finger_joint_names']])
+    fitted_physical=arrays['finger_physical_joint_positions'].copy()
+    # The geometric fit may have used a small posture tolerance around the
+    # screened static grasp. Reusing its old preload at a changed posture is
+    # not the same motor command. Reconcile to the measured settled posture
+    # during the pressure ramp, so steady hold reproduces the tested command.
+    arrays['finger_physical_joint_positions'][:,active]=(1-strength[:,None])*fitted_physical[:,active]+strength[:,None]*static_physical[None,active]
+    physical_velocity=np.gradient(arrays['finger_physical_joint_positions'],clock,axis=0)
+    feedforward=physical_velocity*(kd[0]/kp[0])[None,:]
+    arrays['finger_velocity_feedforward_rad']=feedforward
     arrays['finger_joint_positions'][:,active]=arrays['finger_physical_joint_positions'][:,active]+feedforward[:,active]+strength[:,None]*preload[None,active]
+    steady=np.flatnonzero((strength[1:-1]==1.)&(strength[:-2]==1.)&(strength[2:]==1.))+1
+    assert len(steady)>3
+    np.testing.assert_allclose(arrays['finger_joint_positions'][np.ix_(steady,np.flatnonzero(active))],np.tile(static_command[active],(len(steady),1)),atol=1e-10)
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';outrefs.mkdir();new=copy.deepcopy(manifest)
     for c in new['clips']:
         dest=outrefs/c['reference']
@@ -97,6 +106,7 @@ def main():
         c['previous_motor_reference_export']=c['finger_motor_reference']
         c['finger_motor_reference']=dict(method=__doc__,source_static_data=str(static_file.resolve()),source_static_data_sha256=digest(static_file),command_minus_settled_physical_rad=preload.tolist(),preload_starts_at_motion_time_s=stop+.2*hold,preload_full_by_motion_time_s=restart-.1*hold,physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',six_axis_controls_baked_into_motor_reference=True,qualification_actor_residual=[0.]*6,requires_fresh_native_full_motion_test=True)
         c['finger_motor_reference']['velocity_feedforward']=dict(source_gain_report=str(static_report.resolve()),source_gain_report_sha256=digest(static_report),kd_over_kp_seconds=(kd[0]/kp[0]).tolist(),maximum_command_correction_rad=float(abs(feedforward).max()),method='Existing zero-velocity-target PD drive: add damping/stiffness times desired physical joint velocity to its position reference. No gain or control-law change; native clamp and effort/velocity limits remain authoritative.')
+        c['finger_motor_reference']['screened_posture_reconciliation']=dict(maximum_physical_posture_change_rad=float(abs(arrays['finger_physical_joint_positions']-fitted_physical).max()),steady_motor_command_matches_screened_static=True,steady_samples_checked=len(steady),method='Blend from fitted physical posture to its measured native settled grasp during preload. Steady virtual position targets equal the screened motor commands, rather than an untested preload rebase onto a changed finger posture.')
         for key in ['grasp_motion_targets','grasp_posture_lock','native_tracking_clearance']:
             if key in c:c.setdefault('superseded_timing_bound_specs',[]).append(dict(field=key,evidence=c.pop(key)))
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));bundle['reference_dir']=str(outrefs.resolve())
