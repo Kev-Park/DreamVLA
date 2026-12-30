@@ -165,7 +165,7 @@ def main():
             # A settled physical grip is a posture, not a sequence of fresh
             # finger IK solutions. Retain it during loaded transport while
             # allowing the existing small geometric correction envelope.
-            if report.get('search_complete') and not any(abs(v)>1e-9 for v in case['parameters'][6:8]):
+            if report.get('search_complete'):
                 loaded_end=(release['finger_opening_interval_frames'][0]-1) if release else end
                 c['grasp_posture_lock']=dict(joint_names=[n for n in names[29:] if any(n.startswith(s+'_') for s in c['active_hands'])],interval_frames=[start,loaded_end],from_grasp_targets=True,tolerance_rad=.02,evidence=dict(static_search_report_sha256=digest(a.search/'report.json'),physical_grip_data_sha256=digest(native),reason='Preserve the screened physical finger posture during load; approach and supported release stay independently editable'))
             if release:

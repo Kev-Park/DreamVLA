@@ -25,6 +25,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     low=np.r_[np.full(6,-.24),np.full(2,-.45)];high=np.r_[np.full(6,.24),np.full(2,.45)]
     means=np.tile(np.r_[np.full(6,.13),0.,0.],(6,1));std=np.tile(np.r_[np.full(6,.10),.24,.24],(6,1))
     document=json.loads(Path(os.environ['HS_RECONSTRUCTION_ASSETS']).read_text());settings=document.get('grasp_search_geometry');proposals=document.get('grasp_control_proposals')
+    robust=document.get('grasp_search_robustness')
     if proposals:
         assert [c['clip'] for c in proposals]==[c['clip'] for c in env.motion_lib.manifest['clips']]
         means=np.array([c['parameters'] for c in proposals],dtype=float);assert means.shape==(6,8)
@@ -50,6 +51,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
        search_limitations=['Prescribed body and isolated hand/object mechanics; no free-body policy success estimate.',
           'Reference thumb-opposition changes and closure profiles are diagnostic proposals only; production inputs/controller are unchanged.',
           'No arm/wrist geometry search in this control-space experiment.'])
+    if robust:
+        report['grasp_robustness_screen']=dict(method='Prescribed small six-dimensional wrist/body disturbance; freely simulated object must follow. Native gravity, finger gains and object properties unchanged. Isolated hypothesis screen, not a complete pickup.',translation_amplitude_m=[.015,.01,.01],rotation_amplitude_degrees=[8.,6.,8.],frequencies_hz=[.5,1.,1.5],shake_seconds=2.,settle_seconds=.5)
     def save(): (output/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
     if planner:
         report.update(search_geometry=planner.provenance,parent_search_report=settings['parent_report'],baseline_definition='Prior digit-search controls with settled-grasp registration, zero wrist perturbation.',
@@ -103,8 +106,28 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         support=env.scene['grip_support'];support.write_root_pose_to_sim(support_pose)
         support.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
         env.sim.forward();env.scene.update(dt=dt)
-        frames=[];withdrawn=False
-        for step in range(int(round((2.+preload)/dt))+1):
+        frames=[];withdrawn=False;duration=(2.5 if robust else 2.)+preload
+        if robust:
+            from scipy.spatial.transform import Rotation
+            from isaaclab.utils.math import quat_mul
+            time_grid=np.arange(int(round(duration/dt))+1)*dt-preload
+            phase=np.clip(time_grid,0.,2.);wave=np.sin(2*np.pi*phase[:,None]*np.array([.5,1.,1.5]))
+            u=np.clip(phase/.3,0.,1.);wave*= (u*u*u*(10+u*(-15+6*u)))[:,None]
+            rotation=Rotation.from_euler('xyz',wave*np.deg2rad([8.,6.,8.]));shift=wave*np.array([.015,.01,.01])
+            T=torch.as_tensor(rotation.as_matrix(),device=device,dtype=fixed_root.dtype)
+            quat=torch.as_tensor(rotation.as_quat()[:,[3,0,1,2]],device=device,dtype=fixed_root.dtype)
+            offset=torch.as_tensor(shift,device=device,dtype=fixed_root.dtype)
+            centers=object_initial[:,:3]
+            root_position=centers[None]+torch.einsum('tij,nj->tni',T,fixed_root[:,:3]-centers)+offset[:,None]
+            root_rotation=quat_mul(quat[:,None,:].expand(-1,n,-1).reshape(-1,4),fixed_root[None,:,3:].expand(len(quat),-1,-1).reshape(-1,4)).reshape(-1,n,4)
+            roots=torch.cat([root_position,root_rotation],dim=-1)
+            linear=torch.gradient(root_position,spacing=dt,dim=0)[0]
+            angular=np.zeros((len(rotation),3));angular[:-1]=(rotation[1:]*rotation[:-1].inv()).as_rotvec()/dt;angular[-1]=angular[-2]
+            velocities=torch.cat([linear,torch.as_tensor(angular,device=device,dtype=fixed_root.dtype)[:,None].expand(-1,n,-1)],dim=-1)
+            expected_position=centers[None]+offset[:,None]
+            expected_rotation=quat_mul(quat[:,None,:].expand(-1,n,-1).reshape(-1,4),object_initial[None,:,3:].expand(len(quat),-1,-1).reshape(-1,4)).reshape(-1,n,4)
+            expected_motion=torch.cat([expected_position-env.scene.env_origins[None],expected_rotation],dim=-1).cpu().numpy()
+        for step in range(int(round(duration/dt))+1):
             stamp=step*dt-preload
             if stamp>=-dt/2 and not withdrawn:
                 away=support_pose.clone();away[:,2]-=2.;support.write_root_pose_to_sim(away);withdrawn=True
@@ -112,23 +135,23 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                 frames.append(dict(time=stamp,
                     qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1).cpu().numpy(),
                     object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),
-                    finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy()))
-            if step==int(round((2.+preload)/dt)):break
-            robot.write_root_pose_to_sim(fixed_root);robot.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
+                    finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy(),expected_object=(expected_motion[step] if robust else initial['object_poses'].cpu().numpy())))
+            if step==int(round(duration/dt)):break
+            robot.write_root_pose_to_sim(roots[step] if robust else fixed_root);robot.write_root_velocity_to_sim(velocities[step] if robust else torch.zeros((n,6),device=device))
             robot.write_joint_state_to_sim(episode_body,torch.zeros_like(episode_body),joint_ids=body)
             robot.set_joint_position_target(episode_body,joint_ids=body);robot.set_joint_position_target(targets,joint_ids=fingers)
             env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
         times=np.array([f['time'] for f in frames]);poses=np.stack([f['object_pose_wxyz'] for f in frames]);qposes=np.stack([f['qpos'] for f in frames]);torques=np.stack([f['finger_torque'] for f in frames])
-        free=times>=.2;expected=initial['object_poses'].cpu().numpy()
-        error=np.linalg.norm(poses[:,:,:3]-expected[None,:,:3],axis=-1)
-        angle=2*np.arccos(np.clip(abs((poses[:,:,3:]*expected[None,:,3:]).sum(-1)),0.,1.))
-        drop=np.maximum(0.,expected[:,2]-poses[free,:,2].min(0))
-        score=error[free].mean(0)+2*drop+.03*angle[free].mean(0)
+        free=times>=.2;expected=np.stack([f['expected_object'] for f in frames])
+        error=np.linalg.norm(poses[:,:,:3]-expected[:,:,:3],axis=-1)
+        angle=2*np.arccos(np.clip(abs((poses[:,:,3:]*expected[:,:,3:]).sum(-1)),0.,1.))
+        drop=np.maximum(0.,(expected[free,:,2]-poses[free,:,2]).max(0))
+        score=error[free].mean(0)+2*drop+(.1 if robust else .03)*angle[free].mean(0)
         # Retention alone can reward a grip that tunnels through a thin rail.
         # Screen sampled settled native poses against the calibrated hand/object
         # geometry. Final full-motion validation remains much denser and retains
         # every room/body collider; this is only an isolated hypothesis screen.
-        hand_depth=np.zeros(n);sample=np.unique(np.linspace(np.flatnonzero(free)[0],len(times)-1,10,dtype=int))
+        hand_depth=np.zeros(n);self_depth=np.zeros(n);sample=np.unique(np.linspace(np.flatnonzero(free)[0],len(times)-1,10,dtype=int))
         for clip,ids in enumerate(groups):
             model=collision_models[clip]
             for eid in ids:
@@ -136,7 +159,9 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     model.pose(qposes[frame,eid],poses[frame,eid],names)
                     hits=[h['depth_m'] for h in model.collisions() if h['category']=='object_robot' and any('_hand_' in b or b.endswith('_wrist_yaw_link') for b in h['bodies'])]
                     hand_depth[eid]=max(hand_depth[eid],max(hits,default=0.))
+                    self_depth[eid]=max(self_depth[eid],max([h['depth_m'] for h in model.collisions() if h['category']=='robot_robot' and any('_hand_' in b for b in h['bodies'])],default=0.))
         score+=100*np.maximum(hand_depth-.003,0.)
+        if robust:score+=100*np.maximum(self_depth-.001,0.)
         if geometry:score+=np.array([0. if g['valid'] else 1000.+g['initial_penetration_m']*1000 for g in geometry])
         for clip,ids in enumerate(groups):
             ordered=ids[np.argsort(score[ids])];elite=profiles[ordered[:3]]
@@ -145,8 +170,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                 row=dict(clip=env.motion_lib.manifest['clips'][clip]['clip'],round=iteration,env_id=int(eid),parameters=profiles[eid].tolist(),parameter_units=['rad']*8+(['m']*3+['rad'] if planner else [])+(['index'] if planner is not None and planner.pools is not None else []),cost=float(score[eid]),
                     maximum_object_drop_m=float(drop[eid]),mean_object_error_m=float(error[free,eid].mean()),maximum_object_error_m=float(error[free,eid].max()),mean_orientation_error_rad=float(angle[free,eid].mean()),
                     peak_finger_torque_Nm=float(abs(torques[:,eid]).max()),
-                    maximum_sampled_loaded_hand_penetration_m=float(hand_depth[eid]),hand_geometry_screen_passed=bool(hand_depth[eid]<=.003),hand_geometry_screen_scope='Ten settled native pose samples; not a continuous contact or full-motion certificate',
-                    retained_fraction=float(((error[free,eid]<.015)&(angle[free,eid]<.25)).mean()))
+                    maximum_sampled_loaded_hand_penetration_m=float(hand_depth[eid]),maximum_sampled_hand_self_penetration_m=float(self_depth[eid]),hand_geometry_screen_passed=bool(hand_depth[eid]<=.003 and (not robust or self_depth[eid]<=.001)),hand_geometry_screen_scope='Ten native pose samples including disturbance when enabled; not a continuous contact or full-motion certificate',
+                    retained_fraction=float(((error[free,eid]<(.01 if robust else .015))&(angle[free,eid]<(.08 if robust else .25))).mean()))
                 report['search_history'].append(row)
                 if geometry:row['geometry']=geometry[eid]
                 if (iteration==0 and eid==ids[0]) or best[clip] is None or score[eid]<best[clip]['cost']:
@@ -164,7 +189,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             print('NATIVE_SEARCH',iteration,clip+1,'best_drop_mm',round(best[clip]['maximum_object_drop_m']*1000,3),'retained',best[clip]['retained_fraction'],flush=True)
         report['cases']=best;report['baseline_cases']=baseline;save()
         screen=document.get('static_fixture_provenance',{}).get('screen_clip')
-        if screen and proposals:
+        if screen and proposals and not robust:
             selected=next(c for c in best if c['clip']==screen)
             if selected['retained_fraction']>=.95 and selected['hand_geometry_screen_passed'] and selected['maximum_object_drop_m']<.01:
                 report['early_screen_complete']=dict(clip=screen,round=iteration,scope='Isolated physical-grip hypothesis qualified; full trajectory still unvalidated');break
