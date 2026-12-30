@@ -30,7 +30,8 @@ model=RegisteredModel(refs,c);clock,Q,O,names=model.load();source=Q.copy()
 file=a.worker/'states'/(c['clip']+'_candidate.npz')
 with np.load(file) as z:
  for k,v in [('time',clock),('qpos',Q),('object_pose_wxyz',O),('joint_names',names)]:np.testing.assert_array_equal(z[k],v)
-cols=np.array([7+j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in relative) and any(k in n for k in ['shoulder','elbow','wrist'])])
+allow_waist=any(n.startswith('waist_') for n in c.get('local_repair_dofs',[]))
+cols=np.array([7+j for j,n in enumerate(names) if (any(n.startswith(s+'_') for s in relative) and any(k in n for k in ['shoulder','elbow','wrist'])) or (allow_waist and n.startswith('waist_'))])
 joints=np.array([model.m.joint(names[j-7]).id for j in cols]);dofs=model.m.jnt_dofadr[joints];bounds=model.m.jnt_range[joints]
 objects=Rotation.from_quat(O[:,[4,5,6,3]]).as_matrix();maximum_position=maximum_angle=0.
 for i in range(first,last+1):
