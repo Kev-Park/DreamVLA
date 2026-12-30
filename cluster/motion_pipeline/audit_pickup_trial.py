@@ -83,6 +83,11 @@ metrics=dict(maximum_object_lift_m=float(actual[:,2].max()-actual[0,2]),referenc
  maximum_unwanted_penetration_m=max([0.]+[v['depth_m'] for v in unwanted]),
  maximum_hand_object_penetration_m=max([0.]+[v['depth_m'] for v in geometry if intended_grasp(v)]),
  geometry_worst=sorted(geometry,key=lambda v:v['depth_m'],reverse=True)[:15])
+if 'native_contact_min_separation' in data:
+ depth=np.maximum(0.,-data['native_contact_min_separation']);order=np.argsort(depth.ravel())[-8:][::-1]
+ metrics['maximum_native_robot_contact_penetration_m']=float(depth.max())
+ metrics['native_contact_separation_worst']=[dict(time_s=float(time[i]),body=raw['robot_contact_filter_bodies'][j],depth_m=float(depth[i,j])) for i,j in [np.unravel_index(k,depth.shape) for k in order]]
+ metrics['native_contact_separation_scope']=raw['native_contact_separation_scope']
 height_screen=bool(metrics['maximum_object_lift_m']>=.8*metrics['reference_lift_m'])
 task_screen=bool(carry.any() and metrics['actual_unsupported_fraction_during_reference_carry']>=.9 and metrics['carry_contact_fraction']>=.8 and metrics['carry_near_reference_fraction']>=.8 and metrics['final_position_error_m']<.05 and endpoint and stable)
 screen=task_screen and metrics['maximum_unwanted_penetration_m']<.001 and metrics['maximum_hand_object_penetration_m']<.003

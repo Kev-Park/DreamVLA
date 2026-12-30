@@ -172,13 +172,20 @@ try:
    forces=sensor.data.force_matrix_w
    if forces is None:raise ValueError('Missing object-to-hand force filter; cannot establish pickup contact evidence')
    native_links=robot.root_physx_view.get_link_transforms()
+   _,_,_,contact_separation,contact_count,contact_start=sensor.contact_physx_view.get_contact_data(dt=dt)
+   counts=contact_count.reshape(-1);starts=contact_start.reshape(-1)
+   rows=torch.repeat_interleave(torch.arange(len(counts),device=env.device),counts)
+   flat=starts[rows]+torch.arange(len(rows),device=env.device)-(counts.cumsum(0)-counts).repeat_interleave(counts)
+   separation=torch.ones(len(counts),device=env.device,dtype=target.dtype)
+   separation.scatter_reduce_(0,rows,contact_separation.reshape(-1)[flat],reduce='amin',include_self=True)
+   separation=sensor._view_rows(separation,len(all_contact_parts)).reshape(nenv,len(all_contact_parts))
    tensors=dict(reference_time=clock,
      native_link_position=native_links[:,:,:3]-env.scene.env_origins[:,None,:],
      native_link_quaternion_wxyz=native_links[:,:,[6,3,4,5]],
      qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1),
      object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1),
      object_velocity=obj.data.root_state_w[:,7:],reference_object=state['object_poses'],
-     body_target=body_target,finger_target=target,finger_controller_reference=ref,finger_torque=robot.data.applied_torque[:,fingers],
+     body_target=body_target,native_contact_min_separation=separation,finger_target=target,finger_controller_reference=ref,finger_torque=robot.data.applied_torque[:,fingers],
      object_hand_force=forces.squeeze(1)[:,:len(parts)],object_robot_force=forces.squeeze(1),
      object_total_contact_force=sensor.data.net_forces_w.squeeze(1),
      object_environment_contact_force=sensor.data.net_forces_w.squeeze(1)-forces.squeeze(1).sum(dim=1),
@@ -198,8 +205,14 @@ try:
    robot.write_root_pose_to_sim(pose);robot.write_root_velocity_to_sim(torch.cat([linear,angular],dim=-1))
    robot.write_joint_state_to_sim(body_target,body_velocity,joint_ids=body)
    robot.set_joint_position_target(body_target,joint_ids=body);robot.set_joint_position_target(target,joint_ids=fingers)
-   env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
+   env.scene.write_data_to_sim()
+   # Directly written articulation coordinates must reach link/shape FK before
+   # collision solving. This advances no time and writes no object/finger pose.
+   env.sim.physics_sim_view.update_articulations_kinematic()
+   env.sim.step(render=False);env.scene.update(dt=dt)
    if step%400==0:print('PICKUP_PROGRESS',step,maximum,flush=True)
+  r['articulation_kinematics_flushed_before_step']=True
+  r['native_contact_separation_scope']='Minimum SDK contact separation per robot-body filter, in meters; +1 sentinel denotes no contact. Collision-stage data and post-step geometry are distinct diagnostics.'
   for eid,profile in enumerate(profiles):
    c=manifest['clips'][int(assignment[eid])];keep=np.array([v['time']<=c['last_timestamp_s']/profile['playback_rate']+.7 for v in frames])
    data={key:np.stack([v[key][eid] for v in frames])[keep] for key in frames[0] if key!='time'}
