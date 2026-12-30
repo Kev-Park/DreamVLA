@@ -34,6 +34,18 @@ def main():
         b=model.m.body(side+'_wrist_yaw_link').id;pw=model.R@model.d.xpos[b]+model.t;Bw=model.R@model.d.xmat[b].reshape(3,3)
         relative[side]=(O.T@(pw-held_object[:3]),O.T@Bw)
     start,end=clip['contact_interval'];annotated_start=start
+    release=clip.get('contact_release_evidence')
+    if release:
+        opening_start,departure=release['finger_opening_interval_frames'];returned=release['neutral_return_frame']
+        assert 0<=opening_start<departure<=returned<len(Q) and departure==end
+        assert release['source_video_review'] and release['observed_supported_release']
+    neutral=Q.copy()
+    if release:
+        # Restore the dense source-retargeted arm after contact ends. A previous
+        # grasp-fitted endpoint can itself be contaminated by an overlong hold.
+        for side in clip['active_hands']:
+            cols=[7+j for j,n in enumerate(names) if n.startswith(side+'_') and any(k in n for k in ['shoulder','elbow','wrist'])]
+            neutral[:,cols]=rawworld[:,cols]
     # Acquire before the independent object track begins its visible transport,
     # rather than using a late proximity interval as the closing trigger.
     rest=np.median(objects[:min(15,len(objects)),:3],axis=0)
@@ -69,8 +81,10 @@ def main():
         correction=Slerp([0.,1.],Rotation.from_matrix(np.array([B0@rawB[0].T,orient[arrival]@rawB[arrival].T])))
         rotation=correction(alpha).as_matrix()@rawB;position[arrival:end+1]=goal[arrival:end+1];rotation[arrival:end+1]=orient[arrival:end+1]
         if end<len(Q)-1:
-            u=smooth((clock[end:]-clock[end])/max(clock[-1]-clock[end],1e-9));position[end:]=(1-u[:,None])*goal[end:]+u[:,None]*rawp[end:]
-            rotation[end:]=Slerp([0.,1.],Rotation.from_matrix(np.array([orient[end],rawB[-1]])))(u).as_matrix()
+            finish=returned if release else len(Q)-1
+            model.pose(neutral[finish],objects[finish],names,collisions=False);neutral_p=model.R@model.d.xpos[b]+model.t;neutral_B=model.R@model.d.xmat[b].reshape(3,3)
+            u=smooth((clock[end:]-clock[end])/max(clock[finish]-clock[end],1e-9));position[end:]=(1-u[:,None])*goal[end:]+u[:,None]*(neutral_p if release else rawp[end:])
+            rotation[end:]=Slerp([0.,1.],Rotation.from_matrix(np.array([orient[end],neutral_B])))(u).as_matrix()
         arrays[side+'_position_world']=position;arrays[side+'_rotation_world']=rotation
         selected=[7+j for j,n in enumerate(names) if n.startswith(side+'_') and any(k in n for k in ['shoulder','elbow','wrist'])]
         guess[:,selected]=(1-alpha[:,None])*Q[:,selected]+alpha[:,None]*held[selected]
@@ -82,13 +96,17 @@ def main():
         physical[:,cols]=(1-closing[:,None])*physical[:,cols]+closing[:,None]*finger_physical[cols]
         if end<len(Q)-1:
             u=smooth((clock[end:]-clock[end])/max(clock[-1]-clock[end],1e-9));physical[end:,cols]=(1-u[:,None])*finger_physical[cols]+u[:,None]*Q[-1,36+np.array(cols)]
+        if release:
+            u=smooth((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9))
+            physical[:,cols]=(1-u[:,None])*physical[:,cols]+u[:,None]*opened
         command[:,cols]=physical[:,cols]+closing[:,None]*(finger_command[cols]-finger_physical[cols])
+        if release:command[:,cols]-=u[:,None]*closing[:,None]*(finger_command[cols]-finger_physical[cols])
     projection={}
     for side in clip['active_hands']:
         arrays[side+'_position_world'],projection[side]=project_workspace(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,arrival)
     arrays.update(time=clock,finger_physical_target=physical,finger_command_proposal=command,initial_joint_guess=guess[:,7:])
     file=a.output/'targets.npz';np.savez(file,**arrays)
-    metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=digest(a.search/'report.json'),native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,native_grip_wrist_offset_world_m=grip_offsets,wrist_arrival_frame=arrival,grasp_frame=start,annotated_grasp_frame=annotated_start,closure_duration_s=float(duration),grasp_hypothesis_only=True,full_pickup_validated=False,dense_prior='Previously reviewed robot reference; raw JOSH/Holosoma kept for source comparison')
+    metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=digest(a.search/'report.json'),native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,native_grip_wrist_offset_world_m=grip_offsets,wrist_arrival_frame=arrival,grasp_frame=start,annotated_grasp_frame=annotated_start,closure_duration_s=float(duration),contact_release_evidence=release,grasp_hypothesis_only=True,full_pickup_validated=False,dense_prior='Previously reviewed robot reference; raw JOSH/Holosoma supplies reviewed neutral arm return when explicit release evidence is present')
     (a.output/'targets.json').write_text(json.dumps(metadata,indent=2));refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
     for c in new['clips']:
         (refs/c['reference']).symlink_to((a.references/c['reference']).resolve())
