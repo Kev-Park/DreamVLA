@@ -123,7 +123,7 @@ try:
            finger_target_limits_rad=dict(names=list(FINGER_NAMES),lower=lower[0].cpu().tolist(),upper=upper[0].cpu().tolist()),
            physics_dt_s=dt,finger_gains={k:getattr(robot.data,k)[:,fingers].cpu().tolist() for k in ['joint_stiffness','joint_damping','joint_effort_limits']},
            gravity=list(cfg.sim.gravity),scene_collisions='Unmodified production scene and robot',
-           raw_states_rate_hz=1/dt)
+           raw_states_rate_hz=1/dt,native_link_names=list(robot.body_names))
   save();maximum=int(np.ceil((float((lengths/rates).max())+.75)/dt))
   # No env.step/reset inside replay: episode termination cannot reset the object.
   for step in range(maximum+1):
@@ -151,7 +151,10 @@ try:
    target=closure_residual_targets(ref,correction,lower,upper)
    forces=sensor.data.force_matrix_w
    if forces is None:raise ValueError('Missing object-to-hand force filter; cannot establish pickup contact evidence')
+   native_links=robot.root_physx_view.get_link_transforms()
    tensors=dict(reference_time=clock,
+     native_link_position=native_links[:,:,:3]-env.scene.env_origins[:,None,:],
+     native_link_quaternion_wxyz=native_links[:,:,[6,3,4,5]],
      qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1),
      object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1),
      object_velocity=obj.data.root_state_w[:,7:],reference_object=state['object_poses'],
