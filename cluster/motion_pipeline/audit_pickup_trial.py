@@ -52,7 +52,8 @@ geometry=[]
 for i in range(0,len(time),4):
  model.pose(data['qpos'][i],actual[i],names)
  for hit in model.collisions():geometry.append(dict(time_s=float(time[i]),**hit))
-unwanted=[v for v in geometry if v['category']!='object_robot' and v['category']!='object_room' and not (v['category']=='robot_room' and any('ankle' in b for b in v['bodies']))]
+def intended_grasp(v):return v['category']=='object_robot' and any(any(b.startswith(s+'_hand_') or b in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in c['active_hands']) for b in v['bodies'])
+unwanted=[v for v in geometry if not intended_grasp(v) and v['category']!='object_room' and not (v['category']=='robot_room' and any('ankle' in b for b in v['bodies']))]
 metrics=dict(maximum_object_lift_m=float(actual[:,2].max()-actual[0,2]),reference_lift_m=float(lift.max()),
  unsupported_carry_samples=int(carry.sum()),carry_contact_fraction=float(contact[carry].mean()) if carry.any() else 0.,
  carry_mean_object_error_m=float(error[carry].mean()) if carry.any() else None,carry_max_object_error_m=float(error[carry].max()) if carry.any() else None,
@@ -61,10 +62,11 @@ metrics=dict(maximum_object_lift_m=float(actual[:,2].max()-actual[0,2]),referenc
  endpoint_mechanism_satisfied=endpoint,endpoint_stable=stable,tail_max_speed_m_s=float(np.linalg.norm(data['object_velocity'][tail,:3],axis=-1).max()),
  maximum_finger_torque_Nm=float(abs(data['finger_torque']).max()),
  maximum_unwanted_penetration_m=max([0.]+[v['depth_m'] for v in unwanted]),
- maximum_hand_object_penetration_m=max([0.]+[v['depth_m'] for v in geometry if v['category']=='object_robot']),
+ maximum_hand_object_penetration_m=max([0.]+[v['depth_m'] for v in geometry if intended_grasp(v)]),
  geometry_worst=sorted(geometry,key=lambda v:v['depth_m'],reverse=True)[:15])
-screen=bool(carry.any() and metrics['maximum_object_lift_m']>=.8*metrics['reference_lift_m'] and metrics['carry_contact_fraction']>=.8 and metrics['carry_near_reference_fraction']>=.8 and metrics['final_position_error_m']<.05 and endpoint and stable)
-result=dict(complete=True,mechanical_screen_passed=screen,visual_review_complete=False,training_gate_passed=False,clip=a.clip,profile=a.profile,
+task_screen=bool(carry.any() and metrics['maximum_object_lift_m']>=.8*metrics['reference_lift_m'] and metrics['carry_contact_fraction']>=.8 and metrics['carry_near_reference_fraction']>=.8 and metrics['final_position_error_m']<.05 and endpoint and stable)
+screen=task_screen and metrics['maximum_unwanted_penetration_m']<.001 and metrics['maximum_hand_object_penetration_m']<.003
+result=dict(complete=True,task_motion_screen_passed=task_screen,mechanical_screen_passed=screen,visual_review_complete=False,training_gate_passed=False,clip=a.clip,profile=a.profile,
  protocol='Full pickup with unsupported-transport contact requirement and supported/held endpoint test.',metrics=metrics,
  raw_report_sha256=digest(a.probe/'report.json'),raw_data_sha256=digest(path),reference_manifest_sha256=digest(a.references/'manifest.json'),
  limitations=['Root/body externally prescribed; no free-body balance certificate.','Support from reference/recorded geometry is distinct from measured hand forces.','Reference/original display meshes may differ from native cooked shapes; inspect discrepancy before promotion.','A numerical screen cannot establish source-video task fidelity or unlock training.'])

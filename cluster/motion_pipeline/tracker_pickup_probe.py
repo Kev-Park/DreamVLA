@@ -38,9 +38,13 @@ try:
  # One sensed rigid object against individual hand bodies: supported one-to-many
  # contact filtering, rather than an ambiguous multi-body net-force sum.
  parts=[f'{s}_hand_{d}_{j}_link' for s in ['left','right'] for d,n in [('thumb',3),('index',2),('middle',2)] for j in range(n)]
+ from pxr import Usd,UsdPhysics
+ native_stage=Usd.Stage.Open(cfg.scene.robot.spawn.usd_path)
+ robot_parts=sorted({prim.GetName() for prim in Usd.PrimRange(native_stage.GetDefaultPrim(),Usd.TraverseInstanceProxies()) if prim.HasAPI(UsdPhysics.RigidBodyAPI)})
+ all_contact_parts=parts+[name for name in robot_parts if name not in parts]
  cfg.scene.object.spawn.activate_contact_sensors=True
  cfg.scene.pickup_object_contacts=ContactSensorCfg(prim_path='{ENV_REGEX_NS}/Object',update_period=0.,history_length=1,
-     filter_prim_paths_expr=['{ENV_REGEX_NS}/Robot/'+name for name in parts])
+     filter_prim_paths_expr=['{ENV_REGEX_NS}/Robot/'+name for name in all_contact_parts])
  env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped
  robot,obj=env.scene['robot'],env.scene['object'];env.reset()
  body_names=list(env.motion_lib.joint_names);names=body_names+list(FINGER_NAMES)
@@ -63,7 +67,7 @@ try:
  if (durations<=0).any():raise ValueError('Nonpositive grasp acquisition duration')
  lengths=torch.tensor([manifest['clips'][i]['last_timestamp_s'] for i in assignment],device=env.device)
  sensor=env.scene['pickup_object_contacts'];dt=env.physics_dt;frames=[]
- r.update(joint_names=names,contact_filter_bodies=parts,reference_manifest_sha256=sha(Path(doc['reference_dir'])/'manifest.json'),
+ r.update(joint_names=names,contact_filter_bodies=parts,robot_contact_filter_bodies=all_contact_parts,reference_manifest_sha256=sha(Path(doc['reference_dir'])/'manifest.json'),
           physics_dt_s=dt,finger_gains={k:getattr(robot.data,k)[:,fingers].cpu().tolist() for k in ['joint_stiffness','joint_damping','joint_effort_limits']},
           gravity=list(cfg.sim.gravity),scene_collisions='Unmodified production scene and robot',
           raw_states_rate_hz=1/dt)
@@ -84,7 +88,7 @@ try:
     object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),
     object_velocity= obj.data.root_state_w[:,7:].cpu().numpy(),reference_object=state['object_poses'].cpu().numpy(),
     finger_target=target.cpu().numpy(),finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy(),
-    object_hand_force=forces.squeeze(1).cpu().numpy()))
+    object_hand_force=forces.squeeze(1)[:,:len(parts)].cpu().numpy(),object_robot_force=forces.squeeze(1).cpu().numpy()))
   if step==maximum:break
   pose=torch.cat([state['root_pos']+env.scene.env_origins,state['root_rot']],dim=-1)
   linear=(later['root_pos']-state['root_pos'])/dt
@@ -115,6 +119,10 @@ try:
     final_object_error_m=float(np.linalg.norm(delta[-1])),reference_sha256=c['reference_sha256'],
     object_asset_sha256=sha(doc['clips'][int(assignment[eid])]['object']),room_asset_sha256=sha(doc['clips'][int(assignment[eid])]['room']),
     numeric_pickup_screen_only=False,training_gate_passed=False)
+  non_grasp=[j for j,name in enumerate(all_contact_parts) if not ('_hand_' in name or name.endswith('_wrist_yaw_link') or name.endswith('_rubber_hand'))]
+  body_forces=np.linalg.norm(data['object_robot_force'][:,non_grasp],axis=-1)
+  row['peak_non_hand_robot_contact_force_N']=float(body_forces.max(initial=0.))
+  row['non_hand_contact_body_peaks_N']={all_contact_parts[non_grasp[j]]:float(body_forces[:,j].max()) for j in range(len(non_grasp)) if body_forces[:,j].max()>.1}
   # A diagnostic screen, never the sole promotion criterion. Offline geometry,
   # native support/contact evidence and the video comparison are still required.
   row['numeric_pickup_screen_only']=bool(row['reference_lift_m']>.01 and row['maximum_object_lift_m']>=.8*row['reference_lift_m'] and
