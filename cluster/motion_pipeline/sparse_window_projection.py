@@ -28,9 +28,12 @@ def project(P,Q,center,radius):
     def make(v):
         T=Q.copy();T[first:last,P.indices]=(seed+v).reshape(n,k);return T
     def gaps(v):return P.gap_rows(make(v),locations,pairs,first,last)
+    def tasks(v,jacobian=False):
+        return P.hard_task_rows(make(v),first,last,jacobian) if hasattr(P,'hard_task_rows') else np.zeros((0,size)) if jacobian else np.zeros(0)
     def violations(v):
         g=gaps(v);lv=linear@v
-        return max(0.,float(-g.min(initial=1.))/100),max(0.,float((lower-lv).max(initial=0.)),float((lv-upper).max(initial=0.))),float(np.maximum(-g,0.).sum()/100)
+        task_excess=float(np.maximum(abs(tasks(v))-.01,0.).max(initial=0.))/100
+        return max(0.,float(-g.min(initial=1.))/100),max(0.,float((lower-lv).max(initial=0.)),float((lv-upper).max(initial=0.)),task_excess),float(np.maximum(-g,0.).sum()/100)
     H=sp.diags(weights,format='csc')+.2*D.T@D;gradient=.2*D.T@base
     def rank(value):return max(0.,value[1]-2e-6),value[0],value[2]
     v=np.zeros(size);initial=violations(v);best=v.copy();score=rank(initial);history=[];trust=.12
@@ -38,6 +41,13 @@ def project(P,Q,center,radius):
         T=make(v);g=gaps(v);J=sp.csc_matrix(P.gap_rows(T,locations,pairs,first,last,True));m=len(g)
         A=sp.vstack([sp.hstack([linear,sp.csc_matrix((linear.shape[0],m))]),sp.hstack([J,sp.eye(m)]),sp.hstack([sp.csc_matrix((m,size)),sp.eye(m)]),sp.hstack([identity,sp.csc_matrix((size,m))])],format='csc')
         lo=np.r_[lower,J@v-g,np.zeros(m),v-trust];hi=np.r_[upper,np.full(m,np.inf),np.full(m,np.inf),v+trust]
+        task=tasks(v)
+        if len(task):
+            taskJ=sp.csc_matrix(tasks(v,True));A=sp.vstack([A,sp.hstack([taskJ,sp.csc_matrix((len(task),m))])],format='csc')
+            # Scaled tolerances: 0.1mm wrist position / 0.001rad rotation.
+            # These rows have no restoration slack. The exact nonlinear filter
+            # also checks them after every proposed step.
+            lo=np.r_[lo,taskJ@v-task-.01];hi=np.r_[hi,taskJ@v-task+.01]
         solver=osqp.OSQP();solver.setup(P=sp.block_diag([H,sp.eye(m)*.1],format='csc'),q=np.r_[gradient,np.full(m,10.)],A=A,l=lo,u=hi,verbose=False,eps_abs=1e-7,eps_rel=1e-7,max_iter=12000,polishing=True)
         fit=solver.solve();entry=dict(iteration=iteration,status=fit.info.status,trust_rad=trust,qp_primal_residual=float(fit.info.prim_res),qp_dual_residual=float(fit.info.dual_res))
         # An iteration-limited QP may still propose an exactly useful step.

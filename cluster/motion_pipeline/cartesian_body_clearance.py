@@ -168,6 +168,17 @@ class CartesianBodyProblem(RobustPolishProblem):
     def contact_pairs(self, i):
         return []
 
+    def hard_task_rows(self,Q,first,last,jacobian=False):
+        rows=[];size=(last-first)*self.k
+        for i in range(max(first,self.preserve_first),min(last,self.preserve_until)):
+            self.model.pose(Q[i],self.objects[i],self.names,collisions=False)
+            for side in self.model.clip['active_hands']:
+                body=self.m.body(side+'_wrist_yaw_link').id;p,B=self.targets[side][i]
+                if jacobian:
+                    P,A=self.spatial(body);block=np.zeros((6,size));block[:,(i-first)*self.k:(i-first+1)*self.k]=np.vstack([100*P,-10*A]);rows.append(block)
+                else:rows.append(np.r_[100*(self.d.xpos[body]-p),10*Rotation.from_matrix(B@self.d.xmat[body].reshape(3,3).T).as_rotvec()])
+        return np.vstack(rows) if jacobian and rows else np.concatenate(rows) if rows else np.zeros((0,size)) if jacobian else np.zeros(0)
+
     def global_refine(self, Q, history):
         self.add_dense(Q);self.add_collisions(Q)
         # Clearing one hip can reveal a neighboring lower-body obstruction.
