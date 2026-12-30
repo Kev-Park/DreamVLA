@@ -17,7 +17,10 @@ with np.load(ref) as z:
  names=z['finger_joint_names'].copy();expected=np.stack([np.interp(data['time'],z['time'],z['finger_joint_positions'][:,j]) for j in range(14)],axis=-1)
 np.testing.assert_array_equal(data['joint_names'][-14:],names)
 scenario=a.output/'tracking_scenario.npz';np.savez(scenario,time=data['time'],finger_error=data['qpos'][:,36:]-expected,finger_names=names)
-spec=dict(path=str(scenario.resolve()),sha256=digest(scenario),source_reference=str(ref.resolve()),source_reference_sha256=digest(ref),source_data=str(file.resolve()),source_data_sha256=digest(file),source_report_sha256=digest(a.probe/'report.json'),source_profile=case['profile'],scope='Robot/room and robot/self clearance only; local prediction requiring a new native replay',maximum_measured_joint_error_rad=float(abs(data['qpos'][:,36:]-expected).max()))
+grasp_frame=c['contact_interval'][0]
+if c.get('grasp_motion_targets'):
+ metadata=json.loads(Path(c['grasp_motion_targets']['metadata']).read_text());grasp_frame=metadata['grasp_frame']
+spec=dict(path=str(scenario.resolve()),sha256=digest(scenario),source_reference=str(ref.resolve()),source_reference_sha256=digest(ref),source_data=str(file.resolve()),source_data_sha256=digest(file),source_report_sha256=digest(a.probe/'report.json'),source_profile=case['profile'],object_guard_until_s=grasp_frame/30,scope='Robot/room, robot/self and pre-acquisition object clearance; local prediction requiring a new native replay',maximum_measured_joint_error_rad=float(abs(data['qpos'][:,36:]-expected).max()))
 refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
 for v in new['clips']:
  (refs/v['reference']).symlink_to((a.references/v['reference']).resolve())

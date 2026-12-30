@@ -38,7 +38,7 @@ class ConstrainedPickupProblem(ContactProblem):
             if self.tracking_clearance:
                 previous=self.tracking_clearance.apply(i,u)
                 for a,b in pairs:
-                    if not self.tracking_clearance.eligible(a,b):continue
+                    if not self.tracking_clearance.eligible(a,b,i,u):continue
                     gap,grad=self.gap_gradient(a,b)
                     if jacobian:
                         row=np.zeros(size)
@@ -78,7 +78,7 @@ class ConstrainedPickupProblem(ContactProblem):
                 for c in self.d.contact:
                     a,b=int(c.geom1),int(c.geom2)
                     if c.dist>=-1e-6 or 'robot' not in [self.model.kinds[a],self.model.kinds[b]]:continue
-                    if scenario and not self.tracking_clearance.eligible(a,b):continue
+                    if scenario and not self.tracking_clearance.eligible(a,b,i,u):continue
                     self.pairs.add((a,b));worst=max(worst,float(-c.dist));bad[i]=max(bad.get(i,0.),float(-c.dist))
                     self.critical_locations.add((i,float(u)))
                 if scenario:self.tracking_clearance.restore(previous)
