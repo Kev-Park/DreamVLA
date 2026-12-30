@@ -145,12 +145,20 @@ try:
    target=closure_residual_targets(ref,correction,lower,upper)
    forces=sensor.data.force_matrix_w
    if forces is None:raise ValueError('Missing object-to-hand force filter; cannot establish pickup contact evidence')
-   frames.append(dict(time=stamp,reference_time=clock.cpu().numpy(),
-     qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1).cpu().numpy(),
-     object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),
-     object_velocity= obj.data.root_state_w[:,7:].cpu().numpy(),reference_object=state['object_poses'].cpu().numpy(),
-    finger_target=target.cpu().numpy(),finger_controller_reference=ref.cpu().numpy(),finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy(),
-     object_hand_force=forces.squeeze(1)[:,:len(parts)].cpu().numpy(),object_robot_force=forces.squeeze(1).cpu().numpy()))
+   tensors=dict(reference_time=clock,
+     qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1),
+     object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1),
+     object_velocity=obj.data.root_state_w[:,7:],reference_object=state['object_poses'],
+     finger_target=target,finger_controller_reference=ref,finger_torque=robot.data.applied_torque[:,fingers],
+     object_hand_force=forces.squeeze(1)[:,:len(parts)],object_robot_force=forces.squeeze(1))
+   assert len({v.dtype for v in tensors.values()})==1
+   packed=torch.cat([v.reshape(nenv,-1) for v in tensors.values()],dim=-1).cpu().numpy()
+   snapshot={};cursor=0
+   for key,value in tensors.items():
+    size=value.numel()//nenv;snapshot[key]=packed[:,cursor:cursor+size].reshape(tuple(value.shape));cursor+=size
+    if step==0:np.testing.assert_array_equal(snapshot[key],value.cpu().numpy())
+   if step==0:r['raw_snapshot_transport']='One combined GPU-to-CPU copy per physics step; first snapshot bitwise checked against individual fields';save()
+   frames.append(dict(time=stamp,**snapshot))
    if step==maximum:break
    pose=torch.cat([state['root_pos']+env.scene.env_origins,state['root_rot']],dim=-1)
    linear=(later['root_pos']-state['root_pos'])/dt
