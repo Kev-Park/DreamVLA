@@ -143,6 +143,18 @@ Maintain an explicit source-video time map so a pause or retiming cannot hide
 source misalignment in the three-panel comparisons. New full native physics,
 clearance, continuity and visual checks remain mandatory.
 
+Account for the actual actuator dynamics during approach and withdrawal. For a
+position PD drive whose velocity target is zero, damping introduces free-motion
+lag. Its damping/stiffness ratio predicts the first-order lag in seconds. Check
+that prediction against recorded contact-free physical joint errors before
+using it. A joint-specific position-command feedforward term, equal to that
+ratio times desired physical joint velocity, can compensate the damping without
+changing gains or the controller law. Keep this term separate from contact
+preload and from the desired physical pose. Preserve native target clamping,
+effort and velocity limits; saturation and complete native contact behavior must
+still be checked. A six-axis closure lead is not equivalent to fourteen
+independent joint corrections when proximal/distal or opposition motions differ.
+
 Apply temporal bounds in both directions before causal IK. A narrow loaded
 grasp bound implies an earlier approach envelope under the same joint-speed
 limits. Propagate that envelope backward rather than discovering an unreachable

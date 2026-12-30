@@ -62,6 +62,17 @@ def main():
         np.testing.assert_array_equal(z['joint_names'][-14:],arrays['finger_joint_names'])
     assert static_command.shape==(14,)
     preload=static_command-static_physical
+    static_report=static_file.parent/'report.json';native_report=json.loads(static_report.read_text())
+    np.testing.assert_array_equal(native_report['joint_names'][-14:],arrays['finger_joint_names'])
+    gains=native_report['finger_dof_properties'];kp=np.array(gains['joint_stiffness']);kd=np.array(gains['joint_damping'])
+    assert kp.shape==kd.shape and kp.shape[1]==14 and (kp>0).all()
+    np.testing.assert_allclose(kp,np.tile(kp[0],(len(kp),1)));np.testing.assert_allclose(kd,np.tile(kd[0],(len(kd),1)))
+    # The existing position drive has a zero velocity target. Its damping
+    # otherwise produces approximately (kd/kp)*qdot of free-motion lag. Bake
+    # the analytical compensation into the reference, not a new controller.
+    physical_velocity=np.gradient(arrays['finger_physical_joint_positions'],clock,axis=0)
+    feedforward=physical_velocity*(kd[0]/kp[0])[None,:]
+    arrays['finger_velocity_feedforward_rad']=feedforward
     # Static load compensation is inappropriate before the hand has entered
     # the grasp. First settle at the fitted physical pose on natural support,
     # then apply the separately tested pressure target without moving the object.
@@ -70,7 +81,7 @@ def main():
         lo,hi=[forward(x/30) for x in clip['contact_release_evidence']['finger_opening_interval_frames']]
         u=np.clip((clock-lo)/(hi-lo),0.,1.);strength*=1-u*u*u*(10+u*(-15+6*u))
     active=np.array([any(str(n).startswith(s+'_') for s in clip['active_hands']) for n in arrays['finger_joint_names']])
-    arrays['finger_joint_positions'][:,active]=arrays['finger_physical_joint_positions'][:,active]+strength[:,None]*preload[None,active]
+    arrays['finger_joint_positions'][:,active]=arrays['finger_physical_joint_positions'][:,active]+feedforward[:,active]+strength[:,None]*preload[None,active]
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';outrefs.mkdir();new=copy.deepcopy(manifest)
     for c in new['clips']:
         dest=outrefs/c['reference']
@@ -85,6 +96,7 @@ def main():
         c['contact_settling_retiming']=dict(method=__doc__,source_reference=str(source.resolve()),source_reference_sha256=digest(source),source_grasp_metadata_sha256=digest(metadata),source_grasp_frame=plan['grasp_frame'],settle_seconds=hold,stop_transition_seconds=2*shoulder,resume_transition_seconds=2*shoulder,new_pause_interval_seconds=[stop,restart],source_contact_interval=clip['contact_interval'],source_release_annotations=original_release,source_video_clock_field='source_video_time_s',new_reference_clock_field='time',requires_native_replay=True)
         c['previous_motor_reference_export']=c['finger_motor_reference']
         c['finger_motor_reference']=dict(method=__doc__,source_static_data=str(static_file.resolve()),source_static_data_sha256=digest(static_file),command_minus_settled_physical_rad=preload.tolist(),preload_starts_at_motion_time_s=stop+.2*hold,preload_full_by_motion_time_s=restart-.1*hold,physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',six_axis_controls_baked_into_motor_reference=True,qualification_actor_residual=[0.]*6,requires_fresh_native_full_motion_test=True)
+        c['finger_motor_reference']['velocity_feedforward']=dict(source_gain_report=str(static_report.resolve()),source_gain_report_sha256=digest(static_report),kd_over_kp_seconds=(kd[0]/kp[0]).tolist(),maximum_command_correction_rad=float(abs(feedforward).max()),method='Existing zero-velocity-target PD drive: add damping/stiffness times desired physical joint velocity to its position reference. No gain or control-law change; native clamp and effort/velocity limits remain authoritative.')
         for key in ['grasp_motion_targets','grasp_posture_lock','native_tracking_clearance']:
             if key in c:c.setdefault('superseded_timing_bound_specs',[]).append(dict(field=key,evidence=c.pop(key)))
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));bundle['reference_dir']=str(outrefs.resolve())
