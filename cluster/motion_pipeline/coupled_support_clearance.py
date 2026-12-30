@@ -244,6 +244,9 @@ def main(problem_type=Problem):
   history=[];result=problem.global_refine(seed.copy(),history)
  else:result,history=problem.solve()
  if hasattr(problem,'restore_locked_grasp'):result=problem.restore_locked_grasp(result)
+ if hasattr(problem,'edit_first_frame'):
+  np.testing.assert_array_equal(result[:problem.edit_first_frame],seed[:problem.edit_first_frame])
+  np.testing.assert_array_equal(result[problem.edit_last_frame+1:],seed[problem.edit_last_frame+1:])
  report['interpolation_only']=a.interpolation_only
  report['optimization_variables_per_frame']=problem.k
  report['optimization_joint_names']=[names[j-7] for j in problem.indices if j>=7]

@@ -41,15 +41,6 @@ def main():
         assert 0<=opening_start<departure<returned<len(Q) and departure==end
         assert release['source_video_review'] and release['observed_supported_release']
         source_timing=dict(opening_start_frame=opening_start,departure_frame=departure,neutral_return_frame=returned)
-        active_columns=[j for j,n in enumerate(names[29:]) if any(n.startswith(s+'_') for s in clip['active_hands'])]
-        opening_change=float(abs(finger_physical[active_columns]-Q[0,36+np.array(active_columns)]).max())
-        minimum_steps=int(np.ceil(1.875*opening_change/2.3*30))
-        departure=max(departure,opening_start+minimum_steps)
-        returned=max(returned,departure+6)
-        if returned>=len(Q):raise ValueError('No feasible open-before-withdraw interval within the source clip; revise the grasp/opening hypothesis')
-        end=departure
-        release['finger_opening_interval_frames']=[opening_start,departure];release['neutral_return_frame']=returned
-        release['g1_timing_adaptation']=dict(source_annotation=source_timing,maximum_opening_joint_change_rad=opening_change,opening_velocity_bound_rad_s=2.3,minimum_opening_duration_s=minimum_steps/30,reason='Finish actuator-feasible opening before beginning withdrawal; preserve the observed withdrawal arc')
     neutral=Q.copy()
     if release:
         # Restore the dense source-retargeted arm after contact ends. A previous
@@ -79,6 +70,12 @@ def main():
         grip_offsets[side]=(distance*outward).tolist()
         if not check['feasible']:raise ValueError('Native grip has no swept-clear pregrasp aperture: '+str(check))
     change=max(float(abs(finger_physical[[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]-apertures[side][[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]).max()) for side in clip['active_hands'])
+    if release:
+        minimum_steps=int(np.ceil(1.875*change/2.3*30))
+        departure=max(departure,opening_start+minimum_steps);returned=max(returned,departure+6)
+        if returned>=len(Q):raise ValueError('No feasible open-before-withdraw interval within the source clip; revise the grasp/opening hypothesis')
+        end=departure;release['finger_opening_interval_frames']=[opening_start,departure];release['neutral_return_frame']=returned
+        release['g1_timing_adaptation']=dict(source_annotation=source_timing,maximum_opening_joint_change_rad=change,opening_velocity_bound_rad_s=2.3,minimum_opening_duration_s=minimum_steps/30,opened_hand_target='Swept-clear aperture; full neutral straightening is not needed before withdrawal',reason='Finish actuator-feasible opening before beginning withdrawal; preserve the observed withdrawal arc')
     duration=max(.35,1.875*change/2.3);arrival=max(1,start-int(np.ceil(duration*30)));duration=clock[start]-clock[arrival]
     alpha=smooth(clock/max(clock[arrival],1e-6));targets={};arrays={};guess=Q.copy()
     for side,(pgrip,Bgrip) in relative.items():
@@ -127,7 +124,7 @@ def main():
             u=smooth((clock[end:]-clock[end])/max(clock[-1]-clock[end],1e-9));physical[end:,cols]=(1-u[:,None])*finger_physical[cols]+u[:,None]*Q[-1,36+np.array(cols)]
         if release:
             u=smooth((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9))
-            physical[opening_start:,cols]=(1-u[opening_start:,None])*finger_physical[cols]+u[opening_start:,None]*Q[0,36+np.array(cols)]
+            physical[opening_start:,cols]=(1-u[opening_start:,None])*finger_physical[cols]+u[opening_start:,None]*opened
         command[:,cols]=physical[:,cols]+closing[:,None]*(finger_command[cols]-finger_physical[cols])
         if release:
             release_strength=smooth((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9))

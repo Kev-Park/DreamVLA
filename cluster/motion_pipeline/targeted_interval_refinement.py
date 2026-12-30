@@ -14,6 +14,11 @@ class TargetedProblem(ConstrainedPickupProblem):
         super().__init__(*args)
         self.edit_first_frame,self.edit_last_frame=self.model.clip['motion_revision_interval_frames']
         assert 0<=self.edit_first_frame<=self.edit_last_frame<len(self.seed)
+        if self.grasp_lock:
+            self.grasp_lock=dict(self.grasp_lock)
+            first,last=self.grasp_lock['interval_frames'];first=max(first,self.edit_first_frame);last=min(last,self.edit_last_frame)
+            self.grasp_lock['interval_frames']=[first,last]
+            if first>last:self.grasp_lock=None
 
     def solve(self):
         Q=self.seed.copy();history=[]

@@ -86,9 +86,14 @@ class ContactProblem(Problem):
         self.grasp_lock=model.clip.get('grasp_posture_lock')
         if self.grasp_lock:
             first,last=self.grasp_lock['interval_frames'];locked=np.array([names[j-7] in self.grasp_lock['joint_names'] for j in self.indices])
-            self.low[first:last+1,locked]=seed[first:last+1,self.indices[locked]]-2e-9
-            self.high[first:last+1,locked]=seed[first:last+1,self.indices[locked]]+2e-9
-            self.posture_target[first:last+1,locked]=seed[first:last+1,self.indices[locked]]
+            self.grasp_locked_values=seed.copy()
+            if self.grasp_lock.get('from_grasp_targets'):
+                self.grasp_locked_values[:,self.indices[locked]]=self.posture_target[:,locked]
+                self.wrist_weight=100.;self.orientation_weight=5.
+            values=self.grasp_locked_values[first:last+1,self.indices[locked]]
+            self.low[first:last+1,locked]=values-2e-9
+            self.high[first:last+1,locked]=values+2e-9
+            self.posture_target[first:last+1,locked]=values
             if self.grasp_lock.get('object_relative_wrist'):
                 prior=wrists(model,seed,objects,names)
                 axes=Rotation.from_quat(objects[:,[4,5,6,3]]).as_matrix()
@@ -104,7 +109,7 @@ class ContactProblem(Problem):
     def restore_locked_grasp(self,Q):
         if self.grasp_lock:
             first,last=self.grasp_lock['interval_frames'];cols=[7+j for j,n in enumerate(self.names) if n in self.grasp_lock['joint_names']]
-            Q[np.ix_(np.arange(first,last+1),cols)]=self.seed[np.ix_(np.arange(first,last+1),cols)]
+            Q[np.ix_(np.arange(first,last+1),cols)]=self.grasp_locked_values[np.ix_(np.arange(first,last+1),cols)]
         return Q
 
     def contact_frames(self,i):
