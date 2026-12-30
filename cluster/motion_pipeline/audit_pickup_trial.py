@@ -64,7 +64,7 @@ position_range=float(np.linalg.norm(actual[tail,:3]-actual[np.flatnonzero(tail)[
 target_rest=bool(reference_support[-1]);stable=bool(position_speed[tail_edges].max()<.05 and angular_speed[tail_edges].max()<.25 and position_range<.01)
 endpoint=bool(actual_support[tail].mean()>.9) if target_rest else bool(contact[tail].mean()>.8)
 geometry=[]
-for i in range(0,len(time),4):
+for i in range(len(time)):
  model.pose(data['qpos'][i],actual[i],names)
  for hit in model.collisions():geometry.append(dict(time_s=float(time[i]),**hit))
 def intended_grasp(v):return v['category']=='object_robot' and any(any(b.startswith(s+'_hand_') or b in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in c['active_hands']) for b in v['bodies'])
@@ -88,11 +88,16 @@ if 'native_contact_min_separation' in data:
  metrics['maximum_native_robot_contact_penetration_m']=float(depth.max())
  metrics['native_contact_separation_worst']=[dict(time_s=float(time[i]),body=raw['robot_contact_filter_bodies'][j],depth_m=float(depth[i,j])) for i,j in [np.unravel_index(k,depth.shape) for k in order]]
  metrics['native_contact_separation_scope']=raw['native_contact_separation_scope']
+ hand=np.array([any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in c['active_hands']) for n in raw['robot_contact_filter_bodies']])
+ metrics['maximum_native_hand_object_penetration_m']=float(depth[:,hand].max(initial=0.))
+ metrics['maximum_native_nonhand_object_penetration_m']=float(depth[:,~hand].max(initial=0.))
+native_screen=bool('native_contact_min_separation' in data and metrics['maximum_native_hand_object_penetration_m']<.003 and metrics['maximum_native_nonhand_object_penetration_m']<.001)
+metrics['native_contact_check_available']='native_contact_min_separation' in data
 height_screen=bool(metrics['maximum_object_lift_m']>=.8*metrics['reference_lift_m'])
 task_screen=bool(carry.any() and metrics['actual_unsupported_fraction_during_reference_carry']>=.9 and metrics['carry_contact_fraction']>=.8 and metrics['carry_near_reference_fraction']>=.8 and metrics['final_position_error_m']<.05 and endpoint and stable)
-screen=task_screen and metrics['maximum_unwanted_penetration_m']<.001 and metrics['maximum_hand_object_penetration_m']<.003
+screen=task_screen and metrics['maximum_unwanted_penetration_m']<.001 and metrics['maximum_hand_object_penetration_m']<.003 and native_screen
 result=dict(complete=True,task_motion_screen_passed=task_screen,mechanical_screen_passed=screen,reference_height_ratio_screen_passed=height_screen,visual_review_complete=False,training_gate_passed=False,clip=a.clip,profile=case['profile']['label'],case_data=case['data'],search_iteration=case.get('search_iteration',0),
- diagnostic_reference_playback_rate=case['profile'].get('playback_rate',1.),probe_modified_reference_files=False,
+ diagnostic_reference_playback_rate=case['profile'].get('playback_rate',1.),probe_modified_reference_files=False,geometry_sample_rate_hz=1/float(np.median(np.diff(time))),native_contact_limit_screen_passed=native_screen,
  protocol='v2: actual unsupported transport, required-hand contact, reference position fidelity, supported/held endpoint and observed-pose terminal stability. Peak-height ratio is reported separately: a tilted resting object can gain center height without a pickup.',metrics=metrics,
  raw_report_sha256=digest(a.probe/'report.json'),raw_data_sha256=digest(path),reference_manifest_sha256=digest(a.references/'manifest.json'),
  limitations=['Root/body externally prescribed; no free-body balance certificate.','Support from reference/recorded geometry is distinct from measured hand forces.','Native reported velocity and pose-derived velocity are both reported: prescribed-articulation contact can show a velocity/transform discrepancy. Inspect both; terminal stability uses observed transforms.','Reference/original display meshes may differ from native cooked shapes; inspect discrepancy before promotion.','A numerical screen cannot establish source-video task fidelity or unlock training.'])

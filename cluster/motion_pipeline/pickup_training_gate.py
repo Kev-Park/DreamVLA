@@ -37,6 +37,7 @@ def validate(assets):
         assert probe['complete'] and probe['protocol']=='full_trajectory_dynamic_object_pickup_v1'
         assert probe['body_prescribed'] and not probe['policy_evaluated']
         assert not probe.get('diagnostic_body_feedback'),'Materialize offline synthesis and qualify a new fixed-reference replay first'
+        assert probe.get('articulation_kinematics_flushed_before_step'),'Revalidate after explicit prescribed-state kinematic synchronization'
         assert probe['object_pose_writes_after_initialization']==0 and not probe['artificial_support'] and not probe['disabled_colliders']
         assert probe['gravity']==[0.,0.,-9.81]
         cases=[v for v in probe['cases'] if v['clip']==name and v['data']==row['case_data']]
@@ -44,7 +45,7 @@ def validate(assets):
         assert sha(data)==case['data_sha256']==row['raw_data_sha256']
         assert case['reference_sha256']==c['reference_sha256']
         control=case['profile'];assert len(control['parameters'])==8
-        assert all(abs(v)<=.25 for v in control['parameters'][:6]) and control['parameters'][6:]==[0.,0.]
+        assert control['parameters']==[0.]*8,'Bake the tested hand proposal and revalidate with zero residual commands'
         assert control.get('playback_rate',1.)==1. and control.get('velocity_lead_s',0.)==0.
         assert control.get('diagnostic_preload_scale',0.)==0. and control.get('finger_reference_advance_frames',0)==0
         native_assets=Path(probe['assets_path']);assert sha(native_assets)==probe['assets_sha256']
@@ -59,6 +60,7 @@ def validate(assets):
             assert sha(asset[field])==case[field+'_asset_sha256']
         audit_path=checked(row['mechanical_audit']);audit=json.loads(audit_path.read_text())
         assert audit['complete'] and audit['mechanical_screen_passed'] and audit['task_motion_screen_passed']
+        assert audit.get('geometry_sample_rate_hz',0.)>=199. and audit.get('native_contact_limit_screen_passed'),'Dense recorded-state geometry and native contact separations are required'
         assert audit['clip']==name and audit['case_data']==case['data']
         assert audit['raw_report_sha256']==sha(probe_path) and audit['raw_data_sha256']==sha(data)
         assert audit['reference_manifest_sha256']==probe['reference_manifest_sha256']
