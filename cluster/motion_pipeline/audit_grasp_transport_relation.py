@@ -6,11 +6,14 @@ from scipy.spatial.transform import Rotation
 from .reference_diagnostics import RegisteredModel,digest
 
 p=argparse.ArgumentParser(description=__doc__)
-for k in ['probe','hold','output']:p.add_argument('--'+k,type=Path,required=True)
+for k in ['probe','hold','audit','output']:p.add_argument('--'+k,type=Path,required=True)
 p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
 raw=json.loads((a.probe/'report.json').read_text());assert raw['complete']
 case,=[c for c in raw['cases'] if c['clip']==a.clip and c['data']==a.case_data]
 source=a.probe/case['data'];assert digest(source)==case['data_sha256']
+audit=json.loads(a.audit.read_text());assert audit['raw_data_sha256']==digest(source) and audit['raw_report_sha256']==digest(a.probe/'report.json')
+with np.load(a.audit.parent/'support_contact_masks.npz') as z:
+    audited_time=z['time'].copy();audited_carry=z['unsupported_carry']&~z['actual_support']
 hold=json.loads((a.hold/'report.json').read_text());assert hold['complete']
 hc,=[c for c in hold['cases'] if c['clip']==a.clip]
 assert hc['retained_fraction']>=.99 and hc['hand_geometry_screen_passed']
@@ -28,13 +31,16 @@ for side in c['active_hands']:
     grip[side]=(H.inv().apply(P-obj[:3]),H.inv()*B)
 rows={}
 with np.load(source) as z:
-    O=z['object_pose_wxyz'];R=rotation(O);t=z['time'];error=np.linalg.norm(O[:,:3]-z['reference_object'][:,:3],axis=-1)
-    carry=(O[:,2]-O[0,2]>.08)&(error<.05)&(z['object_environment_contact_force'][:,2]<.1*c['mass_kg']*9.81)
+    O=z['object_pose_wxyz'];reference=z['reference_object'];R=rotation(O);Rref=rotation(reference);t=z['time'];error=np.linalg.norm(O[:,:3]-reference[:,:3],axis=-1)
+    np.testing.assert_array_equal(t,audited_time)
+    carry=audited_carry&(O[:,2]-O[0,2]>.08)&(error<.05)
     assert carry.any()
     for side,(position,orientation) in grip.items():
         j=raw['native_link_names'].index(side+'_wrist_yaw_link')
         P=R.inv().apply(z['native_link_position'][:,j]-O[:,:3]);W=Rotation.from_quat(z['native_link_quaternion_wxyz'][:,j][:,[1,2,3,0]])
         B=R.inv()*W;distance=np.linalg.norm(P-position,axis=-1);angle=(orientation.inv()*B).magnitude()
+        Pref=Rref.inv().apply(z['native_link_position'][:,j]-reference[:,:3]);Bref=Rref.inv()*W
+        refdistance=np.linalg.norm(Pref-position,axis=-1);refangle=(orientation.inv()*Bref).magnitude()
         first=np.flatnonzero(carry)[0]
         changing=np.linalg.norm(P-P[first],axis=-1)
         spin=(B[first].inv()*B).magnitude()
@@ -42,6 +48,8 @@ with np.load(source) as z:
             maximum_position_error_from_safe_grip_m=float(distance[carry].max()),median_position_error_from_safe_grip_m=float(np.median(distance[carry])),
             maximum_orientation_error_from_safe_grip_deg=float(np.rad2deg(angle[carry].max())),median_orientation_error_from_safe_grip_deg=float(np.rad2deg(np.median(angle[carry]))),
             maximum_drift_from_first_loaded_pose_m=float(changing[carry].max()),maximum_rotation_from_first_loaded_pose_deg=float(np.rad2deg(spin[carry].max())),
+            independent_object_maximum_position_error_from_safe_grip_m=float(refdistance[carry].max()),independent_object_median_position_error_from_safe_grip_m=float(np.median(refdistance[carry])),
+            independent_object_maximum_orientation_error_from_safe_grip_deg=float(np.rad2deg(refangle[carry].max())),
             time_of_maximum_position_error_s=float(t[np.flatnonzero(carry)[np.argmax(distance[carry])]]))
-result=dict(complete=True,method=__doc__,clip=a.clip,source_case_sha256=digest(source),isolated_case_sha256=digest(held),hands=rows,not_a_pickup_approval=True,limitation='A stable isolated relation is a geometric/contact initialization, not proof that a fixed relation is feasible for the complete task.')
+result=dict(complete=True,method=__doc__,clip=a.clip,source_case_sha256=digest(source),source_task_audit_sha256=digest(a.audit),isolated_case_sha256=digest(held),hands=rows,not_a_pickup_approval=True,limitation='Uses audited unsupported transport and excludes supported placement/withdrawal. Native wrist is compared separately with measured and independent object poses. A stable isolated relation is not proof that a fixed relation is feasible for the complete task.')
 a.output.parent.mkdir(parents=True,exist_ok=True);assert not a.output.exists();a.output.write_text(json.dumps(result,indent=2));print(json.dumps(result),flush=True)
