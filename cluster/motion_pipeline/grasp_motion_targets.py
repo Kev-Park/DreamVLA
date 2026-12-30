@@ -18,7 +18,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for key in ['references','search','output']:p.add_argument('--'+key,type=Path,required=True)
     p.add_argument('--clip',type=int,required=True);a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
-    manifest=json.loads((a.references/'manifest.json').read_text());clip=manifest['clips'][a.clip-1];model=RegisteredModel(a.references,clip);clock,Q,objects,names=model.load()
+    manifest=json.loads((a.references/'manifest.json').read_text());clip=next(c for c in manifest['clips'] if c['clip']==f'clip{a.clip:02}');model=RegisteredModel(a.references,clip);clock,Q,objects,names=model.load()
     report=json.loads((a.search/'report.json').read_text());assert report['complete'];case=next(c for c in report['cases'] if c['clip']==clip['clip']);assert case.get('geometry',{}).get('valid',True)
     native=a.search/case['data'];assert digest(native)==case['data_sha256']
     with np.load(native) as z:
