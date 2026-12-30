@@ -61,6 +61,11 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             low=np.r_[low,-.49];high=np.r_[high,7.49];means=np.c_[means,np.full(6,3.5)];means[:,6:8]=0.;std=np.c_[std,np.full(6,2.5)]
     preload=float(document.get('grasp_acquisition_settle_seconds',.7 if planner is not None and planner.pools is not None else .3));assert .2<=preload<=1.5
     rounds=12 if planner is not None and planner.pools is not None else 8
+    incumbent_only=bool(document.get('grasp_validate_incumbent_only',False))
+    if incumbent_only:
+        assert planner is not None and planner.pools is not None
+        assert all(planner.pools[i][0].get('measured_native_incumbent') for i in selected)
+        rounds=1
     best=[None]*6;baseline=[None]*6
     report.update(search_algorithm='Seeded cross-entropy search: 8 candidates per clip in parallel, 8 bounded rounds; incumbent retained.',
        search_seed=291229,search_environments=n,search_history=[],cases=[],
@@ -79,13 +84,17 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             report['search_variables'].append('preshape_template_index');report['template_root']=settings['template_root']
             report['search_algorithm']='Eight force-direction patterns crossed with eight preshapes, then four bounded cross-entropy refinement rounds; 48 parallel scenes.'
             report['baseline_definition']='Measured native incumbent with exact motor references and zero extra controls when provided; otherwise first template with positive 0.20-rad closing commands. Isolated diagnostic, not a policy.'
+    if incumbent_only:
+        report.update(search_algorithm='Eight exact measured-incumbent repetitions per selected clip; no search.',incumbent_validation_only=True,raw_states_rate_hz=1/dt,native_link_names=list(robot.body_names))
     report['hold_preload']=dict(duration_s=preload,method='Physical support while fingers acquire the object; support then withdraws. Object is initialized once per trial.')
     save()
     for iteration in range(rounds):
         profiles=np.zeros((n,len(low)))
         for clip,ids in enumerate(groups):
             samples=np.clip(rng.normal(means[clip],std[clip],size=(8,len(low))),low,high)
-            if planner is not None and planner.pools is not None and iteration<8:
+            if incumbent_only:
+                samples=np.zeros((8,len(low)))
+            elif planner is not None and planner.pools is not None and iteration<8:
                 samples=np.zeros((8,len(low)))
                 signs=np.array([1. if not iteration&(1<<j) else -1. for j in range(3)])
                 samples[:,:6]=np.tile(signs,2)*.20;samples[:,12]=np.arange(8)
@@ -156,11 +165,14 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             stamp=step*dt-preload
             if stamp>=-dt/2 and not withdrawn:
                 away=support_pose.clone();away[:,2]-=2.;support.write_root_pose_to_sim(away);withdrawn=True
-            if step%4==0:
+            if step%(1 if incumbent_only else 4)==0:
                 frames.append(dict(time=stamp,
                     qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1).cpu().numpy(),
                     object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),
                     finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy(),expected_object=(expected_motion[step] if robust else initial['object_poses'].cpu().numpy())))
+                if incumbent_only:
+                    links=robot.root_physx_view.get_link_transforms()
+                    frames[-1].update(native_link_position=(links[:,:,:3]-env.scene.env_origins[:,None,:]).cpu().numpy(),native_link_quaternion_wxyz=links[:,:,[6,3,4,5]].cpu().numpy())
             if step==int(round(duration/dt)):break
             robot.write_root_pose_to_sim(roots[step] if robust else fixed_root);robot.write_root_velocity_to_sim(velocities[step] if robust else torch.zeros((n,6),device=device))
             robot.write_joint_state_to_sim(episode_body,torch.zeros_like(episode_body),joint_ids=body)
@@ -205,8 +217,9 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                 if (iteration==0 and eid==ids[0]) or best[clip] is None or score[eid]<best[clip]['cost']:
                     label='baseline' if iteration==0 and eid==ids[0] else 'best'
                     path=output/f"{row['clip']}_{label}.npz"
+                    extra={k:np.stack([f[k][eid] for f in frames]) for k in ['native_link_position','native_link_quaternion_wxyz']} if incumbent_only else {}
                     np.savez(path,time=times,qpos=qposes[:,eid],object_pose_wxyz=poses[:,eid],finger_torque=torques[:,eid],finger_target=targets[eid].cpu().numpy(),
-                        joint_names=np.array(list(env.motion_lib.joint_names)+list(__import__('vla_sonic.digit_control',fromlist=['FINGER_NAMES']).FINGER_NAMES)))
+                        joint_names=np.array(list(env.motion_lib.joint_names)+list(__import__('vla_sonic.digit_control',fromlist=['FINGER_NAMES']).FINGER_NAMES)),**extra)
                     entry=dict(row,data=path.name,data_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
                     if label=='baseline':baseline[clip]=entry
                     if best[clip] is None or entry['cost']<best[clip]['cost']:
