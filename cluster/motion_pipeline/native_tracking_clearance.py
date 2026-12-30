@@ -22,8 +22,15 @@ class NativeTrackingClearance:
             self.time=z['time'].copy();self.error=z['finger_error'].copy();self.names=z['finger_names'].tolist()
             self.object_error=z['object_position_error_world'].copy() if 'object_position_error_world' in z else None
             self.object_rotation=Slerp(self.time,Rotation.from_quat(z['object_rotation_error_wxyz'][:,[1,2,3,0]])) if self.object_error is not None else None
+            self.body_error=z['body_joint_error'].copy() if 'body_joint_error' in z else None
+            self.body_names=z['body_joint_names'].tolist() if self.body_error is not None else None
+            self.root_error=z['root_position_error_world'].copy() if 'root_position_error_world' in z else None
+            self.root_rotation=Slerp(self.time,Rotation.from_quat(z['root_rotation_error_wxyz'][:,[1,2,3,0]])) if self.root_error is not None else None
         assert self.error.shape==(len(self.time),14) and np.isfinite(self.error).all()
         self.address=np.array([problem.m.jnt_qposadr[problem.m.joint(n).id] for n in self.names])
+        if self.body_error is not None:
+            assert self.body_error.shape==(len(self.time),29) and np.isfinite(self.body_error).all()
+            self.body_address=np.array([problem.m.jnt_qposadr[problem.m.joint(n).id] for n in self.body_names])
         self.spec=spec
 
     def eligible(self,a,b,i=None,u=0.):
@@ -41,6 +48,14 @@ class NativeTrackingClearance:
         P=self.P;stamp=(1-u)*P.clock[i]+u*P.clock[min(i+1,len(P.clock)-1)]
         previous=(P.d.qpos.copy(),P.d.mocap_pos.copy(),P.d.mocap_quat.copy())
         P.d.qpos[self.address]+=np.array([np.interp(stamp,self.time,self.error[:,j]) for j in range(14)])
+        if self.body_error is not None:
+            P.d.qpos[self.body_address]+=np.array([np.interp(stamp,self.time,self.body_error[:,j]) for j in range(29)])
+        if self.root_error is not None:
+            position=np.array([np.interp(stamp,self.time,self.root_error[:,j]) for j in range(3)])
+            P.d.qpos[:3]+=P.model.R.T@position
+            delta=self.root_rotation([np.clip(stamp,self.time[0],self.time[-1])])[0]
+            basis=Rotation.from_matrix(P.model.R);native=Rotation.from_quat(P.d.qpos[[4,5,6,3]])
+            P.d.qpos[3:7]=(basis.inv()*delta*basis*native).as_quat()[[3,0,1,2]]
         if self.object_error is not None:
             position=np.array([np.interp(stamp,self.time,self.object_error[:,j]) for j in range(3)])
             P.d.mocap_pos[P.model.mocap]+=P.model.R.T@position

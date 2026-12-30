@@ -1,0 +1,118 @@
+"""Small overlapping arm windows around contacts in a complete native pickup.
+
+Keep scene, independent object trajectory, root/legs and motor commands fixed.
+Use the observed correlated body/finger/object error only as a local geometry
+scenario, not as a new motion target. Preserve proximity of the measured loaded
+pad on each hand while allowing unsafe wrist frames to move. New simulation and
+synchronized source comparisons remain mandatory; this never approves training.
+"""
+import argparse,copy,json
+from pathlib import Path
+import numpy as np
+import mujoco as mj
+from scipy.spatial.transform import Rotation,Slerp
+from .reference_diagnostics import RegisteredModel,digest
+from .polish_pickup_constraints import PolishProblem
+from .constrained_pickup_refinement import ConstrainedPickupProblem
+from .repair_reference_support import wrists
+from .stance_lock import audit
+
+
+class MeasuredTaskProblem(PolishProblem):
+    def __init__(self,*args):
+        super().__init__(*args)
+        values=self.seed[:,self.indices]
+        width=np.array([.04 if self.names[j-7].startswith('waist_') else .18 for j in self.indices])
+        self.low=np.maximum(self.low,values-width);self.high=np.minimum(self.high,values+width)
+        self.low[:,self.fingers]=values[:,self.fingers]-2e-9
+        self.high[:,self.fingers]=values[:,self.fingers]+2e-9
+        self.contact_templates=[];self.features={};self.plan_guess=None
+        self.edit_first_frame=self.model.clip['contact_interval'][0]+1
+        self.edit_last_frame=len(self.seed)-1
+        self.release=self.model.clip['contact_release_evidence']['finger_opening_interval_frames'][0]
+        self.loaded=self.model.clip['measured_task_contacts']['load_bodies']
+
+    def pair_controllable(self,a,b,i=None,u=0.):
+        bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in [a,b]]
+        for side in self.model.clip['active_hands']:
+            def hand(n):return n.startswith(side+'_hand_') or n in [side+'_wrist_yaw_link',side+'_rubber_hand']
+            if all(hand(n) for n in bodies):return False
+        return ConstrainedPickupProblem.pair_controllable(self,a,b,i,u)
+
+    def add_dense(self,Q):return 0
+    def contact_pairs(self,i):return []
+
+    def gap_rows(self,Q,locations,pairs,first,last,jacobian=False):
+        base=super().gap_rows(Q,locations,pairs,first,last,jacobian)
+        rows=[];size=(last-first)*self.k
+        for i,u in locations:
+            if not self.edit_first_frame<=i+u<self.release:continue
+            if u:self.dense_pose(Q,i,u)
+            else:self.model.pose(Q[i],self.objects[i],self.names,collisions=False)
+            previous=self.tracking_clearance.apply(i,u)
+            for bodyname in self.loaded:
+                geoms=[g for g,k in enumerate(self.model.kinds) if k=='robot' and self.m.body(self.m.geom_bodyid[g]).name==bodyname and self.model.enabled(g)]
+                objects=[g for g,k in enumerate(self.model.kinds) if k=='object' and self.model.enabled(g)]
+                gap,a,b=min((mj.mj_geomDistance(self.m,self.d,a,b,10.,None),a,b) for a in geoms for b in objects)
+                gap,grad=self.gap_gradient(a,b,distance_limit=10.)
+                if jacobian:
+                    row=np.zeros(size)
+                    if first<=i<last:row[(i-first)*self.k:(i-first+1)*self.k]=-(1-u)*100*grad
+                    if u and first<=i+1<last:row[(i+1-first)*self.k:(i+2-first)*self.k]=-u*100*grad
+                    rows.append(row)
+                else:rows.append(100*(.0015-gap))
+            self.tracking_clearance.restore(previous)
+        extra=np.array(rows).reshape(-1,size) if jacobian else np.array(rows)
+        return np.vstack([base,extra]) if jacobian else np.r_[base,extra]
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for k in ['candidate','probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
+    p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
+    raw=json.loads((a.probe/'report.json').read_text());checked=json.loads(a.audit.read_text());assert raw['complete'] and checked['task_motion_screen_passed']
+    case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data];trace=a.probe/case['data']
+    assert digest(trace)==case['data_sha256']==checked['raw_data_sha256']
+    assert digest(a.probe/'report.json')==checked['raw_report_sha256']
+    b=json.loads((a.candidate/'bundle.json').read_text());refs=Path(b['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());c=next(v for v in manifest['clips'] if v['clip']==a.clip)
+    assert c['reference_sha256']==case['reference_sha256'],'Native scenario must bind exactly to this reference'
+    model=RegisteredModel(refs,c);t,_,O,names=model.load()
+    with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
+    Q=np.c_[data['root_pose_wxyz'],data['body_joint_positions'],data['finger_physical_joint_positions']]
+    with np.load(trace) as z:
+        rt=z['time'];actual=np.c_[np.stack([np.interp(t,rt,z['object_pose_wxyz'][:,j]) for j in range(3)],-1),Slerp(rt,Rotation.from_quat(z['object_pose_wxyz'][:,[4,5,6,3]]))(t).as_quat()[:,[3,0,1,2]]]
+        physical=np.stack([np.interp(t,rt,z['qpos'][:,j]) for j in range(50)],-1)
+        physical[:,3:7]=Slerp(rt,Rotation.from_quat(z['qpos'][:,[4,5,6,3]]))(t).as_quat()[:,[3,0,1,2]]
+        take=(rt>=c['contact_interval'][0]/30)&(rt<c['contact_release_evidence']['finger_opening_interval_frames'][0]/30)
+        forces=np.median(np.linalg.norm(z['object_robot_force'][take],axis=-1),axis=0)
+    load_bodies=[max((float(forces[j]),n) for j,n in enumerate(raw['robot_contact_filter_bodies']) if n.startswith(s+'_hand_'))[1] for s in c['active_hands']]
+    a.output.mkdir(parents=True,exist_ok=False);planning=a.output/'planning_references';planning.mkdir()
+    scenario=a.output/'tracking_scenario.npz';rotation=lambda x:Rotation.from_quat(x[:,[4,5,6,3]])
+    np.savez(scenario,time=t,finger_error=physical[:,36:]-Q[:,36:],finger_names=np.array(names[29:]),body_joint_error=physical[:,7:36]-Q[:,7:36],body_joint_names=np.array(names[:29]),root_position_error_world=physical[:,:3]-Q[:,:3],root_rotation_error_wxyz=(rotation(physical)*rotation(Q).inv()).as_quat()[:,[3,0,1,2]],object_position_error_world=actual[:,:3]-O[:,:3],object_rotation_error_wxyz=(rotation(actual)*rotation(O).inv()).as_quat()[:,[3,0,1,2]])
+    pd={k:v.copy() for k,v in data.items()};pd['finger_joint_positions']=data['finger_physical_joint_positions'].copy();pf=planning/c['reference'];np.savez(pf,**pd)
+    spec=dict(path=str(scenario.resolve()),sha256=digest(scenario),source_reference_sha256=digest(pf),source_data=str(trace.resolve()),source_data_sha256=digest(trace),source_report_sha256=digest(a.probe/'report.json'),object_guard_until_s=0.,object_guard_after_s=0.)
+    meta=copy.deepcopy(c);meta.update(reference_sha256=digest(pf),native_tracking_clearance=spec,measured_task_contacts=dict(load_bodies=load_bodies));meta.pop('finger_motor_reference',None);meta.pop('grasp_posture_lock',None);meta.pop('grasp_motion_targets',None)
+    pm=copy.deepcopy(manifest);pm['clips']=[meta];(planning/'manifest.json').write_text(json.dumps(pm,indent=2))
+    model=RegisteredModel(planning,meta);problem=MeasuredTaskProblem(model,Q,Q.copy(),O,names,wrists(model,Q,O,names));problem.output_dir=a.output
+    # Exact timestamp check of the error scenario before any optimization.
+    for i in range(len(t)):
+        model.pose(Q[i],O[i],names,collisions=False);prev=problem.tracking_clearance.apply(i)
+        world_rotation=Rotation.from_matrix(model.R)*Rotation.from_quat(model.d.qpos[[4,5,6,3]])
+        assert (world_rotation*Rotation.from_quat(physical[i,[4,5,6,3]]).inv()).magnitude()<2e-7
+        predicted=np.r_[model.R@model.d.qpos[:3]+model.t,physical[i,3:7],[model.d.qpos[model.m.jnt_qposadr[model.m.joint(n).id]] for n in names]]
+        np.testing.assert_allclose(predicted,physical[i],atol=2e-7);problem.tracking_clearance.restore(prev)
+    history=[];result=problem.global_refine(Q.copy(),history);result[:,36:]=Q[:,36:]
+    np.testing.assert_array_equal(result[:,:7],Q[:,:7]);np.testing.assert_array_equal(result[:,7:19],Q[:,7:19])
+    refsout=a.output/'references';states=a.output/'states';refsout.mkdir();states.mkdir();new=copy.deepcopy(manifest)
+    evidence=dict(method=__doc__,source_case_sha256=digest(trace),source_task_audit_sha256=digest(a.audit),load_bodies=load_bodies,tracking_scenario=spec,root_legs_motor_scene_object_unchanged=True,maximum_body_joint_change_rad=float(abs(result[:,7:36]-Q[:,7:36]).max()),fresh_native_required=True)
+    for v in new['clips']:
+        dst=refsout/v['reference']
+        if v['clip']!=a.clip:dst.symlink_to((refs/v['reference']).resolve());continue
+        data['body_joint_positions']=result[:,7:36];np.savez(dst,**data);v.update(reference_sha256=digest(dst),measured_task_contact_refinement=evidence)
+    metrics={};cases=[]
+    for label,V in [('parent',Q),('candidate',result)]:
+        f=states/(a.clip+'_'+label+'.npz');np.savez(f,time=t,qpos=V,object_pose_wxyz=O,joint_names=np.array(names));metrics[label]=audit(model,t,V,O,names,True);cases.append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=f.name,data_sha256=digest(f),kinematic_calibration=c['kinematic_calibration'],termination=['Measured contact-window hypothesis; native certification pending']))
+    (refsout/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(refsout.resolve());(a.output/'bundle.json').write_text(json.dumps(b,indent=2));(states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,policy_evaluated=False),indent=2));(a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence,history=history,clips=[dict(clip=a.clip,metrics=metrics)]),indent=2))
+
+
+if __name__=='__main__':main()
