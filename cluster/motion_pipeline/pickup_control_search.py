@@ -26,7 +26,10 @@ def proposals(cases, manifest, iteration, count, seed):
     profiles=[dict(label=f'adaptive_{iteration}_{j}',per_clip={},per_clip_timing={}) for j in range(count)]
     for clip in manifest['clips']:
         ranked=sorted([c for c in cases if c['clip']==clip['clip']],key=cost)
-        elite=ranked[:min(3,len(ranked))]
+        # Do not average a rare complete pickup together with two distant
+        # failures merely to fill three elite slots. Keep the search local to
+        # comparably good hypotheses; repeatability is still checked separately.
+        elite=[c for c in ranked if cost(c)<=cost(ranked[0])+.05][:3]
         def vector(c):
             p=c['profile']
             return np.r_[p['parameters'],p.get('time_offset_s',0.),p.get('ramp_duration_s',.65),p.get('velocity_lead_s',0.)]
