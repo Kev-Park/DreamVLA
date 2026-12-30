@@ -54,7 +54,7 @@ class ContactProblem(Problem):
             self.object_axes=Rotation.from_quat(objects[:,[4,5,6,3]]).as_matrix()
 
     def contact_frames(self,i):
-        if not self.contact_templates or i<self.contact_start:return
+        if not self.contact_templates or i<self.contact_start or i>self.model.clip['contact_interval'][1]:return
         O=self.object_axes[i]
         for c in self.contact_templates:
             body=self.m.body(c['body']).id;B=self.d.xmat[body].reshape(3,3)
