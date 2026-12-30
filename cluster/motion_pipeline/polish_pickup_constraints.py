@@ -21,5 +21,12 @@ class PolishProblem(ConstrainedPickupProblem):
             self.last_initialization_file=file
         return Q
 
+    def global_refine(self,Q,history):
+        # The parent has already been fitted. Reprojecting every pose can alter
+        # a working grasp while repairing an unrelated initial collision. Keep
+        # all changes local to audited violations and their smooth boundaries.
+        self.add_dense(Q);self.add_collisions(Q)
+        return self.refine_windows(Q.copy(),history)
+
 
 if __name__=='__main__':main(PolishProblem)

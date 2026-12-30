@@ -104,8 +104,8 @@ class ConstrainedPickupProblem(ContactProblem):
         if accepted:Q[i,self.indices]=fit.x
         return dict(frame=i,converged=bool(fit.success),accepted=accepted,iterations=int(fit.nit),minimum_constraint=after)
 
-    def project_window(self,Q,center):
-        first=max(0,center-3);last=min(len(Q),center+5);n=last-first;target=Q[first:last,self.indices].copy();pairs=sorted(self.pairs)
+    def project_window(self,Q,center,radius=4):
+        first=max(0,center-radius+1);last=min(len(Q),center+radius+1);n=last-first;target=Q[first:last,self.indices].copy();pairs=sorted(self.pairs)
         # Include endpoint-adjacent interpolation so a local fix cannot simply
         # move a collision outside the optimized window.
         locations=[(i,0.) for i in range(first,last)]
@@ -154,6 +154,9 @@ class ConstrainedPickupProblem(ContactProblem):
         for i in range(len(Q)):
             row=self.project_frame(Q,i)
             if i%30==0:print('HARD_FRAME_PROJECTION',i,len(Q),row,flush=True)
+        return self.refine_windows(Q,history)
+
+    def refine_windows(self,Q,history):
         def merit(T,depth):
             excess=np.maximum(abs(np.diff(T[:,self.indices],axis=0))*30-self.velocity_limit,0.)
             return depth,float(excess.max(initial=0.)),float(excess.sum())
@@ -165,14 +168,17 @@ class ConstrainedPickupProblem(ContactProblem):
             else:stalled+=1
             print('HARD_WINDOW_SCAN',outer,'bad_intervals',len(bad),'maximum_depth_m',depth,flush=True)
             if not bad:break
-            if stalled>=2:break
+            # Broaden a stalled local repair rather than repeatedly solving the
+            # same short window with incompatible fixed neighboring poses.
+            radius=min(12,4*(2**min(stalled,2)))
+            if stalled>=3:break
             # Do not repeatedly concentrate all work on one frame. Select
             # disjoint offending windows in descending violation order.
             centers=[]
             for i in sorted(bad,key=bad.get,reverse=True):
-                if all(abs(i-j)>6 for j in centers):centers.append(i)
-                if len(centers)>=8:break
-            rows=[self.project_window(Q,i) for i in centers];history.append(dict(hard_window_round=outer,maximum_depth_m=depth,bad_intervals=len(bad),windows=rows))
+                if all(abs(i-j)>2*radius-2 for j in centers):centers.append(i)
+                if len(centers)>=(8 if radius==4 else 4):break
+            rows=[self.project_window(Q,i,radius) for i in centers];history.append(dict(hard_window_round=outer,window_radius=radius,maximum_depth_m=depth,bad_intervals=len(bad),windows=rows))
         bad,depth=self.bad_intervals(Q)
         if merit(Q,depth)>best_score:Q=best
         return Q
