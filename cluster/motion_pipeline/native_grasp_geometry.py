@@ -146,21 +146,26 @@ class GeometryPlanner:
                 q[36+offset]=(preshape[offset] if template is not None else self.q[clip][36+offset])+v[op]
             for j,name in enumerate(self.names[29:],36):
                 q[j]=np.clip(q[j],*model.m.jnt_range[model.m.joint(name).id])
-            q=self.release_fingers(model,q,obj)
+            measured=bool(template and template.get('measured_native_incumbent'))
+            if not measured:q=self.release_fingers(model,q,obj)
             model.pose(q,obj,self.names);hits=model.collisions();depth=max([0.]+[h['depth_m'] for h in hits]);ik_valid=all(e['position_m']<.003 and e['orientation_rad']<.04 for e in errors)
             hand_hits=[]
             for h in hits:
                 ids=[model.m.geom(name).id for name in h['geoms']]
                 if (h['category']=='robot_robot' and all(self.hand_geometry(model,g) for g in ids)) or (h['category']=='object_robot' and any(self.hand_geometry(model,g) for g in ids)):hand_hits.append(h)
-            hand_depth=max([0.]+[h['depth_m'] for h in hand_hits]);isolated_valid=hand_depth<=1e-6 and ik_valid
+            hand_depth=max([0.]+[h['depth_m'] for h in hand_hits]);object_depth=max([0.]+[h['depth_m'] for h in hand_hits if h['category']=='object_robot']);self_depth=max([0.]+[h['depth_m'] for h in hand_hits if h['category']=='robot_robot'])
+            # A measured loaded state contains ordinary compliant contact.
+            # Its initial tolerances are exactly the existing native screen's
+            # 3mm object / 1mm self limits; generated open seeds stay separate.
+            isolated_valid=ik_valid and ((object_depth<.003 and self_depth<.001) if measured else hand_depth<=1e-6)
             # Preserve the full-body failure in provenance. It cannot certify
             # a task pose, but is not part of this isolated screening physics.
-            plans.append(q if isolated_valid else self.q[clip].copy());rows.append(dict(valid=bool(depth<=1e-6 and ik_valid),isolated_hand_geometry_valid=bool(isolated_valid),isolated_hand_penetration_m=hand_depth,full_body_support_validated=False,initial_penetration_m=depth,ik=errors,preceding_arm_only_ik=arm_errors,isolated_waist_ik_used=waist_ik,template_index=template['index'] if template else None,initial_collision_pairs=sorted(hits,key=lambda h:h['depth_m'],reverse=True)[:4]))
+            plans.append(q if isolated_valid else self.q[clip].copy());rows.append(dict(valid=bool(depth<=1e-6 and ik_valid),isolated_hand_geometry_valid=bool(isolated_valid),isolated_hand_penetration_m=hand_depth,measured_native_incumbent=measured,initial_hand_object_penetration_m=object_depth,initial_hand_self_penetration_m=self_depth,full_body_support_validated=False,initial_penetration_m=depth,ik=errors,preceding_arm_only_ik=arm_errors,isolated_waist_ik_used=waist_ik,template_index=template['index'] if template else None,initial_collision_pairs=sorted(hits,key=lambda h:h['depth_m'],reverse=True)[:4]))
         return np.array(plans),rows
 
     def command_references(self,profiles):
         result=np.array([self.command_base[int(i)] for i in self.assignment])
         if self.pools is not None:
             for eid,v in enumerate(profiles):
-                pool=self.pools[int(self.assignment[eid])];result[eid]=pool[int(np.clip(round(v[12]),0,len(pool)-1))]['reference_fingers']
+                pool=self.pools[int(self.assignment[eid])];template=pool[int(np.clip(round(v[12]),0,len(pool)-1))];result[eid]=template.get('motor_reference',template['reference_fingers'])
         return result

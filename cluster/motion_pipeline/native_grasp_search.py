@@ -89,6 +89,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                 samples=np.zeros((8,len(low)))
                 signs=np.array([1. if not iteration&(1<<j) else -1. for j in range(3)])
                 samples[:,:6]=np.tile(signs,2)*.20;samples[:,12]=np.arange(8)
+                if planner.pools[clip][0].get('measured_native_incumbent'):
+                    samples[0]=0. # Exact positive control, including separate screened motor targets.
             elif iteration==0:
                 if planner:
                     samples=np.tile(means[clip],(8,1))
@@ -210,6 +212,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                         if bestpath!=path:bestpath.write_bytes(path.read_bytes())
                         best[clip]=dict(entry,data=bestpath.name,data_sha256=hashlib.sha256(bestpath.read_bytes()).hexdigest())
             print('NATIVE_SEARCH',iteration,clip+1,'best_drop_mm',round(best[clip]['maximum_object_drop_m']*1000,3),'retained',best[clip]['retained_fraction'],flush=True)
+            if planner is not None and planner.pools is not None and planner.pools[clip][0].get('measured_native_incumbent') and best[clip]['retained_fraction']>=.95 and best[clip]['hand_geometry_screen_passed']:
+                means[clip]=np.array(best[clip]['parameters']);std[clip,12]=.15;std[clip,8:12]=np.minimum(std[clip,8:12],[.006,.006,.006,.1])
         report['cases']=best;report['baseline_cases']=baseline;save()
         screen=document.get('static_fixture_provenance',{}).get('screen_clip')
         if screen and proposals and not robust:
