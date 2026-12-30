@@ -37,7 +37,15 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         eid=int(ids[0]);model=collision_models[clip]
         q=np.r_[initial['root_pos'][eid].cpu().numpy(),initial['root_rot'][eid].cpu().numpy(),fixed_joints[eid].cpu().numpy()]
         model.pose(q,initial['object_poses'][eid].cpu().numpy(),names,collisions=False)
-        floor_clearance.append(min(float(model.vertices(g)[:,2].min()) for g in model.object_geoms))
+        bottoms=[]
+        for g in model.object_geoms:
+            typ=model.m.geom_type[g]
+            if typ in (5,3):
+                axis=model.R@model.d.geom_xmat[g].reshape(3,3)[:,2]
+                center=model.R@model.d.geom_xpos[g]+model.t;radius,half=model.m.geom_size[g,:2]
+                bottoms.append(float(center[2]-abs(axis[2])*half-(radius if typ==3 else radius*np.sqrt(max(0.,1-axis[2]**2)))))
+            else:bottoms.append(float(model.vertices(g)[:,2].min()))
+        floor_clearance.append(min(bottoms))
     screen=document.get('static_fixture_provenance',{}).get('screen_clip')
     selected=[i for i,c in enumerate(env.motion_lib.manifest['clips']) if screen is None or c['clip']==screen]
     assert selected and min(floor_clearance[i] for i in selected)>.15,'Isolated load screen is invalid: the global fall-catch floor can support the object. Raise the complete isolated pair; never change the task reference.'
