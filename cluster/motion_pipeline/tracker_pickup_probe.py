@@ -53,12 +53,14 @@ try:
  for i in range(nenv):
   clip=int(assignment[i]);slot=int(np.flatnonzero(groups[clip]==i)[0]);profile=settings['profiles'][slot]
   values=profile.get('per_clip',{}).get(manifest['clips'][clip]['clip'],profile.get('parameters',[0.]*8))
-  assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=profile.get('ramp',False),time_offset_s=profile.get('time_offset_s',0.)))
+  assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=profile.get('ramp',False),time_offset_s=profile.get('time_offset_s',0.),ramp_duration_s=profile.get('ramp_duration_s',.65)))
  offset=torch.tensor([v['parameters'][:6] for v in profiles],device=env.device)
  opposition=torch.tensor([v['parameters'][6:] for v in profiles],device=env.device)
  ramp=torch.tensor([v['ramp'] for v in profiles],device=env.device)
  starts=torch.tensor([manifest['clips'][i]['contact_interval'][0]/30 for i in assignment],device=env.device)
  starts+=torch.tensor([v['time_offset_s'] for v in profiles],device=env.device)
+ durations=torch.tensor([v['ramp_duration_s'] for v in profiles],device=env.device)
+ if (durations<=0).any():raise ValueError('Nonpositive grasp acquisition duration')
  lengths=torch.tensor([manifest['clips'][i]['last_timestamp_s'] for i in assignment],device=env.device)
  sensor=env.scene['pickup_object_contacts'];dt=env.physics_dt;frames=[]
  r.update(joint_names=names,contact_filter_bodies=parts,reference_manifest_sha256=sha(Path(doc['reference_dir'])/'manifest.json'),
@@ -71,7 +73,7 @@ try:
   stamp=step*dt;clock=torch.minimum(torch.full((nenv,),stamp,device=env.device),lengths)
   state=env.motion_lib.get_motion_state(env.motion_ids,clock)
   later=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+dt,lengths))
-  u=torch.clamp((clock-(starts-.65))/.65,0.,1.);blend=u*u*u*(10+u*(-15+6*u));blend=torch.where(ramp,blend,torch.ones_like(blend))
+  u=torch.clamp((clock-(starts-durations))/durations,0.,1.);blend=u*u*u*(10+u*(-15+6*u));blend=torch.where(ramp,blend,torch.ones_like(blend))
   ref=state['finger_pos'].clone();ref[:,0]+=opposition[:,0]*blend;ref[:,7]+=opposition[:,1]*blend
   correction=torch.atanh(torch.clamp(offset*blend[:,None]/.25,-.999,.999))
   target=closure_residual_targets(ref,correction,lower,upper)
