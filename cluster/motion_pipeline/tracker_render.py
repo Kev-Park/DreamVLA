@@ -85,7 +85,10 @@ def main():
     save()
     for case in report["cases"]:
         label,clip=case["label"],case["clip"]
-        source=next(c for c in references["clips"] if c["clip"]==clip)
+        reference_dir=Path(case.get('reference_dir',args.references))
+        if case.get('reference_manifest_sha256'):assert digest(reference_dir/'manifest.json')==case['reference_manifest_sha256']
+        paired_references=json.loads((reference_dir/'manifest.json').read_text()) if reference_dir!=args.references else references
+        source=next(c for c in paired_references["clips"] if c["clip"]==clip)
         def one(name):
             p,=[Path(k) for k in source["capture_inputs"] if Path(k).name==name]
             assert digest(p)==source["capture_inputs"][str(p)],str(p)
@@ -107,7 +110,7 @@ def main():
         root=pose_at(times,q[:,:7],clock)
         obj=pose_at(times,objects,clock)
         joints=np.stack([np.interp(clock,times,q[:,i]) for i in range(7,q.shape[1])],-1)
-        reference_file=args.references/source["reference"]
+        reference_file=reference_dir/source["reference"]
         assert digest(reference_file)==source["reference_sha256"]
         with np.load(reference_file) as z:
             aim=z["root_pose_wxyz"][:,:3].mean(0)

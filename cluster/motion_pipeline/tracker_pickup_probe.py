@@ -78,6 +78,7 @@ try:
   lengths=torch.tensor([manifest['clips'][i]['last_timestamp_s'] for i in assignment],device=env.device)
   sensor=env.scene['pickup_object_contacts'];dt=env.physics_dt;frames=[]
   r.update(joint_names=names,contact_filter_bodies=parts,robot_contact_filter_bodies=all_contact_parts,reference_manifest_sha256=sha(Path(doc['reference_dir'])/'manifest.json'),
+           finger_target_limits_rad=dict(names=list(FINGER_NAMES),lower=lower[0].cpu().tolist(),upper=upper[0].cpu().tolist()),
            physics_dt_s=dt,finger_gains={k:getattr(robot.data,k)[:,fingers].cpu().tolist() for k in ['joint_stiffness','joint_damping','joint_effort_limits']},
            gravity=list(cfg.sim.gravity),scene_collisions='Unmodified production scene and robot',
            raw_states_rate_hz=1/dt)

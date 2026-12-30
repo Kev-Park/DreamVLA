@@ -19,6 +19,10 @@ for i,c in enumerate(manifest['clips']):
  best=min(trials,key=lambda v:v['mean_error_during_lift_m'] if v['mean_error_during_lift_m'] is not None else v['final_object_error_m'])
  for label,case in [('parent',baseline),('candidate',best)]:
   source=(a.parent_probe or a.probe) if label=='parent' else a.probe
+  receipt=parent if label=='parent' else raw
+  asset_file=Path(receipt['assets_path']);assert digest(asset_file)==receipt['assets_sha256']
+  reference_dir=Path(json.loads(asset_file.read_text())['reference_dir'])
+  assert digest(reference_dir/'manifest.json')==receipt['reference_manifest_sha256']
   path=source/case['data'];assert digest(path)==case['data_sha256'];name=c['clip']+'_'+label+'.npz';(a.output/name).symlink_to(path.resolve())
-  out['cases'].append(dict(clip=c['clip'],label=label,motion=i+1,data=name,data_sha256=digest(path),termination=['reference_end; no policy'],kinematic_calibration=c['kinematic_calibration'],review_note='Free object; native hands/scene; prescribed body',pickup_metrics=case))
+  out['cases'].append(dict(clip=c['clip'],label=label,motion=i+1,data=name,data_sha256=digest(path),reference_dir=str(reference_dir),reference_manifest_sha256=digest(reference_dir/'manifest.json'),termination=['reference_end; no policy'],kinematic_calibration=c['kinematic_calibration'],review_note='Free object; native hands/scene; prescribed body',pickup_metrics=case))
 (a.output/'report.json').write_text(json.dumps(out,indent=2))
