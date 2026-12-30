@@ -90,6 +90,11 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             profiles[ids]=samples
         controls=torch.as_tensor(profiles,dtype=torch.float32,device=device)
         reference=initial['finger_pos'].clone() if planner is None else torch.as_tensor(planner.command_references(profiles),device=device,dtype=initial['finger_pos'].dtype)
+        if planner is None and document.get('grasp_motor_reference_overrides'):
+            for clip,ids in enumerate(groups):
+                name=env.motion_lib.manifest['clips'][clip]['clip'];value=document['grasp_motor_reference_overrides'].get(name)
+                if value is not None:
+                    assert len(value)==14;reference[torch.as_tensor(ids,device=device)]=torch.as_tensor(value,device=device,dtype=reference.dtype)
         reference[:,0]+=controls[:,6];reference[:,7]+=controls[:,7]
         commands=torch.atanh(torch.clamp(controls[:,:6]/.25,-.999,.999))
         targets=closure_residual_targets(reference,commands,lower,upper)
