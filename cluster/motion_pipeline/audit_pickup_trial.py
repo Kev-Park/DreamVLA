@@ -13,10 +13,12 @@ from .reference_diagnostics import RegisteredModel,digest
 
 p=argparse.ArgumentParser(description=__doc__)
 for k in ['probe','references','output']:p.add_argument('--'+k,type=Path,required=True)
-p.add_argument('--clip',required=True);p.add_argument('--profile',default='reference');a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
+p.add_argument('--clip',required=True);p.add_argument('--profile',default='reference');p.add_argument('--case-data',help='Exact raw-state filename for a search trial; required when labels repeat');a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
 raw=json.loads((a.probe/'report.json').read_text());assert raw['complete'] and raw['protocol']=='full_trajectory_dynamic_object_pickup_v1'
 assert raw['object_pose_writes_after_initialization']==0 and not raw['artificial_support'] and not raw['disabled_colliders']
-case=next(v for v in raw['cases'] if v['clip']==a.clip and v['profile']['label']==a.profile);path=a.probe/case['data'];assert digest(path)==case['data_sha256']
+matches=[v for v in raw['cases'] if v['clip']==a.clip and (v['data']==a.case_data if a.case_data else v['profile']['label']==a.profile)]
+assert len(matches)==1,'Select one exact trial with --case-data; labels may repeat across search rounds'
+case=matches[0];path=a.probe/case['data'];assert digest(path)==case['data_sha256']
 c=next(v for v in json.loads((a.references/'manifest.json').read_text())['clips'] if v['clip']==a.clip);assert case['reference_sha256']==c['reference_sha256']
 model=RegisteredModel(a.references,c);clock,Q,O,names=model.load();model.pose(Q[0],O[0],names,collisions=False);A=Rotation.from_quat(O[0,[4,5,6,3]]).as_matrix();vertices=[]
 for g in model.object_geoms:
@@ -74,7 +76,7 @@ metrics=dict(maximum_object_lift_m=float(actual[:,2].max()-actual[0,2]),referenc
 height_screen=bool(metrics['maximum_object_lift_m']>=.8*metrics['reference_lift_m'])
 task_screen=bool(carry.any() and metrics['actual_unsupported_fraction_during_reference_carry']>=.9 and metrics['carry_contact_fraction']>=.8 and metrics['carry_near_reference_fraction']>=.8 and metrics['final_position_error_m']<.05 and endpoint and stable)
 screen=task_screen and metrics['maximum_unwanted_penetration_m']<.001 and metrics['maximum_hand_object_penetration_m']<.003
-result=dict(complete=True,task_motion_screen_passed=task_screen,mechanical_screen_passed=screen,reference_height_ratio_screen_passed=height_screen,visual_review_complete=False,training_gate_passed=False,clip=a.clip,profile=a.profile,
+result=dict(complete=True,task_motion_screen_passed=task_screen,mechanical_screen_passed=screen,reference_height_ratio_screen_passed=height_screen,visual_review_complete=False,training_gate_passed=False,clip=a.clip,profile=case['profile']['label'],case_data=case['data'],search_iteration=case['search_iteration'],
  protocol='v2: actual unsupported transport, required-hand contact, reference position fidelity, supported/held endpoint and observed-pose terminal stability. Peak-height ratio is reported separately: a tilted resting object can gain center height without a pickup.',metrics=metrics,
  raw_report_sha256=digest(a.probe/'report.json'),raw_data_sha256=digest(path),reference_manifest_sha256=digest(a.references/'manifest.json'),
  limitations=['Root/body externally prescribed; no free-body balance certificate.','Support from reference/recorded geometry is distinct from measured hand forces.','Native reported velocity and pose-derived velocity are both reported: prescribed-articulation contact can show a velocity/transform discrepancy. Inspect both; terminal stability uses observed transforms.','Reference/original display meshes may differ from native cooked shapes; inspect discrepancy before promotion.','A numerical screen cannot establish source-video task fidelity or unlock training.'])
