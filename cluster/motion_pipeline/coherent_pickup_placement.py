@@ -34,16 +34,18 @@ def refine(problem,Q,history):
             P.model.pose(Q[i],P.objects[i],P.names)
             if scenario:previous=P.tracking_clearance.apply(i);mj.mj_collision(P.m,P.d)
             for hit in P.model.collisions():
-                if hit['category']!='object_robot':continue
                 a,b=[P.m.geom(n).id for n in hit['geoms']]
+                preserved_hand_pair=getattr(P,'preserve_cartesian_hand_geometry',False) and P.fixed_hand_body_pair(a,b)
+                if hit['category']!='object_robot' and not preserved_hand_pair:continue
                 if scenario and not P.tracking_clearance.eligible(a,b,i):continue
                 if not P.pair_controllable(a,b):blockers.add((i,0.,a,b,scenario))
             if scenario:P.tracking_clearance.restore(previous)
     # Include independently discovered interpolation witnesses. Checking only
     # video timestamps can leave a body obstruction between two safe poses.
     for hit in getattr(P,'immutable_contacts',[]):
-        if 'demo_object' not in hit['bodies']:continue
         a,b=[P.m.geom(n).id for n in hit['geoms']]
+        preserved_hand_pair=getattr(P,'preserve_cartesian_hand_geometry',False) and P.fixed_hand_body_pair(a,b)
+        if 'demo_object' not in hit['bodies'] and not preserved_hand_pair:continue
         if not P.pair_controllable(a,b):
             blockers.add((hit['frame'],hit['fraction'],a,b,hit.get('error_scenario_index',0)))
     blockers=sorted(blockers)
@@ -61,6 +63,14 @@ def refine(problem,Q,history):
                 obj[3:]=P.objrot(stamp).as_quat()[[3,0,1,2]]
                 P.model.pose(row,obj,P.names,collisions=False)
                 if scenario:previous=P.tracking_clearance.apply(i,u)
+                if getattr(P,'preserve_cartesian_hand_geometry',False):
+                    # Cartesian restoration keeps each hand in world space;
+                    # predict that geometry while translating the lower body.
+                    # Only query geometry is changed, never native physics.
+                    delta=P.model.R.T@np.r_[v,0.]
+                    for side in P.model.clip['active_hands']:
+                        geoms=np.unique(np.concatenate(list(P.model.hands[side].values())))
+                        P.d.geom_xpos[geoms]-=delta
                 values.append(200*min(0.,mj.mj_geomDistance(P.m,P.d,a,b,.03,None)-.0005))
                 if scenario:P.tracking_clearance.restore(previous)
             return np.r_[values,.1*v]

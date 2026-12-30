@@ -20,12 +20,15 @@ class CartesianBodyProblem(RobustPolishProblem):
     def __init__(self, *args):
         super().__init__(*args)
         self.frozen_fingers = self.seed[:, 36:].copy()
+        release = self.model.clip.get('contact_release_evidence')
+        self.preserve_until = release['finger_opening_interval_frames'][0] if release else len(self.seed)
+        self.preserve_cartesian_hand_geometry = True
         # Old contact templates encode a previous grip hypothesis. Here the
         # measured wrist frames and complete physical fingers define the grip.
         self.contact_templates = []
         self.contact_evidence = dict(method='Preserve measured wrist frames and physical fingers; no new contact hypothesis')
-        self.low[:, self.fingers] = self.seed[:, self.indices[self.fingers]] - 2e-9
-        self.high[:, self.fingers] = self.seed[:, self.indices[self.fingers]] + 2e-9
+        self.low[:self.preserve_until, self.fingers] = self.seed[:self.preserve_until, self.indices[self.fingers]] - 2e-9
+        self.high[:self.preserve_until, self.fingers] = self.seed[:self.preserve_until, self.indices[self.fingers]] + 2e-9
         self.wrist_weight = 100.
         self.orientation_weight = 10.
 
@@ -34,6 +37,19 @@ class CartesianBodyProblem(RobustPolishProblem):
         # fitting stage must never run before this preservation-only repair.
         history = []
         return self.global_refine(self.seed.copy(), history), history
+
+    def fixed_hand_body_pair(self, a, b):
+        bodies = [self.m.body(self.m.geom_bodyid[g]).name for g in (a,b)]
+        def hand(n):
+            return any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link', s+'_rubber_hand'] for s in self.model.clip['active_hands'])
+        def fixed(n):
+            return n == 'pelvis' or n.startswith('pelvis_') or any(k in n for k in ['hip_', 'knee_', 'ankle_'])
+        return (hand(bodies[0]) and fixed(bodies[1])) or (hand(bodies[1]) and fixed(bodies[0]))
+
+    def pair_controllable(self, a, b):
+        if self.fixed_hand_body_pair(a,b):
+            return False
+        return super().pair_controllable(a,b)
 
     def initialize_trajectory(self, Q, history):
         if self.plan_guess is None:
@@ -81,8 +97,8 @@ class CartesianBodyProblem(RobustPolishProblem):
                 maximum_angle = max(maximum_angle, float(Rotation.from_matrix(basis @ self.d.xmat[body].reshape(3,3).T).magnitude()))
             if i % 30 == 0:
                 print('CARTESIAN_BODY_RESTORE', i, maximum_position, maximum_angle, flush=True)
-        Q[:, 36:] = self.frozen_fingers
-        history.append(dict(cartesian_body_restore=True, physical_fingers_bitwise_fixed=True,
+        Q[:self.preserve_until, 36:] = self.frozen_fingers[:self.preserve_until]
+        history.append(dict(cartesian_body_restore=True, physical_fingers_bitwise_fixed_until_frame=self.preserve_until,
                             maximum_wrist_target_error_m=maximum_position,
                             maximum_wrist_target_rotation_error_rad=maximum_angle,
                             requires_fresh_native_replay=True))
@@ -92,12 +108,12 @@ class CartesianBodyProblem(RobustPolishProblem):
     def project_window(self, Q, *args, **kwargs):
         before = Q.copy()
         row = super().project_window(Q, *args, **kwargs)
-        Q[:, 36:] = self.frozen_fingers
+        Q[:self.preserve_until, 36:] = self.frozen_fingers[:self.preserve_until]
         # Clearance repair must not silently sacrifice the load-bearing wrist
         # frames. Rejection stays explicit and the final audit may still fail.
         worst_position, worst_angle = 0., 0.
         for i in range(len(Q)):
-            if np.array_equal(before[i], Q[i]):
+            if i >= self.preserve_until or np.array_equal(before[i], Q[i]):
                 continue
             self.model.pose(Q[i], self.objects[i], self.names, collisions=False)
             for side in self.model.clip['active_hands']:
@@ -116,8 +132,8 @@ class CartesianBodyProblem(RobustPolishProblem):
 
     def global_refine(self, Q, history):
         result = super().global_refine(Q, history)
-        result[:, 36:] = self.frozen_fingers
-        np.testing.assert_array_equal(result[:,36:], self.seed[:,36:])
+        result[:self.preserve_until, 36:] = self.frozen_fingers[:self.preserve_until]
+        np.testing.assert_array_equal(result[:self.preserve_until,36:], self.seed[:self.preserve_until,36:])
         return result
 
 
