@@ -53,6 +53,20 @@ try:
  allidx=torch.cat([body,fingers]);lower=robot.data.soft_joint_pos_limits[:,fingers,0];upper=robot.data.soft_joint_pos_limits[:,fingers,1]
  manifest=env.motion_lib.manifest;assignment=env.motion_ids.cpu().numpy()
  groups=[np.flatnonzero(assignment==i) for i in range(6)];assert all(len(g)==count for g in groups)
+ preload_bias=None
+ if settings.get('diagnostic_preload_hypotheses'):
+  bank=Path(settings['diagnostic_preload_hypotheses']);bank_report=json.loads((bank/'report.json').read_text());assert bank_report['complete']
+  biases=[];evidence=[]
+  for c in manifest['clips']:
+   item=next(v for v in bank_report['cases'] if v['clip']==c['clip']);file=bank/item['data'];assert sha(file)==item['data_sha256']
+   with np.load(file) as z:
+    np.testing.assert_array_equal(z['joint_names'],names);bias=z['finger_target']-np.median(z['qpos'][-10:,36:],axis=0)
+   for j,name in enumerate(FINGER_NAMES):
+    if not any(name.startswith(s+'_') for s in c['active_hands']):bias[j]=0.
+   biases.append(bias);evidence.append(dict(clip=c['clip'],file=str(file),sha256=sha(file),command_minus_physical_rad=bias.tolist()))
+  preload_bias=torch.tensor(np.array(biases)[assignment],device=env.device,dtype=robot.data.joint_pos.dtype)
+  r.update(diagnostic_preload_evidence=evidence,production_control_changed=False,
+   diagnostic_preload_limitation='Independent joint target bias from a static native hypothesis; not necessarily representable by the six policy closure axes. Not installed in training and requires review before any production action-law change.')
  rounds=int(settings.get('search_rounds',1));assert 1<=rounds<=6
  r.update(search_rounds=rounds,search_seed=int(settings.get('search_seed',301230)),trials_reset_between_replays=True,search_method='Bounded complete-replay control search; incumbent retained; no geometry or policy changes')
  for iteration in range(rounds):
@@ -65,7 +79,7 @@ try:
   for i in range(nenv):
    clip=int(assignment[i]);slot=int(np.flatnonzero(groups[clip]==i)[0]);profile=settings['profiles'][slot];timing=profile.get('per_clip_timing',{}).get(manifest['clips'][clip]['clip'],profile)
    values=profile.get('per_clip',{}).get(manifest['clips'][clip]['clip'],profile.get('parameters',[0.]*8))
-   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),velocity_lead_s=timing.get('velocity_lead_s',0.)))
+   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.)))
   offset=torch.tensor([v['parameters'][:6] for v in profiles],device=env.device)
   opposition=torch.tensor([v['parameters'][6:] for v in profiles],device=env.device)
   ramp=torch.tensor([v['ramp'] for v in profiles],device=env.device)
@@ -73,6 +87,9 @@ try:
   starts+=torch.tensor([v['time_offset_s'] for v in profiles],device=env.device)
   durations=torch.tensor([v['ramp_duration_s'] for v in profiles],device=env.device)
   leads=torch.tensor([v['velocity_lead_s'] for v in profiles],device=env.device)
+  preload_scale=torch.tensor([v['diagnostic_preload_scale'] for v in profiles],device=env.device)
+  assert ((preload_scale>=0)&(preload_scale<=1.5)).all()
+  if preload_scale.any():assert preload_bias is not None,'Missing attributed preload hypotheses'
   assert ((leads>=0)&(leads<=.15)).all()
   if (durations<=0).any():raise ValueError('Nonpositive grasp acquisition duration')
   lengths=torch.tensor([manifest['clips'][i]['last_timestamp_s'] for i in assignment],device=env.device)
@@ -90,6 +107,7 @@ try:
    later=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+dt,lengths))
    u=torch.clamp((clock-(starts-durations))/durations,0.,1.);blend=u*u*u*(10+u*(-15+6*u));blend=torch.where(ramp,blend,torch.ones_like(blend))
    ref=state['finger_pos'].clone();ref[:,0]+=opposition[:,0]*blend;ref[:,7]+=opposition[:,1]*blend
+   if preload_bias is not None:ref+=preload_bias*preload_scale[:,None]*blend[:,None]
    # Diagnostic feedforward stays within the existing six closure axes/range.
    # It compensates actuator lag without prescribing the physical finger state
    # or changing the stored motion, gains, policy, or production action law.
