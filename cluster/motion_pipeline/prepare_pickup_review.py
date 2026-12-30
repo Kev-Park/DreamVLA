@@ -2,6 +2,7 @@
 import argparse,json
 from pathlib import Path
 from .reference_diagnostics import digest
+from .pickup_control_search import cost
 
 p=argparse.ArgumentParser(description=__doc__)
 for k in ['probe','references','output']:p.add_argument('--'+k,type=Path,required=True)
@@ -16,7 +17,7 @@ for i,c in enumerate(manifest['clips']):
  if a.clips and i+1 not in a.clips:continue
  trials=[v for v in raw['cases'] if v['clip']==c['clip']]
  baseline=next(v for v in parent['cases'] if v['clip']==c['clip'] and v['profile']['label']=='reference')
- best=min(trials,key=lambda v:v['mean_error_during_lift_m'] if v['mean_error_during_lift_m'] is not None else v['final_object_error_m'])
+ best=min(trials,key=cost)
  for label,case in [('parent',baseline),('candidate',best)]:
   source=(a.parent_probe or a.probe) if label=='parent' else a.probe
   receipt=parent if label=='parent' else raw
