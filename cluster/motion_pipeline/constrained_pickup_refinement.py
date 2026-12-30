@@ -211,7 +211,7 @@ class ConstrainedPickupProblem(ContactProblem):
             excess=np.maximum(abs(np.diff(T[:,self.indices],axis=0))*30-self.velocity_limit,0.)
             return depth,float(sum(self.actionable_bad.values())),float(excess.max(initial=0.)),float(excess.sum())
         best=Q.copy();best_score=(float('inf'),)*4;stalled=0;window_level=0;previous_primary=None
-        for outer in range(12):
+        for outer in range(getattr(self,'window_pass_limit',12)):
             all_bad,all_depth=self.bad_intervals(Q);bad,depth=self.actionable_bad,self.actionable_depth
             score=merit(Q,depth)
             primary=score[0] if score[0]>1e-6 else score[2]

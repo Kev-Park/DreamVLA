@@ -29,7 +29,8 @@ class MeasuredTaskProblem(PolishProblem):
         self.contact_templates=[];self.features={};self.plan_guess=None
         self.edit_first_frame=self.model.clip['contact_interval'][0]+1
         self.edit_last_frame=len(self.seed)-1
-        self.release=self.model.clip['contact_release_evidence']['finger_opening_interval_frames'][0]
+        self.release=self.model.clip.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(self.seed)])[0]
+        self.pad_hold_first=self.model.clip.get('measured_pad_hold_first_frame',self.edit_first_frame)
         self.loaded=self.model.clip['measured_task_contacts']['load_bodies']
 
     def pair_controllable(self,a,b,i=None,u=0.):
@@ -46,7 +47,7 @@ class MeasuredTaskProblem(PolishProblem):
         base=super().gap_rows(Q,locations,pairs,first,last,jacobian)
         rows=[];size=(last-first)*self.k
         for i,u in locations:
-            if not self.edit_first_frame<=i+u<self.release:continue
+            if not max(self.edit_first_frame,self.pad_hold_first)<=i+u<self.release:continue
             if u:self.dense_pose(Q,i,u)
             else:self.model.pose(Q[i],self.objects[i],self.names,collisions=False)
             previous=self.tracking_clearance.apply(i,u)
@@ -79,17 +80,26 @@ def main(problem_type=MeasuredTaskProblem):
     model=RegisteredModel(refs,c);t,_,O,names=model.load()
     with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
     Q=np.c_[data['root_pose_wxyz'],data['body_joint_positions'],data['finger_physical_joint_positions']]
+    inverse_actuation=getattr(problem_type,'inverse_actuation',False);unsafe_time=None
     with np.load(trace) as z:
         rt=z['time'];actual=np.c_[np.stack([np.interp(t,rt,z['object_pose_wxyz'][:,j]) for j in range(3)],-1),Slerp(rt,Rotation.from_quat(z['object_pose_wxyz'][:,[4,5,6,3]]))(t).as_quat()[:,[3,0,1,2]]]
         physical=np.stack([np.interp(t,rt,z['qpos'][:,j]) for j in range(50)],-1)
         physical[:,3:7]=Slerp(rt,Rotation.from_quat(z['qpos'][:,[4,5,6,3]]))(t).as_quat()[:,[3,0,1,2]]
-        take=(rt>=c['contact_interval'][0]/30)&(rt<c['contact_release_evidence']['finger_opening_interval_frames'][0]/30)
+        take=(rt>=c['contact_interval'][0]/30)&(rt<c.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(t)])[0]/30)
         forces=np.median(np.linalg.norm(z['object_robot_force'][take],axis=-1),axis=0)
+        if inverse_actuation:
+            assert 'native_contact_min_separation' in z
+            hand=np.array([any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in c['active_hands']) for n in raw['robot_contact_filter_bodies']])
+            depth=-z['native_contact_min_separation'];bad=(depth[:,hand]>.003).any(1)|(depth[:,~hand]>.001).any(1)
+            if bad.any():unsafe_time=float(rt[np.flatnonzero(bad)[0]])
+            source_targets=np.stack([np.interp(t,rt,z['finger_target'][:,j]) for j in range(14)],-1)
+            source_torque=np.stack([np.interp(t,rt,z['finger_torque'][:,j]) for j in range(14)],-1)
+            Q[:,36:]=physical[:,36:]
     load_bodies=[max((float(forces[j]),n) for j,n in enumerate(raw['robot_contact_filter_bodies']) if n.startswith(s+'_hand_'))[1] for s in c['active_hands']]
     a.output.mkdir(parents=True,exist_ok=False);planning=a.output/'planning_references';planning.mkdir()
     scenario=a.output/'tracking_scenario.npz';rotation=lambda x:Rotation.from_quat(x[:,[4,5,6,3]])
     np.savez(scenario,time=t,finger_error=physical[:,36:]-Q[:,36:],finger_names=np.array(names[29:]),body_joint_error=physical[:,7:36]-Q[:,7:36],body_joint_names=np.array(names[:29]),root_position_error_world=physical[:,:3]-Q[:,:3],root_rotation_error_wxyz=(rotation(physical)*rotation(Q).inv()).as_quat()[:,[3,0,1,2]],object_position_error_world=actual[:,:3]-O[:,:3],object_rotation_error_wxyz=(rotation(actual)*rotation(O).inv()).as_quat()[:,[3,0,1,2]])
-    pd={k:v.copy() for k,v in data.items()};pd['finger_joint_positions']=data['finger_physical_joint_positions'].copy();pf=planning/c['reference'];np.savez(pf,**pd)
+    pd={k:v.copy() for k,v in data.items()};pd['finger_joint_positions']=Q[:,36:].copy();pd['finger_physical_joint_positions']=Q[:,36:].copy();pf=planning/c['reference'];np.savez(pf,**pd)
     spec=dict(path=str(scenario.resolve()),sha256=digest(scenario),source_reference_sha256=digest(pf),source_data=str(trace.resolve()),source_data_sha256=digest(trace),source_report_sha256=digest(a.probe/'report.json'),object_guard_until_s=0.,object_guard_after_s=0.)
     meta=copy.deepcopy(c);meta.update(reference_sha256=digest(pf),native_tracking_clearance=spec,measured_task_contacts=dict(load_bodies=load_bodies));meta.pop('finger_motor_reference',None);meta.pop('grasp_posture_lock',None);meta.pop('grasp_motion_targets',None)
     editable_fingers=getattr(problem_type,'editable_fingers',False)
@@ -97,6 +107,8 @@ def main(problem_type=MeasuredTaskProblem):
         acquired=np.flatnonzero((actual[:,2]-np.median(actual[:15,2])>.08)&(np.linalg.norm(actual[:,:3]-O[:,:3],axis=1)<.05))
         assert len(acquired)
         meta['measured_acquired_frame']=int(np.ceil((t[acquired[0]]+.1)*30))
+        meta['measured_pad_hold_first_frame']=meta['measured_acquired_frame']
+        if inverse_actuation and unsafe_time is not None:meta['measured_acquired_frame']=min(meta['measured_acquired_frame'],max(0,int(np.floor((unsafe_time-.2)*30))))
     pm=copy.deepcopy(manifest);pm['clips']=[meta];(planning/'manifest.json').write_text(json.dumps(pm,indent=2))
     model=RegisteredModel(planning,meta);problem=problem_type(model,Q,Q.copy(),O,names,wrists(model,Q,O,names));problem.output_dir=a.output
     # Exact timestamp check of the error scenario before any optimization.
@@ -116,7 +128,21 @@ def main(problem_type=MeasuredTaskProblem):
         dst=refsout/v['reference']
         if v['clip']!=a.clip:dst.symlink_to((refs/v['reference']).resolve());continue
         data['body_joint_positions']=result[:,7:36]
-        if editable_fingers:
+        if inverse_actuation:
+            gains=raw['finger_gains'];kp=np.array(gains['joint_stiffness']);kd=np.array(gains['joint_damping']);effort=np.array(gains['joint_effort_limits'])
+            for value in [kp,kd,effort]:np.testing.assert_allclose(value,np.tile(value[0],(len(value),1)))
+            kp,kd,effort=kp[0],kd[0],effort[0];assert (kp>0).all() and abs(source_torque).max()<=effort.max()+1e-5
+            ff=np.gradient(result[:,36:],t,axis=0)*(kd/kp)
+            inverse=result[:,36:]+source_torque/kp+ff
+            blend=np.clip((t-t[problem.edit_first_frame])/.1,0.,1.);blend=blend**3*(10+blend*(-15+6*blend))
+            data['finger_joint_positions']=(1-blend[:,None])*source_targets+blend[:,None]*inverse
+            data['finger_physical_joint_positions']=result[:,36:];data['finger_velocity_feedforward_rad']=ff
+            data['finger_torque_feedforward_Nm']=source_torque;data['finger_inverse_drive_blend']=blend
+            old_motor=copy.deepcopy(v.get('finger_motor_reference'));v['previous_finger_motor_reference_before_inverse_drive']=old_motor
+            v['finger_motor_reference']=dict(method='Physical finger trajectory plus source implicit-drive torque/stiffness and desired velocity*damping/stiffness. Source clipped commands retained through the clean prefix, then a 0.1s blend. Torque estimates are not an exact inverse-dynamics certificate; zero-residual native replay required.',physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',source_native_data_sha256=digest(trace),velocity_feedforward=dict(kd_over_kp_seconds=(kd/kp).tolist()),inverse_drive=True)
+            if 'materialized_contact_preload' in v:v['superseded_materialized_contact_preload']=v.pop('materialized_contact_preload')
+            evidence.update(physical_initializer='Recorded native physical fingers; no inherited nominal finger-error offset',first_source_native_violation_s=unsafe_time,source_torque_estimate_used=True,maximum_torque_position_offset_rad=float(abs(source_torque/kp).max()),maximum_physical_finger_change_rad=float(abs(result[:,36:]-Q[:,36:]).max()),fresh_zero_residual_required=True)
+        elif editable_fingers:
             delta=result[:,36:]-Q[:,36:];gain=np.array(c['finger_motor_reference']['velocity_feedforward']['kd_over_kp_seconds'])
             extra_ff=np.gradient(delta,t,axis=0)*gain;extra_ff[:problem.edit_first_frame]=0.
             data['finger_physical_joint_positions']=result[:,36:];data['finger_joint_positions']+=delta+extra_ff;data['finger_velocity_feedforward_rad']+=extra_ff
@@ -125,7 +151,9 @@ def main(problem_type=MeasuredTaskProblem):
     metrics={};cases=[]
     for label,V in [('parent',Q),('candidate',result)]:
         f=states/(a.clip+'_'+label+'.npz');np.savez(f,time=t,qpos=V,object_pose_wxyz=O,joint_names=np.array(names));metrics[label]=audit(model,t,V,O,names,True);cases.append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=f.name,data_sha256=digest(f),kinematic_calibration=c['kinematic_calibration'],termination=['Measured contact-window hypothesis; native certification pending']))
-    (refsout/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(refsout.resolve());(a.output/'bundle.json').write_text(json.dumps(b,indent=2));(states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,policy_evaluated=False),indent=2));(a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence,history=history,clips=[dict(clip=a.clip,metrics=metrics)]),indent=2))
+    (refsout/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(refsout.resolve())
+    if inverse_actuation:b['pickup_probe']=dict(profiles=[dict(label='inverse_drive_zero_repeat'+str(i),parameters=[0.]*8,ramp=False,playback_rate=1.) for i in range(32)])
+    (a.output/'bundle.json').write_text(json.dumps(b,indent=2));(states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,policy_evaluated=False),indent=2));(a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence,history=history,clips=[dict(clip=a.clip,metrics=metrics)]),indent=2))
 
 
 if __name__=='__main__':main()
