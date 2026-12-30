@@ -59,8 +59,9 @@ for i in range(first,last+1):
    else:rows.extend([1000*(model.d.xpos[b]-position),100*Rotation.from_matrix(basis@model.d.xmat[b].reshape(3,3).T).as_rotvec()])
   rows.append(.001*np.eye(len(v)) if jac else .001*(v-source[i,cols]))
   return np.vstack(rows) if jac else np.concatenate(rows)
- lo=np.maximum(bounds[:,0]+1e-8,Q[i-1,cols]-7.2/30);hi=np.minimum(bounds[:,1]-1e-8,Q[i-1,cols]+7.2/30);assert np.all(lo<hi)
- fit=least_squares(value,np.clip(Q[i-1,cols],lo+1e-9,hi-1e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=100,ftol=1e-11,xtol=1e-11,gtol=1e-11)
+ previous=Q[i-1,cols] if i else source[0,cols]
+ lo=np.maximum(bounds[:,0]+1e-8,previous-7.2/30);hi=np.minimum(bounds[:,1]-1e-8,previous+7.2/30);assert np.all(lo<hi)
+ fit=least_squares(value,np.clip(source[i,cols],lo+1e-9,hi-1e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=100,ftol=1e-11,xtol=1e-11,gtol=1e-11)
  Q[i,cols]=fit.x;value(fit.x)
  for b,(position,basis) in goals.items():
   maximum_position=max(maximum_position,float(np.linalg.norm(model.d.xpos[b]-position)))
