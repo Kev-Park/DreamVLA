@@ -43,6 +43,14 @@ for c in manifest['clips']:
      clips=[dict(clip=c['clip'],metrics=dict(candidate=metrics))],state_sha256=digest(path),reference_metadata=body_meta,
      body_source=body_source,root_placement_history=inherited,coherent_root_placement=body_report.get('coherent_root_placement',{}))
  (folder/'report.json').write_text(json.dumps(report,indent=2))
+ if not a.body_workers:
+  # A seed has the same immutable data as its source. Expose the ordinary
+  # single-clip worker reference contract so the shared restoration tools can
+  # consume it without copying poses or guessing their source directory.
+  worker_refs=folder/'references';worker_refs.mkdir()
+  (worker_refs/c['reference']).symlink_to((refs/c['reference']).resolve())
+  worker_manifest=copy.deepcopy(manifest);worker_manifest['clips']=[copy.deepcopy(c)]
+  (worker_refs/'manifest.json').write_text(json.dumps(worker_manifest,indent=2))
  if a.body_workers:
   new=next(v for v in rebased['clips'] if v['clip']==c['clip'])
   with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
