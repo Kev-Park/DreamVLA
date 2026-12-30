@@ -243,6 +243,7 @@ def main(problem_type=Problem):
     np.testing.assert_array_equal(clock,z['time']);problem.add_dense(z['qpos'])
   history=[];result=problem.global_refine(seed.copy(),history)
  else:result,history=problem.solve()
+ if hasattr(problem,'restore_locked_grasp'):result=problem.restore_locked_grasp(result)
  report['interpolation_only']=a.interpolation_only
  report['optimization_variables_per_frame']=problem.k
  report['optimization_joint_names']=[names[j-7] for j in problem.indices if j>=7]

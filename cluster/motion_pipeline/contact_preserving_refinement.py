@@ -83,6 +83,18 @@ class ContactProblem(Problem):
             self.contact_end=model.clip['contact_interval'][1]
             if release:self.contact_end=min(self.contact_end,release['finger_opening_interval_frames'][0]-1)
             self.object_axes=Rotation.from_quat(objects[:,[4,5,6,3]]).as_matrix()
+        self.grasp_lock=model.clip.get('grasp_posture_lock')
+        if self.grasp_lock:
+            first,last=self.grasp_lock['interval_frames'];locked=np.array([names[j-7] in self.grasp_lock['joint_names'] for j in self.indices])
+            self.low[first:last+1,locked]=seed[first:last+1,self.indices[locked]]-2e-9
+            self.high[first:last+1,locked]=seed[first:last+1,self.indices[locked]]+2e-9
+            self.posture_target[first:last+1,locked]=seed[first:last+1,self.indices[locked]]
+
+    def restore_locked_grasp(self,Q):
+        if self.grasp_lock:
+            first,last=self.grasp_lock['interval_frames'];cols=[7+j for j,n in enumerate(self.names) if n in self.grasp_lock['joint_names']]
+            Q[np.ix_(np.arange(first,last+1),cols)]=self.seed[np.ix_(np.arange(first,last+1),cols)]
+        return Q
 
     def contact_frames(self,i):
         if not self.contact_templates or i<self.contact_start or i>self.contact_end:return
