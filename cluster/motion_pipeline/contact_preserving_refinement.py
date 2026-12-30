@@ -45,6 +45,12 @@ class ContactProblem(Problem):
         inherited_waist=any(n.startswith('waist_') for n in model.clip.get('local_repair_dofs',[]))
         waist=waist or semantic_return or bool(reach_failure) or inherited_waist
         selected=[i for i,n in enumerate(names) if (any(n.startswith(s+'_') for s in set(active_sides)|extra_sides) and any(p in n for p in ['shoulder','elbow','wrist','_hand_'])) or (waist and n.startswith('waist_'))]
+        passive_only=getattr(self,'passive_only_scope',set())
+        if passive_only:
+            selected=[i for i,n in enumerate(names) if any(n.startswith(s+'_') for s in passive_only) and any(p in n for p in ['shoulder','elbow','wrist','_hand_'])]
+            self.hierarchy_evidence['passive_only_scope']=sorted(passive_only)
+            self.hierarchy_evidence['waist_free']=False
+            self.hierarchy_evidence['reason']='Exact native obstructions involve only an inactive arm; retain the demonstrated active grasp and torso bitwise'
         self.hierarchy_evidence=dict(passive_sides=sorted(extra_sides),waist_free=waist,inherited_waist_permission=inherited_waist,arm_reach_failure_evidence=reach_failure,constraint_hierarchy_failure=escalation,source_reviewed_neutral_return=semantic_return,triggering_collisions=evidence[:30],feet_and_leg_joints_fixed=True)
         self.indices=7+np.array(selected);self.k=len(selected)
         self.joints=np.array([self.m.joint(names[i]).id for i in selected]);self.dofs=self.m.jnt_dofadr[self.joints]

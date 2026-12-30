@@ -13,6 +13,12 @@ class LocalLoadedGraspProblem(CartesianBodyProblem):
     description=__doc__
 
     def __init__(self,*args):
+        model=args[0];evidence=model.clip.get('constraint_hierarchy_failure',{})
+        contacts=evidence.get('contacts',[]);inactive=set(['left','right'])-set(model.clip['active_hands'])
+        def implicated(hit,side):return any(b.startswith(side+'_') and any(k in b for k in ['shoulder','elbow','wrist','hand']) for b in hit['bodies'])
+        sides={s for s in inactive if any(implicated(h,s) for h in contacts)}
+        if sides and contacts and all(any(implicated(h,s) for s in sides) for h in contacts):
+            self.passive_only_scope=sides
         super().__init__(*args)
         interval=self.model.clip.get('motion_revision_interval_frames')
         if interval:
