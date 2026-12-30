@@ -32,8 +32,15 @@ class SupportedBodyProblem(CartesianBodyProblem):
                 for k,v in [('time',self.clock),('qpos',source),('object_pose_wxyz',self.objects),('joint_names',self.names)]:np.testing.assert_array_equal(z[k],v)
             direction=np.array(placement['translation_world_m'])
         else:
-            assert self.tracking_clearance and self.tracking_clearance.object_error is not None,'A direct body edit needs an attributed measured object/body obstruction'
-            file=Path(self.tracking_clearance.spec['source_data']).parent/'report.json';assert digest(file)==self.tracking_clearance.spec['source_report_sha256']
+            nominal=self.model.clip.get('supported_body_nominal_obstruction')
+            if nominal:
+                file=Path(nominal['path']);assert digest(file)==nominal['sha256'];prior=json.loads(file.read_text());assert prior['complete']
+                restored=prior['rigid_grasp_restoration'];assert restored['maximum_wrist_position_error_m']<.0005 and restored['maximum_wrist_orientation_error_rad']<.005
+                with np.load(file.parent/'states'/(self.model.clip['clip']+'_candidate.npz')) as z:np.testing.assert_array_equal(z['qpos'],source)
+                assert prior['clips'][0]['metrics']['candidate']['collision_240hz']['maximum_depth_m']>1e-6
+            else:
+                assert self.tracking_clearance and self.tracking_clearance.object_error is not None,'A direct body edit needs an attributed measured object/body obstruction'
+                file=Path(self.tracking_clearance.spec['source_data']).parent/'report.json';assert digest(file)==self.tracking_clearance.spec['source_report_sha256']
             direction=np.zeros(3)
         self.model.pose(source[0],self.objects[0],self.names,collisions=False)
         anchors={s:(self.d.xpos[b].copy(),self.d.xmat[b].reshape(3,3).copy()) for s,b in self.model.ankles.items()}
