@@ -32,7 +32,9 @@ with np.load(a.probe/case['data']) as z:
  assert window.sum()>20
  with np.load(a.source_audit.parent/'support_contact_masks.npz') as masks:
   np.testing.assert_array_equal(masks['time'],z['time'])
-  assert (~masks['actual_support'][window]).mean()>.9 and masks['required_hand_contact'][window].mean()>.9
+  unsupported_fraction=float((~masks['actual_support'][window]).mean())
+  assert masks['required_hand_contact'][window].mean()>.9
+  anchor_scope='Measured unsupported loaded grip' if unsupported_fraction>.9 else 'Measured supported acquisition hypothesis; no load-bearing or pickup approval'
  assert float(np.linalg.norm(z['object_pose_wxyz'][window,:3]-z['reference_object'][window,:3],axis=1).mean())<.05
  force=np.linalg.norm(z['object_robot_force'][window],axis=-1)
  for side in c['active_hands']:
@@ -75,7 +77,7 @@ for meta in new['clips']:
  with np.load(refs/meta['reference']) as z:arrays={k:z[k].copy() for k in z.files}
  arrays['finger_joint_positions']=candidate[:,36:];np.savez(file,**arrays);meta['reference_sha256']=digest(file)
  meta['motion_revision_interval_frames']=[first,len(Q)-1 if release else last]
- meta['grasp_posture_lock']=dict(joint_names=[names[29+j] for j in selected],interval_frames=[first,last],object_relative_wrist=relative,transition_duration_s=transition,evidence=dict(raw_case=a.case_data,raw_data_sha256=digest(a.probe/a.case_data),hold_time_s=a.hold_time,anchor_hand_object_penetration_m=depth,reference_finger_anchor_frame=anchor_reference,measured_object_error_world_m=measured_object_error,relation_basis='Native loaded wrist relative to native freely simulated object; reference fingers remain separate from motor commands',reason='Preserve a demonstrated loaded grasp, and correct its tracking offset through robot motion rather than moving the independent object reference'))
+ meta['grasp_posture_lock']=dict(joint_names=[names[29+j] for j in selected],interval_frames=[first,last],object_relative_wrist=relative,transition_duration_s=transition,evidence=dict(raw_case=a.case_data,raw_data_sha256=digest(a.probe/a.case_data),hold_time_s=a.hold_time,anchor_scope=anchor_scope,source_window_unsupported_fraction=unsupported_fraction,anchor_hand_object_penetration_m=depth,reference_finger_anchor_frame=anchor_reference,measured_object_error_world_m=measured_object_error,relation_basis='Native loaded wrist relative to native freely simulated object; reference fingers remain separate from motor commands',reason='Preserve a demonstrated safe contact posture, and correct its tracking offset through robot motion rather than moving the independent object reference. A supported anchor remains an unvalidated acquisition hypothesis.'))
  if 'native_tracking_clearance' in meta:meta.setdefault('superseded_tracking_scenarios',[]).append(meta.pop('native_tracking_clearance'))
 new.update(status='Stabilized loaded grasp; pending geometry/video/native pickup validation',training_started=False)
 (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));bundle['reference_dir']=str(outrefs.resolve());(a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
