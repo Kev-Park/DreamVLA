@@ -12,6 +12,15 @@ profiles=[dict(label='reference',parameters=[0.]*8),dict(label='uniform_closure_
 for scale,offset,duration in [(1.,.15,.3),(.8,.15,.3),(1.15,.15,.3),(1.,0.,.3),(1.,.3,.3),(1.,-.25,.65)]:
  values={clip:[max(-.24,min(.24,v*scale)) if j<6 else v for j,v in enumerate(params)] for clip,params in best.items()}
  profiles.append(dict(label=f'digit_seed_scale{scale}_time{offset}_duration{duration}',per_clip=values,ramp=True,time_offset_s=offset,ramp_duration_s=duration))
+manifest=json.loads((Path(doc['reference_dir'])/'manifest.json').read_text())
+for profile in profiles:
+ masked={}
+ for clip in manifest['clips']:
+  values=list(profile.get('per_clip',{}).get(clip['clip'],profile.get('parameters',[0.]*8)))
+  for side,first,opposition in [('left',0,6),('right',3,7)]:
+   if side not in clip['active_hands']:values[first:first+3]=[0.]*3;values[opposition]=0.
+  masked[clip['clip']]=values
+ profile['per_clip']=masked
 new=copy.deepcopy(doc);new['pickup_probe']=dict(profiles=profiles,parent_assets=str(a.assets.resolve()),parent_assets_sha256=digest(a.assets),
  parent_search=str(a.search.resolve()),parent_search_sha256=digest(a.search/'report.json'),production_changed=False)
 (a.output/'bundle.json').write_text(json.dumps(new,indent=2));print('PICKUP_PROBE_READY',len(profiles))

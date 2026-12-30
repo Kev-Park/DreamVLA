@@ -136,7 +136,7 @@ def main():
         (refs/c['reference']).symlink_to((a.references/c['reference']).resolve())
         if c['clip']==clip['clip']:
             c['grasp_motion_targets']=dict(path=str(file),sha256=digest(file),metadata=str(a.output/'targets.json'))
-            if release:c['motion_revision_interval_frames']=[opening_start,len(Q)-1]
+            if release:c['motion_revision_interval_frames']=[release.get('revision_start_frame',opening_start),len(Q)-1]
     (refs/'manifest.json').write_text(json.dumps(new,indent=2));print('DENSE_GRASP_TARGETS',clip['clip'])
 
 

@@ -41,6 +41,9 @@ motion and object-relative hypothesis. Preserve distinct approach directions,
 task ordering and timing. Do not replace all demonstrations with one template.
 Open before retracting after supported load transfer; use the source-retargeted
 neutral posture rather than an endpoint already contaminated by a previous hold.
+Keep the clear open-hand insertion offset separate from the closed grasp. Fade
+that offset out during closure; carrying it through the loaded motion would
+displace the wrist from the independently measured contact-patch hypothesis.
 
 Optimize active arm/finger joints first with bounds, pose retention, velocity
 and acceleration costs, geometric clearance, contact proximity and normals.
@@ -87,6 +90,9 @@ existing closure controls and timing can test a hypothesis, but must be ranked
 on full replays. Static retention and a low average position error can hide
 knockdowns, loss of contact or a failed release. Recheck incumbents and numerical
 sensitivity; one lucky contact trace is insufficient.
+Mask additional closure commands on inactive hands and identify every search
+trial by its exact raw-state filename and checksum, not a potentially repeated
+profile label.
 
 Proposal ranking must include lift/transport progress and contact retention:
 position error alone can favor a short failed hop near the initial support.
