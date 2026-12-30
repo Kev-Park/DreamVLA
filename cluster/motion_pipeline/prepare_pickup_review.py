@@ -26,4 +26,5 @@ for i,c in enumerate(manifest['clips']):
   assert digest(reference_dir/'manifest.json')==receipt['reference_manifest_sha256']
   path=source/case['data'];assert digest(path)==case['data_sha256'];name=c['clip']+'_'+label+'.npz';(a.output/name).symlink_to(path.resolve())
   out['cases'].append(dict(clip=c['clip'],label=label,motion=i+1,data=name,data_sha256=digest(path),reference_dir=str(reference_dir),reference_manifest_sha256=digest(reference_dir/'manifest.json'),termination=['reference_end; no policy'],kinematic_calibration=c['kinematic_calibration'],review_note='Free object; native hands/scene; prescribed body',pickup_metrics=case))
+  out['cases'][-1]['source_time_scale']=case['profile'].get('playback_rate',1.)
 (a.output/'report.json').write_text(json.dumps(out,indent=2))

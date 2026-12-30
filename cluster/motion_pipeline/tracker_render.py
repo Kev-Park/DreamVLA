@@ -105,12 +105,14 @@ def main():
         with np.load(file) as z:
             times,q,objects,joint_names=z["time"],z["qpos"],z["object_pose_wxyz"],z["joint_names"].tolist()
         freeze=case.get('freeze_source_time_s')
-        end=float(times[-1]) if freeze is not None else min(float(times[-1]),source["last_timestamp_s"])
+        rate=float(case.get('source_time_scale',1.));assert .25<=rate<=1.
+        end=float(times[-1]) if freeze is not None else min(float(times[-1])*rate,source["last_timestamp_s"])
         clock=np.arange(int(np.floor(end*30+1e-5))+1)/30
         source_clock=clock if freeze is None else np.full(len(clock),float(freeze))
-        root=pose_at(times,q[:,:7],clock)
-        obj=pose_at(times,objects,clock)
-        joints=np.stack([np.interp(clock,times,q[:,i]) for i in range(7,q.shape[1])],-1)
+        state_clock=clock/rate
+        root=pose_at(times,q[:,:7],state_clock)
+        obj=pose_at(times,objects,state_clock)
+        joints=np.stack([np.interp(state_clock,times,q[:,i]) for i in range(7,q.shape[1])],-1)
         reference_file=reference_dir/source["reference"]
         assert digest(reference_file)==source["reference_sha256"]
         with np.load(reference_file) as z:
@@ -206,7 +208,8 @@ def main():
                 if case.get('review_note'):captions=(captions[0],case['review_note'],case['review_note'])
                 for panel,text in zip(panels,captions):
                     cv2.rectangle(panel,(0,0),(610,27),(0,0,0),-1)
-                    cv2.putText(panel,f"{clip} {label} | {stamp:.2f}s | {text}",(5,19),0,.45,(255,255,255),1)
+                    timing=f'{stamp:.2f}s' if rate==1. else f'{stamp:.2f}s src/{stamp/rate:.2f}s sim'
+                    cv2.putText(panel,f"{clip} {label} | {timing} | {text}",(5,19),0,.45,(255,255,255),1)
                 frame=np.hstack(panels)
                 process.stdin.write(frame.tobytes())
                 if i in (0,len(clock)//2,len(clock)-1):sheets.append(frame.copy())
@@ -238,6 +241,7 @@ def main():
             visual_scene=visual,
             robot_kinematic_calibration=calibration,
             frozen_source_time_s=freeze,
+            diagnostic_reference_playback_rate=rate,display_clock='source video; measured states sampled at source time / playback rate',
             contact_comparison_times_s=[float(clock[i]) for i in contact_indices],
             release_comparison_times_s=[float(clock[i]) for i in release_indices],
             peak_joint_speed_rad_s=float(np.abs(velocity).max()),

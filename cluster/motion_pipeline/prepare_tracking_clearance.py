@@ -14,6 +14,7 @@ cases=[v for v in raw['cases'] if v['clip']==a.clip]
 if a.case_data or a.profile:
  selected=[v for v in cases if (v['data']==a.case_data if a.case_data else v['profile']['label']==a.profile)];assert len(selected)==1,'Select one exact case';case=selected[0]
 else:case=min(cases,key=cost)
+assert case['profile'].get('playback_rate',1.)==1.,'Materialize a changed reference clock before fitting a tracking scenario'
 file=a.probe/case['data'];assert digest(file)==case['data_sha256'] and c['reference_sha256']==case['reference_sha256']
 with np.load(file) as z:data={k:z[k].copy() for k in z.files}
 ref=a.references/c['reference'];assert digest(ref)==c['reference_sha256']

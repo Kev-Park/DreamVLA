@@ -23,6 +23,7 @@ def main():
     matches=[c for c in raw['cases'] if c['clip']==a.clip and (c['data']==a.case_data if a.case_data else c['profile']['label']==a.profile)]
     assert len(matches)==1,'Select an exact unique native trial';case=matches[0]
     source=a.probe/case['data'];assert digest(source)==case['data_sha256']
+    assert case['profile'].get('playback_rate',1.)==1.,'Retimed hypotheses require explicit clock materialization first'
     assets=Path(raw['assets_path']);assert digest(assets)==raw['assets_sha256'];bundle=json.loads(assets.read_text())
     parent=Path(bundle['reference_dir']);manifest=json.loads((parent/'manifest.json').read_text())
     assert digest(parent/'manifest.json')==raw['reference_manifest_sha256']

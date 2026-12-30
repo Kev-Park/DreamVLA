@@ -79,7 +79,7 @@ try:
   for i in range(nenv):
    clip=int(assignment[i]);slot=int(np.flatnonzero(groups[clip]==i)[0]);profile=settings['profiles'][slot];timing=profile.get('per_clip_timing',{}).get(manifest['clips'][clip]['clip'],profile)
    values=profile.get('per_clip',{}).get(manifest['clips'][clip]['clip'],profile.get('parameters',[0.]*8))
-   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.),finger_reference_advance_frames=timing.get('finger_reference_advance_frames',0)))
+   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.),finger_reference_advance_frames=timing.get('finger_reference_advance_frames',0),playback_rate=timing.get('playback_rate',profile.get('playback_rate',1.))))
   offset=torch.tensor([v['parameters'][:6] for v in profiles],device=env.device)
   opposition=torch.tensor([v['parameters'][6:] for v in profiles],device=env.device)
   ramp=torch.tensor([v['ramp'] for v in profiles],device=env.device)
@@ -93,6 +93,11 @@ try:
   assert ((leads>=0)&(leads<=.15)).all()
   if (durations<=0).any():raise ValueError('Nonpositive grasp acquisition duration')
   lengths=torch.tensor([manifest['clips'][i]['last_timestamp_s'] for i in assignment],device=env.device)
+  rates=torch.tensor([v['playback_rate'] for v in profiles],device=env.device,dtype=robot.data.joint_pos.dtype)
+  assert ((rates>=.25)&(rates<=1.)).all()
+  if (rates!=1.).any():
+   assert rounds==1,'Timing diagnostics must not mix unrecorded clock changes with adaptive search'
+   r['timing_diagnostic']=dict(reference_clock='physical simulation time multiplied by per-case playback rate',training_references_modified=False,physics_gains_and_mass_unchanged=True)
   advance_frames=torch.tensor([v['finger_reference_advance_frames'] for v in profiles],device=env.device,dtype=robot.data.joint_pos.dtype)
   assert ((advance_frames>=0)&(advance_frames<=4)&(advance_frames==advance_frames.round())).all()
   assert not ((advance_frames>0)&(leads>0)).any(),'Do not combine two lag-compensation proposals'
@@ -100,25 +105,25 @@ try:
   active_mask=torch.tensor([[any(name.startswith(s+'_') for s in manifest['clips'][i]['active_hands']) for name in FINGER_NAMES] for i in assignment],device=env.device)
   release_start=torch.tensor([manifest['clips'][i].get('contact_release_evidence',{}).get('finger_opening_interval_frames',[30000000,30000030])[0]/30 for i in assignment],device=env.device)
   release_end=torch.tensor([manifest['clips'][i].get('contact_release_evidence',{}).get('finger_opening_interval_frames',[30000000,30000030])[1]/30 for i in assignment],device=env.device)
-  if advance_frames.any():
+  if advance_frames.any() or (rates!=1.).any():
    shifted=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(advances,lengths))['finger_pos']
-   next_shifted=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(advances+env.step_dt,lengths))['finger_pos']
-   mask=active_mask&(advance_frames[:,None]>0)
+   next_shifted=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(advances+env.step_dt*rates,lengths))['finger_pos']
+   mask=(active_mask&(advance_frames[:,None]>0))|(rates[:,None]!=1.)
    robot.write_joint_state_to_sim(torch.where(mask,shifted,robot.data.joint_pos[:,fingers]),torch.where(mask,(next_shifted-shifted)/env.step_dt,robot.data.joint_vel[:,fingers]),joint_ids=fingers)
    env.sim.forward();env.scene.update(dt=env.physics_dt)
-   r['unmaterialized_reference_variant']=dict(kind='Advance active-hand reference joints by an integer number of source frames; body/object clock unchanged',requires_materialized_reference_collision_audit_and_native_replay=True,production_action_law_changed=False)
+   if advance_frames.any():r['unmaterialized_reference_variant']=dict(kind='Advance active-hand reference joints by an integer number of source frames; body/object clock unchanged',requires_materialized_reference_collision_audit_and_native_replay=True,production_action_law_changed=False)
   sensor=env.scene['pickup_object_contacts'];dt=env.physics_dt;frames=[]
   r.update(joint_names=names,contact_filter_bodies=parts,robot_contact_filter_bodies=all_contact_parts,reference_manifest_sha256=sha(Path(doc['reference_dir'])/'manifest.json'),
            finger_target_limits_rad=dict(names=list(FINGER_NAMES),lower=lower[0].cpu().tolist(),upper=upper[0].cpu().tolist()),
            physics_dt_s=dt,finger_gains={k:getattr(robot.data,k)[:,fingers].cpu().tolist() for k in ['joint_stiffness','joint_damping','joint_effort_limits']},
            gravity=list(cfg.sim.gravity),scene_collisions='Unmodified production scene and robot',
            raw_states_rate_hz=1/dt)
-  save();maximum=int(np.ceil((float(lengths.max())+.75)/dt))
+  save();maximum=int(np.ceil((float((lengths/rates).max())+.75)/dt))
   # No env.step/reset inside replay: episode termination cannot reset the object.
   for step in range(maximum+1):
-   stamp=step*dt;clock=torch.minimum(torch.full((nenv,),stamp,device=env.device),lengths)
+   stamp=step*dt;clock=torch.minimum(torch.full((nenv,),stamp,device=env.device)*rates,lengths)
    state=env.motion_lib.get_motion_state(env.motion_ids,clock)
-   later=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+dt,lengths))
+   later=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+dt*rates,lengths))
    u=torch.clamp((clock-(starts-durations))/durations,0.,1.);blend=u*u*u*(10+u*(-15+6*u));blend=torch.where(ramp,blend,torch.ones_like(blend))
    release_u=torch.clamp((clock-release_start)/(release_end-release_start),0.,1.)
    blend*=1-release_u**3*(10+release_u*(-15+6*release_u))
@@ -128,7 +133,7 @@ try:
    # Diagnostic feedforward stays within the existing six closure axes/range.
    # It compensates actuator lag without prescribing the physical finger state
    # or changing the stored motion, gains, policy, or production action law.
-   future=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+leads,lengths))['finger_pos']
+   future=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+leads*rates,lengths))['finger_pos']
    from vla_sonic.digit_control import DIGIT_GROUPS
    lead_delta=future-state['finger_pos'];feedforward=[]
    for j,group in enumerate(DIGIT_GROUPS):
@@ -140,7 +145,7 @@ try:
    target=closure_residual_targets(ref,correction,lower,upper)
    forces=sensor.data.force_matrix_w
    if forces is None:raise ValueError('Missing object-to-hand force filter; cannot establish pickup contact evidence')
-   frames.append(dict(time=stamp,
+   frames.append(dict(time=stamp,reference_time=clock.cpu().numpy(),
      qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1).cpu().numpy(),
      object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),
      object_velocity= obj.data.root_state_w[:,7:].cpu().numpy(),reference_object=state['object_poses'].cpu().numpy(),
@@ -156,7 +161,7 @@ try:
    env.scene.write_data_to_sim();env.sim.step(render=False);env.scene.update(dt=dt)
    if step%400==0:print('PICKUP_PROGRESS',step,maximum,flush=True)
   for eid,profile in enumerate(profiles):
-   c=manifest['clips'][int(assignment[eid])];keep=np.array([v['time']<=c['last_timestamp_s']+.7 for v in frames])
+   c=manifest['clips'][int(assignment[eid])];keep=np.array([v['time']<=c['last_timestamp_s']/profile['playback_rate']+.7 for v in frames])
    data={key:np.stack([v[key][eid] for v in frames])[keep] for key in frames[0] if key!='time'}
    data['time']=np.array([v['time'] for v in frames])[keep];data['joint_names']=np.array(names)
    path=a.output/f"{c['clip']}_profile{int(np.flatnonzero(groups[int(assignment[eid])]==eid)[0])}_iteration{iteration}.npz";np.savez(path,**data)
