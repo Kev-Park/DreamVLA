@@ -5,8 +5,9 @@ object reference. From that frame on, transport both wrists through one shared
 rigid object frame and retain the existing finger motor-reference posture.
 Unlike snapping wrists to a measured displaced object, this is world-continuous
 at acquisition. Blend to the source withdrawal over its opening interval.
-Only arm IK and finger reference data change; feet, torso, object and clock stay
-fixed. Native safe-anchor evidence is not a complete pickup certificate.
+Arm IK is attempted first; a measured reach failure permits strongly
+regularized waist IK. Root, feet, legs, object and clock stay fixed. Native
+safe-anchor evidence is not a complete pickup certificate.
 """
 import argparse, copy, json
 from pathlib import Path
@@ -57,43 +58,53 @@ def main():
         body=model.m.body(side+'_wrist_yaw_link').id
         position=model.R@model.d.xpos[body]+model.t;basis=model.R@model.d.xmat[body].reshape(3,3)
         relative[side]=dict(position_object=(axes[anchor].T@(position-O[anchor,:3])).tolist(),rotation_object=(axes[anchor].T@basis).tolist())
-    columns=np.array([7+j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in relative) and any(x in n for x in ['shoulder','elbow','wrist'])])
-    joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints];bounds=model.m.jnt_range[joints]
-    result=Q.copy();maximum_position=maximum_angle=0.
-    for i in range(anchor+1,depart+1):
-        release=smooth((clock[i]-clock[opening])/max(clock[depart]-clock[opening],1e-9)) if i>=opening else 0.
-        model.pose(Q[i],O[i],names,collisions=False);goals={}
-        for side,r in relative.items():
-            body=model.m.body(side+'_wrist_yaw_link').id;original=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3)
-            carried=O[i,:3]+axes[i]@np.array(r['position_object']);carried_B=axes[i]@np.array(r['rotation_object'])
-            rotation=Rotation.from_rotvec(release*Rotation.from_matrix(B@carried_B.T).as_rotvec()).as_matrix()@carried_B
-            goals[body]=(model.R.T@((1-release)*carried+release*original-model.t),model.R.T@rotation)
-        def value(v,jacobian=False):
-            pose=Q[i].copy();pose[columns]=v;model.pose(pose,O[i],names,collisions=False);rows=[]
+    def solve_chain(free_waist=False):
+        columns=np.array([7+j for j,n in enumerate(names) if (any(n.startswith(s+'_') for s in relative) and any(x in n for x in ['shoulder','elbow','wrist'])) or (free_waist and n.startswith('waist_'))])
+        joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints];bounds=model.m.jnt_range[joints]
+        result=Q.copy();maximum_position=maximum_angle=0.
+        weights=np.array([2. if names[j-7].startswith('waist_') else .02 for j in columns]);velocity=np.array([2. if names[j-7].startswith('waist_') else 7.2 for j in columns])
+        for i in range(anchor+1,depart+1):
+            release=smooth((clock[i]-clock[opening])/max(clock[depart]-clock[opening],1e-9)) if i>=opening else 0.
+            model.pose(Q[i],O[i],names,collisions=False);goals={}
+            for side,r in relative.items():
+                body=model.m.body(side+'_wrist_yaw_link').id;original=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3)
+                carried=O[i,:3]+axes[i]@np.array(r['position_object']);carried_B=axes[i]@np.array(r['rotation_object'])
+                rotation=Rotation.from_rotvec(release*Rotation.from_matrix(B@carried_B.T).as_rotvec()).as_matrix()@carried_B
+                goals[body]=(model.R.T@((1-release)*carried+release*original-model.t),model.R.T@rotation)
+            def value(v,jacobian=False):
+                pose=Q[i].copy();pose[columns]=v;model.pose(pose,O[i],names,collisions=False);rows=[]
+                for body,(position,rotation) in goals.items():
+                    if jacobian:
+                        J=np.zeros((3,model.m.nv));A=J.copy();mj.mj_jacBody(model.m,model.d,J,A,body);rows.extend([1000*J[:,dofs],-100*A[:,dofs]])
+                    else:rows.extend([1000*(model.d.xpos[body]-position),100*Rotation.from_matrix(rotation@model.d.xmat[body].reshape(3,3).T).as_rotvec()])
+                rows.append(np.diag(weights) if jacobian else weights*(v-Q[i,columns]))
+                return np.vstack(rows) if jacobian else np.concatenate(rows)
+            lo=np.maximum(bounds[:,0]+1e-8,result[i-1,columns]-velocity/30);hi=np.minimum(bounds[:,1]-1e-8,result[i-1,columns]+velocity/30);assert np.all(lo<hi)
+            fit=least_squares(value,np.clip(Q[i,columns],lo+1e-9,hi-1e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=100,ftol=1e-11,xtol=1e-11,gtol=1e-11)
+            result[i,columns]=fit.x;value(fit.x)
             for body,(position,rotation) in goals.items():
-                if jacobian:
-                    J=np.zeros((3,model.m.nv));A=J.copy();mj.mj_jacBody(model.m,model.d,J,A,body);rows.extend([1000*J[:,dofs],-100*A[:,dofs]])
-                else:rows.extend([1000*(model.d.xpos[body]-position),100*Rotation.from_matrix(rotation@model.d.xmat[body].reshape(3,3).T).as_rotvec()])
-            rows.append(.02*np.eye(len(v)) if jacobian else .02*(v-Q[i,columns]))
-            return np.vstack(rows) if jacobian else np.concatenate(rows)
-        lo=np.maximum(bounds[:,0]+1e-8,result[i-1,columns]-7.2/30);hi=np.minimum(bounds[:,1]-1e-8,result[i-1,columns]+7.2/30);assert np.all(lo<hi)
-        fit=least_squares(value,np.clip(Q[i,columns],lo+1e-9,hi-1e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=100,ftol=1e-11,xtol=1e-11,gtol=1e-11)
-        result[i,columns]=fit.x;value(fit.x)
-        for body,(position,rotation) in goals.items():
-            maximum_position=max(maximum_position,float(np.linalg.norm(model.d.xpos[body]-position)));maximum_angle=max(maximum_angle,float(Rotation.from_matrix(rotation@model.d.xmat[body].reshape(3,3).T).magnitude()))
-        active=np.array([j for j,n in enumerate(names[29:]) if any(n.startswith(s+'_') for s in relative)])
-        result[i,36+active]=(1-release)*Q[anchor,36+active]+release*Q[i,36+active]
+                maximum_position=max(maximum_position,float(np.linalg.norm(model.d.xpos[body]-position)));maximum_angle=max(maximum_angle,float(Rotation.from_matrix(rotation@model.d.xmat[body].reshape(3,3).T).magnitude()))
+            active=np.array([j for j,n in enumerate(names[29:]) if any(n.startswith(s+'_') for s in relative)])
+            result[i,36+active]=(1-release)*Q[anchor,36+active]+release*Q[i,36+active]
+        return result,maximum_position,maximum_angle,columns
+    result,maximum_position,maximum_angle,columns=solve_chain()
+    arm_only_error=maximum_position;waist_escalation=False
+    if maximum_position>.001:
+        improved,position_error,angle_error,expanded_columns=solve_chain(True)
+        if position_error<maximum_position:
+            result,maximum_position,maximum_angle,columns=improved,position_error,angle_error,expanded_columns;waist_escalation=True
     untouched=np.array([j for j in range(36) if j not in columns]);np.testing.assert_array_equal(result[:,untouched],Q[:,untouched]);np.testing.assert_array_equal(result[:anchor+1],Q[:anchor+1]);np.testing.assert_array_equal(result[depart+1:],Q[depart+1:])
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir();new=copy.deepcopy(manifest);paired=dict(complete=True,cases=[],policy_evaluated=False);metrics={}
     for label,values in [('parent',Q),('candidate',result)]:
         metrics[label]=audit(model,clock,values,O,names,True);f=states/(a.clip+'_'+label+'.npz');np.savez(f,time=clock,qpos=values,object_pose_wxyz=O,joint_names=np.array(names));paired['cases'].append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=f.name,data_sha256=digest(f),frames=len(clock),duration_s=float(clock[-1]),termination=['Kinematic shared-grasp hypothesis; independent object animation; not pickup'],kinematic_calibration=clip['kinematic_calibration']))
-    evidence=dict(source_data=str(file.resolve()),source_data_sha256=digest(file),anchor_time_s=a.anchor_time,anchor_frame=anchor,native_post_step_body_deflection=body_deflection,native_anchor_hand_overlap_m=depth,native_anchor_hand_forces_N=contact,native_anchor_supported=supported,source_wrist_relation_to_reference_object=relative,maximum_wrist_IK_error_m=maximum_position,maximum_wrist_IK_error_rad=maximum_angle,acquisition_prefix_bitwise_preserved=True,scope=__doc__)
+    evidence=dict(source_data=str(file.resolve()),source_data_sha256=digest(file),anchor_time_s=a.anchor_time,anchor_frame=anchor,native_post_step_body_deflection=body_deflection,native_anchor_hand_overlap_m=depth,native_anchor_hand_forces_N=contact,native_anchor_supported=supported,source_wrist_relation_to_reference_object=relative,arm_only_wrist_error_m=arm_only_error,waist_escalation=waist_escalation,maximum_wrist_IK_error_m=maximum_position,maximum_wrist_IK_error_rad=maximum_angle,acquisition_prefix_bitwise_preserved=True,scope=__doc__)
     for c in new['clips']:
         dest=outrefs/c['reference']
         if c['clip']!=a.clip:dest.symlink_to((refs/c['reference']).resolve());continue
         with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
         data.update(body_joint_positions=result[:,7:36],finger_joint_positions=result[:,36:]);np.savez(dest,**data);c['reference_sha256']=digest(dest);c['retained_native_grasp']=evidence
-        c['motion_revision_interval_frames']=[anchor+1,depart]
+        c['motion_revision_interval_frames']=[anchor+1,len(Q)-1]
+        c['local_repair_dofs']=sorted(set(c.get('local_repair_dofs',[]))|{names[j-7] for j in columns})
         for key in ['native_tracking_clearance','grasp_posture_lock','grasp_motion_targets']:
             if key in c:c.setdefault('superseded_grasp_hypotheses',[]).append(dict(field=key,evidence=c.pop(key)))
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));bundle['reference_dir']=str(outrefs.resolve());(a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
