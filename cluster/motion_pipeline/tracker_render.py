@@ -129,15 +129,17 @@ def main():
             physical=z['finger_physical_joint_positions'] if 'finger_physical_joint_positions' in z else z['finger_joint_positions']
             refvalues=np.c_[z["body_joint_positions"],physical]
             refjoints=np.stack([np.interp(reference_clock,z["time"],refvalues[:,refnames.index(n)]) for n in joint_names],-1)
-            contact_start=common_source['contact_interval'][0]/30
+            contact_start=source['contact_interval'][0]/30
             height=z['object_pose_wxyz'][:,2]-z['object_pose_wxyz'][0,2]
             lifted=np.flatnonzero(height>=.75*height.max())
             lift_time=float(z['time'][lifted[0]]) if len(lifted) else contact_start+.5
             contact_times=[max(0.,contact_start-.25),contact_start+.1,lift_time]
             contact_indices=[int(np.argmin(abs(clock-value))) for value in contact_times]
-            release=common_source.get('contact_release_evidence')
+            release=source.get('contact_release_evidence')
             release_times=([*release['finger_opening_interval_frames'],release['neutral_return_frame']] if release else [])
             release_indices=[int(np.argmin(abs(clock-value/30))) for value in release_times]
+        comparison_indices=([0,len(clock)//2,len(clock)-1] if freeze is not None else
+            [int(np.argmin(abs(source_clock-value))) for value in [0.,float(source_clock[-1])/2,float(source_clock[-1])]])
         # Both cases share one alternate camera even when root placement changed.
         with np.load(args.references/common_source['reference']) as common:
             aim=common['root_pose_wxyz'][:,:3].mean(0)
@@ -225,7 +227,7 @@ def main():
                     cv2.putText(panel,f"{clip} {label} | {timing} | {text}",(5,19),0,.45,(255,255,255),1)
                 frame=np.hstack(panels)
                 process.stdin.write(frame.tobytes())
-                if i in (0,len(clock)//2,len(clock)-1):sheets.append(frame.copy())
+                if i in comparison_indices:sheets.append(frame.copy())
                 if i in contact_indices:contact_sheets[i]=frame.copy()
                 if i in release_indices:release_sheets[i]=frame.copy()
         finally:
@@ -254,6 +256,8 @@ def main():
             visual_scene=visual,
             robot_kinematic_calibration=calibration,
             frozen_source_time_s=freeze,
+            three_time_source_timestamps_s=[float(source_clock[i]) for i in comparison_indices],
+            three_time_motion_timestamps_s=[float(clock[i]) for i in comparison_indices],
             diagnostic_reference_playback_rate=rate,display_clock='source video; measured states sampled at source time / playback rate',
             contact_comparison_times_s=[float(clock[i]) for i in contact_indices],
             release_comparison_times_s=[float(clock[i]) for i in release_indices],

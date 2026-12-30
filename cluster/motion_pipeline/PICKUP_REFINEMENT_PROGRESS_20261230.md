@@ -305,3 +305,32 @@ six exact reference files, original native assets and complete raw traces,
 mechanical audits and reviewed video identities before any output directory or
 GPU reservation. Missing and tampered evidence were tested and correctly reject.
 The current all-six evidence bundle does not exist; no training has started.
+
+Controlled replays reproduced the original Clip05 partial carry and Clip06 full
+transfer. They rejected both early safe-anchor broad refits: the changed motion
+itself loses acquisition even with the original GPU/profile count. A replay-
+conditioned finger-only projection preserved Clip06's transfer in some cases,
+but independent audits still found deep contacts; Clip05 lost acquisition.
+
+A world-continuous acquired-grasp scaffold preserves the source prefix and
+retains wrists in the independent object frame. Arm-only reach errors were
+27mm/52mm for Clips05/06. Documented waist escalation reduced these to9mm/0.011mm
+without moving the root or feet. Several Clip06 native control settings complete
+the transfer, but all audited ones still fail hand/body clearance. Stronger
+middle hooks and broader thumb/index closure sweeps did not qualify either box.
+These are rejected trials, not completed motions or training inputs.
+
+The collision representation was checked before further tuning: native link
+transforms and calibrated audit FK agree to a few micrometers at sampled worst
+contacts. Authored native palm/distal-finger hull bounds agree with audit hull
+bounds. The empty earlier USD BBoxCache result was a purpose-filter issue
+(`guide` meshes), not proof of missing colliders. No physics or audit tolerance
+was changed to excuse the failures.
+
+Contact-settling retiming is a new unapproved hypothesis using explicit source-
+video clocks. A pause-only Clip05 replay failed. A second candidate follows the
+fitted physical approach, then ramps the exact screened static motor preload
+during the supported pause, with zero additional actor residual. Its native
+tests still failed: Clip05 does not acquire; Clip06 lifts partially then drops.
+Both raw traces are retained for three-panel failure analysis. Four earlier
+feasible witnesses remain preserved; training stays blocked.
