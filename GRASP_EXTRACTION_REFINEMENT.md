@@ -20,14 +20,16 @@ not ground truth: retargeting can introduce reach, support and contact errors.
 Human fingers do not directly determine an executable robot hand posture.
 
 Bind both hardware joint ranges and the native controller's actual position-
-target bounds. A soft command clamp can exclude straight or maximally opposed
-finger poses that remain legal in the URDF. Planning a clear aperture at such a
-pose does not make it commandable. Project unladen poses into the measured native
-target range and re-audit swept geometry, leaving any screened loaded pose
-unchanged only when it already lies in that range. Refit approach and withdrawal
-inside those same bounds; do not enlarge the controller limits to excuse a
-planning mismatch. Keep physical contact deflection distinct from free-motion
-target reachability.
+target bounds, and apply them to different channels. A soft command clamp can
+exclude straight or maximally opposed finger poses that remain physically legal.
+An unladen aperture at such a pose is not automatically commandable; project its
+motor proposal into the native target range and recheck approach/withdrawal.
+A loaded physical pose can lie beyond that soft margin through contact
+deflection while its motor command remains bounded. Preserve the attributed
+physical-pose/motor-command pair rather than clipping the physical pose into the
+command range. Never enlarge controller limits to excuse a planning mismatch.
+Physical legality, unloaded reachability and loaded contact each need their own
+native evidence.
 
 ## Ground objects and establish contacts
 
@@ -891,3 +893,12 @@ Schedule completion against that supported dwell and the observed object motion,
 not a historical proximity annotation that may precede lift by several seconds.
 A modeled support test only authorizes a timing proposal; the subsequent replay
 must use the ordinary freely simulated object without added support.
+
+Preserve successful motor preload when repairing contact. An implicit-drive
+torque estimate is a diagnostic, not an exact inverse controller. A new target
+computed from measured physical pose, torque/stiffness and damping can lose a
+previously working grasp even if its predicted geometry improves. Prefer
+preserving the original command history through the clear prefix and applying
+small, attributed physical-pose corrections to that command proposal. Recompute
+only explicitly required timing compensation, keep command clamps unchanged,
+and reject any candidate that loses the pickup in a fresh native replay.
