@@ -15,10 +15,14 @@ def motor_search_anchors(pools):
     """Include both clear-pose and attributed donor-command initializations."""
     anchors=[]
     for pool in pools:
-        seed=pool[0];physical_center=np.asarray(seed['motor_reference'],dtype=float)
+        seed=pool[0]
         previous=seed.get('loaded_contact_hypothesis',{}).get('motor_search_seed',{}).get('previous_absolute_motor_reference')
-        offset=np.zeros(14) if previous is None else np.asarray(previous,dtype=float)-physical_center
-        assert physical_center.shape==offset.shape==(14,) and np.isfinite(offset).all()
+        if previous is None:offset=np.zeros(14)
+        else:
+            physical_center=np.asarray(seed['motor_reference'],dtype=float)
+            assert physical_center.shape==(14,) and np.isfinite(physical_center).all()
+            offset=np.asarray(previous,dtype=float)-physical_center
+        assert offset.shape==(14,) and np.isfinite(offset).all()
         anchors.append(offset)
     anchors=np.asarray(anchors)
     return anchors,np.minimum(-.15,anchors.min(0)-.15),np.maximum(.15,anchors.max(0)+.15)

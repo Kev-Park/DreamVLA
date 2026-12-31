@@ -14,7 +14,9 @@ def test_donor_outside_small_local_box_is_represented_exactly():
 
 
 def test_missing_donor_keeps_original_local_search_bounds():
-    anchors,low,high=motor_search_anchors([[dict(motor_reference=[0.]*14)] for _ in range(6)])
+    # Untouched geometry pools may use implicit native reference fingers and
+    # have no explicit motor_reference field at all.
+    anchors,low,high=motor_search_anchors([[{}] for _ in range(6)])
     np.testing.assert_array_equal(anchors,np.zeros((6,14)))
     np.testing.assert_array_equal(low,np.full(14,-.15))
     np.testing.assert_array_equal(high,np.full(14,.15))
