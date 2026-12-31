@@ -27,7 +27,7 @@ def read(path, names, clip):
     return doc,case,q[0],obj[0],q[0,36:].copy(),command
 
 
-def fit_contact_scale(model,pose,obj,names,deltas,rotations=None):
+def fit_contact_scale(model,pose,obj,names,deltas,rotations=None,*,waist_bound_rad=None,initial_guess=None):
     """Move wrists by attributed contact-surface size differences, fingers fixed."""
     import mujoco as mj
     from scipy.optimize import least_squares
@@ -38,7 +38,14 @@ def fit_contact_scale(model,pose,obj,names,deltas,rotations=None):
         basis=model.R@model.d.xmat[body].reshape(3,3)
         goals[side]=(model.R@model.d.xpos[body]+model.t+delta,(rotations[side] if rotations else np.eye(3))@basis)
     selected=[j for j,n in enumerate(names[:29]) if any(n.startswith(s+'_') for s in deltas) and any(k in n for k in ['shoulder','elbow','wrist'])]
+    if waist_bound_rad is not None:
+        assert 0.<waist_bound_rad<=.18
+        selected.extend(j for j,n in enumerate(names[:29]) if n.startswith('waist_'))
     cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints];lo,hi=model.m.jnt_range[joints].T;prior=pose[cols].copy()
+    lo=lo.copy();hi=hi.copy()
+    if waist_bound_rad is not None:
+        for k,j in enumerate(selected):
+            if names[j].startswith('waist_'):lo[k]=max(lo[k],prior[k]-waist_bound_rad);hi[k]=min(hi[k],prior[k]+waist_bound_rad)
     def value(v,jac=False):
         q=pose.copy();q[cols]=v;model.pose(q,obj,names,collisions=False);rows=[]
         for side,(p,B) in goals.items():
@@ -48,7 +55,8 @@ def fit_contact_scale(model,pose,obj,names,deltas,rotations=None):
             else:rows.extend([1000*(model.R@model.d.xpos[body]+model.t-p),100*Rotation.from_matrix(B.T@model.R@model.d.xmat[body].reshape(3,3)).as_rotvec()])
         rows.append(np.eye(len(v))*.001 if jac else .001*(v-prior));return np.vstack(rows) if jac else np.concatenate(rows)
     if max(np.linalg.norm(d) for d in deltas.values())>1.e-6 or rotations is not None:
-        fit=least_squares(value,np.clip(prior,lo+1.e-9,hi-1.e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=100,ftol=1.e-10,xtol=1.e-10,gtol=1.e-10)
+        seed=prior if initial_guess is None else np.asarray(initial_guess)[cols]
+        fit=least_squares(value,np.clip(seed,lo+1.e-9,hi-1.e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=100,ftol=1.e-10,xtol=1.e-10,gtol=1.e-10)
         pose=pose.copy();pose[cols]=fit.x
     model.pose(pose,obj,names,collisions=False);errors=[]
     for side,(p,B) in goals.items():

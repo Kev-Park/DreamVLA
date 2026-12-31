@@ -331,9 +331,10 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     hits=[h['depth_m'] for h in model.collisions() if h['category']=='object_robot' and any('_hand_' in b or b.endswith('_wrist_yaw_link') for b in h['bodies'])]
                     hand_depth[eid]=max(hand_depth[eid],max(hits,default=0.))
                     self_depth[eid]=max(self_depth[eid],max([h['depth_m'] for h in model.collisions() if h['category']=='robot_robot' and any('_hand_' in b for b in h['bodies'])],default=0.))
-        sdk_depth=np.zeros(n)
+        loaded_hand_depth=hand_depth.copy();loaded_self_depth=self_depth.copy();sdk_depth=np.zeros(n);sdk_loaded_depth=np.zeros(n)
         if acquisition is not None:
-            sdk_depth=np.maximum(0.,-np.stack([f['native_contact_min_separation'] for f in frames])).max(axis=(0,2))
+            sdk_samples=np.maximum(0.,-np.stack([f['native_contact_min_separation'] for f in frames]))
+            sdk_depth=sdk_samples.max(axis=(0,2));sdk_loaded_depth=sdk_samples[free].max(axis=(0,2))
             # Check the complete acquired path at the native 200 Hz, not just
             # settled hold samples. Donor room/body clearance remains separate.
             for clip in selected:
@@ -361,9 +362,9 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                 row=dict(clip=env.motion_lib.manifest['clips'][clip]['clip'],round=iteration,env_id=int(eid),parameters=profiles[eid].tolist(),parameter_units=['rad']*14 if motor_mode else ['rad']*8+(['m']*3+['rad'] if planner else [])+(['index'] if planner is not None and planner.pools is not None else []),cost=float(score[eid]),
                     maximum_object_drop_m=float(drop[eid]),mean_object_error_m=float(error[free,eid].mean()),maximum_object_error_m=float(error[free,eid].max()),mean_orientation_error_rad=float(angle[free,eid].mean()),
                     peak_finger_torque_Nm=float(abs(torques[:,eid]).max()),required_hand_contact_fraction=float(contact_fraction[eid]),required_hand_contact_screen_passed=bool(contact_fraction[eid]>=.98),
-                    maximum_sampled_loaded_hand_penetration_m=float(hand_depth[eid]),maximum_sampled_hand_self_penetration_m=float(self_depth[eid]),hand_geometry_screen_passed=bool(hand_depth[eid]<=.003 and self_depth[eid]<=.001),hand_geometry_screen_scope='Ten native pose samples including disturbance when enabled; not a continuous contact or full-motion certificate',
+                    maximum_sampled_loaded_hand_penetration_m=float(loaded_hand_depth[eid]),maximum_sampled_hand_self_penetration_m=float(loaded_self_depth[eid]),hand_geometry_screen_passed=bool(hand_depth[eid]<=.003 and self_depth[eid]<=.001),hand_geometry_screen_scope='Entire isolated acquisition at 200 Hz' if acquisition is not None else 'Ten native pose samples including disturbance when enabled; not a continuous contact or full-motion certificate',
                     retained_fraction=float(((error[free,eid]<(.01 if robust else .015))&(angle[free,eid]<(.08 if robust else .25))).mean()))
-                if acquisition is not None:row.update(native_acquisition_initialized_open=True,maximum_native_hand_object_penetration_m=float(sdk_depth[eid]),native_acquisition_hand_screen_passed=bool(sdk_depth[eid]<=.003 and hand_depth[eid]<=.003 and self_depth[eid]<=.001),acquisition_controls_source=acquisition.spec,full_pickup_validated=False)
+                if acquisition is not None:row.update(native_acquisition_initialized_open=True,maximum_native_hand_object_penetration_m=float(sdk_depth[eid]),maximum_native_loaded_hand_object_penetration_m=float(sdk_loaded_depth[eid]),maximum_dense_acquisition_hand_penetration_m=float(hand_depth[eid]),maximum_dense_acquisition_hand_self_penetration_m=float(self_depth[eid]),native_acquisition_hand_screen_passed=bool(sdk_depth[eid]<=.003 and hand_depth[eid]<=.003 and self_depth[eid]<=.001),acquisition_controls_source=acquisition.spec,full_pickup_validated=False)
                 report['search_history'].append(row)
                 if geometry:row['geometry']=geometry[eid]
                 if acquisition is not None and clip in selected:

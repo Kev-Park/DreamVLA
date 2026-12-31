@@ -17,6 +17,17 @@ def smooth(x):
     x=np.clip(x,0.,1.);return x*x*x*(10+x*(-15+6*x))
 
 
+def independent_pregrasp(model,held,obj,names,deltas):
+    """Preserve wrist goals exactly; expand proximal support only after failure."""
+    try:
+        q,errors=fit_contact_scale(model,held.copy(),obj,names,deltas)
+        return q,errors,None,dict(method='Independent arm-only Cartesian wrist approach')
+    except AssertionError as first:
+        try:q,errors=fit_contact_scale(model,held.copy(),obj,names,deltas,waist_bound_rad=.18)
+        except AssertionError as second:raise AssertionError(dict(arm_only=str(first),bounded_waist_and_arms=str(second))) from second
+        return q,errors,.18,dict(method='Independent Cartesian wrist approach, bounded waist after strict arm-only failure',arm_only_failure=str(first),waist_axis_bound_rad=.18,task_body_not_transferred=True)
+
+
 def pregrasp(model,held,obj,names,side):
     model.pose(held,obj,names,collisions=False)
     b=model.m.body(side+'_wrist_yaw_link').id
@@ -61,8 +72,8 @@ def main():
         aperture,delta,evidence=pregrasp(model,held,obj,names,side)
         cols=np.array([j for j,n in enumerate(names[29:]) if n.startswith(side+'_')])
         opened[cols]=aperture[cols];deltas[side]=delta;presets[side]=evidence
-    root_escalation=None
-    try:beginning,ik=fit_contact_scale(model,held.copy(),obj,names,deltas)
+    root_escalation=None;waist_bound=None;approach_fit=None
+    try:beginning,ik,waist_bound,approach_fit=independent_pregrasp(model,held,obj,names,deltas)
     except AssertionError as error:
         # This is an isolated wrist-pair experiment, not a supported G1 pose.
         # A common vertical approach avoids inventing an arm solution outside
@@ -102,6 +113,16 @@ def main():
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2))
     elapsed=np.arange(301)/200.;approach=smooth((elapsed-.1)/.9)
     body=(1-approach[:,None])*beginning[None,7:36]+approach[:,None]*held[None,7:36]
+    path_errors=[]
+    if root_escalation is None:
+        # Joint interpolation does not preserve a collision-aware wrist path.
+        # Fit each native-time wrist target, warm-starting the previous pose.
+        q=beginning.copy();previous=None
+        for i,u in enumerate(approach):
+            if previous is None or u!=previous:
+                q,errors=fit_contact_scale(model,held,obj,names,{s:(1-u)*d for s,d in deltas.items()},waist_bound_rad=waist_bound,initial_guess=q)
+                path_errors.extend(errors);previous=u
+            body[i]=q[7:36]
     roots=np.tile(held[:7],(len(elapsed),1));roots[:,:3]=(1-approach[:,None])*beginning[None,:3]+approach[:,None]*held[None,:3]
     root_velocity=np.c_[np.gradient(roots[:,:3],elapsed,axis=0),np.zeros((len(elapsed),3))]
     recipes=[(v,v) for v in [0.,.2,.4,.6,.8,1.]]+[(.3,.8),(.8,.3)]
@@ -126,7 +147,8 @@ def main():
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
     report=dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,clip=clip['clip'],
         source_native_report_sha256=digest(native),source_grip_sha256=digest(a.grip),source_assets_sha256=digest(assets),
-        acquisition_sha256=digest(bank),isolated_elevation=isolated_elevation,isolated_root_escalation=root_escalation,initial_open_preshape=presets,initial_hand_gaps=initial_gaps,initial_arm_ik=ik,
+        acquisition_sha256=digest(bank),isolated_elevation=isolated_elevation,isolated_root_escalation=root_escalation,independent_wrist_approach=approach_fit,initial_open_preshape=presets,initial_hand_gaps=initial_gaps,initial_arm_ik=ik,
+        cartesian_path_fit=dict(native_hz=200,maximum_position_error_m=max([v['position_m'] for v in path_errors]+[0.]),maximum_orientation_error_rad=max([v['orientation_rad'] for v in path_errors]+[0.]),maximum_body_step_rad=float(abs(np.diff(body,axis=0)).max()),maximum_body_velocity_rad_s=float(abs(np.gradient(body,elapsed,axis=0)).max()),root_fixed=root_escalation is None,not_a_whole_body_support_certificate=True),
         closure_start_seconds=recipes,approach_interval_seconds=[.1,1.],closure_end_seconds=1.3,support_removed_seconds=1.5,
         fingers_prescribed_only_at_initialization=True,requires_complete_scene_free_object_pickup=True)
     (a.output/'report.json').write_text(json.dumps(report,indent=2));print('NATIVE_ACQUISITION_READY',clip['clip'],flush=True)
