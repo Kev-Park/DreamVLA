@@ -185,7 +185,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
     assert (command>=commands[:,0]-1.e-6).all() and (command<=commands[:,1]+1.e-6).all()
     model.pose(out,obj,names);gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
     wrist_changes={s:dict(translation_m=float(np.linalg.norm(model.d.xpos[b]-p)),rotation_rad=float(np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec()))) for s,(b,p,B) in wrists.items()}
-    return out,command,dict(evaluations=evaluations,maximum_joint_change_rad=float(abs(value-prior).max()),object_digit_gaps_m=gaps,clearance_projection=projection,
+    return out,command,dict(implementation_sha256=digest(Path(__file__)),contact_patch_location_prior='Soft force-attributed geometric witness in world space; not native measured contact point',evaluations=evaluations,maximum_joint_change_rad=float(abs(value-prior).max()),object_digit_gaps_m=gaps,clearance_projection=projection,
         retained_attributed_contact_digits={s:[d for d in digits[s] if gaps[s][d]<=.003] for s in digits},source_attributed_contact_digits=digits,
         source_preload_preserved=not preserve_native_commands,absolute_native_motor_commands_preserved=preserve_native_commands,object_relative_wrist_frames_preserved=all(v['translation_m']<1.e-9 and v['rotation_rad']<1.e-9 for v in wrist_changes.values()),wrist_changes=wrist_changes,
         identity_transfer_wrist_limits=dict(translation_m=translation_limit,rotation_rad=rotation_limit) if preserve_native_commands else None,
