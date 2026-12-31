@@ -63,6 +63,21 @@ def calibrate_model(model,spec):
     return changes
 
 
+def native_hand_proxy(spec,original,document):
+    """Use exported native hull vertices for geometry only; preserve inertial data."""
+    assert document['complete'] and document['schema']=='native_cooked_hand_collision_v1'
+    for i,row in enumerate(document['rows']):
+        body=original.body(row['body']).id
+        ids=[g for g in range(original.ngeom) if original.geom_bodyid[g]==body and (original.geom_contype[g] or original.geom_conaffinity[g])]
+        assert len(ids)==1 and len(row['hulls'])==1,('Unsupported native collider decomposition',row['body'])
+        vertices=np.asarray(row['hulls'][0]['vertices_body']);assert vertices.ndim==2 and vertices.shape[1]==3 and np.isfinite(vertices).all()
+        name=f'native_cooked_hand_{i}';spec.add_mesh(name=name,uservert=vertices.ravel().tolist());geom=spec.geom(original.geom(ids[0]).name)
+        geom.type=mj.mjtGeom.mjGEOM_MESH;geom.meshname=name;geom.pos=[0.,0.,0.];geom.quat=[1.,0.,0.,0.];geom.size=[0.,0.,0.]
+    model=spec.compile();assert (model.nq,model.nv,model.nbody,model.ngeom)==(original.nq,original.nv,original.nbody,original.ngeom)
+    for field in ['body_mass','body_inertia','body_ipos','body_iquat']:getattr(model,field)[:]=getattr(original,field)
+    mj.mj_setConst(model,mj.MjData(model));return model
+
+
 class RegisteredModel:
     def __init__(self, references, clip):
         self.clip = clip
@@ -92,6 +107,13 @@ class RegisteredModel:
                 assert pair['native_marker_prims']==[]
                 spec.add_exclude(bodyname1=marker,bodyname2=foot)
             self.m=spec.compile()
+        self.native_hand_proxy_source=clip.get('native_cooked_hand_collision')
+        if self.native_hand_proxy_source:
+            proxy=self.native_hand_proxy_source;assert digest(proxy['path'])==proxy['sha256'];doc=json.loads(Path(proxy['path']).read_text())
+            assert digest(doc['native_robot'])==doc['native_robot_sha256']
+            native=json.loads(Path(clip['kinematic_calibration']['path']).read_text())['robot_usd'];assert Path(native).resolve()==Path(doc['native_robot']).resolve()
+            if not clip.get('planning_joint_adjacency'):spec=mj.MjSpec.from_file(str(self.scene))
+            self.m=native_hand_proxy(spec,self.m,doc)
         self.calibration_changes=calibrate_model(self.m,clip['kinematic_calibration']) if clip.get('kinematic_calibration') else []
         self.m.opt.disableflags = 0
         self.d = mj.MjData(self.m)
