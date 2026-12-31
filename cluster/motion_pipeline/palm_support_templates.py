@@ -15,11 +15,11 @@ from .reference_diagnostics import RegisteredModel,digest
 from .native_hand_bounds import planning_bounds
 
 
-def shape(g,basis,location):
+def shape(g,basis,location,upper_digit):
     m,d=g.m,g.d;g.s.pose(g.s.parent,0,0);W=d.xpos[g.wrist].copy();U=d.xmat[g.wrist].reshape(3,3).copy();V=U@basis.T
     from scipy.spatial.transform import Rotation
     d.mocap_quat[g.mc]=Rotation.from_matrix(V).as_quat()[[3,0,1,2]]
-    palm=max(g.groups[3],key=lambda h:m.geom_pos[h,0]);pads=[palm,int(g.tip[1]),int(g.tip[2])];up=g.sign*U[:,1];hand=set(g.hand)
+    palm=max(g.groups[3],key=lambda h:m.geom_pos[h,0]);pads=[palm,int(g.tip[1 if upper_digit=='middle' else 2])];up=g.sign*U[:,1];hand=set(g.hand)
     prior=d.qpos[g.fc].copy();seed=prior.copy()
     for i,j in enumerate(g.fid):
         if any(s in m.joint(j).name for s in ['index','middle']):seed[i]=g.sign*1.25
@@ -34,18 +34,23 @@ def shape(g,basis,location):
         self_depth=max([0.]+[-float(c.dist) for c in d.contact if int(c.geom1) in hand and int(c.geom2) in hand])
         return c,gaps,contacts,self_depth
     def residual(v):
-        c,gaps,contacts,sd=sample(v);normal=np.r_[3*(contacts[0][1]-up),3*(contacts[1][1]+up),3*(contacts[2][1]+up)]
+        c,gaps,contacts,sd=sample(v);normal=np.r_[3*(contacts[0][1]-up),3*(contacts[1][1]+up)]
         return np.r_[5000*np.minimum(0.,gaps-.00015),1500*(np.array([a[0] for a in contacts])-.00035),normal,5000*max(0.,sd-.0001),(v-start)*np.r_[3.,3.,3.,np.full(7,.01)]]
     starts=[start.copy() for _ in range(3)]
     for v,value in zip(starts,[.9,1.25,1.48]):
         for i,j in enumerate(g.fid):
             if any(s in m.joint(j).name for s in ['index','middle']):v[3+i]=g.sign*value
+    for v,opposition in zip(starts,[-1.2,0.,1.2]):
+        for i,j in enumerate(g.fid):
+            name=m.joint(j).name
+            if 'thumb_0_' in name:v[3+i]=opposition
+            elif 'thumb_' in name:v[3+i]=0.
     fits=[least_squares(residual,np.clip(v,lower+1e-7,upper-1e-7),bounds=(lower,upper),max_nfev=100,diff_step=1e-4,ftol=1e-8,xtol=1e-8,gtol=1e-8) for v in starts];best=min(fits,key=lambda x:np.linalg.norm(residual(x.x)));c,gaps,contacts,sd=sample(best.x)
     valid=bool(gaps.min()>-.0005 and sd<.001 and max(abs(a[0]) for a in contacts)<.003 and contacts[0][1]@up>.5 and all(a[1]@up<-.5 for a in contacts[1:]))
     terms=[]
-    for digit,geom,contact in zip(['palm','middle','index'],pads,contacts):
+    for digit,geom,contact in zip(['palm',upper_digit],pads,contacts):
         ids=[i for i,j in enumerate(g.fid) if '_'+digit+'_' in m.joint(j).name];dofs=m.jnt_dofadr[g.fid[ids]];P,A=np.zeros((2,3,m.nv));mj.mj_jac(m,d,P,A,contact[2][:3],int(m.geom_bodyid[geom]));terms.append((np.array(ids,dtype=int),contact[1]@P[:,dofs]))
-    return c,best.x[3:],terms,dict(valid=valid,palm_gap_m=float(contacts[0][0]),middle_gap_m=float(contacts[1][0]),index_gap_m=float(contacts[2][0]),normal_dots=[float(a[1]@up) for a in contacts],minimum_hand_object_gap_m=float(gaps.min()),hand_self_depth_m=sd,hand_frame_offset=c.tolist(),evaluations=sum(f.nfev for f in fits))
+    worst=int(np.argmin(gaps));return c,best.x[3:],terms,dict(valid=valid,upper_digit=upper_digit,palm_gap_m=float(contacts[0][0]),finger_gap_m=float(contacts[1][0]),normal_dots=[float(a[1]@up) for a in contacts],minimum_hand_object_gap_m=float(gaps.min()),worst_hand_geom=m.geom(g.hand[worst]).name,hand_self_depth_m=sd,hand_frame_offset=c.tolist(),objective_norm=float(np.linalg.norm(residual(best.x))),evaluations=sum(f.nfev for f in fits))
 
 
 def main():
@@ -67,7 +72,7 @@ def main():
         for bay_sign,tilt in [(1,0.),(-1,0.),(1,.25),(-1,.25),(1,-.25),(-1,-.25),(1,.5)]:
             fingers=q[36:].copy();motor=fingers.copy();frames={};checks=[]
             for side,g in grips.items():
-                X=g.inward;Y=g.up*g.sign;basis=np.column_stack([X,Y,np.cross(X,Y)]);basis=turn(g.axis,tilt)@basis;bay=bay_sign*(1 if side=='left' else -1)*g.length*.5;location=g.center+g.axis*bay;center,angles,terms,check=shape(g,basis,location);checks.append(dict(side=side,**check));frames[side]=dict(position=(baseO+baseB@(location-basis@center)).tolist(),rotation=(baseB@basis).tolist());lookup={model.m.joint(j).name:i for i,j in enumerate(g.fid)}
+                X=g.inward;Y=g.up*g.sign;basis=np.column_stack([X,Y,np.cross(X,Y)]);basis=turn(g.axis,tilt)@basis;bay=bay_sign*(1 if side=='left' else -1)*g.length*.5;location=g.center+g.axis*bay;options=[shape(g,basis,location,digit) for digit in ['middle','index']];center,angles,terms,check=min(options,key=lambda x:(not x[3]['valid'],x[3]['objective_norm']));checks.append(dict(side=side,**check));frames[side]=dict(position=(baseO+baseB@(location-basis@center)).tolist(),rotation=(baseB@basis).tolist());lookup={model.m.joint(j).name:i for i,j in enumerate(g.fid)}
                 command=angles.copy()
                 for ids,gradient in terms:
                     if len(ids):command[ids]+=np.clip(8.*gradient,-3.,3.)/15.
