@@ -296,6 +296,12 @@ def main():
     np.savez(states/(clip['clip']+'_candidate.npz'),time=clock,qpos=Q,object_pose_wxyz=objects,joint_names=np.array(names))
     (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,executable=False,training_gate_passed=False,method='Dense target export; any bounded stationary source-end extension is explicitly attributed',supported_release_tail_extension=extension,focus_clip=clip['clip'],calibration=clip['kinematic_calibration'],source_manifest_sha256=digest(a.references/'manifest.json'),clips=rows),indent=2))
     source_bundle=a.references.parent/'bundle.json'
+    if not source_bundle.exists():
+        # Staging keeps references in candidate/references and its exact
+        # native assets beside candidate/. Follow only that declared binding.
+        staged_bundle=a.references.parent.parent/'bundle.json'
+        if staged_bundle.exists() and Path(json.loads(staged_bundle.read_text())['reference_dir']).resolve()==a.references.resolve():
+            source_bundle=staged_bundle
     if source_bundle.exists():
         bundle=json.loads(source_bundle.read_text());assert Path(bundle['reference_dir']).resolve()==a.references.resolve()
         bundle['reference_dir']=str(refs.resolve());bundle['dense_grasp_target_export_sha256']=digest(a.output/'report.json');(a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
