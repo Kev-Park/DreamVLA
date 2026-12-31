@@ -122,6 +122,26 @@ def path_rotations(values,evidence,object_rotation,source_object_rotation):
     return object_rotation@local@np.swapaxes(object_rotation,1,2)
 
 
+def ordered_bridge(start,goal,valid,scale,groups):
+    """Try checked coordinate-group routes around a blocked diagonal corner."""
+    from itertools import permutations
+    checks=0
+    for order in permutations(groups):
+        path=[np.asarray(start).copy()];clear=True
+        for group in order:
+            point=path[-1].copy();point[group]=np.asarray(goal)[group]
+            if np.array_equal(point,path[-1]):continue
+            n=max(2,int(np.ceil(np.max(abs((point-path[-1])/scale))*50)))
+            for u in np.linspace(0.,1.,n+1):
+                checks+=1
+                if not valid((1-u)*path[-1]+u*point):clear=False;break
+            if not clear:break
+            path.append(point)
+        if clear:
+            return np.array(path),dict(method='Dense checked ordered coordinate-group bridge',checks=checks,coordinate_groups=[list(g) for g in order])
+    return None,dict(method='No checked coordinate-group bridge',checks=checks)
+
+
 def contact_escape(start,goal,valid,clearance,low,high,scale):
     """Reverse constrained continuation out of a loaded endpoint's narrow basin.
 
@@ -240,7 +260,12 @@ def plan(model,held,obj,names,side,opened,offset):
             try:path,evidence=connect(start,goal,valid,lo,hi,scale,seed=301231)
             except AcquisitionPlanningFailure as error:
                 left=np.array(error.evidence['start_frontier_path']);right=np.array(error.evidence['goal_frontier_path'])
-                bridge,bridge_report=contact_escape(left[-1],right[-1],valid,clearance,lo,hi,scale)
+                groups=[[2],[0,1],list(range(3,finger_start)),list(range(finger_start,len(goal)))];groups=[g for g in groups if g]
+                bridge,ordered_report=ordered_bridge(left[-1],right[-1],valid,scale,groups)
+                if bridge is None:
+                    bridge,bridge_report=contact_escape(left[-1],right[-1],valid,clearance,lo,hi,scale)
+                    bridge_report['ordered_bridge']=ordered_report
+                else:bridge_report=ordered_report
                 if bridge is not None:
                     path=np.vstack([left[:-1],bridge,right[-2::-1]])
                     evidence=dict(method='Sparse-contact RRT with constrained nearest-frontier bridge',rrt=error.evidence,bridge=bridge_report)

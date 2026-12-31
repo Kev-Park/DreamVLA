@@ -65,3 +65,12 @@ def test_loaded_float32_archive_does_not_erase_small_optimization_steps():
     step=np.array([1.e-9,0.,0.]);out=wrist_pose(q,np.array([.5,0.,1.]),step,np.zeros(3))
     assert out.dtype==np.float64
     np.testing.assert_allclose(out[:3]-q[:3],step,rtol=1.e-5,atol=1.e-17)
+
+
+def test_ordered_bridge_avoids_diagonal_corner_with_unchanged_checks():
+    from cluster.motion_pipeline.grasp_configuration_path import ordered_bridge
+    valid=lambda x:x[0]<.2 or x[1]>.8
+    path,evidence=ordered_bridge(np.array([0.,0.]),np.array([1.,1.]),valid,np.ones(2),[[0],[1]])
+    assert path is not None and len(path)==3
+    np.testing.assert_array_equal(path[0],[0.,0.]);np.testing.assert_array_equal(path[-1],[1.,1.])
+    assert all(valid(v) for a,b in zip(path[:-1],path[1:]) for v in np.linspace(a,b,501))
