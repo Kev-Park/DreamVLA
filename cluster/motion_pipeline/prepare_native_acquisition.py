@@ -71,8 +71,9 @@ def closed_control(source,output):
     print('CLOSED_ACQUISITION_CONTROL_READY',spec['clip'],flush=True)
 
 
-def refine_closure(source,case_data,output,preload=False):
+def refine_closure(source,case_data,output,mode='order'):
     """Separate proximal insertion from distal wrapping, keeping the loaded drive."""
+    assert mode in ['order','preload','contact-opening'];preload=mode=='preload';opening=mode=='contact-opening'
     report=json.loads(source.read_text());assert report['complete'] and report['search_complete']
     case=next(c for c in report['acquisition_cases'] if c['data']==case_data)
     record=source.parent/case_data;assert digest(record)==case['data_sha256']
@@ -84,6 +85,11 @@ def refine_closure(source,case_data,output,preload=False):
     with np.load(record) as z:
         np.testing.assert_array_equal(z['joint_names'],data['joint_names'])
         endpoint=z['finger_target_applied'][-1].copy()
+        if opening:
+            depth=np.maximum(0.,-z['native_contact_min_separation'])
+            part=report['object_contact_filter_bodies'][int(depth.max(axis=0).argmax())]
+            assert any('_hand_'+d+'_' in part for d in ['index','middle']),part
+            opening_joint=part.replace('_link','_joint')
         if preload:
             # Preserve one actual loaded pose, not a median configuration that
             # was never observed. Its preload is a proposal, not a force bound.
@@ -104,10 +110,12 @@ def refine_closure(source,case_data,output,preload=False):
     # flexion and distal wrapping. All eight keep the same final drive.
     recipes=[((.8,1.3),(.8,1.3)),((.2,.9),(.7,1.3)),((.2,.9),(1.,1.4)),((.6,1.1),(.9,1.4)),((.7,1.3),(.2,.9)),((1.,1.4),(.2,.9)),((.2,1.4),(.2,1.4)),((.4,1.1),(.8,1.4))]
     commands=[]
-    caps=[0.,.02,.04,.06,.08,.12,.16,.24]
+    caps=[0.,.02,.04,.06,.08,.12,.16,.24];fractions=[0.,.025,.05,.1,.15,.25,.4,.6]
     for k,(proximal,distal) in enumerate(recipes):
         goal=loaded+np.clip(endpoint-loaded,-caps[k],caps[k]) if preload else endpoint
-        if preload:proximal=distal=(.8,1.3)
+        if opening:
+            goal=endpoint.copy();column=names.index(opening_joint);goal[column]=(1-fractions[k])*endpoint[column]+fractions[k]*initial[column]
+        if preload or opening:proximal=distal=(.8,1.3)
         value=np.tile(initial,(len(time),1))
         for j,name in enumerate(names):
             interval=proximal if any(d+'_0_joint' in name for d in ['index','middle']) else distal if any(d+'_1_joint' in name for d in ['index','middle']) else (.8,1.3)
@@ -117,7 +125,7 @@ def refine_closure(source,case_data,output,preload=False):
     output.mkdir(parents=True,exist_ok=False);path=output/'acquisition.npz';np.savez(path,**data)
     bundle['grasp_acquisition_trajectory']=dict(clip=spec['clip'],path=str(path.resolve()),sha256=digest(path))
     (output/'bundle.json').write_text(json.dumps(bundle,indent=2))
-    (output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,method='Bounded motor-minus-measured-physical posture proposal; not force control' if preload else refine_closure.__doc__,source_native_report_sha256=digest(source),source_state_sha256=digest(record),source_assets_sha256=digest(assets),absolute_endpoint_from_last_applied_command=not preload,body_root_object_and_initial_physical_pose_unchanged=True,closure_intervals_s=[((.8,1.3),(.8,1.3))]*8 if preload else recipes,preload_caps_rad=caps if preload else None,observed_loaded_state=observed if preload else None),indent=2))
+    (output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,mode=mode,method='Bounded motor-minus-measured-physical posture proposal; not force control' if preload else 'Open the measured worst-contact finger coordinate toward its clear initial preshape; preserve every other endpoint drive' if opening else refine_closure.__doc__,source_native_report_sha256=digest(source),source_state_sha256=digest(record),source_assets_sha256=digest(assets),absolute_endpoint_from_last_applied_command=mode=='order',body_root_object_and_initial_physical_pose_unchanged=True,closure_intervals_s=[((.8,1.3),(.8,1.3))]*8 if preload or opening else recipes,preload_caps_rad=caps if preload else None,observed_loaded_state=observed if preload else None,opened_joint=opening_joint if opening else None,opening_fractions=fractions if opening else None),indent=2))
     print('SEQUENTIAL_CLOSURE_READY',spec['clip'],flush=True)
 
 
@@ -125,12 +133,12 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     g=p.add_mutually_exclusive_group(required=True);g.add_argument('--grip',type=Path);g.add_argument('--closed-control-of',type=Path);g.add_argument('--refine-closure-of',type=Path,help='Completed native acquisition report')
     p.add_argument('--case-data',help='Exact native acquisition trace for closure refinement')
-    p.add_argument('--refine-preload',action='store_true',help='Test bounded motor-minus-physical offsets instead of closure ordering')
+    p.add_argument('--refinement',choices=['order','preload','contact-opening'],default='order',help='Diagnostic proposal family; no physics or task qualification changes')
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args()
     if a.closed_control_of:return closed_control(a.closed_control_of,a.output)
     if a.refine_closure_of:
-        assert a.case_data;return refine_closure(a.refine_closure_of,a.case_data,a.output,preload=a.refine_preload)
+        assert a.case_data;return refine_closure(a.refine_closure_of,a.case_data,a.output,mode=a.refinement)
     packet=json.loads(a.grip.read_text())
     native=Path(packet['source_native_report']);assert digest(native)==packet['source_native_report_sha256']
     original=json.loads(native.read_text());assert original['complete'] and not original.get('prescribed_body_constraint_diagnostic')
