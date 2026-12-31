@@ -16,6 +16,17 @@ def known_upper_body_fault_time(native_time,audit,*,fingers_only=False):
     return min(times) if times else None
 
 
+def identical_reference_prefix(candidate,source,anchor):
+    """A new suffix cannot license reinterpreting any measured prefix input."""
+    import numpy as np
+    np.testing.assert_array_equal(candidate['time'],source['time'])
+    take=source['time']<=anchor+1e-9
+    assert take.any() and abs(source['time'][np.flatnonzero(take)[-1]]-anchor)<1e-7
+    for key in ['root_pose_wxyz','body_joint_positions','finger_joint_positions','finger_physical_joint_positions','object_pose_wxyz']:
+        np.testing.assert_array_equal(candidate[key][take],source[key][take])
+    for key in ['body_joint_names','finger_joint_names']:np.testing.assert_array_equal(candidate[key],source[key])
+
+
 def validate_carry_motor_composition(body,recipe,parent,anchor):
     """Independent body/motor branches must share exact source commands/clock."""
     import numpy as np

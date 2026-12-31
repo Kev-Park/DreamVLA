@@ -35,7 +35,7 @@ class MeasuredTaskProblem(PolishProblem):
         self.high[:,self.fingers]=values[:,self.fingers]+2e-9
         self.contact_templates=[];self.features={};self.plan_guess=None
         self.edit_first_frame=self.model.clip.get('measured_acquired_frame',self.model.clip['contact_interval'][0]+1)
-        self.edit_last_frame=len(self.seed)-1
+        self.edit_last_frame=self.model.clip.get('measured_task_edit_last_frame',len(self.seed)-1)
         self.release=self.model.clip.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(self.seed)])[0]
         self.pad_hold_first=self.model.clip.get('measured_pad_hold_first_frame',self.edit_first_frame)
         self.loaded=self.model.clip['measured_task_contacts']['load_bodies']
@@ -77,23 +77,53 @@ class MeasuredTaskProblem(PolishProblem):
 def main(problem_type=MeasuredTaskProblem):
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['candidate','probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
-    p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
+    p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True)
+    p.add_argument('--acquisition-anchor',type=float,help='Repair only the measured approach before a verified safe native grip; preserve the complete later candidate')
+    a=p.parse_args()
     raw=json.loads((a.probe/'report.json').read_text());checked=json.loads(a.audit.read_text());assert raw['complete']
     from .refinement_evidence import carry_input
-    input_evidence=carry_input(checked)
+    prefix_only=a.acquisition_anchor is not None
+    if prefix_only:
+        assert not getattr(problem_type,'editable_fingers',False) and not getattr(problem_type,'inverse_actuation',False)
+        input_evidence=dict(source_task_screen_passed=checked['task_motion_screen_passed'],qualification_inherited=False,scope='Acquisition-prefix arm repair only; safe anchor and exact source-prefix identity required. Later native states are excluded and no full-task result is inherited.')
+    else:input_evidence=carry_input(checked)
     case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data];trace=a.probe/case['data']
     assert digest(trace)==case['data_sha256']==checked['raw_data_sha256']
     assert digest(a.probe/'report.json')==checked['raw_report_sha256']
     b=json.loads((a.candidate/'bundle.json').read_text());refs=Path(b['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());c=next(v for v in manifest['clips'] if v['clip']==a.clip)
-    assert c['reference_sha256']==case['reference_sha256'],'Native scenario must bind exactly to this reference'
+    if not prefix_only:assert c['reference_sha256']==case['reference_sha256'],'Native scenario must bind exactly to this reference'
     model=RegisteredModel(refs,c);t,_,O,names=model.load()
     with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
+    if prefix_only:
+        source_assets=Path(raw['assets_path']);assert digest(source_assets)==raw['assets_sha256']
+        original=json.loads(source_assets.read_text());original_refs=Path(original['reference_dir'])
+        assert digest(original_refs/'manifest.json')==raw['reference_manifest_sha256']
+        oc=next(v for v in json.loads((original_refs/'manifest.json').read_text())['clips'] if v['clip']==a.clip)
+        assert digest(original_refs/oc['reference'])==case['reference_sha256']==oc['reference_sha256']
+        assert c['kinematic_calibration']==oc['kinematic_calibration'] and c['active_hands']==oc['active_hands'] and c['mass_kg']==oc['mass_kg']
+        for field in ['room','object']:
+            assert digest(next(v for v in b['clips'] if v['clip']==a.clip)[field])==digest(next(v for v in original['clips'] if v['clip']==a.clip)[field])
+        from .refinement_evidence import identical_reference_prefix
+        with np.load(original_refs/oc['reference']) as z:identical_reference_prefix(data,dict(z),a.acquisition_anchor)
+        input_evidence.update(anchor_time_s=a.acquisition_anchor,source_reference_sha256=oc['reference_sha256'],candidate_reference_sha256=c['reference_sha256'],prefix_reference_arrays_bitwise_equal=True)
     Q=np.c_[data['root_pose_wxyz'],data['body_joint_positions'],data['finger_physical_joint_positions']]
     inverse_actuation=getattr(problem_type,'inverse_actuation',False);unsafe_time=None
     with np.load(trace) as z:
         rt=z['time'];actual=np.c_[np.stack([np.interp(t,rt,z['object_pose_wxyz'][:,j]) for j in range(3)],-1),Slerp(rt,Rotation.from_quat(z['object_pose_wxyz'][:,[4,5,6,3]]))(t).as_quat()[:,[3,0,1,2]]]
         physical=np.stack([np.interp(t,rt,z['qpos'][:,j]) for j in range(50)],-1)
         physical[:,3:7]=Slerp(rt,Rotation.from_quat(z['qpos'][:,[4,5,6,3]]))(t).as_quat()[:,[3,0,1,2]]
+        if prefix_only:
+            k=int(np.argmin(abs(rt-a.acquisition_anchor)));assert abs(rt[k]-a.acquisition_anchor)<1e-6
+            f=np.linalg.norm(z['object_robot_force'][k],axis=-1)
+            for side in c['active_hands']:assert f[[j for j,n in enumerate(raw['robot_contact_filter_bodies']) if n.startswith(side+'_hand_')]].sum()>.1
+            hand=np.array([any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in c['active_hands']) for n in raw['robot_contact_filter_bodies']])
+            depth=np.maximum(0.,-z['native_contact_min_separation'][k]);assert depth[hand].max()<=.003 and depth[~hand].max()<=.001
+            assert z['object_environment_contact_force'][k,2]<.1*c['mass_kg']*9.81
+            assert z['object_pose_wxyz'][k,2]-z['object_pose_wxyz'][0,2]>.02
+            assert np.linalg.norm(z['object_pose_wxyz'][k,:3]-z['reference_object'][k,:3])<.05
+            model.pose(z['qpos'][k],z['object_pose_wxyz'][k],names)
+            overlap=max([0.]+[h['depth_m'] for h in model.collisions() if h['category']=='object_robot' and any('_hand_' in body or 'wrist' in body for body in h['bodies'])]);assert overlap<=.003
+            input_evidence.update(anchor_native_hand_depth_m=float(depth[hand].max()),anchor_geometric_hand_depth_m=overlap)
         take=(rt>=c['contact_interval'][0]/30)&(rt<c.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(t)])[0]/30)
         forces=np.median(np.linalg.norm(z['object_robot_force'][take],axis=-1),axis=0)
         if inverse_actuation:assert 'native_contact_min_separation' in z
@@ -110,6 +140,17 @@ def main(problem_type=MeasuredTaskProblem):
             source_targets=original_zero_control_motor_history(data['finger_joint_positions'],case['profile'])
             source_torque=np.stack([np.interp(t,rt,z['finger_torque'][:,j]) for j in range(14)],-1)
             Q[:,36:]=physical[:,36:]
+    if prefix_only:
+        anchor=int(round(a.acquisition_anchor*30));future=t>a.acquisition_anchor
+        assert abs(t[anchor]-a.acquisition_anchor)<1e-7
+        assert np.linalg.norm(actual[:anchor+1,:3]-O[:anchor+1,:3],axis=1).max()<.05
+        root_delta=Rotation.from_quat(physical[anchor,[4,5,6,3]])*Rotation.from_quat(Q[anchor,[4,5,6,3]]).inv()
+        object_delta=Rotation.from_quat(actual[anchor,[4,5,6,3]])*Rotation.from_quat(O[anchor,[4,5,6,3]]).inv()
+        physical[future,:3]=Q[future,:3]+physical[anchor,:3]-Q[anchor,:3]
+        physical[future,7:]=Q[future,7:]+physical[anchor,7:]-Q[anchor,7:]
+        physical[future,3:7]=(root_delta*Rotation.from_quat(Q[future][:,[4,5,6,3]])).as_quat()[:,[3,0,1,2]]
+        actual[future,:3]=O[future,:3]+actual[anchor,:3]-O[anchor,:3]
+        actual[future,3:]=(object_delta*Rotation.from_quat(O[future][:,[4,5,6,3]])).as_quat()[:,[3,0,1,2]]
     load_bodies=[max((float(forces[j]),n) for j,n in enumerate(raw['robot_contact_filter_bodies']) if n.startswith(s+'_hand_'))[1] for s in c['active_hands']]
     a.output.mkdir(parents=True,exist_ok=False);planning=a.output/'planning_references';planning.mkdir()
     scenario=a.output/'tracking_scenario.npz';rotation=lambda x:Rotation.from_quat(x[:,[4,5,6,3]])
@@ -126,6 +167,10 @@ def main(problem_type=MeasuredTaskProblem):
         from .refinement_evidence import contact_repair_first_frame,known_upper_body_fault_time
         unsafe_time=known_upper_body_fault_time(unsafe_time,checked,fingers_only=getattr(problem_type,'freeze_body',False))
         meta['measured_acquired_frame']=contact_repair_first_frame(meta['measured_acquired_frame'],unsafe_time)
+    if prefix_only:
+        assert meta['measured_acquired_frame']<anchor
+        meta['measured_task_edit_last_frame']=anchor-1;meta['measured_pad_hold_first_frame']=anchor
+        spec['scope']='Observed native errors through the safe acquisition anchor only; held anchor errors beyond that point are a reporting scenario, not measured later behavior. The later motion is immutable.'
     pm=copy.deepcopy(manifest);pm['clips']=[meta];(planning/'manifest.json').write_text(json.dumps(pm,indent=2))
     model=RegisteredModel(planning,meta);problem=problem_type(model,Q,Q.copy(),O,names,wrists(model,Q,O,names));problem.output_dir=a.output
     # Exact timestamp check of the error scenario before any optimization.
@@ -139,6 +184,7 @@ def main(problem_type=MeasuredTaskProblem):
     if not editable_fingers:result[:,36:]=Q[:,36:]
     if getattr(problem_type,'freeze_body',False):result[:,7:36]=Q[:,7:36]
     np.testing.assert_array_equal(result[:problem.edit_first_frame],Q[:problem.edit_first_frame])
+    if prefix_only:np.testing.assert_array_equal(result[anchor:],Q[anchor:])
     np.testing.assert_array_equal(result[:,:7],Q[:,:7]);np.testing.assert_array_equal(result[:,7:19],Q[:,7:19])
     refsout=a.output/'references';states=a.output/'states';refsout.mkdir();states.mkdir();new=copy.deepcopy(manifest)
     evidence=dict(method=problem_type.__doc__ or __doc__,source_case_sha256=digest(trace),source_task_audit_sha256=digest(a.audit),load_bodies=load_bodies,tracking_scenario=spec,root_legs_scene_object_unchanged=True,all_motor_references_unchanged=not editable_fingers,acquisition_prefix_fixed_until_frame=problem.edit_first_frame,maximum_body_joint_change_rad=float(abs(result[:,7:36]-Q[:,7:36]).max()),fresh_native_required=True)
