@@ -819,6 +819,21 @@ Measure both the complete acquisition and the loaded hold; a stable final hold
 does not excuse earlier penetration. Keep negative preload timestamps in raw
 data and explicitly rebase the complete interval only in review copies.
 
+Do not equate clearance with an open hand. A solver initialized near a curled
+loaded pose can select another curled branch. Establish an explicitly extended
+finger preshape, retain the opposed thumb orientation when appropriate, and
+check swept clearance before native closure. Finger limits and allowable
+insertion travel come from the selected embodiment, not a clip-specific pose.
+
+Distinguish successful final retention from safe closure and from repeatability.
+An isolated matched closed-initialization control can test whether an old grip
+still provides a useful seed. If closure drives a finger through an edge, inspect
+the exact link/time and test insertion/wrapping order or smaller preload around
+an actually observed loaded physical posture. Select that posture only while
+all required hands contact the nearby object. A motor-minus-physical offset is
+a proposal, not a force measurement or guarantee. Bind the actual applied motor
+history; a legacy summary field may describe a different diagnostic baseline.
+
 Bound exterior/upward proposal travel using the actual hand geometry, rather
 than assuming a fixed small Cartesian box fits every embodiment. Keep lower
 bounds and later full-scene checks so a route cannot quietly pass under a floor-

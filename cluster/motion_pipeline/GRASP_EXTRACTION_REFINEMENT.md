@@ -170,6 +170,10 @@ must not bypass the six-motion physical pickup prerequisite.
 - `grip_initialization`: attributed unqualified physical/motor packet reader.
 - `grasp_approach`: swept preshape and approach/withdrawal clearance proposals.
 - `grasp_configuration_path`: bounded checked configuration-space planning.
+- `prepare_native_acquisition` and `native_grip_acquisition`: checksum-bound
+  extended-hand insertion/closure diagnostics, matched closed-initialization
+  controls, closure ordering and measured-posture preload proposals. Entire
+  acquisition and loaded-hold geometry remain separate reported quantities.
 - `grasp_motion_targets`: dense world-wrist/physical-finger/motor-target export.
 - `restore_loaded_grasp`: exact target restoration to expose reach obstructions.
 - `fit_supported_grasp` and local/window polishers: body/support/contact fitting.
