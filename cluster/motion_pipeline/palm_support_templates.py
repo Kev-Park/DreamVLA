@@ -23,7 +23,10 @@ def shape(g,basis,location,upper_digit):
     prior=d.qpos[g.fc].copy();seed=prior.copy()
     for i,j in enumerate(g.fid):
         if any(s in m.joint(j).name for s in ['index','middle']):seed[i]=g.sign*1.25
-    lo,hi=m.jnt_range[g.fid].T;lower=np.r_[.045,.012,-.04,lo];upper=np.r_[.135,.09,.04,hi];start=np.r_[.085,.035,0.,seed]
+    # Enter at the distal edge of the palm. Centering a lattice wall through
+    # the palm creates an infeasible interior basin instead of supporting the
+    # rim's accessible outer lip.
+    lo,hi=m.jnt_range[g.fid].T;lower=np.r_[.10,.012,-.04,lo];upper=np.r_[.19,.09,.04,hi];start=np.r_[.14,.025,0.,seed]
     def sample(v):
         c=np.array([v[0],v[1]*g.sign,v[2]]);d.qpos[g.fc]=v[3:];d.mocap_pos[g.mc]=W+U@c-V@location;mj.mj_fwdPosition(m,d);mj.mj_collision(m,d)
         gaps=g.distances();contacts=[]
@@ -37,9 +40,10 @@ def shape(g,basis,location,upper_digit):
         c,gaps,contacts,sd=sample(v);normal=np.r_[3*(contacts[0][1]-up),3*(contacts[1][1]+up)]
         return np.r_[5000*np.minimum(0.,gaps-.00015),1500*(np.array([a[0] for a in contacts])-.00035),normal,5000*max(0.,sd-.0001),(v-start)*np.r_[3.,3.,3.,np.full(7,.01)]]
     starts=[start.copy() for _ in range(3)]
-    for v,value in zip(starts,[.9,1.25,1.48]):
+    for v,(proximal,distal) in zip(starts,[(.4,1.4),(.7,1.2),(1.,.9)]):
         for i,j in enumerate(g.fid):
-            if any(s in m.joint(j).name for s in ['index','middle']):v[3+i]=g.sign*value
+            name=m.joint(j).name
+            if any(s in name for s in ['index','middle']):v[3+i]=g.sign*(proximal if '_0_' in name else distal)
     for v,opposition in zip(starts,[-1.2,0.,1.2]):
         for i,j in enumerate(g.fid):
             name=m.joint(j).name
