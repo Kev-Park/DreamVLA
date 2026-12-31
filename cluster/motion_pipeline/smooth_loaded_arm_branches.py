@@ -56,7 +56,13 @@ def main():
     with np.load(refs/clip['reference']) as z:data={k:z[k].copy() for k in z.files}
     columns=np.array([7+j for j,n in enumerate(names[:29]) if any(n.startswith(s+'_') for s in clip['active_hands']) and any(v in n for v in ['shoulder','elbow','wrist'])])
     joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints]
-    ranges=model.m.jnt_range[joints];first=int(np.searchsorted(t,clip['retained_native_grasp']['anchor_time_s'],side='right'))
+    with np.load(a.probe/a.case_data) as z:
+        hand=np.array([any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in clip['active_hands']) for n in raw['robot_contact_filter_bodies']])
+        depth=np.maximum(0.,-z['native_contact_min_separation']);unsafe=(depth>np.where(hand,.003,.001)[None,:]).any(1)
+        first_unsafe=float(z['time'][np.flatnonzero(unsafe)[0]]) if unsafe.any() else None
+    anchor=float(clip['retained_native_grasp']['anchor_time_s'])
+    start=anchor if first_unsafe is None or first_unsafe>=anchor else max(0.,first_unsafe-.75)
+    ranges=model.m.jnt_range[joints];first=max(1,int(np.searchsorted(t,start,side='right')))
     last=len(t)-1;result=Q.copy();history=[]
     for sweep in [1,-1]:
         filtered=gaussian_filter1d(result[:,columns],.12/np.median(np.diff(t)),axis=0,mode='nearest')
@@ -70,6 +76,12 @@ def main():
             lo=np.maximum(ranges[:,0]+1e-8,Q[i,columns]-.35);hi=np.minimum(ranges[:,1]-1e-8,Q[i,columns]+.35)
             width=np.maximum(7.2*abs(t[i]-t[neighbor]),abs(Q[i,columns]-Q[neighbor,columns])+1e-7)
             lo=np.maximum(lo,result[neighbor,columns]-width);hi=np.minimum(hi,result[neighbor,columns]+width)
+            # Both immutable ends must remain continuous after either sweep,
+            # including the end opposite to the current traversal direction.
+            for boundary in [first-1,last]:
+                if abs(i-boundary)==1:
+                    edge=np.maximum(7.2*abs(t[i]-t[boundary]),abs(Q[i,columns]-Q[boundary,columns])+1e-7)
+                    lo=np.maximum(lo,Q[boundary,columns]-edge);hi=np.minimum(hi,Q[boundary,columns]+edge)
             assert (lo<hi).all()
             def value(v,jacobian=False):
                 q=Q[i].copy();q[columns]=v;model.pose(q,O[i],names,collisions=False);rows=[]
@@ -99,6 +111,7 @@ def main():
     evidence=dict(method=__doc__,source_native_sha256=digest(a.probe/a.case_data),source_audit_sha256=digest(a.audit),source_reference_sha256=clip['reference_sha256'],
                   source_candidate_bundle=str((a.candidate/'bundle.json').resolve()),source_probe=str(a.probe.resolve()),source_case=a.case_data,
                   original_acquisition_fixed_through_s=float(t[first-1]),maximum_body_joint_change_rad=float(abs(result[:,columns]-Q[:,columns]).max()),
+                  first_source_native_limit_violation_s=first_unsafe,retained_grasp_anchor_time_s=anchor,acquisition_scope_extended=bool(start<anchor),
                   maximum_video_frame_wrist_error_m=max(v[0] for v in errors),maximum_video_frame_wrist_rotation_error_rad=max(v[1] for v in errors),
                   dense_loaded_wrist_errors={label:dense_wrist_errors(model,t,values,O,names,targets,first-1,release) for label,values in [('parent',Q),('candidate',result)]},
                   waist_root_legs_fingers_motor_object_scene_and_clock_unchanged=True,forward_backward_history=history,fresh_native_required=True,

@@ -1142,3 +1142,34 @@ and 0.001 rad orientation tolerances. Hand/object contacts immutable at that
 hierarchy level remain in the independent audit and cannot be waived. All of
 these candidates remain unpromoted until the original complete-task native,
 collision, continuity, contact and synchronized visual gates pass.
+
+### Between-frame arm branches and loaded contact
+
+Audit the interpolated robot, not only wrist agreement at video frames. A
+redundant arm can match consecutive wrist targets while rapidly switching
+joint configurations. Joint interpolation can then move the wrist away from
+the intended path between those frames, perturbing a coupled bimanual grasp.
+Report joint speed/acceleration and dense wrist position/orientation error at
+the times of measured native contact faults. A time coincidence is a causal
+hypothesis to test by replay, not a diagnosis established by images alone.
+
+Before moving an otherwise useful grasp, test a smoother redundant arm path
+with the same wrist targets. The current branch-smoothing proposal uses a
+120 ms filtered initializer and forward/backward bounded IK projections, with
+the root, legs, waist, physical fingers, drives, object, scene and clock fixed.
+Normally preserve acquisition through the retained grasp anchor; if native
+faults precede it, extend the edit window only far enough to include the
+offending acquisition interval and attribute the changed prefix explicitly.
+Check both immutable temporal boundaries. Record frame-level IK accuracy,
+dense wrist error, collisions and continuity for parent and candidate. This
+does not repair an intrinsically discontinuous wrist target, certify balance,
+or substitute for a new full-task native replay.
+
+Pure hand translations, rotations about a measured contact pivot and auxiliary
+digit recruitment are separate unqualified grasp proposals. A contact pivot
+defines an offline rigid-transform parameterization, never an object weld.
+If recruiting another digit, use measured geometry to choose its coordinate
+and closing direction, acquire it while the object is supported, then relieve
+the original digit after acquisition. These geometric and local-gradient
+forecasts do not establish load sharing; verify measured forces and all
+original pickup gates, materialize useful drive traces and replay them again.
