@@ -17,7 +17,8 @@ p.add_argument('--clip',required=True);p.add_argument('--case-data',required=Tru
 rp=a.probe/'report.json';raw=json.loads(rp.read_text());assert raw['complete'] and raw.get('diagnostic_body_feedback')
 case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data];trace=a.probe/case['data'];assert digest(trace)==case['data_sha256']
 assets=Path(raw['assets_path']);assert digest(assets)==raw['assets_sha256'];b=json.loads(assets.read_text());refs=Path(b['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());assert digest(refs/'manifest.json')==raw['reference_manifest_sha256'];c=next(v for v in manifest['clips'] if v['clip']==a.clip)
-source=refs/c['reference'];assert digest(source)==case['reference_sha256'];control=copy.deepcopy(case['profile']);assert control.pop('diagnostic_body_feedback_gain')>0
+source=refs/c['reference'];assert digest(source)==case['reference_sha256'];control=copy.deepcopy(case['profile']);assert control.pop('diagnostic_body_feedback_gain',0)>0 or control.pop('diagnostic_collision_projection_margin_m',0)>0
+control.pop('diagnostic_collision_projection_margin_m',None)
 assert control.get('diagnostic_preload_scale',0.)==0. and control.get('playback_rate',1.)==1. and control.get('velocity_lead_s',0.)==0. and control.get('finger_reference_advance_frames',0)==0
 assert control['parameters'][6:]==[0.,0.]
 with np.load(source) as z:data={k:z[k].copy() for k in z.files}

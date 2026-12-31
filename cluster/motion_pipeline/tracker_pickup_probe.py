@@ -39,7 +39,7 @@ try:
  body_constraint=doc.get('pickup_body_prescription_diagnostic')
  if body_constraint:
   assert body_constraint=={'mode':'fixed_root_locked_body'}
-  assert all(not p.get('diagnostic_body_feedback_gain') for p in settings['profiles'])
+  assert all(not p.get('diagnostic_body_feedback_gain') and not p.get('diagnostic_collision_projection_margin_m') for p in settings['profiles'])
   cfg.scene.robot.spawn.articulation_props.fix_root_link=True
   r['prescribed_body_constraint_diagnostic']=dict(settings=body_constraint,
       method='Fixed root and body-joint limit centers updated to the moving reference every physics step; native dynamic fingers/free object and all scene colliders retained.',
@@ -101,11 +101,11 @@ try:
   for i in range(nenv):
    clip=int(assignment[i]);slot=int(np.flatnonzero(groups[clip]==i)[0]);profile=settings['profiles'][slot];timing=profile.get('per_clip_timing',{}).get(manifest['clips'][clip]['clip'],profile)
    values=profile.get('per_clip',{}).get(manifest['clips'][clip]['clip'],profile.get('parameters',[0.]*8))
-   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),closure_time_offset_s=timing.get('closure_time_offset_s',timing.get('time_offset_s',0.)),closure_ramp_duration_s=timing.get('closure_ramp_duration_s',timing.get('ramp_duration_s',.65)),diagnostic_body_feedback_gain=profile.get('diagnostic_body_feedback_gain',0.),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.),finger_reference_advance_frames=timing.get('finger_reference_advance_frames',0),playback_rate=timing.get('playback_rate',profile.get('playback_rate',1.))))
+   assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),closure_time_offset_s=timing.get('closure_time_offset_s',timing.get('time_offset_s',0.)),closure_ramp_duration_s=timing.get('closure_ramp_duration_s',timing.get('ramp_duration_s',.65)),diagnostic_body_feedback_gain=profile.get('diagnostic_body_feedback_gain',0.),diagnostic_collision_projection_margin_m=profile.get('per_clip_collision_projection_margin_m',{}).get(manifest['clips'][clip]['clip'],profile.get('diagnostic_collision_projection_margin_m',0.)),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.),finger_reference_advance_frames=timing.get('finger_reference_advance_frames',0),playback_rate=timing.get('playback_rate',profile.get('playback_rate',1.))))
   finger_bank=None
   if any(p.get('finger_reference_variants') for p in settings['profiles']):
    assert rounds==1 and preload_bias is None
-   assert all(p['playback_rate']==1. and p['velocity_lead_s']==0. and p['finger_reference_advance_frames']==0 and p['diagnostic_body_feedback_gain']==0. and p['diagnostic_preload_scale']==0. for p in profiles)
+   assert all(p['playback_rate']==1. and p['velocity_lead_s']==0. and p['finger_reference_advance_frames']==0 and p['diagnostic_body_feedback_gain']==0. and p['diagnostic_collision_projection_margin_m']==0. and p['diagnostic_preload_scale']==0. for p in profiles)
    from finger_reference_bank import FingerReferenceBank
    finger_bank=FingerReferenceBank(env,settings['profiles'],assignment,groups,list(FINGER_NAMES))
    r['unmaterialized_finger_reference_variants']=finger_bank.specs
@@ -146,7 +146,12 @@ try:
    if advance_frames.any():r['unmaterialized_reference_variant']=dict(kind='Advance active-hand reference joints by an integer number of source frames; body/object clock unchanged',requires_materialized_reference_collision_audit_and_native_replay=True,production_action_law_changed=False)
   sensor=env.scene['pickup_object_contacts'];dt=env.physics_dt;frames=[]
   body_feedback=None
-  if any(v['diagnostic_body_feedback_gain'] for v in profiles):
+  if any(v['diagnostic_collision_projection_margin_m'] for v in profiles):
+   assert rounds==1 and not any(v['diagnostic_body_feedback_gain'] for v in profiles)
+   from pickup_collision_feedback import CollisionFeedback
+   body_feedback=CollisionFeedback(env,robot,manifest,doc,profiles,assignment,body_names,body)
+   r['diagnostic_body_feedback']=dict(method='Offline predictive geometry projection using measured native object/fingers. Not a fixed-reference witness; freeze body targets and revalidate without feedback.',maximum_joint_offset_rad=.18,maximum_residual_speed_rad_s=2.,maximum_object_deviation_m=.05,root_legs_waist_finger_drives_and_independent_object_reference_unchanged=True,training_control_unchanged=True)
+  elif any(v['diagnostic_body_feedback_gain'] for v in profiles):
    assert rounds==1
    from pickup_body_feedback import BodyFeedback
    body_feedback=BodyFeedback(env,robot,manifest,doc,profiles,assignment,body_names,body)
@@ -279,6 +284,7 @@ try:
    row['numeric_pickup_screen_only']=bool(row['reference_lift_m']>.01 and row['maximum_object_lift_m']>=.8*row['reference_lift_m'] and
      row['close_to_reference_during_lift_fraction']>=.8 and row['both_required_hands_contact_fraction_during_lift']>=.8)
    r['cases'].append(row);save();print('PICKUP_CASE',json.dumps(row),flush=True)
+ if body_feedback is not None and hasattr(body_feedback,'statistics'):r['diagnostic_body_feedback']['projection_statistics']=body_feedback.statistics
  r.update(complete=True,finished=time.time());save()
 except BaseException:
  r['error']=traceback.format_exc();save();print(r['error'],flush=True);raise
