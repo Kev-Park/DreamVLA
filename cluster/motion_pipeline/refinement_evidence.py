@@ -1,6 +1,15 @@
 """Input eligibility for repairing a recorded carry, never motion acceptance."""
 
 
+def original_zero_control_motor_history(reference,profile):
+    """Retain original interpolation/clamping order, not resampled clipped drives."""
+    import numpy as np
+    np.testing.assert_array_equal(profile['parameters'],np.zeros(8))
+    assert profile.get('playback_rate',1.)==1. and not profile.get('finger_reference_variants')
+    assert not any(profile.get(k,0.) for k in ['velocity_lead_s','finger_reference_advance_frames','diagnostic_preload_scale','diagnostic_body_feedback_gain','diagnostic_collision_projection_margin_m'])
+    return np.asarray(reference).copy()
+
+
 def carry_input(audit):
     if not audit.get('complete'):raise ValueError('Incomplete native audit')
     if audit.get('task_motion_screen_passed'):

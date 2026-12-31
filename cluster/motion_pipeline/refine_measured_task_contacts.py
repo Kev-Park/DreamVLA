@@ -101,7 +101,12 @@ def main(problem_type=MeasuredTaskProblem):
             hand=np.array([any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in c['active_hands']) for n in raw['robot_contact_filter_bodies']])
             depth=-z['native_contact_min_separation'];bad=(depth[:,hand]>.003).any(1)|(depth[:,~hand]>.001).any(1)
             if bad.any():unsafe_time=float(rt[np.flatnonzero(bad)[0]])
-            source_targets=np.stack([np.interp(t,rt,z['finger_target'][:,j]) for j in range(14)],-1)
+            # Resampling already clipped 200-Hz drives into a 30-Hz reference
+            # changes the next replay's interpolation/clamping order, including
+            # its supposedly unchanged prefix. Reuse the original zero-control
+            # reference commands exactly; unsupported control recipes fail.
+            from .refinement_evidence import original_zero_control_motor_history
+            source_targets=original_zero_control_motor_history(data['finger_joint_positions'],case['profile'])
             source_torque=np.stack([np.interp(t,rt,z['finger_torque'][:,j]) for j in range(14)],-1)
             Q[:,36:]=physical[:,36:]
     load_bodies=[max((float(forces[j]),n) for j,n in enumerate(raw['robot_contact_filter_bodies']) if n.startswith(s+'_hand_'))[1] for s in c['active_hands']]
@@ -148,10 +153,11 @@ def main(problem_type=MeasuredTaskProblem):
             inverse=result[:,36:]+source_torque/kp+ff
             blend=np.clip((t-t[problem.edit_first_frame])/.1,0.,1.);blend=blend**3*(10+blend*(-15+6*blend))
             data['finger_joint_positions']=(1-blend[:,None])*source_targets+blend[:,None]*inverse
+            np.testing.assert_array_equal(data['finger_joint_positions'][:problem.edit_first_frame],source_targets[:problem.edit_first_frame])
             data['finger_physical_joint_positions']=result[:,36:];data['finger_velocity_feedforward_rad']=ff
             data['finger_torque_feedforward_Nm']=source_torque;data['finger_inverse_drive_blend']=blend
             old_motor=copy.deepcopy(v.get('finger_motor_reference'));v['previous_finger_motor_reference_before_inverse_drive']=old_motor
-            v['finger_motor_reference']=dict(method='Physical finger trajectory plus source implicit-drive torque/stiffness and desired velocity*damping/stiffness. Source clipped commands retained through the clean prefix, then a 0.1s blend. Torque estimates are not an exact inverse-dynamics certificate; zero-residual native replay required.',physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',source_native_data_sha256=digest(trace),velocity_feedforward=dict(kd_over_kp_seconds=(kd/kp).tolist()),inverse_drive=True)
+            v['finger_motor_reference']=dict(method='Physical finger trajectory plus source implicit-drive torque/stiffness and desired velocity*damping/stiffness. Original zero-control reference commands retained bitwise through the clean prefix, then a 0.1s blend. Torque estimates are not an exact inverse-dynamics certificate; zero-residual native replay required.',physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',source_native_data_sha256=digest(trace),velocity_feedforward=dict(kd_over_kp_seconds=(kd/kp).tolist()),inverse_drive=True,original_motor_prefix_bitwise_preserved=True)
             if 'materialized_contact_preload' in v:v['superseded_materialized_contact_preload']=v.pop('materialized_contact_preload')
             evidence.update(physical_initializer='Recorded native physical fingers; no inherited nominal finger-error offset',first_source_native_violation_s=unsafe_time,source_torque_estimate_used=True,maximum_torque_position_offset_rad=float(abs(source_torque/kp).max()),maximum_physical_finger_change_rad=float(abs(result[:,36:]-Q[:,36:]).max()),fresh_zero_residual_required=True)
         elif editable_fingers:
