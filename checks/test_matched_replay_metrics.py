@@ -20,3 +20,10 @@ def test_prefix_excludes_commanded_changes_but_reports_prior_divergence():
 def test_repeated_control_compares_the_entire_trace():
     result=prefix_comparison(fixture(),fixture())
     assert result['first_changed_command_time_s'] is None and result['prefix_samples']==5 and result['physical_prefix_comparable']
+
+
+def test_float32_quaternion_norm_does_not_create_false_orientation_difference():
+    a=fixture();b=fixture()
+    a['object_pose_wxyz'][:,3:]=np.array([.9238,0.,.3826,0.],dtype=np.float32)
+    b['object_pose_wxyz'][:,3:]=a['object_pose_wxyz'][:,3:]
+    assert prefix_comparison(a,b)['maximum_prefix_object_angle_difference_rad']<1e-7
