@@ -47,8 +47,12 @@ def main():
     extent=next(v['extent'] for v in bundle['clips'] if v['clip']==a.clip)
     radius=.5*np.linalg.norm(extent)
     angles=(Rotation.from_quat(O[-1,[4,5,6,3]]).inv()*Rotation.from_quat(O[:,[4,5,6,3]])).magnitude()
-    remaining=np.sqrt(np.linalg.norm(O[:,:3]-O[-1,:3],axis=1)**2+(radius*angles)**2)
-    u=np.clip(remaining/.03,0.,1.);fade=u**3*(10+u*(-15+6*u))
+    position_remaining=np.linalg.norm(O[:,:3]-O[-1,:3],axis=1)
+    remaining=np.sqrt(position_remaining**2+(radius*angles)**2)
+    # Once the object reaches its placement position, intentional support is
+    # allowed while its source orientation settles. Keeping a hover margin
+    # until the last yaw sample creates an artificial one-frame drop demand.
+    u=np.clip(position_remaining/.03,0.,1.);fade=u**3*(10+u*(-15+6*u))
     # Preserve the source resting contact (31 micrometers in the measured
     # input) within a 0.1-mm numerical support tolerance. The unsupported
     # carried path retains the full positive tracking-error buffer. Native
