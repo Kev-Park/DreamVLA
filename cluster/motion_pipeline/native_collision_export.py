@@ -42,6 +42,10 @@ def export_native_hand_hulls(env,output):
             api=PhysxSchema.PhysxCollisionAPI(prim)
             rows.append(dict(body=body.GetName(),source_prim=str(prim.GetPath()),cooking_lookup=key,approximation=UsdPhysics.MeshCollisionAPI(prim).GetApproximationAttr().Get(),contact_offset_m=api.GetContactOffsetAttr().Get(),rest_offset_m=api.GetRestOffsetAttr().Get(),hulls=hulls))
         except Exception:errors.append(dict(prim=str(prim.GetPath()),error=traceback.format_exc()))
-    report=dict(schema='native_cooked_hand_collision_v1',complete=bool(rows) and not errors,method=__doc__,native_robot=str(robot),native_robot_sha256=hashlib.sha256(robot.read_bytes()).hexdigest(),coordinate_frame='Owning rigid-body local frame, including the source mesh-to-body transform',stage_not_modified=True,rows=rows,errors=errors,training_gate_passed=False)
+    bindings=[];object_paths=env.scene['object'].root_physx_view.prim_paths;robot_paths=env.scene['robot'].root_physx_view.prim_paths
+    for index,path in enumerate(object_paths):
+        prim=stage.GetPrimAtPath(path);tag=prim.GetAttribute('reconstruction:clip').Get();expected=env.motion_lib.manifest['clips'][int(env.motion_ids[index])]['clip']
+        bindings.append(dict(tensor_row=index,expected_clip=expected,object_prim_path=path,object_clip_tag=tag,robot_prim_path=robot_paths[index],object_clip_matches_motion=tag==expected))
+    report=dict(schema='native_cooked_hand_collision_v1',complete=bool(rows) and not errors,method=__doc__,native_robot=str(robot),native_robot_sha256=hashlib.sha256(robot.read_bytes()).hexdigest(),coordinate_frame='Owning rigid-body local frame, including the source mesh-to-body transform',stage_not_modified=True,rows=rows,errors=errors,asset_bindings=bindings,asset_pairing_passed=all(v['object_clip_matches_motion'] for v in bindings),training_gate_passed=False)
     path=Path(output)/'native_cooked_hand_geometry.json';path.write_text(json.dumps(report,indent=2));print('NATIVE_COOKED_HAND_HULLS',report['complete'],len(rows),len(errors),flush=True)
     return dict(path=str(path.resolve()),sha256=hashlib.sha256(path.read_bytes()).hexdigest(),complete=report['complete'],meshes=len(rows),errors=len(errors))

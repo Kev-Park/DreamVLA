@@ -11,7 +11,7 @@ try:
     from vla_sonic.physics_overrides import apply_sonic_physics_overrides,apply_hand_gain_override
     from vla_sonic.robot_29dof import apply_29dof_waist_override
     from native_collision_export import export_native_hand_hulls
-    cfg=parse_env_cfg('Isaac-Motion-Tracking-Reconstruction-v0',device=a.device,num_envs=6);cfg.seed=0
+    cfg=parse_env_cfg('Isaac-Motion-Tracking-Reconstruction-v0',device=a.device,num_envs=48);cfg.seed=0
     apply_sonic_physics_overrides(cfg);apply_hand_gain_override(cfg);apply_29dof_waist_override(cfg)
     a.output.mkdir(parents=True,exist_ok=False);env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped;env.reset()
     result=export_native_hand_hulls(env,a.output)
