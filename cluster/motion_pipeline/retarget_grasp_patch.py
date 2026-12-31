@@ -1,6 +1,6 @@
 """Move a trapped grasp to a nearby clear object-relative contact patch.
 
-Search small rigid-hand translations using an attributed loaded native pose.
+Search small rigid-hand translations using an attributed contacting native pose.
 Require clearance of the entire hand and proximity of the measured loaded
 digits. Fit that displacement before first contact, retain it during carry,
 and return only after the source hand clears the object. Keep the scene,
@@ -40,7 +40,11 @@ def main():
         np.testing.assert_array_equal(stamps,z['time']);observed_q=z['qpos'].copy();observed_o=z['object_pose_wxyz'].copy()
         depth=np.maximum(0.,-z['native_contact_min_separation']);forces=np.linalg.norm(z['object_robot_force'],axis=-1)
     hand=np.array([any(n.startswith(s+'_hand_') for s in c['active_hands']) for n in body_names])
-    ranked=np.where(carry[:,None]&hand[None],depth,0.);frame,column=np.unravel_index(ranked.argmax(),ranked.shape)
+    opening=c['contact_release_evidence']['finger_opening_interval_frames'][0]
+    # A rail can also trap a digit while closing on a supported object. Repair
+    # the contacting patch before acquisition instead of ignoring that prefix.
+    before_release=stamps<clock[opening]
+    ranked=np.where(before_release[:,None]&hand[None],depth,0.);frame,column=np.unravel_index(ranked.argmax(),ranked.shape)
     assert ranked[frame,column]>.003;side=body_names[column].split('_hand_')[0]
     q,obj=observed_q[frame],observed_o[frame];basis=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix()
     loaded={}
@@ -71,7 +75,6 @@ def main():
     width=max(1,int(round(.05/np.median(np.diff(stamps)))))
     runs=np.flatnonzero(np.convolve(touch.astype(int),np.ones(width,dtype=int),'valid')==width);assert len(runs)
     first_contact=float(stamps[runs[0]]);full=max(.1,first_contact-.1);begin=max(0.,full-.8)
-    opening=c['contact_release_evidence']['finger_opening_interval_frames'][0]
     neutral=min(len(clock)-1,c['contact_release_evidence']['neutral_return_frame'])
     clear=None
     for i in range(opening+1,neutral):
@@ -127,6 +130,7 @@ def main():
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
     evidence=dict(method=__doc__,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),source_reference_sha256=c['reference_sha256'],side=side,measured_source_time_s=float(stamps[frame]),measured_source_sdk_depth_m=float(ranked[frame,column]),required_digits=required,measured_digit_loads_N=loaded,geometry_only_search=True,search_samples=len(samples),feasible_samples=len(feasible),selected=selected,other_feasible=sorted(feasible,key=lambda v:v['norm_m'])[:20],query_object_translation_is_not_a_candidate_object_change=True,offset_rise_interval_s=[begin,full],first_measured_contact_s=first_contact,return_interval_s=[float(clock[clear]),float(end)],maximum_wrist_target_error_m=position_error,maximum_wrist_target_angle_error_rad=angle_error,arm_only_wrist_error_m=arm_only_error,waist_escalation=expanded,root_legs_fingers_motor_object_scene_and_video_clock_unchanged=True,fresh_native_required=True)
     evidence['return_gate']='Measured whole-hand clearance and native contact force below 0.1 N; reference finger poses are not taken as release truth'
+    evidence['source_contact_selection_scope']='Deepest digit/object SDK contact before release, including acquisition; source full-task audit passed, but no qualification is inherited'
     new=copy.deepcopy(manifest)
     for v in new['clips']:
         path=outrefs/v['reference']
