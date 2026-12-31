@@ -80,7 +80,30 @@ def main():
             source_native_report=str(report_file.resolve()),source_native_report_sha256=digest(report_file),source_native_state=str(file.resolve()),source_native_state_sha256=digest(file),source_frame=int(i),source_time_s=float(data['time'][i]),
             selection_score=score,source_retention_fraction=case['retained_fraction'],scope='Observed unsupported pose only, not an equilibrium/retention certificate. Object-geometry-center transfer; new body fitting and ordinary full-motion native qualification required.')
         out=a.output/(name+'.json');out.write_text(json.dumps(doc,indent=2));read(out,names,name);results.append(doc)
-    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,source_pass_inherited=False,proposals=results),indent=2))
+    template_bundle=None
+    source_bundle=json.loads(assets.read_text())
+    if Path(source_bundle['reference_dir']).resolve()==a.references.resolve() and source_bundle.get('grasp_search_geometry',{}).get('template_root'):
+        import copy
+        root=a.output/'templates';root.mkdir();oldroot=Path(source_bundle['grasp_search_geometry']['template_root'])
+        for target in manifest['clips']:
+            folder=root/target['clip'];folder.mkdir();oldfile=oldroot/target['clip']/'templates.json'
+            if target['clip'] not in a.target_clips:
+                (folder/'templates.json').symlink_to(oldfile.resolve());continue
+            packet,_,pose,object_pose,physical,motor=read(a.output/(target['clip']+'.json'),names,target['clip'])
+            m=RegisteredModel(a.references,target);m.pose(pose,object_pose,names,collisions=False);frames={}
+            for side in target['active_hands']:
+                body=m.m.body(side+'_wrist_yaw_link').id;frames[side]=dict(position=(m.R@m.d.xpos[body]+m.t).tolist(),rotation=(m.R@m.d.xmat[body].reshape(3,3)).tolist())
+            pool=json.loads(oldfile.read_text());assert pool['source_sha256']==target['reference_sha256']
+            proposal=dict(index=1,wrist_frames=frames,reference_fingers=physical.tolist(),motor_reference=motor.tolist(),
+                loaded_contact_hypothesis=dict(method='Observed unsupported native pose proposed as a new initialization; no retention certificate inherited',source_initialization=str(a.output/(target['clip']+'.json')),source_initialization_sha256=digest(a.output/(target['clip']+'.json')),native_validated=False))
+            pool['templates']=[copy.deepcopy(pool['templates'][0]),proposal]
+            (folder/'templates.json').write_text(json.dumps(pool,indent=2))
+        source_bundle['grasp_search_geometry']['template_root']=str(root.resolve())
+        for key in ['grasp_search_robustness','grasp_transport_load','grasp_exact_profiles','grasp_validate_templates_only','grasp_validate_incumbent_only']:source_bundle.pop(key,None)
+        source_bundle['grasp_proposal_validation_only']=True
+        source_bundle['grasp_exact_profiles']={c['clip']:[([0.]*12+[float(i>0)]) if c['clip'] in a.target_clips else [0.]*13 for i in range(8)] for c in manifest['clips']}
+        template_bundle=a.output/'bundle.json';template_bundle.write_text(json.dumps(source_bundle,indent=2))
+    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,source_pass_inherited=False,proposals=results,template_bundle=str(template_bundle) if template_bundle else None),indent=2))
     print('OBSERVED_GRIP_INITIALIZATIONS',data['time'][i],score,digits,flush=True)
 
 
