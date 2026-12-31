@@ -21,7 +21,7 @@ from .stance_lock import audit
 
 
 def main(mode='reacquisition'):
-    assert mode in ('reacquisition','carry_relief')
+    assert mode in ('reacquisition','carry_relief','contact_pivot')
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['candidate','probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
@@ -45,7 +45,7 @@ def main(mode='reacquisition'):
     # A rail can also trap a digit while closing on a supported object. Repair
     # the contacting patch before acquisition instead of ignoring that prefix.
     before_release=stamps<clock[opening]
-    if mode=='carry_relief':before_release &= carry
+    if mode!='reacquisition':before_release &= carry
     ranked=np.where(before_release[:,None]&hand[None],depth,0.);frame,column=np.unravel_index(ranked.argmax(),ranked.shape)
     assert ranked[frame,column]>.003;side=body_names[column].split('_hand_')[0]
     q,obj=observed_q[frame],observed_o[frame];basis=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix()
@@ -57,14 +57,44 @@ def main(mode='reacquisition'):
     required=[d for d,f in loaded.items() if f>max(.1,.1*max(loaded.values()))];assert required
     geoms=np.unique(np.concatenate(list(model.hands[side].values())))
     model.pose(q,obj,names,collisions=False)
-    original_gap=model.gaps(geoms,distance_limit=1.)['gap_m']
+    original_hit=model.gaps(geoms,distance_limit=1.)
+    original_gap=original_hit['gap_m']
     # A small carry repair retains acquired contact. Request a measured
     # clearance improvement, rather than a new wholly separated grasp patch.
     # The SDK/geometry difference is a forecast only, never a certificate.
-    desired_gap=original_gap+max(0.,float(ranked[frame,column])-.0025) if mode=='carry_relief' else .0001
+    desired_gap=original_gap+max(0.,float(ranked[frame,column])-.0025) if mode!='reacquisition' else .0001
     grid=np.arange(-.004,.0041,.001) if mode=='carry_relief' else np.arange(-.03,.0301,.005)
     samples=[];feasible=[]
-    for x in grid:
+    if mode=='contact_pivot':
+        from .contact_pivot_patch import forward_points,inverse_object_query
+        contact_geoms=[g for g in geoms if model.m.body(model.m.geom_bodyid[g]).name==body_names[column]]
+        hit=model.gaps(contact_geoms,distance_limit=1.);assert hit['pair'] is not None
+        witness=np.asarray(hit['witness_world']);pivot=witness.mean(0)
+        normal=witness[0]-witness[1]
+        if abs(hit['gap_m'])>1e-9:normal/=hit['gap_m']
+        normal/=np.linalg.norm(normal)
+        # Check the separating sign through the actual distance query; an
+        # object's global center does not define the outside of a hollow rim.
+        test=obj.copy();test[:3]-=.0001*normal;model.pose(q,test,names,collisions=False)
+        if model.gaps(contact_geoms,distance_limit=1.)['gap_m']<hit['gap_m']:normal=-normal
+        model.pose(q,obj,names,collisions=False)
+        vertices=np.concatenate([model.vertices(g) for g in geoms])
+        for rx in [-6.,-3.,0.,3.,6.]:
+          for ry in [-6.,-3.,0.,3.,6.]:
+           for rz in [-6.,-3.,0.,3.,6.]:
+            rotvec=np.deg2rad([rx,ry,rz])
+            if np.linalg.norm(rotvec)>np.deg2rad(8.):continue
+            for distance in [0.,.001,.002]:
+                shift=basis.T@normal*distance
+                query=inverse_object_query(obj,pivot,basis,rotvec,shift);model.pose(q,query,names,collisions=False)
+                gap=model.gaps(geoms,distance_limit=1.)['gap_m']
+                digit_gaps={d:model.gaps(model.hands[side][d],distance_limit=1.)['gap_m'] for d in required}
+                displacement=float(np.linalg.norm(forward_points(vertices,pivot,basis,rotvec,shift)-vertices,axis=1).max())
+                row=dict(shift_object_axes_m=shift.tolist(),rotation_object_axes_rotvec_rad=rotvec.tolist(),pivot_object_axes_m=(basis.T@(pivot-obj[:3])).tolist(),norm_m=displacement,minimum_hand_gap_m=gap,required_digit_gaps_m=digit_gaps)
+                samples.append(row)
+                if gap>=desired_gap and all(v<=.003 for v in digit_gaps.values()):feasible.append(row)
+    else:
+     for x in grid:
       for y in grid:
        for z in grid:
         shift=np.array([x,y,z]);norm=float(np.linalg.norm(shift))
@@ -84,7 +114,7 @@ def main(mode='reacquisition'):
     width=max(1,int(round(.05/np.median(np.diff(stamps)))))
     runs=np.flatnonzero(np.convolve(touch.astype(int),np.ones(width,dtype=int),'valid')==width);assert len(runs)
     first_contact=float(stamps[runs[0]]);full=max(.1,first_contact-.1);begin=max(0.,full-.8)
-    if mode=='carry_relief':
+    if mode!='reacquisition':
         unsafe=before_release&(depth[:,column]>.003)
         assert unsafe.any()
         full=float(stamps[np.flatnonzero(unsafe)[0]])
@@ -103,7 +133,15 @@ def main(mode='reacquisition'):
     end=min(clock[neutral],clock[clear]+.5);assert end>clock[clear]
     weight=smooth((clock-begin)/(full-begin))*(1-smooth((clock-clock[clear])/(end-clock[clear])))
     targets=wrists(model,Q,O,names);axes=Rotation.from_quat(O[:,[4,5,6,3]]).as_matrix()
-    for i,(position,rotation) in enumerate(targets[side]):targets[side][i]=(position+model.R.T@(axes[i]@shift)*weight[i],rotation)
+    for i,(position,rotation) in enumerate(targets[side]):
+        if mode=='contact_pivot':
+            pivot_world=O[i,:3]+axes[i]@np.array(selected['pivot_object_axes_m'])
+            rotvec=np.array(selected['rotation_object_axes_rotvec_rad'])
+            world_position=model.R@position+model.t
+            updated=forward_points(world_position,pivot_world,axes[i],rotvec,shift,weight[i])
+            delta=axes[i]@Rotation.from_rotvec(weight[i]*rotvec).as_matrix()@axes[i].T
+            targets[side][i]=(model.R.T@(updated-model.t),model.R.T@delta@model.R@rotation)
+        else:targets[side][i]=(position+model.R.T@(axes[i]@shift)*weight[i],rotation)
     editable=np.flatnonzero(weight>0);assert len(editable)
 
     def fit(expanded=False):
@@ -150,6 +188,9 @@ def main(mode='reacquisition'):
     if mode=='carry_relief':
         evidence['method']='Millimeter-scale object-relative wrist correction after a verified acquired grasp, initialized by measured contact geometry. Finger poses/drives, approach, root, legs, object and clock remain fixed. Full native replay is mandatory.'
         evidence['source_contact_selection_scope']='Deepest measured unsupported-carry SDK contact; preserve the successful acquisition exactly through the retained anchor'
+    if mode=='contact_pivot':
+        evidence['method']='Object-relative hand rotation about a measured contact pivot with at most 2 mm normal relief, after successful acquisition. Fingers/drives and independent object remain fixed. The measured contact is an initializer, not an attachment or a force certificate.'
+        evidence['source_contact_selection_scope']='Deepest unsupported-carry digit SDK contact; preserve acquired approach and pivot geometry while changing hand orientation'
     evidence.update(source_native_path=str(trace.resolve()),source_native_report_path=str((a.probe/'report.json').resolve()),source_native_report_sha256=digest(a.probe/'report.json'),source_audit_path=str(a.audit.resolve()),source_candidate_bundle_path=str((a.candidate/'bundle.json').resolve()),source_candidate_bundle_sha256=digest(a.candidate/'bundle.json'),generator_sha256=digest(Path(__file__)),generator_revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())
     new=copy.deepcopy(manifest)
     for v in new['clips']:
