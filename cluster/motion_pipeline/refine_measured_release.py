@@ -118,7 +118,11 @@ def main(problem_type=FixedMotorReleaseProblem):
         data['body_joint_positions']=result[:,7:36]
         if editable_fingers:
             physical_delta=result[:,36:]-Q[:,36:]
-            gain=np.array(c['finger_motor_reference']['velocity_feedforward']['kd_over_kp_seconds'])
+            stiffness=np.asarray(raw['finger_gains']['joint_stiffness']);damping=np.asarray(raw['finger_gains']['joint_damping'])
+            for value in [stiffness,damping]:np.testing.assert_allclose(value,np.tile(value[0],(len(value),1)))
+            assert (stiffness>0).all();gain=damping[0]/stiffness[0]
+            prior_gain=c.get('finger_motor_reference',{}).get('velocity_feedforward',{}).get('kd_over_kp_seconds')
+            if prior_gain is not None:np.testing.assert_allclose(gain,prior_gain)
             extra_ff=np.gradient(physical_delta,t,axis=0)*gain;extra_ff[:first_edit]=0.
             correction=physical_delta+extra_ff
             data['finger_physical_joint_positions']=result[:,36:];data['finger_joint_positions']+=correction
@@ -131,7 +135,7 @@ def main(problem_type=FixedMotorReleaseProblem):
     predicted=result.copy();predicted[:,:3]+=body_actual[:,:3]-Q[:,:3]
     predicted[:,3:7]=(root_delta*Rotation.from_quat(result[:,[4,5,6,3]])).as_quat()[:,[3,0,1,2]]
     predicted[:,7:36]+=body_actual[:,7:36]-Q[:,7:36];predicted[:,36:]+=physical-Q[:,36:]
-    metrics['measured_error_prediction']=audit(model,t,predicted,actual,names,True)
+    metrics['bounded_handoff_scenario_prediction' if handoff_evidence else 'measured_error_prediction']=audit(model,t,predicted,actual,names,True)
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(outrefs.resolve());(a.output/'bundle.json').write_text(json.dumps(b,indent=2));(states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,policy_evaluated=False),indent=2));(a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,measured_release_refinement=evidence,history=history,clips=[dict(clip=a.clip,metrics=metrics)]),indent=2));print('MEASURED_RELEASE_WINDOW',a.clip,evidence,flush=True)
 
 
