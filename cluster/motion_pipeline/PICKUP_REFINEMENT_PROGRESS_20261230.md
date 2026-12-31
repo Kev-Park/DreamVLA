@@ -732,3 +732,38 @@ and physics were unchanged. Target exports now include an explicitly unpromoted
 seed state and focus clip. Fresh Clip05/06 windowed fits are running from
 pickup_geometric_clamp{05,06}_targets_v3_20261230. No fresh native qualification
 has run for these new motions, and training has not started.
+
+## Contact-aware continuation and reduced-load pinch
+
+The subsequent geometric side-clamp native trial for Clip06 failed: about2cm
+maximum lift against71.7cm reference lift and72.0cm final error. Its nominal
+240Hz kinematic clearance did not establish grasp acquisition. Paired native
+and kinematic reviews and authored sampled visual assessments are local under
+pickup_geometric_clamp_fit_review_20261230 and
+pickup_geometric_clamp06_actual_review_20261230. Neither was promoted.
+
+The first observed Clip05 rim pinch was also an unqualified seed. A complete
+arm/waist fit plateaued near24.42mm at subframes and was rejected. Its paired
+review is being rendered under pickup_observed_pinch05_fit_review_20261230.
+An upward/diagonal insertion search and explicitly attributed stationary ending
+extension support aperture/release proposals without changing the scene/object.
+Size/patch transfer of this pinch to Clip06, including eight motor-search rounds,
+did not yield a retained clear grip. These failed references remain preserved.
+
+A reduced-preload Clip05 isolated proposal, template4 / env28 in
+pickup_observed_pinch_forcecap_fixture_native_20261230, retained throughout the
+screen with required-hand contact fraction1.0,1.705mm maximum drop,0.858mm
+sampled loaded hand depth and no sampled hand self penetration. This is a static
+grip hypothesis only; the fixture's lower-body/room pose is invalid and is never
+inherited as grounded motion. Fresh full-body fitting starts from attributed
+grip data under pickup_light_pinch05_initialization_20261230 and
+pickup_light_pinch05_targets_20261230. All-six pickup qualification is incomplete.
+
+Historical Clip06 late-preload trials had no explicit articulation-FK-flush
+receipt. Their commands were materialized and replayed under the current
+synchronized protocol; all eight repeats failed complete transfer. Historical
+success/clearance does not transfer to this new replay. Current work instead
+uses the explicitly synchronized support-orientation trial, with contact-depth
+penalties added to complete-replay proposal ranking. The independent native/
+dense/visual gate is unchanged. Revision327f992b passed four focused checks in
+the approved Bluesclues dreamcontrol_62 environment. No tracker training began.

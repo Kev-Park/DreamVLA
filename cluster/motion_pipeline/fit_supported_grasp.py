@@ -56,8 +56,14 @@ def main():
         target=outrefs/v['reference']
         if v['clip']!=name:target.symlink_to((refs/v['reference']).resolve());continue
         with np.load(refs/v['reference']) as z:data={k:z[k].copy() for k in z.files}
-        assert 'finger_physical_joint_positions' not in data,'Fit physical targets before motor export'
-        data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_joint_positions=result[:,36:]);np.savez(target,**data)
+        data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36])
+        if 'finger_physical_joint_positions' in data:
+            # Body fitting operates on physical mesh poses. Keep the old
+            # compensated motor channel distinct; the subsequent attributed
+            # motor export and native replay remain mandatory.
+            data['finger_physical_joint_positions']=result[:,36:]
+        else:data['finger_joint_positions']=result[:,36:]
+        np.savez(target,**data)
         v.update(c,reference_sha256=digest(target),supported_grasp_fit=evidence,local_repair_dofs=names[:29])
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(outrefs.resolve());(a.output/'bundle.json').write_text(json.dumps(b,indent=2));(states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,policy_evaluated=False),indent=2))
     (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,executable=False,method=__doc__,finished=time.time(),supported_grasp_fit=evidence,history=history,unresolved_immutable_contacts=problem.immutable_contacts,clips=[dict(clip=name,metrics=metrics)]),indent=2));print('SUPPORTED_GRASP_FIT',name,evidence['maximum_root_trajectory_change_m'],metrics['candidate']['collision_240hz']['maximum_depth_m'],flush=True)
