@@ -680,7 +680,11 @@ the fixed hand, and test 2/5/20 mm per-axis wrist boxes with positive clearance
 and required-pad proximity. Restore those wrist translations with arm IK and
 independently recheck hand/object and hand/self geometry. This small search
 separates rigid-contact feasibility from a redundant arm/finger optimizer's
-local minimum. If it fails, record the exact attempted gaps, then use
+local minimum. If translation alone fails, try bounded rigid wrist rotation
+with deterministic positive/negative axis starts before changing fingers. Use
+the equivalent inverse object pose only for isolated geometry queries; the
+independent object reference is unchanged. Restore the actual wrist pose with
+arm IK and verify exact geometry again. If it fails, record the attempted gaps, then use
 a 0.05-radian local finger trust region through the 2 mm and 5 mm wrist trials.
 Only after both fail, allow the unchanged native finger range with a wider
 wrist proposal. Wrist/arm limits stay separately bounded. These are optimizer

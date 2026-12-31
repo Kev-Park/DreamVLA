@@ -26,7 +26,7 @@ def read(path, names, clip):
     return doc,case,q[0],obj[0],q[0,36:].copy(),command
 
 
-def fit_contact_scale(model,pose,obj,names,deltas):
+def fit_contact_scale(model,pose,obj,names,deltas,rotations=None):
     """Move wrists by attributed contact-surface size differences, fingers fixed."""
     import mujoco as mj
     from scipy.optimize import least_squares
@@ -34,7 +34,8 @@ def fit_contact_scale(model,pose,obj,names,deltas):
     model.pose(pose,obj,names,collisions=False);goals={}
     for side,delta in deltas.items():
         body=model.m.body(side+'_wrist_yaw_link').id
-        goals[side]=(model.R@model.d.xpos[body]+model.t+delta,model.R@model.d.xmat[body].reshape(3,3))
+        basis=model.R@model.d.xmat[body].reshape(3,3)
+        goals[side]=(model.R@model.d.xpos[body]+model.t+delta,(rotations[side] if rotations else np.eye(3))@basis)
     selected=[j for j,n in enumerate(names[:29]) if any(n.startswith(s+'_') for s in deltas) and any(k in n for k in ['shoulder','elbow','wrist'])]
     cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints];lo,hi=model.m.jnt_range[joints].T;prior=pose[cols].copy()
     def value(v,jac=False):
@@ -45,7 +46,7 @@ def fit_contact_scale(model,pose,obj,names,deltas):
                 P,A=np.zeros((2,3,model.m.nv));mj.mj_jacBody(model.m,model.d,P,A,body);rows.extend([1000*model.R@P[:,dofs],100*B.T@model.R@A[:,dofs]])
             else:rows.extend([1000*(model.R@model.d.xpos[body]+model.t-p),100*Rotation.from_matrix(B.T@model.R@model.d.xmat[body].reshape(3,3)).as_rotvec()])
         rows.append(np.eye(len(v))*.001 if jac else .001*(v-prior));return np.vstack(rows) if jac else np.concatenate(rows)
-    if max(np.linalg.norm(d) for d in deltas.values())>1.e-6:
+    if max(np.linalg.norm(d) for d in deltas.values())>1.e-6 or rotations is not None:
         fit=least_squares(value,np.clip(prior,lo+1.e-9,hi-1.e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=100,ftol=1.e-10,xtol=1.e-10,gtol=1.e-10)
         pose=pose.copy();pose[cols]=fit.x
     model.pose(pose,obj,names,collisions=False);errors=[]
@@ -58,7 +59,8 @@ def fit_contact_scale(model,pose,obj,names,deltas):
 def rigid_grip_translation(model,pose,obj,names,digits):
     """Try rigid wrist translation before changing an observed loaded hand."""
     from scipy.optimize import minimize
-    attempts=[];deltas={}
+    from scipy.spatial.transform import Rotation
+    attempts=[];deltas={};rotations={}
     for side in digits:
         best=np.zeros(3);clear=False
         def gaps(delta):
@@ -75,9 +77,32 @@ def rigid_grip_translation(model,pose,obj,names,digits):
             clear=bool(np.isfinite(best).all() and min(values.values())>=.00005 and max(values[d] for d in digits[side])<=.003)
             attempts.append(dict(side=side,axis_bound_m=bound,translation_world_m=best.tolist(),object_digit_gaps_m=values,converged=bool(fit.success),geometry_clear=clear))
             if clear:break
+        rotation=np.eye(3)
+        if not clear:
+            model.pose(pose,obj,names,collisions=False)
+            body=model.m.body(side+'_wrist_yaw_link').id;wrist=model.R@model.d.xpos[body]+model.t
+            source_rotation=Rotation.from_quat(np.asarray(obj)[[4,5,6,3]])
+            def rigid_gaps(v):
+                inverse=Rotation.from_rotvec(-v[3:]);ghost=np.asarray(obj,dtype=float).copy()
+                ghost[:3]=wrist+inverse.apply(ghost[:3]-wrist-v[:3]);ghost[3:]=(inverse*source_rotation).as_quat()[[3,0,1,2]]
+                model.pose(pose,ghost,names,collisions=False)
+                return {d:model.gaps(model.hands[side][d])['gap_m'] for d in ['thumb','index','middle','palm']}
+            def rigid_constraints(v):
+                values=rigid_gaps(v)
+                return 100*np.r_[[g-.00015 for g in values.values()],[.002999-values[d] for d in digits[side]]]
+            for bound,angle in [(.002,.01),(.005,.05),(.02,.25)]:
+                scale=np.r_[np.full(3,bound),np.full(3,angle)]
+                seeds=[np.r_[np.clip(best,-bound,bound),np.zeros(3)]]
+                seeds.extend(np.r_[np.zeros(3),sign*.75*angle*np.eye(3)[axis]] for axis in range(3) for sign in [-1.,1.])
+                for seed in seeds:
+                    fit=minimize(lambda v:float(np.sum((v/scale)**2)),seed,method='SLSQP',bounds=list(zip(-scale,scale)),constraints=[dict(type='ineq',fun=rigid_constraints)],options=dict(maxiter=100,ftol=1e-12,eps=1e-7))
+                    values=rigid_gaps(fit.x);clear=bool(np.isfinite(fit.x).all() and min(values.values())>=.00005 and max(values[d] for d in digits[side])<=.003)
+                    attempts.append(dict(side=side,axis_bound_m=bound,rotation_axis_bound_rad=angle,translation_world_m=fit.x[:3].tolist(),rotation_world_rotvec_rad=fit.x[3:].tolist(),object_digit_gaps_m=values,converged=bool(fit.success),geometry_clear=clear))
+                    if clear:best=fit.x[:3].copy();rotation=Rotation.from_rotvec(fit.x[3:]).as_matrix();break
+                if clear:break
         if not clear:return None,attempts
-        deltas[side]=best.copy()
-    result,ik=fit_contact_scale(model,pose.copy(),obj,names,deltas)
+        deltas[side]=best.copy();rotations[side]=rotation
+    result,ik=fit_contact_scale(model,pose.copy(),obj,names,deltas,rotations)
     np.testing.assert_array_equal(result[36:],pose[36:])
     model.pose(result,obj,names)
     values={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
@@ -86,7 +111,7 @@ def rigid_grip_translation(model,pose,obj,names,digits):
     clear=min(g for row in values.values() for g in row.values())>=.00005 and max(values[s][d] for s in digits for d in digits[s])<=.003 and self_depth<=1e-6
     attempts.append(dict(exact_post_IK_geometry_clear=bool(clear),ik=ik,hand_self_depth_m=self_depth))
     if not clear:return None,attempts
-    return (result,dict(implementation_sha256=digest(Path(__file__)),method='Rigid world-wrist translations with bitwise fixed physical fingers and unchanged wrist orientation before any finger reshaping',maximum_joint_change_rad=float(abs(result[7:]-pose[7:]).max()),maximum_physical_finger_change_rad=0.,object_digit_gaps_m=values,retained_attributed_contact_digits=digits,source_attributed_contact_digits=digits,physical_fingers_bitwise_preserved=True,absolute_native_motor_commands_preserved=True,source_preload_preserved=True,wrist_changes={s:dict(translation_m=float(np.linalg.norm(v)),rotation_rad=0.) for s,v in deltas.items()},rigid_translation_attempts=attempts,qualified=False)),attempts
+    return (result,dict(implementation_sha256=digest(Path(__file__)),method='Rigid world-wrist pose projection with bitwise fixed physical fingers before any finger reshaping; translation-only first, then bounded rotation starts',maximum_joint_change_rad=float(abs(result[7:]-pose[7:]).max()),maximum_physical_finger_change_rad=0.,object_digit_gaps_m=values,retained_attributed_contact_digits=digits,source_attributed_contact_digits=digits,physical_fingers_bitwise_preserved=True,absolute_native_motor_commands_preserved=True,source_preload_preserved=True,wrist_changes={s:dict(translation_m=float(np.linalg.norm(v)),rotation_rad=float(Rotation.from_matrix(rotations[s]).magnitude())) for s,v in deltas.items()},rigid_translation_attempts=attempts,qualified=False)),attempts
 
 
 def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_native_commands=False,absolute_native_command=None,diagnostic_output=None,projection_checkpoint=None):
