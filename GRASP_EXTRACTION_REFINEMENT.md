@@ -1246,10 +1246,12 @@ waist and small coherent stance attempts cannot fit an otherwise useful grasp,
 a supported whole-body IK proposal may permit a small pelvis-height change and
 compensating hip/knee/ankle motion. Constrain both original foot frames in space
 instead of using identical leg angles as a proxy for planted feet. Preserve root
-XY and orientation, the independent scene/object and video clock, and the finger
+orientation, the independent scene/object and video clock, and the finger
 physical and motor channels. Increase deviation penalties toward torso and legs.
 
-The current experimental fallback permits 15 mm pelvis-height deviation, 0.06
+The current experimental fallback permits 10 mm per horizontal pelvis coordinate
+and 15 mm pelvis-height deviation, with compensating legs and fixed foot frames.
+It permits 0.06
 radian leg changes, 0.04 radian waist changes and 0.3 radian arm changes. It uses
 forward/backward temporal projection and fixed temporal boundaries, with a
 finite-difference check of registered foot/wrist Jacobians before fitting. These
