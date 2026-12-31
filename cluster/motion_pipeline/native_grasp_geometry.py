@@ -25,16 +25,16 @@ class GeometryPlanner:
         isolated native fixture. This is not a supported task/body-pose approval.
         """
         selected=[j for j,n in enumerate(self.names[:29]) if n.startswith('waist_') or (any(n.startswith(side+'_') for side in goals) and any(k in n for k in ['shoulder','elbow','wrist']))]
-        cols=7+np.array(selected);joints=np.array([model.m.joint(self.names[j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints];lo,hi=model.m.jnt_range[joints].T;prior=q[cols].copy()
+        cols=7+np.array(selected);joints=np.array([model.m.joint(self.names[j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints];lo,hi=model.m.jnt_range[joints].T;prior=q[cols].copy();root=q[:3].copy();lower=np.r_[lo,root-.06];upper=np.r_[hi,root+.06];anchor=np.r_[prior,root]
         def value(v,jac=False):
-            probe=q.copy();probe[cols]=v;model.pose(probe,obj,self.names,collisions=False);rows=[]
+            probe=q.copy();probe[cols]=v[:-3];probe[:3]=v[-3:];model.pose(probe,obj,self.names,collisions=False);rows=[]
             for side,(position,basis) in goals.items():
                 body=model.m.body(side+'_wrist_yaw_link').id;p=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3)
                 if jac:
-                    P,A=np.zeros((2,3,model.m.nv));mj.mj_jacBody(model.m,model.d,P,A,body);rows.extend([1000*model.R@P[:,dofs],100*basis.T@model.R@A[:,dofs]])
+                    P,A=np.zeros((2,3,model.m.nv));mj.mj_jacBody(model.m,model.d,P,A,body);rows.extend([np.c_[1000*model.R@P[:,dofs],1000*np.eye(3)],np.c_[100*basis.T@model.R@A[:,dofs],np.zeros((3,3))]])
                 else:rows.extend([1000*(p-position),100*Rotation.from_matrix(basis.T@B).as_rotvec()])
-            rows.append(.001*np.eye(len(v)) if jac else .001*(v-prior));return np.vstack(rows) if jac else np.concatenate(rows)
-        fit=least_squares(value,np.clip(prior,lo+1e-9,hi-1e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=80,ftol=1e-10,xtol=1e-10,gtol=1e-10);q[cols]=fit.x;value(fit.x);errors=[]
+            weights=np.r_[np.full(len(prior),.001),np.full(3,.1)];rows.append(np.diag(weights) if jac else weights*(v-anchor));return np.vstack(rows) if jac else np.concatenate(rows)
+        fit=least_squares(value,np.clip(anchor,lower+1e-9,upper-1e-9),jac=lambda v:value(v,True),bounds=(lower,upper),max_nfev=200,ftol=1e-10,xtol=1e-10,gtol=1e-10);q[cols]=fit.x[:-3];q[:3]=fit.x[-3:];value(fit.x);errors=[]
         for side,(position,basis) in goals.items():
             body=model.m.body(side+'_wrist_yaw_link').id;p=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3);errors.append(dict(side=side,position_m=float(np.linalg.norm(p-position)),orientation_rad=float(Rotation.from_matrix(basis.T@B).magnitude())))
         return q,errors
@@ -136,7 +136,7 @@ class GeometryPlanner:
                     return np.vstack([model.R@P[:,dofs],.12*orient.T@model.R@A[:,dofs],np.eye(len(x))*.0001])
                 fit=least_squares(value,np.clip(seed,lo+1e-9,hi-1e-9),jac=lambda x:value(x,True),bounds=(lo,hi),max_nfev=35,ftol=1e-9,xtol=1e-9,gtol=1e-9)
                 q[indices]=fit.x;error=value(fit.x);errors.append(dict(side=side,position_m=float(np.linalg.norm(error[:3])),orientation_rad=float(np.linalg.norm(error[3:6])/.12)))
-            arm_errors=errors;waist_ik=any(e['position_m']>.0005 or e['orientation_rad']>.005 for e in errors)
+            arm_errors=errors;waist_ik=any(e['position_m']>.00005 or e['orientation_rad']>.0005 for e in errors)
             if waist_ik:q,errors=self.refit_isolated_wrists(model,q,obj,goals)
             # Back away from each actual contact normal. Uniform negative
             # closure can move a wrapped digit into the opposite rail face.
@@ -149,7 +149,7 @@ class GeometryPlanner:
             measured=bool(template and template.get('measured_native_incumbent'))
             loaded_hypothesis=bool(template and template.get('loaded_contact_hypothesis'))
             if not (measured or loaded_hypothesis):q=self.release_fingers(model,q,obj)
-            model.pose(q,obj,self.names);hits=model.collisions();depth=max([0.]+[h['depth_m'] for h in hits]);ik_valid=all(e['position_m']<.003 and e['orientation_rad']<.04 for e in errors)
+            model.pose(q,obj,self.names);hits=model.collisions();depth=max([0.]+[h['depth_m'] for h in hits]);ik_valid=all(e['position_m']<.0001 and e['orientation_rad']<.001 for e in errors)
             hand_hits=[]
             for h in hits:
                 ids=[model.m.geom(name).id for name in h['geoms']]
@@ -162,7 +162,7 @@ class GeometryPlanner:
             isolated_valid=ik_valid and ((object_depth<.003 and self_depth<.001) if measured or loaded_hypothesis else hand_depth<=1e-6)
             # Preserve the full-body failure in provenance. It cannot certify
             # a task pose, but is not part of this isolated screening physics.
-            plans.append(q if isolated_valid else self.q[clip].copy());rows.append(dict(valid=bool(depth<=1e-6 and ik_valid),isolated_hand_geometry_valid=bool(isolated_valid),isolated_hand_penetration_m=hand_depth,measured_native_incumbent=measured,synthetic_loaded_contact_hypothesis=loaded_hypothesis,initial_hand_object_penetration_m=object_depth,initial_hand_self_penetration_m=self_depth,full_body_support_validated=False,initial_penetration_m=depth,ik=errors,preceding_arm_only_ik=arm_errors,isolated_waist_ik_used=waist_ik,template_index=template['index'] if template else None,initial_collision_pairs=sorted(hits,key=lambda h:h['depth_m'],reverse=True)[:4]))
+            plans.append(q if isolated_valid else self.q[clip].copy());rows.append(dict(valid=bool(depth<=1e-6 and ik_valid),isolated_hand_geometry_valid=bool(isolated_valid),isolated_hand_penetration_m=hand_depth,measured_native_incumbent=measured,synthetic_loaded_contact_hypothesis=loaded_hypothesis,initial_hand_object_penetration_m=object_depth,initial_hand_self_penetration_m=self_depth,full_body_support_validated=False,initial_penetration_m=depth,ik=errors,preceding_arm_only_ik=arm_errors,isolated_waist_ik_used=waist_ik,isolated_root_shift_m=(q[:3]-self.q[clip][:3]).tolist(),template_index=template['index'] if template else None,initial_collision_pairs=sorted(hits,key=lambda h:h['depth_m'],reverse=True)[:4]))
         return np.array(plans),rows
 
     def command_references(self,profiles):

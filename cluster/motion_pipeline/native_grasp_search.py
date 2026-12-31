@@ -158,12 +158,13 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             reference[:,0]+=controls[:,6];reference[:,7]+=controls[:,7]
             commands=torch.atanh(torch.clamp(controls[:,:6]/.25,-.999,.999))
         targets=closure_residual_targets(reference,commands,lower,upper)
-        geometry=None;episode_joints=fixed_joints;episode_body=initial['dof_pos']
+        geometry=None;episode_joints=fixed_joints;episode_body=initial['dof_pos'];episode_root=fixed_root
         if planner:
             planned,geometry=planner.plan(geometry_profiles)
             episode_joints=torch.as_tensor(planned[:,7:],device=device,dtype=fixed_joints.dtype)
             episode_body=episode_joints[:,:29]
-        env.reset();robot.write_root_pose_to_sim(fixed_root)
+            episode_root=torch.as_tensor(planned[:,:7],device=device,dtype=fixed_root.dtype);episode_root[:,:3]+=env.scene.env_origins
+        env.reset();robot.write_root_pose_to_sim(episode_root)
         robot.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
         robot.write_joint_state_to_sim(episode_joints,torch.zeros_like(episode_joints),joint_ids=allidx)
         robot.set_joint_position_target(targets,joint_ids=fingers)
@@ -174,7 +175,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         frames=[];withdrawn=False;duration=(2.5 if robust else 2.)+preload
         if document.get('grasp_transport_load'):
             from grasp_transport_load import build
-            duration,roots,velocities,expected_motion,transport_evidence=build(document,env.motion_lib.manifest,assignment,dt,preload,fixed_root,object_initial,env.scene.env_origins)
+            duration,roots,velocities,expected_motion,transport_evidence=build(document,env.motion_lib.manifest,assignment,dt,preload,episode_root,object_initial,env.scene.env_origins)
             report['task_transport_load_screen']=transport_evidence
             report['grasp_robustness_screen']=dict(method='Isolated rigid wrist-pair replay of attributed task transport; no acquisition, room/body-clearance or release certificate.')
         elif robust:
@@ -188,8 +189,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             quat=torch.as_tensor(rotation.as_quat()[:,[3,0,1,2]],device=device,dtype=fixed_root.dtype)
             offset=torch.as_tensor(shift,device=device,dtype=fixed_root.dtype)
             centers=object_initial[:,:3]
-            root_position=centers[None]+torch.einsum('tij,nj->tni',T,fixed_root[:,:3]-centers)+offset[:,None]
-            root_rotation=quat_mul(quat[:,None,:].expand(-1,n,-1).reshape(-1,4),fixed_root[None,:,3:].expand(len(quat),-1,-1).reshape(-1,4)).reshape(-1,n,4)
+            root_position=centers[None]+torch.einsum('tij,nj->tni',T,episode_root[:,:3]-centers)+offset[:,None]
+            root_rotation=quat_mul(quat[:,None,:].expand(-1,n,-1).reshape(-1,4),episode_root[None,:,3:].expand(len(quat),-1,-1).reshape(-1,4)).reshape(-1,n,4)
             roots=torch.cat([root_position,root_rotation],dim=-1)
             linear=torch.gradient(root_position,spacing=dt,dim=0)[0]
             angular=np.zeros((len(rotation),3));angular[:-1]=(rotation[1:]*rotation[:-1].inv()).as_rotvec()/dt;angular[-1]=angular[-2]
@@ -212,7 +213,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     links=robot.root_physx_view.get_link_transforms()
                     frames[-1].update(native_link_position=(links[:,:,:3]-env.scene.env_origins[:,None,:]).cpu().numpy(),native_link_quaternion_wxyz=links[:,:,[6,3,4,5]].cpu().numpy())
             if step==int(round(duration/dt)):break
-            robot.write_root_pose_to_sim(roots[step] if robust or document.get('grasp_transport_load') else fixed_root);robot.write_root_velocity_to_sim(velocities[step] if robust or document.get('grasp_transport_load') else torch.zeros((n,6),device=device))
+            robot.write_root_pose_to_sim(roots[step] if robust or document.get('grasp_transport_load') else episode_root);robot.write_root_velocity_to_sim(velocities[step] if robust or document.get('grasp_transport_load') else torch.zeros((n,6),device=device))
             robot.write_joint_state_to_sim(episode_body,torch.zeros_like(episode_body),joint_ids=body)
             robot.set_joint_position_target(episode_body,joint_ids=body);robot.set_joint_position_target(targets,joint_ids=fingers)
             env.scene.write_data_to_sim()
