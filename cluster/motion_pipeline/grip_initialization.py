@@ -55,17 +55,21 @@ def fit_contact_scale(model,pose,obj,names,deltas):
     return pose,errors
 
 
-def refit_contact_patches(model,pose,obj,names,guides,digits,bias):
+def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_native_commands=False):
     """Reuse geometric patch/normal fitting and preserve motor-minus-pose preload."""
     from scipy.optimize import least_squares
     from scipy.spatial.transform import Rotation
     from .native_hand_bounds import planning_bounds
     pose=np.asarray(pose,dtype=np.float64).copy()
-    selected=[j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in digits) and any(k in n for k in ['shoulder','elbow','wrist','_hand_'])]
+    native_command=pose[36:]+bias
+    selected=[j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in digits) and
+              ('_hand_' in n if preserve_native_commands else any(k in n for k in ['shoulder','elbow','wrist','_hand_']))]
     cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);lo=np.maximum(model.m.jnt_range[joints,0],pose[cols]-.25);hi=np.minimum(model.m.jnt_range[joints,1],pose[cols]+.25);prior=pose[cols].copy()
     commands=planning_bounds(model,names[29:])
     for k,j in enumerate(selected):
-        if j>=29:lo[k]=max(lo[k],commands[j-29,0]-bias[j-29]);hi[k]=min(hi[k],commands[j-29,1]-bias[j-29])
+        if j>=29:
+            offset=0. if preserve_native_commands else bias[j-29]
+            lo[k]=max(lo[k],commands[j-29,0]-offset);hi[k]=min(hi[k],commands[j-29,1]-offset)
     assert (hi>lo).all();O=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix();retention=np.array([.15 if '_hand_' in names[j] else .4 for j in selected])
     def residual(v):
         q=pose.copy();q[cols]=v;model.pose(q,obj,names,collisions=False);rows=[]
@@ -112,10 +116,14 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias):
             optimization_clearance_target_m=.00015,positive_clearance_acceptance_m=.00005,native_qualification_inherited=False))
         if clear and len(self_pairs)==before:break
     if not clear or len(self_pairs)!=before:raise ValueError('No clear contact-preserving grasp endpoint within attributed bounds: '+str(projection))
-    out=pose.copy();out[cols]=value;command=out[36:]+bias
+    out=pose.copy();out[cols]=value;command=native_command.copy() if preserve_native_commands else out[36:]+bias
+    if preserve_native_commands:
+        np.testing.assert_array_equal(out[:36],pose[:36]);np.testing.assert_array_equal(command,native_command)
     assert (command>=commands[:,0]-1.e-6).all() and (command<=commands[:,1]+1.e-6).all()
     model.pose(out,obj,names);gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
-    return out,command,dict(evaluations=fit.nfev,maximum_joint_change_rad=float(abs(value-prior).max()),object_digit_gaps_m=gaps,clearance_projection=projection,source_preload_preserved=True,qualified=False)
+    return out,command,dict(evaluations=fit.nfev,maximum_joint_change_rad=float(abs(value-prior).max()),object_digit_gaps_m=gaps,clearance_projection=projection,
+        source_preload_preserved=not preserve_native_commands,absolute_native_motor_commands_preserved=preserve_native_commands,object_relative_wrist_frames_preserved=preserve_native_commands,
+        physical_target_scope='Clear nominal physical pose; loaded native fingers may deflect under contact and must be audited independently',qualified=False)
 
 
 def main():
@@ -177,7 +185,8 @@ def main():
         data['object_robot_force']=data['object_hand_contact_force']
         guides,guide_audit=extract(model,data,i,names,parts,digits,source_bounds,target_bounds)
         assert all(any(g['side']==s and g['digit']==d for g in guides) for s,ds in digits.items() for d in ds),'Missing force-attributed patch for object-size transfer'
-        pose,command,patch_refit=refit_contact_patches(m,pose,O[0],names,guides,digits,data['finger_target']-q[36:]);patch_refit['source_guides']=guides;patch_refit['guide_audit']=guide_audit
+        identity=bool(np.allclose(scale,1.,atol=1.e-6,rtol=0.))
+        pose,command,patch_refit=refit_contact_patches(m,pose,O[0],names,guides,digits,data['finger_target']-q[36:],preserve_native_commands=identity);patch_refit['source_guides']=guides;patch_refit['guide_audit']=guide_audit
         state=a.output/(name+'.npz');np.savez(state,qpos=pose[None],object_pose_wxyz=O[:1],finger_target=command,joint_names=np.array(names))
         doc=dict(schema='geometric_grip_initialization_v1',clip=name,qualified=False,state_file=str(state.resolve()),state_sha256=digest(state),required_contact_digits=digits,
             source_native_report=str(report_file.resolve()),source_native_report_sha256=digest(report_file),source_native_state=str(file.resolve()),source_native_state_sha256=digest(file),source_frame=int(i),source_time_s=float(data['time'][i]),
