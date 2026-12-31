@@ -182,12 +182,27 @@ def main():
             "-video_size","1830x480","-framerate","30","-i","-","-threads","1",
             "-c:v","libx264","-preset","veryfast","-crf","20","-pix_fmt","yuv420p",
             "-movflags","+faststart",str(video)],stdin=subprocess.PIPE)
-        sheets=[];contact_sheets={};release_sheets={};depth=[]
+        sheets=[];contact_sheets={};release_sheets={};depth=[];hand_closeups=[]
         try:
             for i,stamp in enumerate(clock):
                 d.qpos[:7]=root[i];d.qpos[indices]=joints[i]
                 d.mocap_pos[oid]=obj[i,:3];d.mocap_quat[oid]=obj[i,3:]
                 mj.mj_forward(m,d)
+                if freeze is not None and i==0:
+                    for side in source['active_hands']:
+                        wrist=d.xpos[m.body(side+'_wrist_yaw_link').id].copy()
+                        direction=wrist-d.xpos[m.body('demo_object').id]
+                        for elevation in [-25.,25.]:
+                            camera=mj.MjvCamera();camera.type=mj.mjtCamera.mjCAMERA_FREE
+                            camera.lookat[:]=wrist;camera.distance=.35
+                            camera.azimuth=float(np.rad2deg(np.arctan2(direction[1],direction[0])))
+                            camera.elevation=elevation
+                            renderer.update_scene(d,camera=camera)
+                            close=cv2.cvtColor(renderer.render().copy(),cv2.COLOR_RGB2BGR)
+                            cv2.putText(close,f'{clip} {label} {side} | initial native grasp; isolated diagnostic',(5,20),0,.36,(255,255,255),1)
+                            path=args.output/(name+f'.{side}_hand_{int(elevation)}.jpg')
+                            cv2.imwrite(str(path),close)
+                            hand_closeups.append(dict(file=path.name,sha256=digest(path),side=side,time_s=float(stamp),lookat=wrist.tolist(),distance_m=.35,azimuth_deg=camera.azimuth,elevation_deg=elevation,scope='Free-camera native-state diagnostic, not a calibrated source-view comparison'))
                 reference.qpos[:7]=refroot[i];reference.qpos[indices]=refjoints[i]
                 reference.mocap_pos[oid]=refobj[i,:3];reference.mocap_quat[oid]=refobj[i,3:]
                 mj.mj_kinematics(reference_model,reference)
@@ -256,6 +271,7 @@ def main():
             visual_scene=visual,
             robot_kinematic_calibration=calibration,
             frozen_source_time_s=freeze,
+            hand_closeups=hand_closeups,
             three_time_source_timestamps_s=[float(source_clock[i]) for i in comparison_indices],
             three_time_motion_timestamps_s=[float(clock[i]) for i in comparison_indices],
             diagnostic_reference_playback_rate=rate,display_clock='source video; measured states sampled at source time / playback rate',
