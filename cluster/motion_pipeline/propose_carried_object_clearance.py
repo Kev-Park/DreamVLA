@@ -98,6 +98,15 @@ def main():
     linear=sp.vstack([I,D,D2],format='csc');lo=np.r_[lower.ravel(),np.full(3*(n-1),-.1/30),np.full(3*(n-2),-.75/900)];hi=np.r_[upper.ravel(),np.full(3*(n-1),.1/30),np.full(3*(n-2),.75/900)]
     room=np.array([g for g,k in enumerate(model.kinds) if k=='room' and model.enabled(g)])
     objects=np.array(model.object_geoms);assert len(room) and len(objects)
+    # Retargeting changes the arms, but the pelvis/legs remain immutable.
+    # A room-only query can route a carried crate into a hip even while all
+    # tabletop clearances pass. Include those invariant support-body shapes.
+    def support_body(g):
+        body=model.m.body(model.m.geom_bodyid[g]).name
+        return body=='pelvis' or body.startswith('pelvis_') or any(k in body for k in ['hip_','knee_','ankle_'])
+    support_body_geoms=np.array([g for g,k in enumerate(model.kinds) if k=='robot' and model.enabled(g) and support_body(g)],dtype=int)
+    obstacles=np.r_[room,support_body_geoms]
+    body_margin=base_margin*(np.clip((clock-clock[anchor])/.4,0.,1.)**3*(10+np.clip((clock-clock[anchor])/.4,0.,1.)*(-15+6*np.clip((clock-clock[anchor])/.4,0.,1.))))
     model.pose(Q[0],O[0],names,collisions=False);room_bounds=geom_bounds(model.m,model.d,room)
     def query(delta,jac=False):
         rows=[];values=[];worst=0.;smallest=1.;pairs=0;violations=[]
@@ -107,17 +116,20 @@ def main():
             # its static/static contacts with the room, even with a margin.
             # Use conservative AABB broad phase plus explicit signed-distance
             # queries, rather than mistaking an empty contact list for clearance.
-            for aidx,bidx in broad_phase_pairs(model.m,model.d,objects,room,room_bounds):
-                ga,gb=int(objects[aidx]),int(room[bidx]);points=np.zeros(6);gap=mj.mj_geomDistance(model.m,model.d,ga,gb,1.,points)
+            body_bounds=geom_bounds(model.m,model.d,support_body_geoms)
+            bounds=tuple(np.concatenate([r,b],axis=0) for r,b in zip(room_bounds,body_bounds))
+            for aidx,bidx in broad_phase_pairs(model.m,model.d,objects,obstacles,bounds):
+                ga,gb=int(objects[aidx]),int(obstacles[bidx]);points=np.zeros(6);gap=mj.mj_geomDistance(model.m,model.d,ga,gb,1.,points)
                 if gap>.06:continue
-                smallest=min(smallest,float(gap));worst=max(worst,float(margin[i]-gap));pairs+=1
-                if margin[i]-gap>1e-5:
-                    violations.append(dict(frame=i,time_s=float(clock[i]),gap_m=float(gap),requested_margin_m=float(margin[i]),deficit_m=float(margin[i]-gap),object_geom=model.m.geom(ga).name,room_geom=model.m.geom(gb).name))
+                requested=margin[i] if bidx<len(room) else body_margin[i]
+                smallest=min(smallest,float(gap));worst=max(worst,float(requested-gap));pairs+=1
+                if requested-gap>1e-5:
+                    violations.append(dict(frame=i,time_s=float(clock[i]),gap_m=float(gap),requested_margin_m=float(requested),deficit_m=float(requested-gap),object_geom=model.m.geom(ga).name,room_geom=model.m.geom(gb).name,obstacle_category='room' if bidx<len(room) else 'fixed_support_body'))
                 if not jac:continue
                 if abs(gap)>1e-9:gradient=-model.R@((points[3:]-points[:3])/gap)
                 else:raise ValueError('Degenerate zero-distance witness requires a nonzero clearance seed')
                 row=sp.csc_matrix((gradient,(np.zeros(3,dtype=int),3*i+np.arange(3))),shape=(1,size))
-                rows.append(row);values.append(float(margin[i]-gap+gradient@delta[i]))
+                rows.append(row);values.append(float(requested-gap+gradient@delta[i]))
         A=sp.vstack(rows,format='csc') if rows else sp.csc_matrix((0,size))
         return A,np.array(values),dict(maximum_clearance_violation_m=max(0.,worst),minimum_queried_gap_m=smallest,nearby_object_room_pairs=pairs,worst_deficits=sorted(violations,key=lambda v:v['deficit_m'],reverse=True)[:8])
     delta=np.zeros((n,3));history=[];before=query(delta)[2]
@@ -140,6 +152,7 @@ def main():
     report=dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,clip=a.clip,source_reference_sha256=c['reference_sha256'],source_native_sha256=case['data_sha256'],source_audit_sha256=digest(a.audit),object_path_sha256=digest(file),anchor_frame=anchor,maximum_position_change_m=float(np.linalg.norm(delta,axis=1).max()),maximum_correction_speed_m_s=float(abs(np.diff(delta,axis=0)*30).max()),clearance_margin_m=base_margin,supported_contact_query_tolerance_m=support_tolerance,native_qualification_limits_unchanged=True,position_bound_per_axis_m=.03,source_orientation_prefix_endpoint_and_scene_unchanged=True,before=before,after=after,history=history,requires_retargeted_grasp_and_fresh_native_replay=True)
     report.update(reference_sustained_support_start_s=handoff,support_mask_sha256=digest(mask_file),support_transition_duration_s=.5)
     report['input_supported_handoff']=handoff_input
+    report['fixed_support_body_obstacles']=[model.m.geom(g).name for g in support_body_geoms]
     (a.output/'report.json').write_text(json.dumps(report,indent=2));print('OBJECT_PATH_PROPOSAL',a.clip,report['maximum_position_change_m'],flush=True)
 
 
