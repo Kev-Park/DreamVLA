@@ -6,7 +6,43 @@ review, document the general grasp extraction/refinement method and train on the
 validated references. This goal is **not complete**. The training launcher remains
 blocked. No new pilot or training job has started.
 
-## Latest continuation: four zero-residual bottle witnesses; crates unresolved
+## Latest continuation: four witnesses; full crate task remains mechanically unsafe
+
+The latest bounded wrist/object projection preserves the complete floor pickup
+and table placement for selected Clip05/06 trials. Dense200-Hz audits pass their
+task screens but fail mechanics: Clip05case0 has18.87mm hand/object and2.05mm
+unwanted overlap; Clip06case31 has10.69mm hand/object and0.94mm unwanted overlap.
+Native SDK hand-depth peaks are19.43mm/11.54mm. Both paired actual-state videos,
+three-time/contact/release sheets and audits are local and indexed in
+`out/reports/dashboard.html`. Agent inspection preserves the visible source task
+ordering and later withdrawal, but does not approve either motion.
+
+The unsupported-transport isolated assay found bounded fourteen-motor offsets
+with retention0.989/1.0 and sampled hand depth2.30/1.09mm. Transferring those small
+changes over acquisition/load-timing banks did not qualify the full task. A
+measured static posture/drive therefore remains only a grip hypothesis.
+
+Close-up replay of cleared rim candidates exposed fingers extending during the
+unloaded dwell when given inherited loaded counter-opening commands. The source
+grip's nearby upright-post contacts differ from supporting the horizontal rim;
+the post is in the side-wall lattice and is not necessarily a corner. New fits
+select lower rim and opposing thumb surfaces and keep competing upright contacts
+clear. Equal-pressure/gravity-share commands still failed native retention. A
+three-digit fit could not supply the intended right index contact and was not
+adopted. Current candidates retain the feasible digits and allocate a complete
+static friction-cone wrench, including moments, before fresh native load tests.
+This static calculation does not establish dynamic retention. Native object
+normal-contact force and velocity telemetry now supports diagnosis; SDK normal
+force is not total force including tangential friction.
+
+The user approved the physical-finger reward recommendation on2026-12-30. Commit
+`3b6322da` adds `finger_physical_pos`, with an exact legacy motor-channel fallback,
+and uses it only in the hand reward. Hand/object weights remain1/2; observations,
+motor actuation and policy actions stay unchanged. Two focused real-Torch tests
+passed on Bluesclues. This deliberate reward-target change applies to eventual
+new training; no training or pilot has started.
+
+## Earlier continuation: four zero-residual bottle witnesses; crates unresolved
 
 The exact legacy hand proposals were baked into fourteen motor-reference
 trajectories and replayed with all eight extra controls zero. The new probe also

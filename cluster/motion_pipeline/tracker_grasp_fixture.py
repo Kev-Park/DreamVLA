@@ -46,6 +46,7 @@ try:
  cfg.scene.object.spawn.activate_contact_sensors=True
  cfg.scene.grasp_object_contacts=ContactSensorCfg(prim_path='{ENV_REGEX_NS}/Object',update_period=0.,history_length=1,filter_prim_paths_expr=['{ENV_REGEX_NS}/Robot/'+name for name in object_parts])
  r['object_contact_filter_bodies']=object_parts
+ r['object_contact_force_semantics']='SDK net/filtered NORMAL contact forces only; tangential friction is excluded. Root velocity is recorded for independent total-force estimates.'
  if a.protocol=='hold':
   # Isolate grasp mechanics from approach and preexisting torso/leg overlap.
   # The free object may contact only the two hands; this is never training physics.
@@ -93,6 +94,10 @@ try:
  fingers=torch.tensor([robot.joint_names.index(n) for n in FINGER_NAMES],device=env.device)
  allidx=torch.cat([body,fingers]);lower=robot.data.soft_joint_pos_limits[:,fingers,0];upper=robot.data.soft_joint_pos_limits[:,fingers,1]
  manifest=env.motion_lib.manifest;lengths=torch.tensor([c['last_timestamp_s'] for c in manifest['clips']],device=env.device)[env.motion_ids]
+ native_mass=obj.root_physx_view.get_masses().cpu().numpy().reshape(-1)
+ expected_mass=np.array([manifest['clips'][i]['mass_kg'] for i in env.motion_ids.cpu().numpy()])
+ np.testing.assert_allclose(native_mass,expected_mass,atol=1e-5,rtol=1e-5)
+ r['native_object_mass_kg']=native_mass.tolist()
  ids=torch.arange(nenv,device=env.device);dt=env.physics_dt
  maxsteps=int((lengths.max().item()+.5)/dt)
  if a.protocol=='hold':maxsteps=int(1.5/dt)
