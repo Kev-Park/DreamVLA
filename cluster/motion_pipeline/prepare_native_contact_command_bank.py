@@ -15,7 +15,7 @@ def smooth(x):
     x=np.clip(x,0.,1.);return x*x*x*(10+x*(-15+6*x))
 
 
-def main():
+def main(release_only=False):
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
@@ -47,7 +47,10 @@ def main():
     # These two proximal flexion coordinates provide the largest opening lever.
     # Thumb opposition is not altered by this experiment.
     assert all(not k.endswith('thumb') for k in selected),selected
-    columns=[names.index(k+'_0_joint') for k in selected]
+    if release_only:
+        selected=[selected[0],selected[0]]
+        columns=[names.index(selected[0]+'_0_joint'),names.index(selected[0]+'_1_joint')]
+    else:columns=[names.index(k+'_0_joint') for k in selected]
     signs=np.array([1. if k.startswith('left') else -1. for k in selected])
     with np.load(a.audit.parent/'support_contact_masks.npz') as z:
         ok=z['unsupported_carry']&~z['actual_support']&z['required_hand_contact']&(z['object_error_m']<.05)
@@ -57,14 +60,18 @@ def main():
     neutral=c.get('contact_release_evidence',{}).get('neutral_return_frame',len(t)+15)/30
     records=[];profiles=[];bank=a.output/'motor_references';bank.mkdir()
     recipes=[(0.,'both',0.)]
-    recipes.extend((amount,mode,lead) for lead in [0.,.4] for mode in ['both','first','second'] for amount in [.005,.015,.03,.06,.12])
+    recipes.extend((amount,mode,lead) for lead in ([0.,.2] if release_only else [0.,.4]) for mode in ['both','first','second'] for amount in ([.01,.03,.06,.12,.24] if release_only else [.005,.015,.03,.06,.12]))
+    release_start=c['contact_release_evidence']['finger_opening_interval_frames'][0]/30 if release_only else None
     assert len(recipes)==31
     limits=raw['finger_target_limits_rad'];lower=np.array(limits['lower']);upper=np.array(limits['upper'])
     for i,(amount,mode,lead) in enumerate(recipes):
-        values=base.copy();weight=smooth((t-(transfer-lead-.25))/.25)*(1-smooth((t-neutral)/.35))
+        values=base.copy()
+        onset=release_start-lead if release_only else transfer-lead-.25
+        weight=smooth((t-onset)/(.18 if release_only else .25))*(1-smooth((t-neutral)/.35))
         active=[0,1] if mode=='both' else [0 if mode=='first' else 1]
         for j in active:values[:,columns[j]]+=signs[j]*amount*weight
         values=np.clip(values,lower,upper)
+        if release_only:np.testing.assert_array_equal(values[t<=onset],base[t<=onset])
         if i==0:path=(refs/c['reference']).resolve()
         else:
             path=bank/f'variant{i}.npz';np.savez(path,time=t,finger_joint_positions=values,finger_joint_names=np.array(names))
@@ -73,7 +80,7 @@ def main():
         records.append(dict(profile=i,opening_offset_rad=amount,chains=[selected[j] for j in active],lead_s=lead,reference=spec))
     bundle['pickup_probe']=dict(profiles=profiles,search_rounds=1)
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
-    evidence=dict(method=__doc__,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),selected_chains=selected,chain_ranking_scope='Complete acquisition, carry, placement and release SDK separation',chain_peak_native_depth_m={k:float(v.max()) for k,v in chains.items()},load_transfer_s=transfer,variants=records,body_scene_object_and_clock_unchanged=True,requires_materialization_and_zero_residual_replay=True)
+    evidence=dict(method=__doc__,release_only=release_only,command_joint_names=[names[j] for j in columns],release_onset_s=release_start,preserves_all_commands_before_s=(release_start-.2) if release_only else None,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),selected_chains=selected,chain_ranking_scope='Complete acquisition, carry, placement and release SDK separation',chain_peak_native_depth_m={k:float(v.max()) for k,v in chains.items()},load_transfer_s=transfer,variants=records,body_scene_object_and_clock_unchanged=True,requires_materialization_and_zero_residual_replay=True)
     (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence),indent=2))
     print('MEASURED_CONTACT_COMMAND_BANK',a.clip,selected,transfer,len(profiles),flush=True)
 
