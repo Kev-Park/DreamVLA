@@ -126,10 +126,16 @@ def main():
         apertures[side]=aperture;opening_audits[side]=check;per_hand_held[side]=probe
         grip_offsets[side]=(distance*chosen_direction).tolist();approach_directions[side]=preferred
         if not check['feasible']:raise ValueError('Native grip has no swept-clear pregrasp aperture: '+str(check))
+    from .grasp_configuration_path import plan as plan_acquisition,sample as sample_acquisition
+    acquisition={}
+    for side in clip['active_hands']:
+        path,cols,evidence=plan_acquisition(model,held,held_object,names,side,apertures[side],np.array(grip_offsets[side]))
+        acquisition[side]=(path,cols,evidence)
+    acquisition_seconds=max(v[2]['minimum_duration_s'] for v in acquisition.values())
     change=max(float(abs(finger_physical[[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]-apertures[side][[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]).max()) for side in clip['active_hands'])
     extension=None;original_frames=len(Q)
     if release:
-        minimum_steps=int(np.ceil(1.875*change/2.3*30))
+        minimum_steps=int(np.ceil(max(1.875*change/2.3,acquisition_seconds)*30))
         departure=max(departure,opening_start+minimum_steps)
         # A longer native-speed finger opening must not compress an entire
         # table-to-neutral arm return into the old six-frame minimum. Bound
@@ -159,7 +165,9 @@ def main():
         end=departure;release['finger_opening_interval_frames']=[opening_start,departure];release['neutral_return_frame']=returned
         release['g1_timing_adaptation']=dict(source_annotation=source_timing,maximum_opening_joint_change_rad=change,opening_velocity_bound_rad_s=2.3,minimum_opening_duration_s=minimum_steps/30,opened_hand_target='Swept-clear aperture; full neutral straightening is not needed before withdrawal',reason='Finish actuator-feasible opening before beginning withdrawal; preserve the observed withdrawal arc')
         release['g1_timing_adaptation']['withdrawal_rate_bound']=dict(per_hand=withdrawal,minimum_return_frames=withdrawal_steps,cartesian_speed_bound_m_s=.8,angular_speed_bound_rad_s=4.,joint_speed_bound_rad_s=6.,scope='Necessary timing lower bound for the proposed smooth return, not a swept or dynamic feasibility certificate')
-    duration=max(.35,1.875*change/2.3);arrival=max(1,start-int(np.ceil(duration*30)));duration=clock[start]-clock[arrival]
+    duration=max(.35,1.875*change/2.3,acquisition_seconds)
+    if duration>clock[start]-1/30:raise ValueError('Checked acquisition path needs more time before source lift-off; retime the supported approach explicitly')
+    arrival=max(1,start-int(np.ceil(duration*30)));duration=clock[start]-clock[arrival]
     alpha=smooth(clock/max(clock[arrival],1e-6));targets={};arrays={};guess=Q.copy()
     for side,(pgrip,Bgrip) in relative.items():
         rawp=[];rawB=[];sourcep=[];sourceB=[]
@@ -172,10 +180,15 @@ def main():
         rawp=np.array(rawp);rawB=np.array(rawB);objectR=Rotation.from_quat(objects[:,[4,5,6,3]]).as_matrix();goal=objects[:,:3]+np.einsum('nij,j->ni',objectR,pgrip);orient=objectR@Bgrip
         pregrasp_offset=np.einsum('nij,j->ni',objectR,O.T@np.array(grip_offsets[side]))
         closing=smooth((clock-clock[arrival])/duration)
+        progress=np.clip((clock-clock[arrival])/duration,0.,1.)
+        acquisition_path,acquisition_cols,acquisition_evidence=acquisition[side]
+        acquisition_samples=sample_acquisition(acquisition_path,progress)
+        acquisition_offset=np.einsum('nij,nj->ni',objectR,acquisition_samples[:,:3]@O)
         model.pose(Q[0],objects[0],names,collisions=False);p0=model.R@model.d.xpos[b]+model.t;B0=model.R@model.d.xmat[b].reshape(3,3)
         position=rawp+(1-alpha[:,None])*(p0-rawp[0])+alpha[:,None]*(goal[arrival]+pregrasp_offset[arrival]-rawp[arrival])
         correction=Slerp([0.,1.],Rotation.from_matrix(np.array([B0@rawB[0].T,orient[arrival]@rawB[arrival].T])))
         rotation=correction(alpha).as_matrix()@rawB;position[arrival:end+1]=goal[arrival:end+1]+(1-closing[arrival:end+1,None])*pregrasp_offset[arrival:end+1];rotation[arrival:end+1]=orient[arrival:end+1]
+        position[arrival:start+1]=goal[arrival:start+1]+acquisition_offset[arrival:start+1]
         if end<len(Q)-1:
             finish=returned if release else len(Q)-1
             model.pose(neutral[finish],objects[finish],names,collisions=False);neutral_p=model.R@model.d.xpos[b]+model.t;neutral_B=model.R@model.d.xmat[b].reshape(3,3)
@@ -194,8 +207,9 @@ def main():
             adjustment=Slerp([0.,1.],Rotation.from_matrix(np.array([np.eye(3),neutral_B@endpointB.T])))(u).as_matrix()
             rotation[depart:]=adjustment@routeB
             position[finish:]=neutral_p;rotation[finish:]=neutral_B
-            opening=smooth((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9))
-            position[opening_start:departure]+=opening[opening_start:departure,None]*pregrasp_offset[opening_start:departure]
+            reverse=sample_acquisition(acquisition_path,1-np.clip((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9),0.,1.))
+            reverse_offset=np.einsum('nij,nj->ni',objectR,reverse[:,:3]@O)
+            position[opening_start:departure]=goal[opening_start:departure]+reverse_offset[opening_start:departure]
             position[departure:]+=(1-u[:,None])*pregrasp_offset[departure:]
         arrays[side+'_position_world']=position;arrays[side+'_rotation_world']=rotation
         selected=[7+j for j,n in enumerate(names) if n.startswith(side+'_') and any(k in n for k in ['shoulder','elbow','wrist'])]
@@ -206,11 +220,13 @@ def main():
         opening=smooth(clock/max(begin,.1));closing=smooth((clock-begin)/duration)
         physical[:,cols]=(1-opening[:,None])*Q[0,36+np.array(cols)]+opening[:,None]*opened
         physical[:,cols]=(1-closing[:,None])*physical[:,cols]+closing[:,None]*finger_physical[cols]
+        physical[arrival:start+1,cols]=sample_acquisition(acquisition[side][0],np.clip((clock[arrival:start+1]-clock[arrival])/duration,0.,1.))[:,3:]
         if end<len(Q)-1:
             u=smooth((clock[end:]-clock[end])/max(clock[-1]-clock[end],1e-9));physical[end:,cols]=(1-u[:,None])*finger_physical[cols]+u[:,None]*Q[-1,36+np.array(cols)]
         if release:
             u=smooth((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9))
             physical[opening_start:,cols]=(1-u[opening_start:,None])*finger_physical[cols]+u[opening_start:,None]*opened
+            physical[opening_start:departure+1,cols]=sample_acquisition(acquisition[side][0],1-np.clip((clock[opening_start:departure+1]-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9),0.,1.))[:,3:]
         command[:,cols]=physical[:,cols]+closing[:,None]*(finger_command[cols]-finger_physical[cols])
         if release:
             release_strength=smooth((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9))
@@ -226,7 +242,7 @@ def main():
         arrays[side+'_position_world']=reachable
         projection[side]['application']='Open-hand approach clearance before wrist arrival only. Loaded grasp targets are bitwise unchanged; this is not an arm-reach projection.'
         if release:
-            arrays[side+'_position_world'],projection[side]['release']=project_release(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,opening_start,departure,direction=approach_directions[side])
+            arrays[side+'_position_world'],projection[side]['release']=project_release(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,departure,departure,direction=approach_directions[side])
     arrays.update(time=clock,finger_physical_target=physical,finger_command_proposal=command,initial_joint_guess=guess[:,7:])
     if release:
         u=smooth((clock-clock[opening_start])/max(clock[returned]-clock[opening_start],1e-9))
@@ -235,6 +251,7 @@ def main():
     metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=None if a.geometric_grip else digest(source_report),grip_initialization_sha256=digest(source_report),grip_source_kind='unqualified_geometric_initialization' if a.geometric_grip else 'native_grasp_measurement',native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,native_grip_wrist_offset_world_m=grip_offsets,wrist_arrival_frame=arrival,grasp_frame=start,annotated_grasp_frame=annotated_start,closure_duration_s=float(duration),contact_release_evidence=release,grasp_hypothesis_only=True,full_pickup_validated=False,dense_prior='Previously reviewed robot reference; raw JOSH/Holosoma supplies reviewed neutral arm return when explicit release evidence is present')
     metadata['wrist_offset_application']='Pregrasp insertion fades to zero during closure, reverses during supported opening, and joins a cleared withdrawal. Original object-relative closed grip is preserved.'
     metadata['supported_release_tail_extension']=extension
+    metadata['acquisition_configuration_paths']={side:v[2] for side,v in acquisition.items()}
     (a.output/'targets.json').write_text(json.dumps(metadata,indent=2));refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
     for c in new['clips']:
         if extension and c['clip']==clip['clip']:
