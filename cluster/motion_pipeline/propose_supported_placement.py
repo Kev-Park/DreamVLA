@@ -33,6 +33,12 @@ def main():
     with np.load(a.checkpoint) as z:state=z['qpos'].copy();np.testing.assert_array_equal(clock,z['time'])
     checksum=digest(a.checkpoint);assert checksum==receipt['state_sha256']
     P=SupportedCarryProblem(model,parent,objects,names,1,None,a.output.parent,parent.copy())
+    # A feasibility diagnostic must distinguish a physical obstruction from
+    # an arbitrary narrow retarget-pelvis box. Feet, wrists and native joints
+    # still constrain the posture; this larger proposal envelope is never
+    # silently inherited by the full trajectory fitter.
+    P.low[:,:3]=parent[:,:3]-.20
+    P.high[:,:3]=parent[:,:3]+.20
     P.add_collisions(state);P.bad_intervals(state)
     severe=sorted(P.actionable_bad,key=P.actionable_bad.get,reverse=True)
     selected=[]
@@ -117,6 +123,7 @@ def main():
                   clip=c['clip'],sample_frames=selected,initial_root_translation_world_m=[*fit.x[:2],0.],
                   support_displacement_world_m={model.m.body(body).name:[*fit.x[2+2*j:4+2*j],0.] for j,body in enumerate(feet)},
                   bound_per_axis_m=.12,optimizer_status=int(fit.status),evaluations=fit.nfev,
+                  diagnostic_pelvis_envelope_m=.20,
                   before_residual_norm=float(np.linalg.norm(residual(seed))),
                   after_residual_norm=float(np.linalg.norm(residual(fit.x))),
                   sample_residual_maximum=float(abs(residual(fit.x)).max()),
