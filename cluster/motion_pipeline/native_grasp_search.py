@@ -228,6 +228,15 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         support=env.scene['grip_support'];support.write_root_pose_to_sim(support_pose)
         support.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
         env.sim.forward();env.scene.update(dt=dt)
+        if acquisition is not None:
+            # SDK contact data describes the previous solved step. Solve one
+            # open-hand step so stale positive-control contacts cannot become
+            # this trial's initial contact evidence. No object/finger reset.
+            robot.set_joint_position_target(episode_body,joint_ids=body)
+            env.scene.write_data_to_sim();env.sim.physics_sim_view.update_articulations_kinematic()
+            env.sim.step(render=False);env.scene.update(dt=dt)
+            report['native_acquisition_fixture']['initial_open_contact_sync_seconds']=dt
+            report['native_acquisition_fixture']['no_object_or_finger_state_resets_after_open_initialization']=True
         frames=[];withdrawn=False;duration=(2.5 if robust else 2.)+preload
         if document.get('grasp_transport_load'):
             from grasp_transport_load import build
