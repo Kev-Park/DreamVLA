@@ -15,6 +15,7 @@ parser.add_argument("--sonic",type=Path)
 parser.add_argument("--run-dir",type=Path)
 parser.add_argument("--previous-results",type=Path)
 parser.add_argument("--evaluation-dir",type=Path)
+parser.add_argument("--native-contact-record",type=Path)
 parser.add_argument("--assets",type=Path,default=Path.home()/"kevin/eval_videos/residual_tracker6_20261227/scenes_analytic_boxes/bundle.json")
 parser.add_argument("--num-envs",type=int,default=768)
 args=parser.parse_args()
@@ -77,6 +78,7 @@ try:
             f"--/renderer/activeGpu={args.gpu} --/renderer/multiGpu/enabled=false --/renderer/multiGpu/autoEnable=false"]
     if args.mode=="geometry-export":
         command=[sys.executable,str(repo/"cluster/motion_pipeline/export_tracker_collision_geometry.py"),"--assets",str(assets),"--output",str(args.output/"geometry"),*common]
+        if args.native_contact_record:command.extend(["--native-contact-record",str(args.native_contact_record)])
     elif args.mode=="support-check":
         command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_support.py"),
                  "--assets",str(assets),"--output",str(args.output/"support"),*common]
