@@ -41,6 +41,11 @@ try:
  import isaaclab.utils.math as math_utils
  cfg=parse_env_cfg('Isaac-Motion-Tracking-Reconstruction-v0',device=a.device,num_envs=nenv)
  cfg.seed=0;apply_sonic_physics_overrides(cfg);apply_hand_gain_override(cfg);apply_29dof_waist_override(cfg)
+ from isaaclab.sensors import ContactSensorCfg
+ object_parts=[f'{s}_hand_{d}_{j}_link' for s in ['left','right'] for d,n in [('thumb',3),('index',2),('middle',2)] for j in range(n)]+[s+'_wrist_yaw_link' for s in ['left','right']]
+ cfg.scene.object.spawn.activate_contact_sensors=True
+ cfg.scene.grasp_object_contacts=ContactSensorCfg(prim_path='{ENV_REGEX_NS}/Object',update_period=0.,history_length=1,filter_prim_paths_expr=['{ENV_REGEX_NS}/Robot/'+name for name in object_parts])
+ r['object_contact_filter_bodies']=object_parts
  if a.protocol=='hold':
   # Isolate grasp mechanics from approach and preexisting torso/leg overlap.
   # The free object may contact only the two hands; this is never training physics.

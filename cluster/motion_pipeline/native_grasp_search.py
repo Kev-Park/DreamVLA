@@ -199,6 +199,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1).cpu().numpy(),
                     object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),
                     finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy(),expected_object=(expected_motion[step] if robust else initial['object_poses'].cpu().numpy())))
+                object_sensor=env.scene['grasp_object_contacts']
+                frames[-1].update(object_velocity=obj.data.root_state_w[:,7:].cpu().numpy(),object_total_contact_force=object_sensor.data.net_forces_w.squeeze(1).cpu().numpy(),object_hand_contact_force=object_sensor.data.force_matrix_w.squeeze(1).cpu().numpy())
                 if incumbent_only:
                     links=robot.root_physx_view.get_link_transforms()
                     frames[-1].update(native_link_position=(links[:,:,:3]-env.scene.env_origins[:,None,:]).cpu().numpy(),native_link_quaternion_wxyz=links[:,:,[6,3,4,5]].cpu().numpy())
@@ -233,6 +235,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         if robust:score+=100*np.maximum(self_depth-.001,0.)
         def store(path,eid):
             extra={k:np.stack([f[k][eid] for f in frames]) for k in ['native_link_position','native_link_quaternion_wxyz']} if incumbent_only else {}
+            extra.update({k:np.stack([f[k][eid] for f in frames]) for k in ['object_velocity','object_total_contact_force','object_hand_contact_force']})
             np.savez(path,time=times,qpos=qposes[:,eid],object_pose_wxyz=poses[:,eid],expected_object_pose_wxyz=expected[:,eid],finger_torque=torques[:,eid],finger_target=targets[eid].cpu().numpy(),joint_names=np.array(names),**extra)
             return dict(data=path.name,data_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
         if geometry:score+=np.array([0. if g.get('isolated_hand_geometry_valid',g['valid']) else 1000.+g.get('isolated_hand_penetration_m',g['initial_penetration_m'])*1000 for g in geometry])
