@@ -120,7 +120,10 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
                 for digit in ['thumb','index','middle','palm']:
                     gap=model.gaps(model.hands[side][digit])['gap_m'];rows.append(gap-.00015)
                     if digit in digits[side]:observed.append(gap)
-                rows.extend(.003-gap for gap in observed)
+                # Keep a micron of optimizer headroom inside the unchanged
+                # 3 mm independent pad-proximity screen. Hinge restoration
+                # can otherwise finish a few picometers outside that bound.
+                rows.extend(.002999-gap for gap in observed)
             rows.extend(mj.mj_geomDistance(model.m,model.d,a,b,.1,None)-.0001 for a,b in pairs)
             if preserve_native_commands:
                 for b,p,B in wrists.values():

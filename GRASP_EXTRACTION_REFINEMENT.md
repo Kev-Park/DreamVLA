@@ -711,3 +711,18 @@ Persist failed projection checkpoints with an explicit unaccepted status and
 checksums. Diagnose the remaining geometry, bounds and contact topology from
 that state before making another proposal; optimizer termination alone neither
 establishes feasibility nor proves that the grasp is impossible.
+
+Keep optimizer proximity targets slightly inside the independent contact
+screen rather than adding tolerance to that screen. The endpoint projection
+uses 2.999 mm required-pad proximity against the unchanged 3 mm check; this
+one-micron headroom avoids rejecting a restored endpoint for a picometer-scale
+floating-point overshoot. Physical pickup and native collision gates remain
+unchanged.
+
+After supported-body fitting, distinguish loaded body obstructions from
+unloaded hand withdrawal. Preserve the acquisition/carry prefix exactly while
+clearing only the explicitly attributed supported-release interval. Use the
+interval-aware optimizer and its bitwise outside-window assertions; supplying
+interval metadata to the general whole-clip solver does not restrict that
+solver. A failed or incorrectly scoped diagnostic must never supply a promoted
+reference.
