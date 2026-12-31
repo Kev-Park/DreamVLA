@@ -55,6 +55,40 @@ def fit_contact_scale(model,pose,obj,names,deltas):
     return pose,errors
 
 
+def rigid_grip_translation(model,pose,obj,names,digits):
+    """Try rigid wrist translation before changing an observed loaded hand."""
+    from scipy.optimize import minimize
+    attempts=[];deltas={}
+    for side in digits:
+        best=np.zeros(3);clear=False
+        def gaps(delta):
+            ghost=np.asarray(obj).copy();ghost[:3]-=delta
+            model.pose(pose,ghost,names,collisions=False)
+            return {d:model.gaps(model.hands[side][d])['gap_m'] for d in ['thumb','index','middle','palm']}
+        def constraints(delta):
+            values=gaps(delta)
+            return 100*np.r_[[g-.00015 for g in values.values()],[.002999-values[d] for d in digits[side]]]
+        for bound in [.002,.005,.02]:
+            fit=minimize(lambda v:float(v@v)/bound**2,np.clip(best,-bound,bound),method='SLSQP',bounds=[(-bound,bound)]*3,
+                constraints=[dict(type='ineq',fun=constraints)],options=dict(maxiter=100,ftol=1e-12,eps=1e-7))
+            best=fit.x;values=gaps(best)
+            clear=bool(np.isfinite(best).all() and min(values.values())>=.00005 and max(values[d] for d in digits[side])<=.003)
+            attempts.append(dict(side=side,axis_bound_m=bound,translation_world_m=best.tolist(),object_digit_gaps_m=values,converged=bool(fit.success),geometry_clear=clear))
+            if clear:break
+        if not clear:return None,attempts
+        deltas[side]=best.copy()
+    result,ik=fit_contact_scale(model,pose.copy(),obj,names,deltas)
+    np.testing.assert_array_equal(result[36:],pose[36:])
+    model.pose(result,obj,names)
+    values={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
+    hands={int(model.m.geom_bodyid[g]) for s in digits for group in model.hands[s].values() for g in group}
+    self_depth=max([0.]+[h['depth_m'] for h in model.collisions() if h['category']=='robot_robot' and all(model.m.body(n).id in hands for n in h['bodies'])])
+    clear=min(g for row in values.values() for g in row.values())>=.00005 and max(values[s][d] for s in digits for d in digits[s])<=.003 and self_depth<=1e-6
+    attempts.append(dict(exact_post_IK_geometry_clear=bool(clear),ik=ik,hand_self_depth_m=self_depth))
+    if not clear:return None,attempts
+    return (result,dict(implementation_sha256=digest(Path(__file__)),method='Rigid world-wrist translations with bitwise fixed physical fingers and unchanged wrist orientation before any finger reshaping',maximum_joint_change_rad=float(abs(result[7:]-pose[7:]).max()),maximum_physical_finger_change_rad=0.,object_digit_gaps_m=values,retained_attributed_contact_digits=digits,source_attributed_contact_digits=digits,physical_fingers_bitwise_preserved=True,absolute_native_motor_commands_preserved=True,source_preload_preserved=True,wrist_changes={s:dict(translation_m=float(np.linalg.norm(v)),rotation_rad=0.) for s,v in deltas.items()},rigid_translation_attempts=attempts,qualified=False)),attempts
+
+
 def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_native_commands=False,absolute_native_command=None,diagnostic_output=None,projection_checkpoint=None):
     """Reuse geometric patch/normal fitting and preserve motor-minus-pose preload."""
     from scipy.optimize import least_squares
@@ -65,6 +99,14 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
         assert absolute_native_command is not None
         native_command=np.asarray(absolute_native_command).copy();assert native_command.shape==(14,)
     else:native_command=pose[36:]+bias
+    rigid_attempts=[]
+    if preserve_native_commands and projection_checkpoint is None:
+        rigid,rigid_attempts=rigid_grip_translation(model,pose,obj,names,digits)
+        if diagnostic_output is not None:
+            (diagnostic_output/'rigid_translation_diagnostic.json').write_text(json.dumps(dict(accepted=False,training_gate_passed=False,attempts=rigid_attempts,geometry_clear=rigid is not None),indent=2))
+        if rigid is not None:
+            result,evidence=rigid
+            return result,native_command,evidence
     selected=[j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in digits) and any(k in n for k in ['shoulder','elbow','wrist','_hand_'])]
     cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);lo=np.maximum(model.m.jnt_range[joints,0],pose[cols]-.25);hi=np.minimum(model.m.jnt_range[joints,1],pose[cols]+.25);prior=pose[cols].copy()
     commands=planning_bounds(model,names[29:]);physical_finger_bounds={}
@@ -189,7 +231,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
     assert (command>=commands[:,0]-1.e-6).all() and (command<=commands[:,1]+1.e-6).all()
     model.pose(out,obj,names);gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
     wrist_changes={s:dict(translation_m=float(np.linalg.norm(model.d.xpos[b]-p)),rotation_rad=float(np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec()))) for s,(b,p,B) in wrists.items()}
-    return out,command,dict(implementation_sha256=digest(Path(__file__)),contact_patch_location_prior='Soft force-attributed geometric witness in world space; not native measured contact point',evaluations=evaluations,maximum_joint_change_rad=float(abs(value-prior).max()),object_digit_gaps_m=gaps,clearance_projection=projection,
+    return out,command,dict(implementation_sha256=digest(Path(__file__)),rigid_translation_attempts=rigid_attempts,contact_patch_location_prior='Soft force-attributed geometric witness in world space; not native measured contact point',evaluations=evaluations,maximum_joint_change_rad=float(abs(value-prior).max()),object_digit_gaps_m=gaps,clearance_projection=projection,
         retained_attributed_contact_digits={s:[d for d in digits[s] if gaps[s][d]<=.003] for s in digits},source_attributed_contact_digits=digits,
         source_preload_preserved=not preserve_native_commands,absolute_native_motor_commands_preserved=preserve_native_commands,object_relative_wrist_frames_preserved=all(v['translation_m']<1.e-9 and v['rotation_rad']<1.e-9 for v in wrist_changes.values()),wrist_changes=wrist_changes,
         identity_transfer_wrist_limits=dict(translation_m=translation_limit,rotation_rad=rotation_limit) if preserve_native_commands else None,

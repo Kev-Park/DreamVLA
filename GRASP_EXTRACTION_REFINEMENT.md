@@ -674,6 +674,13 @@ validation. No retention certificate is inherited even for identical geometry,
 because the physical initialization or acquisition route has changed.
 
 For same-object transfers, strongly retain the measured finger shape and use
+a rigid per-hand translation projection first: keep every physical finger and
+motor command bitwise fixed, query the equivalent translated object against
+the fixed hand, and test 2/5/20 mm per-axis wrist boxes with positive clearance
+and required-pad proximity. Restore those wrist translations with arm IK and
+independently recheck hand/object and hand/self geometry. This small search
+separates rigid-contact feasibility from a redundant arm/finger optimizer's
+local minimum. If it fails, record the exact attempted gaps, then use
 a 0.05-radian local finger trust region through the 2 mm and 5 mm wrist trials.
 Only after both fail, allow the unchanged native finger range with a wider
 wrist proposal. Wrist/arm limits stay separately bounded. These are optimizer
