@@ -17,7 +17,9 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['assets','worker','output']:p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--resume-state',type=Path,help='Attributed checkpoint from this exact physical worker; retains the original bounds and targets')
+    p.add_argument('--stance-proposal',type=Path,help='Attributed sampled stance initializer; does not inherit qualification')
     a=p.parse_args();prior=json.loads((a.worker/'report.json').read_text());assert prior['complete'];name=prior['clips'][0]['clip']
+    assert not (a.resume_state and a.stance_proposal),'Choose one attributed initializer'
     b=json.loads(a.assets.read_text());refs=Path(b['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());c=next(c for c in manifest['clips'] if c['clip']==name)
     model=RegisteredModel(refs,c);clock,parent,O,names=model.load()
     with np.load(a.worker/'states'/(name+'_candidate.npz')) as z:
@@ -52,6 +54,14 @@ def main():
         assert physical.shape==Q[:,36:].shape
         physical_restoration=dict(target_sha256=spec['sha256'],maximum_finger_change_rad=float(abs(physical-Q[:,36:]).max()),native_qualification_inherited=False)
         Q[:,36:]=physical
+    comparison_parent=Q.copy();stance_evidence=None;stance_bound_parent=None
+    if a.stance_proposal:
+        from .supported_stance_seed import build
+        Q,stance_evidence=build(RegisteredModel(refs,c),Q.copy(),O,names,a.stance_proposal,a.worker)
+        shift=np.array(stance_evidence['initial_root_translation_world_m'])
+        stance_bound_parent=comparison_parent.copy();stance_bound_parent[:,:3]+=shift
+        c['root_initial_displacement_world_m']=(np.array(c.get('root_initial_displacement_world_m',[0.,0.,0.]))+Q[0,:3]-comparison_parent[0,:3]).tolist()
+        c['supported_stance_seed']=stance_evidence
     model=RegisteredModel(refs,c);a.output.mkdir(parents=True,exist_ok=False);states=a.output/'states';outrefs=a.output/'references';states.mkdir();outrefs.mkdir()
     endpoint_alignment=None
     if c.get('grasp_motion_targets'):
@@ -72,6 +82,10 @@ def main():
         c['grasp_motion_targets']=dict(path=str(target_file.resolve()),sha256=digest(target_file),metadata=str(meta_file.resolve()))
         c['fixed_endpoint_prior_alignment']=endpoint_alignment;model=RegisteredModel(refs,c)
     problem=SupportedCarryProblem(model,Q,O,names,1,None,a.output,Q.copy())
+    if stance_evidence:
+        width=float(stance_evidence['pelvis_envelope_m']);assert 0.<width<=.20
+        problem.low[:,:3]=stance_bound_parent[:,:3]-width
+        problem.high[:,:3]=stance_bound_parent[:,:3]+width
     if a.resume_state:
         with np.load(a.resume_state) as z:
             np.testing.assert_array_equal(clock,z['time']);np.testing.assert_array_equal(O,z['object_pose_wxyz']);np.testing.assert_array_equal(names,z['joint_names']);initial=z['qpos'].copy()
@@ -89,10 +103,11 @@ def main():
     problem.add_dense(initial);problem.add_collisions(initial);result=problem.refine_windows(initial.copy(),history)
     np.testing.assert_array_equal(result[0],Q[0]);np.testing.assert_array_equal(result[:,3:7],Q[:,3:7]);np.testing.assert_array_equal(result[:,36:],Q[:,36:])
     metrics={};cases=[]
-    for label,V in [('parent',Q),('candidate',result)]:
+    for label,V in [('parent',comparison_parent),('candidate',result)]:
         metrics[label]=audit(model,clock,V,O,names,True);file=states/(name+'_'+label+'.npz');np.savez(file,time=clock,qpos=V,object_pose_wxyz=O,joint_names=np.array(names));cases.append(dict(clip=name,label=label,motion=int(name[-2:]),data=file.name,data_sha256=digest(file),kinematic_calibration=c['kinematic_calibration'],termination=['Supported grasp fit only; not physical pickup']))
     new=copy.deepcopy(manifest);evidence=dict(method=__doc__,source_worker_report=str((a.worker/'report.json').resolve()),source_worker_report_sha256=digest(a.worker/'report.json'),arm_only_maximum_wrist_error_m=reach,arm_only_maximum_collision_depth_m=obstruction,initial_root_bitwise_fixed=True,scene_object_clock_and_physical_fingers_fixed=True,maximum_root_trajectory_change_m=float(np.linalg.norm(result[:,:3]-Q[:,:3],axis=1).max()),release_hand_body_contacts_deferred_to_hand_editable_windows=True,endpoint_seed=seed_report,training_gate_passed=False)
     evidence.update(supported_ending_extension=extension,physical_target_restoration=physical_restoration,current_grasp_targets_sha256=c.get('grasp_motion_targets',{}).get('sha256'),fixed_endpoint_prior_alignment=endpoint_alignment)
+    evidence['supported_stance_seed']=stance_evidence
     for v in new['clips']:
         target=outrefs/v['reference']
         if v['clip']!=name:target.symlink_to((refs/v['reference']).resolve());continue
