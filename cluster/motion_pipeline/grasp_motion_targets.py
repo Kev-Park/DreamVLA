@@ -44,8 +44,22 @@ def main():
             np.testing.assert_array_equal(z['joint_names'],np.array(names))
     rawpath,=[Path(k) for k in clip['capture_inputs'] if k.endswith('/dreamcontrol_motion.npz')];assert digest(rawpath)==clip['capture_inputs'][str(rawpath)]
     with np.load(rawpath) as z:
-        raw=z['qpos'].copy();rawnames=z['joint_names'][1:].tolist()
-    assert len(raw)==len(Q);R=np.array(clip['robot_transform']['rotation']);t=np.array(clip['robot_transform']['translation'])
+        raw=z['qpos'].copy();rawnames=z['joint_names'][1:].tolist();raw_fps=float(z['fps'])
+    with np.load(a.references/clip['reference']) as z:
+        source_clock=z['source_video_time_s'].copy() if 'source_video_time_s' in z else None
+        if a.geometric_grip and 'finger_physical_joint_positions' in z:
+            physical_prior=z['finger_physical_joint_positions'].copy()
+            assert physical_prior.shape==Q[:,36:].shape and np.isfinite(physical_prior).all()
+            Q[:,36:]=physical_prior
+    if source_clock is not None:
+        assert source_clock.shape==clock.shape and np.isfinite(source_clock).all() and (np.diff(source_clock)>=0.).all()
+        original_clock=np.arange(len(raw))/raw_fps
+        assert source_clock.min()>=-1.e-6 and source_clock.max()<=original_clock[-1]+1.e-6
+        sample=np.clip(source_clock,0.,original_clock[-1]);aligned=np.column_stack([np.interp(sample,original_clock,raw[:,j]) for j in range(raw.shape[1])])
+        aligned[:,3:7]=Slerp(original_clock,Rotation.from_quat(raw[:,[4,5,6,3]]))(sample).as_quat()[:,[3,0,1,2]]
+        raw=aligned
+    assert len(raw)==len(Q),'A changed source clock requires an explicit source_video_time_s map'
+    R=np.array(clip['robot_transform']['rotation']);t=np.array(clip['robot_transform']['translation'])
     rawworld=np.c_[raw[:,:3]@R.T+t,(Rotation.from_matrix(R)*Rotation.from_quat(raw[:,[4,5,6,3]])).as_quat()[:,[3,0,1,2]],raw[:,[7+rawnames.index(n) for n in names]]]
     model.pose(held,held_object,names,collisions=False);relative={};O=Rotation.from_quat(held_object[[4,5,6,3]]).as_matrix()
     for side in clip['active_hands']:
