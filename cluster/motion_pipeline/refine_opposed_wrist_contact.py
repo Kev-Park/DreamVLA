@@ -23,6 +23,23 @@ def fit(model,q,obj,names,side):
     if normal@(model.R@(model.d.geom_xpos[component]-model.d.geom_xpos[middle]))<0:normal=-normal
     normal/=np.linalg.norm(normal);verts=model.vertices(component);_,_,axes=np.linalg.svd(verts-verts.mean(0),full_matrices=False)
     tangent=axes[0]-normal*(axes[0]@normal);tangent/=max(np.linalg.norm(tangent),1e-8)
+    load_face_revision=None;maximum_wrist_shift=.022
+    # A nearest corner-post contact is not automatically a load-bearing rim
+    # grasp. For an open container, find the nearby upper horizontal rail and
+    # place the middle pad beneath it before fitting an opposing thumb above.
+    if normal[2]<.35:
+        pad=model.vertices(middle);top=pad[pad[:,2]>pad[:,2].max()-.001].mean(0);rails=[]
+        for g in model.object_geoms:
+            size=model.m.geom_size[g]
+            if model.m.geom_type[g]!=6 or max(size[:2])<.06 or size[2]>.015:continue
+            V=model.R@model.d.geom_xmat[g].reshape(3,3);center=model.R@model.d.geom_xpos[g]+model.t
+            if abs(V[2,2])<.95:continue
+            local=V.T@(top-center);long=int(np.argmax(size[:2]));short=1-long
+            local[long]=np.clip(local[long],-size[long]+.035,size[long]-.035);local[short]=np.clip(local[short],-.5*size[short],.5*size[short]);local[2]=-size[2]-.00035
+            target=center+V@local;rails.append((np.linalg.norm(target-top),g,target,V[:,2],V[:,long]))
+        assert rails,'No reachable horizontal rail hypothesis'
+        distance,component,target,normal,tangent=min(rails,key=lambda z:z[0]);w=np.array([target,target+.00035*normal]);verts=model.vertices(component);maximum_wrist_shift=.065
+        load_face_revision=dict(original_nearest_pair=hit['pair'],selected_component=model.m.geom(component).name,desired_middle_contact=target.tolist(),desired_hand_to_object_normal=normal.tolist(),pad_displacement_m=float(distance),reason='Replace a horizontal corner-post normal with support beneath a nearby horizontal rim; this is a new geometric hypothesis, not native acceptance.')
     opposite=w[1]+normal*((verts@normal).max()-w[1]@normal+.00035)
     body=model.m.body(side+'_wrist_yaw_link').id;W=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3)
     # A loaded hook can be held by a counterintuitive opening motor command.
@@ -49,18 +66,18 @@ def fit(model,q,obj,names,side):
     def residual(v):
         _,mg,mp,mn,tg,g,tp,tn,depth,sd,p,r=sample(v)
         me=mp[0]-w[0];me-=.9*tangent*(me@tangent);te=tp[0]-opposite;te-=.9*tangent*(te@tangent)
-        return np.r_[1000*me,700*te,1800*(mg-.00035),1800*(tg-.00035),2.*(mn-normal),2.*(tn+normal),5000*max(0.,depth-.0001),5000*max(0.,sd-.0001),10*(p-W),2*r,4000*max(0.,np.linalg.norm(p-W)-.022),100*max(0.,np.linalg.norm(r)-.65),.01*(v-prior)]
+        return np.r_[1000*me,700*te,1800*(mg-.00035),1800*(tg-.00035),2.*(mn-normal),2.*(tn+normal),5000*max(0.,depth-.0001),5000*max(0.,sd-.0001),10*(p-W),2*r,4000*max(0.,np.linalg.norm(p-W)-maximum_wrist_shift),100*max(0.,np.linalg.norm(r)-.65),.01*(v-prior)]
     starts=[prior.copy() for _ in range(3)]
     for v,delta in zip(starts,[0.,-.35,.35]):
         for j,index in enumerate(selected):
             if names[index].endswith('wrist_yaw_joint'):v[j]+=delta
     fits=[least_squares(residual,np.clip(v,bounds[:,0]+1e-7,bounds[:,1]-1e-7),bounds=(bounds[:,0],bounds[:,1]),max_nfev=120,diff_step=1e-4,ftol=1e-8,xtol=1e-8,gtol=1e-8) for v in starts]
     best=min(fits,key=lambda f:np.linalg.norm(residual(f.x)));probe,mg,mp,mn,tg,g,tp,tn,depth,sd,p,r=sample(best.x)
-    valid=bool(abs(mg)<.002 and abs(tg)<.002 and mn@tn<-.5 and depth<.00075 and sd<.001 and np.linalg.norm(p-W)<.0225 and np.linalg.norm(r)<.66)
+    valid=bool(abs(mg)<.002 and abs(tg)<.002 and mn@tn<-.5 and depth<.00075 and sd<.001 and np.linalg.norm(p-W)<maximum_wrist_shift+.0005 and np.linalg.norm(r)<.66)
     force_terms=[]
     for digit,geom,points,n in [('thumb',g,tp,tn)]:
         ids=[j for j,name in enumerate(names[29:]) if name.startswith(side+'_hand_'+digit+'_')];dofs=np.array([model.m.jnt_dofadr[model.m.joint(names[29+j]).id] for j in ids]);P,A=np.zeros((2,3,model.m.nv));mj.mj_jac(model.m,model.d,P,A,model.R.T@(points[0]-model.t),int(model.m.geom_bodyid[geom]));gradient=-n@model.R@P[:,dofs];force_terms.append((np.array(ids),gradient))
-    evidence=dict(valid=valid,side=side,middle_gap_m=mg,thumb_gap_m=tg,opposing_normal_dot=float(mn@tn),object_depth_m=depth,hand_self_depth_m=sd,wrist_shift_m=(p-W).tolist(),wrist_rotation_rad=r.tolist(),evaluations=sum(f.nfev for f in fits))
+    evidence=dict(valid=valid,side=side,middle_gap_m=mg,thumb_gap_m=tg,opposing_normal_dot=float(mn@tn),object_depth_m=depth,hand_self_depth_m=sd,wrist_shift_m=(p-W).tolist(),wrist_rotation_rad=r.tolist(),load_bearing_face_revision=load_face_revision,evaluations=sum(f.nfev for f in fits))
     return probe,force_terms,evidence
 
 
