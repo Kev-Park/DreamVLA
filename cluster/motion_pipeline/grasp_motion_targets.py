@@ -94,8 +94,17 @@ def main():
     rest=np.median(objects[:min(15,len(objects)),:3],axis=0)
     moving=np.flatnonzero(np.linalg.norm(objects[:,:3]-rest,axis=1)>.008)
     if len(moving):start=min(start,int(moving[0]))
-    apertures={};opening_audits={};grip_offsets={};per_hand_held={};approach_directions={}
+    apertures={};opening_audits={};grip_offsets={};per_hand_held={};approach_directions={};observed_paths={}
     for side in clip['active_hands']:
+        if report.get('observed_acquisition_path'):
+            from .observed_acquisition_path import plan
+            path,cols,evidence=plan(held_object,names,side,report['observed_acquisition_path'])
+            observed_paths[side]=(path,cols,evidence)
+            aperture=held[36:].copy();aperture[cols]=path[0,6:]
+            probe=held.copy();probe[:3]+=path[0,:3];probe[36:]=aperture
+            apertures[side]=aperture;per_hand_held[side]=probe;grip_offsets[side]=path[0,:3].tolist();approach_directions[side]=None
+            opening_audits[side]=dict(method='Observed OPEN initialization; full prefix was not qualified',source_full_acquisition_screen_failed=report['source_full_acquisition_screen_failed'],path=evidence)
+            continue
         model.pose(held,held_object,names,collisions=False);b=model.m.body(side+'_wrist_yaw_link').id
         outward=model.R@(model.d.xpos[b]-model.d.xipos[model.obj]);outward/=np.linalg.norm(outward)
         # Find a clear open insertion pose separately from the closed grip.
@@ -131,6 +140,8 @@ def main():
     from .grasp_configuration_path import plan as plan_acquisition,sample as sample_acquisition,path_scale,path_fingers,path_rotations
     acquisition={}
     for side in clip['active_hands']:
+        if side in observed_paths:
+            acquisition[side]=observed_paths[side];continue
         try:path,cols,evidence=plan_acquisition(model,held,held_object,names,side,apertures[side],np.array(grip_offsets[side]))
         except ValueError as error:
             import subprocess
@@ -189,14 +200,14 @@ def main():
         closing=smooth((clock-clock[arrival])/duration)
         progress=np.clip((clock-clock[arrival])/duration,0.,1.)
         acquisition_path,acquisition_cols,acquisition_evidence=acquisition[side]
-        acquisition_samples=sample_acquisition(acquisition_path,progress,path_scale(acquisition_evidence))
+        acquisition_samples=sample_acquisition(acquisition_path,progress,path_scale(acquisition_evidence),acquisition_evidence)
         acquisition_offset=np.einsum('nij,nj->ni',objectR,acquisition_samples[:,:3]@O)
+        acquisition_rotation=path_rotations(acquisition_samples,acquisition_evidence,objectR,O)
         model.pose(Q[0],objects[0],names,collisions=False);p0=model.R@model.d.xpos[b]+model.t;B0=model.R@model.d.xmat[b].reshape(3,3)
         position=rawp+(1-alpha[:,None])*(p0-rawp[0])+alpha[:,None]*(goal[arrival]+pregrasp_offset[arrival]-rawp[arrival])
-        correction=Slerp([0.,1.],Rotation.from_matrix(np.array([B0@rawB[0].T,orient[arrival]@rawB[arrival].T])))
+        correction=Slerp([0.,1.],Rotation.from_matrix(np.array([B0@rawB[0].T,acquisition_rotation[arrival]@orient[arrival]@rawB[arrival].T])))
         rotation=correction(alpha).as_matrix()@rawB;position[arrival:end+1]=goal[arrival:end+1]+(1-closing[arrival:end+1,None])*pregrasp_offset[arrival:end+1];rotation[arrival:end+1]=orient[arrival:end+1]
         position[arrival:start+1]=goal[arrival:start+1]+acquisition_offset[arrival:start+1]
-        acquisition_rotation=path_rotations(acquisition_samples,acquisition_evidence,objectR,O)
         rotation[arrival:start+1]=acquisition_rotation[arrival:start+1]@orient[arrival:start+1]
         if end<len(Q)-1:
             finish=returned if release else len(Q)-1
@@ -216,7 +227,7 @@ def main():
             adjustment=Slerp([0.,1.],Rotation.from_matrix(np.array([np.eye(3),neutral_B@endpointB.T])))(u).as_matrix()
             rotation[depart:]=adjustment@routeB
             position[finish:]=neutral_p;rotation[finish:]=neutral_B
-            reverse=sample_acquisition(acquisition_path,1-np.clip((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9),0.,1.),path_scale(acquisition_evidence))
+            reverse=sample_acquisition(acquisition_path,1-np.clip((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9),0.,1.),path_scale(acquisition_evidence),acquisition_evidence)
             reverse_offset=np.einsum('nij,nj->ni',objectR,reverse[:,:3]@O)
             position[opening_start:departure]=goal[opening_start:departure]+reverse_offset[opening_start:departure]
             reverse_rotation=path_rotations(reverse,acquisition_evidence,objectR,O)
@@ -231,17 +242,23 @@ def main():
         opening=smooth(clock/max(begin,.1));closing=smooth((clock-begin)/duration)
         physical[:,cols]=(1-opening[:,None])*Q[0,36+np.array(cols)]+opening[:,None]*opened
         physical[:,cols]=(1-closing[:,None])*physical[:,cols]+closing[:,None]*finger_physical[cols]
-        physical[arrival:start+1,cols]=path_fingers(sample_acquisition(acquisition[side][0],np.clip((clock[arrival:start+1]-clock[arrival])/duration,0.,1.),path_scale(acquisition[side][2])),acquisition[side][2])
+        physical[arrival:start+1,cols]=path_fingers(sample_acquisition(acquisition[side][0],np.clip((clock[arrival:start+1]-clock[arrival])/duration,0.,1.),path_scale(acquisition[side][2]),acquisition[side][2]),acquisition[side][2])
         if end<len(Q)-1:
             u=smooth((clock[end:]-clock[end])/max(clock[-1]-clock[end],1e-9));physical[end:,cols]=(1-u[:,None])*finger_physical[cols]+u[:,None]*Q[-1,36+np.array(cols)]
         if release:
             u=smooth((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9))
             physical[opening_start:,cols]=(1-u[opening_start:,None])*finger_physical[cols]+u[opening_start:,None]*opened
-            physical[opening_start:departure+1,cols]=path_fingers(sample_acquisition(acquisition[side][0],1-np.clip((clock[opening_start:departure+1]-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9),0.,1.),path_scale(acquisition[side][2])),acquisition[side][2])
+            physical[opening_start:departure+1,cols]=path_fingers(sample_acquisition(acquisition[side][0],1-np.clip((clock[opening_start:departure+1]-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9),0.,1.),path_scale(acquisition[side][2]),acquisition[side][2]),acquisition[side][2])
         command[:,cols]=physical[:,cols]+closing[:,None]*(finger_command[cols]-finger_physical[cols])
         if release:
             release_strength=smooth((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9))
             command[:,cols]-=release_strength[:,None]*closing[:,None]*(finger_command[cols]-finger_physical[cols])
+        if side in observed_paths:
+            from .observed_acquisition_path import motor
+            evidence=acquisition[side][2]
+            command[arrival:start+1,cols]=motor(evidence,np.clip((clock[arrival:start+1]-clock[arrival])/duration,0.,1.))
+            if release:
+                command[opening_start:departure+1,cols]=motor(evidence,1-np.clip((clock[opening_start:departure+1]-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9),0.,1.))
     projection={}
     for side in clip['active_hands']:
         reachable,projection[side]=project_workspace(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,arrival,direction=approach_directions[side])
@@ -263,6 +280,7 @@ def main():
     metadata['wrist_offset_application']='Pregrasp insertion fades to zero during closure, reverses during supported opening, and joins a cleared withdrawal. Original object-relative closed grip is preserved.'
     metadata['supported_release_tail_extension']=extension
     metadata['acquisition_configuration_paths']={side:v[2] for side,v in acquisition.items()}
+    if observed_paths:metadata['source_full_acquisition_screen_failed']=report['source_full_acquisition_screen_failed']
     (a.output/'targets.json').write_text(json.dumps(metadata,indent=2));refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
     for c in new['clips']:
         if extension and c['clip']==clip['clip']:

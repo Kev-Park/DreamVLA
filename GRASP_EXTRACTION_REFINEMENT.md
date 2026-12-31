@@ -838,3 +838,38 @@ Bound exterior/upward proposal travel using the actual hand geometry, rather
 than assuming a fixed small Cartesian box fits every embodiment. Keep lower
 bounds and later full-scene checks so a route cannot quietly pass under a floor-
 supported object. Record searched bounds, failed frontiers and uncertainty.
+
+### Reuse an observed acquisition as a proposal, without inheriting its failures
+
+`observed_acquisition_proposal` can export an independently screened, loaded
+physical pose together with its preceding OPEN wrist/finger/command history.
+The selected loaded pose must satisfy the existing local geometry, native
+separation, nearby-object and required-hand contact checks. The whole prefix may
+still have failed: retain that failure and its complete metrics explicitly.
+This proposal is not the stricter acquired-grip certificate and cannot unlock
+training, establish collision-free acquisition, or promote a reference.
+
+Transfer only wrist poses expressed relative to the measured object, physical
+finger positions and applied motor history. Require identical object geometry
+for this direct path transfer; never copy the donor's elevated root/body/stance.
+Fit those targets into the independently grounded task reference with its fixed
+scene, object trajectory and source clock. Use a smooth time parameterization
+with zero endpoint velocity/acceleration and enough duration for the native hand
+rate. Preserve physical poses separately from motor commands, including during
+opening. A reversed acquisition is merely a release proposal: support, finger
+disengagement and collisions must be checked again.
+
+Compare the resulting full motion with its parent and the source, audit the
+complete geometry and continuity, and run a fresh free-object native pickup.
+An isolated hold, a selected safe frame, or the transfer itself inherits no
+complete-task pass. The ordinary all-six training gate remains unchanged.
+
+### Keep contact measurements distinguishable
+
+PhysX contact-stage separations and post-step geometric overlaps can differ.
+Retain both with sample clocks, link/object transforms, collision asset hashes
+and exported cooked convex hulls. Analytic primitive controls and independent
+geometry checks help attribute discrepancies; a no-hit scene query is not a
+clearance measurement. A shadow audit does not change acceptance thresholds.
+Do not silently replace a failed contact-stage gate with the more favorable
+measurement or describe an unresolved discrepancy as a confirmed SDK bug.

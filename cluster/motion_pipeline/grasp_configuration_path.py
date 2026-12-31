@@ -82,8 +82,11 @@ def connect(start,goal,valid,low,high,scale,seed=301230,budget=1800):
     raise AcquisitionPlanningFailure(f'No clear bounded acquisition path after {budget} RRT iterations and {checks} checks; tree sizes {evidence["tree_sizes"]}',evidence)
 
 
-def sample(path,progress,scale=None):
+def sample(path,progress,scale=None,evidence=None):
     """C2 stops at checked segment ends; no unchecked corner smoothing."""
+    if evidence and 'observed_progress_knots' in evidence:
+        from .observed_acquisition_path import interpolate
+        return interpolate(evidence['observed_progress_knots'],path,progress)
     # Constant normalized arc speed would still kink at a corner. Separate
     # quintic segments have zero first/second derivatives at every endpoint.
     scale=np.r_[np.full(min(3,path.shape[1]),.06),np.full(max(0,path.shape[1]-3),.6)] if scale is None else np.asarray(scale)
