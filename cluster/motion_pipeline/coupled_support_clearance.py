@@ -216,7 +216,9 @@ def main(problem_type=Problem):
  source=a.seed_worker/'states'/(name+'_candidate.npz')
  with np.load(source) as z:
   np.testing.assert_array_equal(clock,z['time']);np.testing.assert_array_equal(objects,z['object_pose_wxyz']);seed=z['qpos'].copy()
- calibration=seed_report['calibration'];meta=dict(clip,kinematic_calibration=calibration)
+ calibration=seed_report.get('calibration',clip.get('kinematic_calibration'))
+ assert calibration and digest(calibration['path'])==calibration['sha256'],'Native kinematic calibration must remain bound to the recorded seed'
+ meta=dict(clip,kinematic_calibration=calibration)
  if seed_report.get('unresolved_immutable_contacts'):
   meta['constraint_hierarchy_failure']=dict(source_report=str((a.seed_worker/'report.json').resolve()),source_report_sha256=digest(a.seed_worker/'report.json'),contacts=seed_report['unresolved_immutable_contacts'])
  failed_reach=seed_report.get('coherent_root_placement',{}).get('arm_only_evidence',{})

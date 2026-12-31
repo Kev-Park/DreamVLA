@@ -89,7 +89,7 @@ def main():
         np.savez(target,**data)
         v.update(c,reference_sha256=digest(target),supported_grasp_fit=evidence,local_repair_dofs=names[:29])
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(outrefs.resolve());(a.output/'bundle.json').write_text(json.dumps(b,indent=2));(states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,policy_evaluated=False),indent=2))
-    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,executable=False,method=__doc__,finished=time.time(),supported_grasp_fit=evidence,history=history,unresolved_immutable_contacts=problem.immutable_contacts,clips=[dict(clip=name,metrics=metrics)]),indent=2));print('SUPPORTED_GRASP_FIT',name,evidence['maximum_root_trajectory_change_m'],metrics['candidate']['collision_240hz']['maximum_depth_m'],flush=True)
+    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,executable=False,method=__doc__,finished=time.time(),calibration=c['kinematic_calibration'],supported_grasp_fit=evidence,history=history,unresolved_immutable_contacts=problem.immutable_contacts,clips=[dict(clip=name,metrics=metrics)]),indent=2));print('SUPPORTED_GRASP_FIT',name,evidence['maximum_root_trajectory_change_m'],metrics['candidate']['collision_240hz']['maximum_depth_m'],flush=True)
 
 
 if __name__=='__main__':main()
