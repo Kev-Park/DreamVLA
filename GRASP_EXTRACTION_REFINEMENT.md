@@ -102,6 +102,15 @@ target reachability.
    Reject body/room failures in the isolated pose as body seeds. An independently
    measured safe native hand/object grip can remain a labelled grip hypothesis;
    its new task body pose still needs full retargeting, support and clearance.
+
+   Validate that isolated arm registration realizes the intended hand frames
+   more accurately than the available contact margin. Millimeters of wrist IK
+   error or degrees of orientation error can invalidate a submillimeter grip
+   proposal even when a broad reachability check passes. Use arm redundancy
+   first, then explicitly bounded waist/root redundancy for an isolated hand
+   fixture if needed. Record its displacement and never transplant that fixture
+   placement or infer grounding from it. Full task retargeting must independently
+   preserve its scene, foot support, motion continuity and source fidelity.
    This distinction never transfers acceptance to the complete trajectory.
 
 ## Fit the motion with minimal changes

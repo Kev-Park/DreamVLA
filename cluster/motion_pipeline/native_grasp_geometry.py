@@ -19,10 +19,11 @@ class GeometryPlanner:
         return any(name.startswith(side+'_hand_') or name in [side+'_wrist_yaw_link',side+'_rubber_hand'] for side in ['left','right'])
 
     def refit_isolated_wrists(self,model,q,obj,goals):
-        """Use waist redundancy only after isolated arm IK misses its targets.
+        """Resolve isolated wrist registration after arm-only IK misses.
 
-        Root/legs stay fixed and the realized body joints are prescribed in the
-        isolated native fixture. This is not a supported task/body-pose approval.
+        Add waist and at most six centimeters of root translation; leg joints
+        stay fixed. This isolated fixture placement is not grounded task/body
+        approval and must never be transferred as a whole-body motion.
         """
         selected=[j for j,n in enumerate(self.names[:29]) if n.startswith('waist_') or (any(n.startswith(side+'_') for side in goals) and any(k in n for k in ['shoulder','elbow','wrist']))]
         cols=7+np.array(selected);joints=np.array([model.m.joint(self.names[j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints];lo,hi=model.m.jnt_range[joints].T;prior=q[cols].copy();root=q[:3].copy();lower=np.r_[lo,root-.06];upper=np.r_[hi,root+.06];anchor=np.r_[prior,root]
