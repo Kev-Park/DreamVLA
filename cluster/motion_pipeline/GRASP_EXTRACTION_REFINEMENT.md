@@ -1,4 +1,8 @@
-# Video-conditioned physical grasp refinement
+# Video-conditioned physical grasp refinement: implementation supplement
+
+The [root method document](../../GRASP_EXTRACTION_REFINEMENT.md) is the general
+reconstruction contract; this supplement records implementation and diagnostic
+details.
 
 This is the task-agnostic procedure for turning a reconstructed human/object
 interaction into a robot reference. It is a candidate-generation procedure,
@@ -110,7 +114,14 @@ nonlinear geometry. Preserve root, legs, waist and finger drive commands.
 
 This is an oracle for offline trajectory generation. It is not installed in the
 tracker, cannot directly qualify a pickup, and must not substitute the measured
-object path for its independent reference. The tested diagnostic limits arm
+object path for its independent reference. After an initial projection-before-acquisition trial
+prevented the grip from forming, the next diagnostic preserves acquisition and
+only activates after 50 ms of bilateral hand contact with both measured and
+reference object lift above 3 cm. These are attributed synthesis settings, not
+new policy observations, rewards or success thresholds. It retains the source
+32-repeat scene layout, with most slots serving as unchanged baselines.
+
+The tested diagnostic limits arm
 correction to .18 rad, residual rate to 2 rad/s, and only acts for an object within
 5 cm of its reference; it never chases a dropped object. Its linear solve can be
 infeasible, and its geometry is only a prediction of the next native step. Keep

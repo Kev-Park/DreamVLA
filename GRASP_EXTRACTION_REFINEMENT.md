@@ -4,6 +4,9 @@ This is the task-agnostic reconstruction procedure in development. It does not
 declare the six December 2026 demonstrations executable: their training gate is
 still closed. Capture-specific results belong in the dated progress journal.
 
+Current module contracts, diagnostic limitations and implementation notes are
+recorded in [the motion-pipeline supplement](cluster/motion_pipeline/GRASP_EXTRACTION_REFINEMENT.md).
+
 ## Inputs and coordinate contract
 
 Keep the source video and timestamps, camera calibration, global scene and
@@ -788,3 +791,24 @@ placement and opening. Ranking only unsupported carry can omit the actual
 worst release finger. Keep the fixed acquisition prefix, native actuator
 limits and unchanged body/object inputs; materialize and replay any selected
 command bank result before qualification.
+
+
+## Require an acquisition witness for the grip itself
+
+A native hold initialized with curled fingers around a rim does not establish
+that those fingers can enter from outside. Inspect the actual initial physical
+hand state in the hold trace, not only its later retention. A failure to connect
+an open approach to a retained endpoint can reflect limited search, inadequate
+hand-sized workspace bounds, or an interlocked endpoint; it is not evidence that
+all grasps of the object are impossible.
+
+Prefer generating new grip proposals from a clear open hand with native finger
+actuation and a recorded insertion/closure trajectory. A supported or isolated
+acquisition fixture remains only a hypothesis generator. Preserve its complete
+approach, not just the final physical pose, and independently reacquire in the
+full scene with the freely simulated object before using it as a pickup witness.
+
+Bound exterior/upward proposal travel using the actual hand geometry, rather
+than assuming a fixed small Cartesian box fits every embodiment. Keep lower
+bounds and later full-scene checks so a route cannot quietly pass under a floor-
+supported object. Record searched bounds, failed frontiers and uncertainty.
