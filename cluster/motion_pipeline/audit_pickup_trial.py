@@ -83,6 +83,7 @@ metrics=dict(maximum_object_lift_m=float(actual[:,2].max()-actual[0,2]),referenc
  maximum_unwanted_penetration_m=max([0.]+[v['depth_m'] for v in unwanted]),
  maximum_hand_object_penetration_m=max([0.]+[v['depth_m'] for v in geometry if intended_grasp(v)]),
  geometry_worst=sorted(geometry,key=lambda v:v['depth_m'],reverse=True)[:15])
+metrics['unwanted_geometry_worst']=sorted(unwanted,key=lambda v:v['depth_m'],reverse=True)[:10]
 if 'native_contact_min_separation' in data:
  depth=np.maximum(0.,-data['native_contact_min_separation']);order=np.argsort(depth.ravel())[-8:][::-1]
  metrics['maximum_native_robot_contact_penetration_m']=float(depth.max())

@@ -29,6 +29,10 @@ def main():
     receipt=json.loads(a.checkpoint.with_suffix('.json').read_text())
     c=copy.deepcopy(receipt['reference_metadata'])
     refs=Path(json.loads(a.assets.read_text())['reference_dir'])
+    authoritative=next(v for v in json.loads((refs/'manifest.json').read_text())['clips'] if v['clip']==c['clip'])
+    np.testing.assert_equal(c['capture_inputs'],authoritative['capture_inputs'])
+    for key in ['planning_joint_adjacency','native_cooked_hand_collision']:
+        if key in authoritative:c[key]=copy.deepcopy(authoritative[key])
     model=RegisteredModel(refs,c);clock,_,objects,names=model.load()
     with np.load(a.worker/'states'/(c['clip']+'_candidate.npz')) as z:parent=z['qpos'].copy()
     with np.load(c['grasp_motion_targets']['path']) as z:parent[:,36:]=z['finger_physical_target']
