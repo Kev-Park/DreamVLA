@@ -1193,3 +1193,29 @@ process per alternative and a fresh baseline on the same physical GPU, keeping
 the actor slot and full layout fixed. Compare the unchanged physical/command
 prefix again; a fresh process is a control technique, not a substitute for
 measuring comparability or for the final materialized zero-control validation.
+
+### Conditioning redundant body motion before changing the grasp
+
+When arm-only projection cannot retain both wrist frames smoothly, allow a
+small, strongly regularized waist correction before changing the grasp patch
+or moving the robot's stance. The current proposal bounds each waist coordinate
+to 0.04 radians from its source and arm coordinates to 0.5 radians, while keeping
+the root, legs, physical fingers, motor targets, object, scene and source clock
+fixed. Preserve wrist targets at the original timestamps and measure their
+interpolated paths separately; accurate frame endpoints alone are insufficient.
+
+Test the lowest level in this hierarchy first. A substantial reduction in dense
+wrist error without worse source acceleration is a reason to run physical
+validation, not to keep escalating the search or to declare feasibility. These
+proposal stopping criteria do not change the native contact, collision, full
+pickup, placement, continuity or visual-review gates.
+
+Only after documented arm-level failures consider a bounded, coherent horizontal
+stance translation. Move the whole robot consistently, retain root height and
+orientation and the leg configuration, and keep the scene and object fixed.
+Restore task wrist targets before measured hand contact; preserve both support
+and source-camera evidence. Reject unreachable or colliding translations. A
+zero-translation solution remains preferable when it supplies the required
+conditioning. Record the hierarchy level, coordinate bounds, displacement and
+immutable channels in the candidate's provenance, and validate every exported
+candidate with a fresh complete native replay and paired visual comparisons.
