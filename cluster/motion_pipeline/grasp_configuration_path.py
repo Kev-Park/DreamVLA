@@ -239,7 +239,13 @@ def plan(model,held,obj,names,side,opened,offset):
             print('ACQUISITION_ENDPOINT_DIAGNOSTIC',json.dumps(dict(side=side,escape=escape,goal_coordinate_probes=probes)),flush=True)
             try:path,evidence=connect(start,goal,valid,lo,hi,scale,seed=301231)
             except AcquisitionPlanningFailure as error:
-                error.evidence.update(failed_contact_escape=escape,goal_coordinate_probes=probes,side=side,finger_start_column=finger_start,sampling_scale=scale.tolist());raise
+                left=np.array(error.evidence['start_frontier_path']);right=np.array(error.evidence['goal_frontier_path'])
+                bridge,bridge_report=contact_escape(left[-1],right[-1],valid,clearance,lo,hi,scale)
+                if bridge is not None:
+                    path=np.vstack([left[:-1],bridge,right[-2::-1]])
+                    evidence=dict(method='Sparse-contact RRT with constrained nearest-frontier bridge',rrt=error.evidence,bridge=bridge_report)
+                else:
+                    error.evidence.update(failed_contact_escape=escape,failed_frontier_bridge=bridge_report,goal_coordinate_probes=probes,side=side,finger_start_column=finger_start,sampling_scale=scale.tolist());raise
             evidence['failed_contact_escape']=escape
         else:evidence=escape
     dense=sample(path,np.linspace(0.,1.,1001),scale);assert all(valid(v) for v in dense)
