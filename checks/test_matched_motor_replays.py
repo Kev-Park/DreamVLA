@@ -14,3 +14,11 @@ def test_only_selected_slot_changes_and_baseline_brackets_remain_exact():
     for slot in range(32):
         if slot!=1:assert rows[0][slot]==rows[1][slot]==rows[2][slot]
     assert 'finger_reference_variants' not in baseline
+
+
+def test_single_fresh_proposal_retains_other_physical_slots():
+    baseline=dict(label='source',parameters=[0.]*8,playback_rate=1.,ramp=False)
+    p=copy.deepcopy(baseline);p['finger_reference_variants']={'clip06':dict(path='x',sha256='changed')}
+    rows=matched_schedule(baseline,1,[p],[0],32,'clip06','original')
+    assert len(rows)==1 and rows[0][1]['finger_reference_variants']['clip06']['sha256']=='changed'
+    assert all(not v.get('finger_reference_variants') for i,v in enumerate(rows[0]) if i!=1)

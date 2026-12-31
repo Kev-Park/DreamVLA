@@ -1188,3 +1188,8 @@ separately for later materialization. Compare commanded and physical prefixes
 before the first intervention, and report repeated-control divergence. Matching
 a slot reduces one confound but does not prove deterministic replay, robust
 grasping or a causal improvement when the pre-intervention states diverge.
+If resets retain history-dependent contact outcomes, use one fresh simulator
+process per alternative and a fresh baseline on the same physical GPU, keeping
+the actor slot and full layout fixed. Compare the unchanged physical/command
+prefix again; a fresh process is a control technique, not a substitute for
+measuring comparability or for the final materialized zero-control validation.

@@ -24,7 +24,7 @@ def matched_schedule(baseline,slot,bank_profiles,selected,count,clip,reference_s
         if proposal['finger_reference_variants'][clip]['sha256']==reference_sha:
             proposal=copy.deepcopy(base);proposal['label']='Matched source baseline'
         rows[slot]=proposal;schedule.append(rows)
-    assert not schedule[0][slot].get('finger_reference_variants') and not schedule[-1][slot].get('finger_reference_variants'),'Bracket with exact controls'
+    if len(schedule)>1:assert not schedule[0][slot].get('finger_reference_variants') and not schedule[-1][slot].get('finger_reference_variants'),'Bracket with exact controls'
     return schedule
 
 
@@ -32,7 +32,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['bank','probe','output']:p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True)
-    p.add_argument('--profiles',type=int,nargs='+',required=True);a=p.parse_args();assert 2<=len(a.profiles)<=6
+    p.add_argument('--profiles',type=int,nargs='+',required=True);a=p.parse_args();assert 1<=len(a.profiles)<=6
     raw=json.loads((a.probe/'report.json').read_text());assert raw['complete']
     case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data]
     trace=a.probe/a.case_data;assert digest(trace)==case['data_sha256']
@@ -60,6 +60,7 @@ def main():
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
     evidence=dict(method=__doc__,source_bank_path=str(a.bank.resolve()),source_bank_bundle_sha256=digest(a.bank/'bundle.json'),source=match,selected_bank_profiles=a.profiles,
                   first_command_changes_s=interventions,simulated_environments=count*6,recorded_environments=1,physics_layout_reference_and_actuation_unchanged=True,
+                  fresh_process_single_replay=len(schedule)==1,requires_same_device_fresh_baseline_comparison=len(schedule)==1,
                   generator_sha256=digest(Path(__file__)),generator_revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())
     (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence),indent=2))
     print('MATCHED_SLOT_REPLAYS',match,len(schedule),interventions,flush=True)
