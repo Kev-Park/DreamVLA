@@ -47,6 +47,25 @@ target reachability.
    not be forced into contact. A donor with a demonstrated carry but a failed
    body-clearance/release audit can supply a labelled grip hypothesis, never an
    approved motion or inherited task result.
+   Check what each nearest surface can actually support. For example, a nearby
+   upright in an open container is not interchangeable with the underside of its
+   rim. Select contacts using the visible interaction, accessible geometry,
+   gravity/load direction and neighboring non-contact clearance. Refresh this
+   attribution over simulated states; a nearest-feature switch can expose a
+   marginal grasp even when its average contact looks acceptable. Diagnose the
+   hand/object interface in close-ups as well as full-scene comparisons.
+
+   Counter-opening drive commands measured in one loaded/interlocked grasp do
+   not automatically transfer to a newly cleared geometry. Test the unloaded
+   acquisition dwell explicitly. Start a new grip from its desired physical
+   posture, then propose actuator preload using the contact-distance Jacobians,
+   opposing pressure and estimated object weight. Bind the actual stiffness,
+   effort limits, mass and normal directions. This approximate static force
+   allocation is a hypothesis: native acquisition and transport can reject it.
+   Independent joint motor references provide a richer offline synthesis space
+   than coupled digit closure actions; keeping them in reference data does not
+   enlarge the trained policy's action space.
+
 4. A static hold may reject a hypothesis cheaply; it cannot approve a pickup.
    Artificial-support or collider-isolation fixtures must remain labelled and
    separate from the final complete-scene replay.
