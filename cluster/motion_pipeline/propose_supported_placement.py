@@ -133,24 +133,41 @@ def main():
         starts=[('attributed_stance_seed',guess)]
     fits=[];attempts=[]
     for label,guess in starts:
-        attempt=least_squares(residual,np.clip(guess,lower,upper),jac=lambda v:residual(v,True),
-                              bounds=(lower,upper),max_nfev=200,ftol=1e-9,xtol=1e-9,gtol=1e-9)
+        point=np.clip(guess,lower,upper);discovery=[]
+        for sweep in range(8):
+            attempt=least_squares(residual,point,jac=lambda v:residual(v,True),
+                                  bounds=(lower,upper),max_nfev=200,ftol=1e-9,xtol=1e-9,gtol=1e-9)
+            point=attempt.x;added=set();maximum=0.
+            for slot,i in enumerate(selected):
+                row=state[i].copy();row[P.indices]=point[shared+slot*k:shared+(slot+1)*k];row[:2]+=point[:2]
+                model.pose(row,objects[i],names)
+                for contact in model.d.contact:
+                    ga,gb=int(contact.geom1),int(contact.geom2)
+                    if contact.dist>=-1e-6 or not P.pair_controllable(ga,gb,i):continue
+                    maximum=max(maximum,float(-contact.dist))
+                    if (ga,gb) not in pairs:added.add((ga,gb))
+            discovery.append(dict(sweep=sweep,new_pairs=len(added),maximum_sampled_body_collision_m=maximum))
+            print('STANCE_DISCOVERY',label,sweep,len(added),maximum,flush=True)
+            if not added:break
+            pairs=sorted(set(pairs)|added)
         score=float(np.linalg.norm(residual(attempt.x)));fits.append((score,attempt))
         attempts.append(dict(label=label,initial_offset_world_xy_m=guess[:2].tolist(),residual_norm=score,
-                             status=int(attempt.status),evaluations=attempt.nfev))
+                             status=int(attempt.status),evaluations=attempt.nfev,full_scene_discovery=discovery))
         print('STANCE_BASIN',label,guess[:2].tolist(),score,flush=True)
         if score<.1:break
-    _,fit=min(fits,key=lambda item:item[0])
+    # Every basin is ranked against the final discovered pair set, including
+    # constraints discovered after an earlier basin had finished.
+    _,fit=min(fits,key=lambda item:float(np.linalg.norm(residual(item[1].x))))
     # Attribute remaining residuals before deciding whether a stance is useful.
     sample_checks=[]
     for slot,i in enumerate(selected):
         row=state[i].copy();row[P.indices]=fit.x[shared+slot*k:shared+(slot+1)*k]
         row[:2]+=fit.x[:2];model.pose(row,objects[i],names)
         gaps=[]
-        for ga,gb in pairs:
-            if P.pair_controllable(ga,gb,i):
-                gap=mj.mj_geomDistance(model.m,model.d,ga,gb,.35,None)
-                if gap<0:gaps.append(dict(depth_m=-float(gap),geoms=[model.m.geom(g).name for g in [ga,gb]]))
+        for contact in model.d.contact:
+            ga,gb=int(contact.geom1),int(contact.geom2)
+            if contact.dist<0 and P.pair_controllable(ga,gb,i):
+                gaps.append(dict(depth_m=-float(contact.dist),geoms=[model.m.geom(g).name for g in [ga,gb]]))
         task=[]
         for body,(position,basis) in targets[slot].items():
             if body in P.anchor:
@@ -173,6 +190,8 @@ def main():
                   after_residual_norm=float(np.linalg.norm(residual(fit.x))),
                   sample_residual_maximum=float(abs(residual(fit.x)).max()),
                   sample_checks=sample_checks,
+                  sampled_body_collision_maximum_m=max((hit['depth_m'] for s in sample_checks for hit in s['worst_contacts']),default=0.),
+                  sampled_collision_scope='Independent full scene query, body-controllable pairs only; hand/finger and dense inter-frame checks remain mandatory downstream',
                   references_exported=False,accepted=False,training_gate_passed=False)
     a.output.write_text(json.dumps(evidence,indent=2))
     print('STANCE_PROPOSAL',c['clip'],evidence['initial_root_translation_world_m'],
