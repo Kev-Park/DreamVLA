@@ -9,7 +9,7 @@ from pathlib import Path
 from .reference_diagnostics import digest
 
 
-def main():
+def main(mode='finger'):
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['probe','output']:p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
@@ -28,11 +28,13 @@ def main():
     clips=[c['clip'] for c in manifest['clips']];assert len(clips)==6
     eid=case['env_id'];slot=eid//6
     assert clips[eid%6]==a.clip
-    settings.update(finger_contact_projection_env_ids=[eid],record_env_ids=[eid],matched_slot_source=dict(env_id=eid,clip=a.clip,profile_slot=slot,source_report_sha256=digest(report),source_case_sha256=case['data_sha256']))
+    assert mode in ['finger','body_velocity']
+    settings.update(record_env_ids=[eid],matched_slot_source=dict(env_id=eid,clip=a.clip,profile_slot=slot,source_report_sha256=digest(report),source_case_sha256=case['data_sha256']))
+    settings['finger_contact_projection_env_ids' if mode=='finger' else 'body_velocity_target_env_ids']=[eid]
     b.pop('full_pickup_validation',None)
     a.output.mkdir(parents=True,exist_ok=False)
     (a.output/'bundle.json').write_text(json.dumps(b,indent=2))
-    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,selected_environment_id=eid,source_report_sha256=digest(report),source_case=copy.deepcopy(case),source_assets_sha256=digest(assets),required_next_step='Freeze motor trace; audit continuity and render parent/candidate; replay the fixed reference with zero diagnostic controls'),indent=2))
+    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,diagnostic_mode=mode,selected_environment_id=eid,source_report_sha256=digest(report),source_case=copy.deepcopy(case),source_assets_sha256=digest(assets),required_next_step='No diagnostic result qualifies training. Investigate measurements, preserve source and require unchanged-protocol replay.'),indent=2))
 
 
 if __name__=='__main__':main()

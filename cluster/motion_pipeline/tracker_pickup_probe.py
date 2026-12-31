@@ -172,6 +172,11 @@ try:
    body_feedback=BodyFeedback(env,robot,manifest,doc,profiles,assignment,body_names,body)
    r['diagnostic_body_feedback']=dict(method='Offline bounded object-correlated arm corrections; never a fixed-reference feasibility witness. Materialize commands and replay without feedback.',maximum_joint_offset_rad=.18,maximum_feedback_position_error_m=.05,maximum_feedback_rotation_error_rad=.2,training_control_unchanged=True)
   finger_feedback=None
+  velocity_target_ids=settings.get('body_velocity_target_env_ids',[])
+  if velocity_target_ids:
+   assert not finger_feedback and not body_feedback and not body_constraint and not settings.get('finger_contact_projection_env_ids')
+   assert rounds==1 and all(type(i) is int and 0<=i<nenv for i in velocity_target_ids)
+   r['diagnostic_body_velocity_target']=dict(scope='Replay-servo diagnostic only; cannot qualify a training reference',selected_environment_ids=velocity_target_ids,method='Set body drive velocity targets to the same prescribed body velocities already written to articulation state. Native gains, limits, finger commands, free object and scene unchanged.')
   if settings.get('finger_contact_projection_env_ids'):
    assert rounds==1 and finger_bank is None and body_feedback is None and not body_constraint
    assert all(v['parameters']==[0.]*8 and v['playback_rate']==1. and not v['diagnostic_preload_scale'] and not v['velocity_lead_s'] and not v['finger_reference_advance_frames'] for v in profiles)
@@ -262,6 +267,9 @@ try:
    robot.write_root_pose_to_sim(pose);robot.write_root_velocity_to_sim(torch.cat([linear,angular],dim=-1))
    robot.write_joint_state_to_sim(body_target,body_velocity,joint_ids=body)
    robot.set_joint_position_target(body_target,joint_ids=body);robot.set_joint_position_target(target,joint_ids=fingers)
+   if velocity_target_ids:
+    drive_velocity=torch.zeros_like(body_velocity);drive_velocity[velocity_target_ids]=body_velocity[velocity_target_ids]
+    robot.set_joint_velocity_target(drive_velocity,joint_ids=body)
    env.scene.write_data_to_sim()
    # Directly written articulation coordinates must reach link/shape FK before
    # collision solving. This advances no time and writes no object/finger pose.

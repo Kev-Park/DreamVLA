@@ -41,6 +41,9 @@ for i,c in enumerate(manifest['clips']):
   if receipt.get('diagnostic_finger_feedback'):
    out['cases'][-1]['review_note']='Offline measured-contact finger motor synthesis; not a fixed-reference feasibility witness. Freeze commands and revalidate without feedback.'
    out['cases'][-1]['diagnostic_finger_feedback']=receipt['diagnostic_finger_feedback']
+  if receipt.get('diagnostic_body_velocity_target'):
+   out['cases'][-1]['review_note']='Replay-servo body velocity-target diagnostic only; cannot qualify a training reference.'
+   out['cases'][-1]['diagnostic_body_velocity_target']=receipt['diagnostic_body_velocity_target']
   if receipt.get('prescribed_body_constraint_diagnostic'):
    out['cases'][-1]['review_note']='Body-constraint diagnostic; dynamic fingers/free object. Not qualified for training or free-body execution.'
    out['cases'][-1]['body_constraint_diagnostic']=receipt['prescribed_body_constraint_diagnostic']
