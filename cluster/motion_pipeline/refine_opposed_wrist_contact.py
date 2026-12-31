@@ -75,6 +75,22 @@ def fit(model,q,obj,names,side,support_surface='middle'):
     for v,delta in zip(starts,[0.,-.35,.35]):
         for j,index in enumerate(selected):
             if names[index].endswith('wrist_yaw_joint'):v[j]+=delta
+    if support_surface=='palm':
+        # A local fit starting above a solid rim cannot cross it to discover an
+        # under-rim support pose. Seed complete, geometry-derived wrist frames
+        # on the other side first; the final contact/clearance fit remains the
+        # same. This is a static grasp hypothesis, not an insertion trajectory.
+        arm=np.flatnonzero(~fingers);arm_cols=cols[arm];arm_dofs=model.m.jnt_dofadr[joints[arm]]
+        def wrist_ik(value,position,basis):
+            def fun(x,jac=False):
+                probe=q.copy();probe[cols]=value;probe[arm_cols]=x;model.pose(probe,obj,names,collisions=False);p=model.R@model.d.xpos[body]+model.t;C=model.R@model.d.xmat[body].reshape(3,3)
+                if jac:
+                    J,K=np.zeros((2,3,model.m.nv));mj.mj_jacBody(model.m,model.d,J,K,body);return np.vstack([1000*model.R@J[:,arm_dofs],100*basis.T@model.R@K[:,arm_dofs],.01*np.eye(len(x))])
+                return np.r_[1000*(p-position),100*Rotation.from_matrix(basis.T@C).as_rotvec(),.01*(x-prior[arm])]
+            solution=least_squares(fun,np.clip(value[arm],bounds[arm,0]+1e-7,bounds[arm,1]-1e-7),jac=lambda x:fun(x,True),bounds=(bounds[arm,0],bounds[arm,1]),max_nfev=80,ftol=1e-9,xtol=1e-9,gtol=1e-9);out=value.copy();out[arm]=solution.x;fun(solution.x);return out
+        for axis in ['y','z']:
+            for angle in [-np.pi/2,np.pi/2]:
+                basis=B@Rotation.from_euler(axis,angle).as_matrix();value=wrist_ik(prior.copy(),W,basis);points=model.vertices(middle);top=points[points@normal>(points@normal).max()-.001].mean(0);position=model.R@model.d.xpos[body]+model.t+w[0]-top;starts.append(wrist_ik(value,position,basis))
     fits=[least_squares(residual,np.clip(v,bounds[:,0]+1e-7,bounds[:,1]-1e-7),bounds=(bounds[:,0],bounds[:,1]),max_nfev=120,diff_step=1e-4,ftol=1e-8,xtol=1e-8,gtol=1e-8) for v in starts]
     best=min(fits,key=lambda f:np.linalg.norm(residual(f.x)));probe,mg,mp,mn,tg,g,tp,tn,depth,sd,p,r=sample(best.x)
     minimum_post_gap=min([1.]+[float(mj.mj_geomDistance(model.m,model.d,g,h,.1,None)) for g,h in post_pairs])
