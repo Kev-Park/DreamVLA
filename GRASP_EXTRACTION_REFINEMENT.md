@@ -1237,3 +1237,23 @@ measured whole-hand-clear return point. A source trace supplies a hypothesis for
 that return, not a certificate for the changed grasp. Keep independent object
 evidence, scene, native physics and finger commands fixed while testing the
 spatial change; repeat the complete physical and visual checks afterward.
+
+### Preserve foot support rather than unnecessarily freezing leg coordinates
+
+Distinguish a failed arm/waist workspace from a poorly recovered hand target.
+Inspect the actual saturated joint bounds and wrist errors. If documented arm,
+waist and small coherent stance attempts cannot fit an otherwise useful grasp,
+a supported whole-body IK proposal may permit a small pelvis-height change and
+compensating hip/knee/ankle motion. Constrain both original foot frames in space
+instead of using identical leg angles as a proxy for planted feet. Preserve root
+XY and orientation, the independent scene/object and video clock, and the finger
+physical and motor channels. Increase deviation penalties toward torso and legs.
+
+The current experimental fallback permits 15 mm pelvis-height deviation, 0.06
+radian leg changes, 0.04 radian waist changes and 0.3 radian arm changes. It uses
+forward/backward temporal projection and fixed temporal boundaries, with a
+finite-difference check of registered foot/wrist Jacobians before fitting. These
+are proposal bounds, not evidence of dynamic balance. Report pelvis displacement,
+foot-frame error, dense support/slip and collision/continuity deltas for the full
+trajectory, followed by the same paired visual and native pickup checks. Do not
+promote a merely reachable pose or silently inherit a prior grasp certificate.
