@@ -25,7 +25,10 @@ def fit(model,q,obj,names,side):
     tangent=axes[0]-normal*(axes[0]@normal);tangent/=max(np.linalg.norm(tangent),1e-8)
     opposite=w[1]+normal*((verts@normal).max()-w[1]@normal+.00035)
     body=model.m.body(side+'_wrist_yaw_link').id;W=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3)
-    selected=[j for j,n in enumerate(names) if n.startswith(side+'_') and any(k in n for k in ['shoulder','elbow','wrist','hand'])]
+    # A loaded hook can be held by a counterintuitive opening motor command.
+    # Preserve its measured index/middle posture and drive rather than replacing
+    # that equilibrium with a guessed pressure on a new branch.
+    selected=[j for j,n in enumerate(names) if n.startswith(side+'_') and (any(k in n for k in ['shoulder','elbow','wrist']) or '_hand_thumb_' in n)]
     cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);bounds=model.m.jnt_range[joints].copy();prior=q[cols].copy()
     fingers=np.array(['_hand_' in names[j] for j in selected]);bounds[fingers]=planning_bounds(model,[names[j] for j in selected if '_hand_' in names[j]])
     bounds[:,0]=np.maximum(bounds[:,0],prior-np.where(fingers,.9,.65));bounds[:,1]=np.minimum(bounds[:,1],prior+np.where(fingers,.9,.65))
@@ -55,7 +58,7 @@ def fit(model,q,obj,names,side):
     best=min(fits,key=lambda f:np.linalg.norm(residual(f.x)));probe,mg,mp,mn,tg,g,tp,tn,depth,sd,p,r=sample(best.x)
     valid=bool(abs(mg)<.002 and abs(tg)<.002 and mn@tn<-.5 and depth<.00075 and sd<.001 and np.linalg.norm(p-W)<.0225 and np.linalg.norm(r)<.66)
     force_terms=[]
-    for digit,geom,points,n in [('middle',middle,mp,mn),('thumb',g,tp,tn)]:
+    for digit,geom,points,n in [('thumb',g,tp,tn)]:
         ids=[j for j,name in enumerate(names[29:]) if name.startswith(side+'_hand_'+digit+'_')];dofs=np.array([model.m.jnt_dofadr[model.m.joint(names[29+j]).id] for j in ids]);P,A=np.zeros((2,3,model.m.nv));mj.mj_jac(model.m,model.d,P,A,model.R.T@(points[0]-model.t),int(model.m.geom_bodyid[geom]));gradient=-n@model.R@P[:,dofs];force_terms.append((np.array(ids),gradient))
     evidence=dict(valid=valid,side=side,middle_gap_m=mg,thumb_gap_m=tg,opposing_normal_dot=float(mn@tn),object_depth_m=depth,hand_self_depth_m=sd,wrist_shift_m=(p-W).tolist(),wrist_rotation_rad=r.tolist(),evaluations=sum(f.nfev for f in fits))
     return probe,force_terms,evidence
@@ -77,9 +80,13 @@ def main():
             print('OPPOSED_WRIST_FIT',c['clip'],check,flush=True)
         pool=[copy.deepcopy(old['templates'][0])]
         if terms:
+            model.pose(q,obj,names);original_frames={}
+            for side in c['active_hands']:
+                b=model.m.body(side+'_wrist_yaw_link').id;original_frames[side]=(model.R@model.d.xpos[b]+model.t,model.R@model.d.xmat[b].reshape(3,3))
             model.pose(fitted,obj,names);frames={}
             for side in c['active_hands']:
-                b=model.m.body(side+'_wrist_yaw_link').id;frames[side]=dict(position=(model.R@model.d.xpos[b]+model.t).tolist(),rotation=(model.R@model.d.xmat[b].reshape(3,3)).tolist())
+                b=model.m.body(side+'_wrist_yaw_link').id;p=model.R@model.d.xpos[b]+model.t;B=model.R@model.d.xmat[b].reshape(3,3);prior_p,prior_B=original_frames[side];old_frame=old['templates'][0]['wrist_frames'][side]
+                frames[side]=dict(position=(np.array(old_frame['position'])+p-prior_p).tolist(),rotation=(B@prior_B.T@np.array(old_frame['rotation'])).tolist())
             for force in [5.,10.,15.,20.,25.,30.,35.]:
                 command=motor+fitted[36:]-q[36:]
                 for cols,gradient in terms:command[cols]=fitted[36+cols]+np.clip(-force*gradient,-3.,3.)/15.
