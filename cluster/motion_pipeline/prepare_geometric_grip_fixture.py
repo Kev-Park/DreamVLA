@@ -14,6 +14,7 @@ from .reference_diagnostics import RegisteredModel,digest
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--assets',type=Path,required=True);p.add_argument('--grips',type=Path,nargs='+',required=True);p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--search-motors',action='store_true',help='Run the existing fourteen-target native search around each geometric proposal; prior positive-control screen remains separate')
     a=p.parse_args();bundle=json.loads(a.assets.read_text());refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text())
     a.output.mkdir(parents=True,exist_ok=False);root=a.output/'templates';root.mkdir();selected={};evidence=[]
     for packet in a.grips:
@@ -36,11 +37,18 @@ def main():
         folder=root/c['clip'];folder.mkdir();file=oldroot/c['clip']/'templates.json'
         if c['clip'] not in selected:(folder/'templates.json').symlink_to(file.resolve());continue
         pool=json.loads(file.read_text());assert pool['source_sha256']==c['reference_sha256']
-        pool['templates']=[copy.deepcopy(pool['templates'][0]),selected[c['clip']]];(folder/'templates.json').write_text(json.dumps(pool,indent=2))
+        if a.search_motors:
+            proposal=copy.deepcopy(selected[c['clip']]);proposal['index']=0;pool['templates']=[proposal]
+        else:pool['templates']=[copy.deepcopy(pool['templates'][0]),selected[c['clip']]]
+        (folder/'templates.json').write_text(json.dumps(pool,indent=2))
     bundle['grasp_search_geometry']['template_root']=str(root.resolve())
     for key in ['grasp_search_robustness','grasp_transport_load','grasp_motor_reference_search','grasp_validate_templates_only','grasp_validate_incumbent_only']:bundle.pop(key,None)
-    bundle['grasp_proposal_validation_only']=True
-    bundle['grasp_exact_profiles']={c['clip']:[([0.]*12+[float(0 if i==0 else 1)]) if c['clip'] in selected else [0.]*13 for i in range(8)] for c in manifest['clips']}
+    if a.search_motors:
+        for key in ['grasp_proposal_validation_only','grasp_exact_profiles']:bundle.pop(key,None)
+        bundle['grasp_motor_reference_search']=True
+    else:
+        bundle['grasp_proposal_validation_only']=True
+        bundle['grasp_exact_profiles']={c['clip']:[([0.]*12+[float(0 if i==0 else 1)]) if c['clip'] in selected else [0.]*13 for i in range(8)] for c in manifest['clips']}
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2));(a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence),indent=2));print('GEOMETRIC_GRIP_FIXTURE_READY',sorted(selected),flush=True)
 
 

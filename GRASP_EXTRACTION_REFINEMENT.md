@@ -624,3 +624,36 @@ those timings. Applying its loaded correction during initial acquisition is a
 different experiment, even when the digit amplitudes are identical. Seed and
 continuation receipts must remain attributable; reconstructing commands alone
 does not guarantee repeated contact outcomes.
+
+## Coupled acquisition and release planning
+
+Validate the grasp endpoint independently of fitting convergence. Project its
+physical fingers/wrists onto explicit hand/object and hand/self clearance plus
+required-pad proximity bounds, while keeping native command bounds and the
+attributed motor-minus-physical offset. A changed endpoint is a new unqualified
+hypothesis: its donor retention result is not inherited.
+
+Check the entire coupled wrist-translation/finger interpolation. A clear open
+preshape and a clear closed grip can still sweep through a rail. Retain a clear
+direct edge; otherwise search a bounded configuration space with bidirectional
+RRT and densely checked shortcuts. Use positive clearance and native self-contact
+exclusions. Time the resulting segments with quintics that stop smoothly at
+their checked waypoints; never introduce an unchecked spline. Independently
+check the resulting dense path. Reuse its reverse for opening on confirmed
+support, then clear the source-grounded withdrawal route. This is hand/object
+geometry only; whole-body IK, foot support, full-scene clearance and native
+acquisition/transport/release are still required.
+
+Budget withdrawal time from wrist travel, wrist rotation and joint change, not
+only finger opening. Preserve a source-video-time map; any bounded stationary
+ending extension repeats the observed supported ending explicitly. Do not
+compress a long return to neutral into a few frames. Verify both final speed
+and acceleration after motor compilation or retiming, because either can change
+the physical trajectory. Never inherit the pre-compilation collision audit.
+
+Before a costly full replay, screen new grip targets under native load beside
+unchanged positive controls. Preserve physical poses separately from motor
+targets. A motor-offset search is offline reference synthesis with the same
+position drives and limits; it is not a change to policy actions or inputs.
+Retention and geometry must both hold. A static positive result, including a
+single clean repetition, remains insufficient for full-motion qualification.
