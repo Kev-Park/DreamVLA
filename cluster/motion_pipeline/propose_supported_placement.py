@@ -1,7 +1,7 @@
 """Find a coherent XY stance proposal after attributed arm/body obstruction.
 
-Keep world object/scene/grasp targets fixed. Feet translate together with the
-proposed initial stance, then remain planted. Sampled whole-body IK and exact
+Keep world object/scene/grasp targets fixed. A coherent XY initial placement
+and bounded foot spacing are proposed; feet then remain planted. Whole-body IK and exact
 geometry guide the proposal only; full trajectory and native pickup checks are
 mandatory. No motion references or qualification are exported here.
 """
@@ -48,26 +48,33 @@ def main():
     pairs=sorted(P.pairs)
     targets=[]
     for i in selected:targets.append({**P.anchor,**P.source_wrists(i,0.)})
-    seed=np.r_[0.,0.,state[np.ix_(selected,P.indices)].ravel()]
-    lower=np.r_[-.12,-.12,P.low[selected].ravel()]
-    upper=np.r_[.12,.12,P.high[selected].ravel()]
+    feet=sorted(P.anchor);assert len(feet)==2
+    shared=6  # root XY plus one XY initial support displacement per foot
+    seed=np.r_[np.zeros(shared),state[np.ix_(selected,P.indices)].ravel()]
+    lower=np.r_[np.full(shared,-.12),P.low[selected].ravel()]
+    upper=np.r_[np.full(shared,.12),P.high[selected].ravel()]
     root_basis=model.R.T[:,:2]
 
     def residual(v,jac=False):
         rows=[];offset=np.r_[v[:2],0.];total=len(v)
         for slot,i in enumerate(selected):
-            q=state[i].copy();q[P.indices]=v[2+slot*k:2+(slot+1)*k];q[:3]+=offset
+            q=state[i].copy();q[P.indices]=v[shared+slot*k:shared+(slot+1)*k];q[:3]+=offset
             model.pose(q,objects[i],names,collisions=False)
             def block(J,global_J):
                 out=np.zeros((len(J),total));out[:,:2]=global_J
-                out[:,2+slot*k:2+(slot+1)*k]=J;return out
+                out[:,shared+slot*k:shared+(slot+1)*k]=J;return out
             for body,(position,basis) in targets[slot].items():
                 planted=body in P.anchor
                 target=position+(root_basis@v[:2] if planted else 0.)
+                foot_columns=None
+                if planted:
+                    foot_columns=slice(2+2*feet.index(body),4+2*feet.index(body))
+                    target=target+root_basis@v[foot_columns]
                 if jac:
                     A,B=P.spatial(body)
-                    rows.extend([block(1000*A,np.zeros((3,2)) if planted else 1000*root_basis),
-                                 block(-100*B,np.zeros((3,2)))])
+                    position_row=block(1000*A,np.zeros((3,2)) if planted else 1000*root_basis)
+                    if planted:position_row[:,foot_columns]=-1000*root_basis
+                    rows.extend([position_row,block(-100*B,np.zeros((3,2)))])
                 else:
                     rows.extend([1000*(model.d.xpos[body]-target),
                                  100*Rotation.from_matrix(basis@model.d.xmat[body].reshape(3,3).T).as_rotvec()])
@@ -80,17 +87,18 @@ def main():
                 else:rows.append(np.array([3000*min(0.,gap-.0005)]))
             weight=np.r_[np.full(3,1.),np.full(29,.03)]
             if jac:rows.append(block(np.diag(weight),np.zeros((k,2))))
-            else:rows.append(weight*(v[2+slot*k:2+(slot+1)*k]-seed[2+slot*k:2+(slot+1)*k]))
+            else:rows.append(weight*(v[shared+slot*k:shared+(slot+1)*k]-seed[shared+slot*k:shared+(slot+1)*k]))
         if jac:
-            row=np.zeros((2,total));row[:,:2]=np.eye(2)*.1;rows.append(row)
+            row=np.zeros((shared,total));row[:,:shared]=np.eye(shared)*.1;rows.append(row)
             return np.vstack(rows)
-        rows.append(.1*v[:2]);return np.concatenate(rows)
+        rows.append(.1*v[:shared]);return np.concatenate(rows)
 
     fit=least_squares(residual,np.clip(seed,lower,upper),jac=lambda v:residual(v,True),
                       bounds=(lower,upper),max_nfev=200,ftol=1e-9,xtol=1e-9,gtol=1e-9)
     evidence=dict(complete=True,method=__doc__,source_checkpoint_sha256=checksum,
                   source_worker_report_sha256=digest(a.worker/'report.json'),
                   clip=c['clip'],sample_frames=selected,initial_root_translation_world_m=[*fit.x[:2],0.],
+                  support_displacement_world_m={model.m.body(body).name:[*fit.x[2+2*j:4+2*j],0.] for j,body in enumerate(feet)},
                   bound_per_axis_m=.12,optimizer_status=int(fit.status),evaluations=fit.nfev,
                   before_residual_norm=float(np.linalg.norm(residual(seed))),
                   after_residual_norm=float(np.linalg.norm(residual(fit.x))),
