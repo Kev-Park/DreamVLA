@@ -48,11 +48,28 @@ def opening_channels(clock,physical,motor,active,opening,departure,gain,rate_lim
     return desired,commands,compensation,dict(duration_s=float(duration),annotated_window_s=float(available),opening_complete_frame=int(opening+round(duration*30)),velocity_ramp_s=float(ramp),maximum_physical_opening_speed_rad_s=float(abs(velocity).max()),loaded_offset_removal_s=.15,open_aperture_held_until_departure=True)
 
 
-def main():
+def closure_channels(clock,physical,motor,active,begin,finish,gain):
+    """Spread acquisition over the existing pre-lift dwell, not a fast snap."""
+    desired=physical.copy();commands=motor.copy();ff=np.zeros_like(motor)
+    duration=clock[finish]-clock[begin];u=np.clip((clock[begin:finish+1]-clock[begin])/duration,0.,1.)
+    progress=smooth(u);speed=30*u**2*(1-u)**2/duration
+    delta=physical[finish,active]-physical[begin,active]
+    values=physical[begin,active]+progress[:,None]*delta
+    compensation=speed[:,None]*delta*gain[active]
+    bias=(1-progress[:,None])*(motor[begin,active]-physical[begin,active])+progress[:,None]*(motor[finish,active]-physical[finish,active])
+    take=np.ix_(np.arange(begin,finish+1),active)
+    desired[take]=values;commands[take]=values+bias+compensation;ff[take]=compensation
+    for i in [begin,finish]:desired[i]=physical[i];commands[i]=motor[i];ff[i]=0.
+    maximum=float(abs(speed[:,None]*delta).max());assert maximum<=2.6
+    return desired,commands,ff,dict(method='Quintic physical closure plus gradual source preload and existing damping compensation during the supported pre-lift dwell',duration_s=float(duration),maximum_physical_closing_speed_rad_s=maximum,all_post_closure_commands_bitwise_preserved=True)
+
+
+def main(acquisition_only=False):
     from .reference_diagnostics import RegisteredModel,digest
     from .stance_lock import audit
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['candidate','probe','output']:p.add_argument('--'+k,type=Path,required=True)
+    p.add_argument('--case-data',help='Attributed full native trial required for acquisition contact timing')
     p.add_argument('--clip',required=True);a=p.parse_args()
     b=json.loads((a.candidate/'bundle.json').read_text());refs=Path(b['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());c=next(v for v in manifest['clips'] if v['clip']==a.clip)
     raw=json.loads((a.probe/'report.json').read_text());assert raw['complete']
@@ -66,11 +83,37 @@ def main():
     g=raw['finger_gains'];kp=np.array(g['joint_stiffness']);kd=np.array(g['joint_damping'])
     for value in [kp,kd]:np.testing.assert_allclose(value,np.tile(value[0],(len(value),1)))
     assert (kp>0).all();gain=kd[0]/kp[0]
-    release=c['contact_release_evidence'];assert release['observed_supported_release'] and release['source_video_review']
-    opening,departure=release['finger_opening_interval_frames']
     active=np.array([j for j,n in enumerate(data['finger_joint_names']) if any(str(n).startswith(s+'_') for s in c['active_hands'])])
     physical=data['finger_physical_joint_positions'];motor=data['finger_joint_positions']
-    desired,commands,compensation,timing=opening_channels(data['time'],physical,motor,active,opening,departure,gain)
+    if acquisition_only:
+        assert a.case_data
+        case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data]
+        assert case['reference_sha256']==c['reference_sha256'] and case['final_object_error_m']<.05
+        trace=a.probe/case['data'];assert digest(trace)==case['data_sha256']
+        anchor=float(c['retained_native_grasp']['anchor_time_s'])
+        with np.load(trace) as z:
+            stamps=z['time'];depth=np.maximum(0.,-z['native_contact_min_separation'])
+            hand=np.array([any(str(n).startswith(s+'_hand_') for s in c['active_hands']) for n in raw['robot_contact_filter_bodies']])
+            k=int(np.argmin(abs(stamps-anchor)));assert abs(stamps[k]-anchor)<1e-6 and depth[k,hand].max()<=.003
+            assert z['object_environment_contact_force'][k,2]<.1*c['mass_kg']*9.81
+            for s in c['active_hands']:
+                ids=[j for j,n in enumerate(raw['robot_contact_filter_bodies']) if n.startswith(s+'_hand_')]
+                assert np.linalg.norm(z['object_robot_force'][k,ids],axis=-1).sum()>.1
+            before=stamps<anchor;selected=np.where(before[:,None]&hand[None],depth,0.)
+            row,col=np.unravel_index(selected.argmax(),selected.shape);assert selected[row,col]>.003
+            offending=raw['robot_contact_filter_bodies'][col];side,digit=offending.split('_hand_');digit=digit.split('_')[0]
+            fingers=[j for j,n in enumerate(data['finger_joint_names']) if str(n).startswith(side+'_hand_'+digit+'_')]
+            clock=data['time'];same=(abs(motor[:,fingers]-motor[0,fingers]).max(1)<.02)&(clock<stamps[row])&(clock>=anchor-4.)
+            assert same.any();opening=int(np.flatnonzero(same)[-1])
+            lift=np.flatnonzero((clock>clock[opening])&(data['object_pose_wxyz'][:,2]-np.median(data['object_pose_wxyz'][:15,2])>.01))
+            assert len(lift);end=min(anchor-.2,float(clock[lift[0]])-.2)
+            departure=int(np.flatnonzero(clock<=end+1e-9)[-1]);assert clock[departure]-clock[opening]>=1.
+        desired,commands,compensation,timing=closure_channels(clock,physical,motor,active,opening,departure,gain)
+        timing.update(first_measured_fault_s=float(stamps[row]),offending_body=offending,source_case_sha256=digest(trace),safe_grasp_anchor_s=anchor,first_reference_lift_s=float(clock[lift[0]]))
+    else:
+        release=c['contact_release_evidence'];assert release['observed_supported_release'] and release['source_video_review']
+        opening,departure=release['finger_opening_interval_frames']
+        desired,commands,compensation,timing=opening_channels(data['time'],physical,motor,active,opening,departure,gain)
     np.testing.assert_array_equal(desired[:opening+1],physical[:opening+1]);np.testing.assert_array_equal(commands[:opening+1],motor[:opening+1])
     np.testing.assert_array_equal(desired[departure:],physical[departure:]);np.testing.assert_array_equal(commands[departure:],motor[departure:])
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
@@ -80,7 +123,8 @@ def main():
         path=states/(a.clip+'_'+label+'.npz');np.savez(path,time=t,qpos=values,object_pose_wxyz=O,joint_names=np.array(names))
         metrics[label]=audit(model,t,values,O,names,True)
         cases.append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=path.name,data_sha256=digest(path),kinematic_calibration=c['kinematic_calibration'],termination=['Supported finger-opening proposal; physical qualification pending']))
-    evidence=dict(method=__doc__,source_reference_sha256=c['reference_sha256'],source_gain_report_sha256=digest(a.probe/'report.json'),source_gain_report=str((a.probe/'report.json').resolve()),timing=timing,active_finger_names=data['finger_joint_names'][active].tolist(),body_scene_object_clock_and_loaded_prefix_unchanged=True,native_gains_and_limits_unchanged=True,fresh_native_required=True)
+    method=closure_channels.__doc__ if acquisition_only else __doc__
+    evidence=dict(method=method,source_reference_sha256=c['reference_sha256'],source_gain_report_sha256=digest(a.probe/'report.json'),source_gain_report=str((a.probe/'report.json').resolve()),timing=timing,active_finger_names=data['finger_joint_names'][active].tolist(),body_scene_object_clock_unchanged=True,loaded_suffix_unchanged=acquisition_only,loaded_prefix_unchanged=not acquisition_only,native_gains_and_limits_unchanged=True,fresh_native_required=True)
     new=copy.deepcopy(manifest)
     for v in new['clips']:
         path=outrefs/v['reference']
@@ -88,13 +132,15 @@ def main():
         feedforward=data.get('finger_velocity_feedforward_rad',np.zeros_like(commands)).copy()
         take=np.ix_(np.arange(opening,departure+1),active);feedforward[take]=compensation[take]
         data.update(finger_physical_joint_positions=desired,finger_joint_positions=commands,finger_velocity_feedforward_rad=feedforward)
-        if 'finger_loaded_motor_offset_fraction' in data:
+        if 'finger_loaded_motor_offset_fraction' in data and not acquisition_only:
             fade=1-smooth((data['time'][opening:departure+1]-data['time'][opening])/.15)
             field=data['finger_loaded_motor_offset_fraction']
             field[opening:departure+1]=fade.reshape((-1,)+(1,)*(field.ndim-1))
         np.savez(path,**data)
-        v['previous_finger_motor_reference_before_supported_opening']=v.get('finger_motor_reference')
-        v.update(reference_sha256=digest(path),supported_opening_normalization=evidence,finger_motor_reference=dict(method=__doc__,physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',velocity_feedforward=dict(kd_over_kp_seconds=gain.tolist()),supported_opening=evidence))
+        stage='supported_acquisition' if acquisition_only else 'supported_opening'
+        v['previous_finger_motor_reference_before_'+stage]=v.get('finger_motor_reference')
+        v.update(reference_sha256=digest(path),finger_motor_reference=dict(method=method,physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',velocity_feedforward=dict(kd_over_kp_seconds=gain.tolist()),normalization=evidence))
+        v[stage+'_normalization']=evidence
         for key in ['native_tracking_clearance','grasp_motion_targets','grasp_posture_lock','materialized_contact_preload']:
             if key in v:v.setdefault('superseded_opening_specs',[]).append(dict(field=key,evidence=v.pop(key)))
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(outrefs.resolve());b.pop('full_pickup_validation',None)
