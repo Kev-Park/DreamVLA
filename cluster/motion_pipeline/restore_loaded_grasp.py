@@ -17,6 +17,7 @@ from .native_hand_bounds import planning_bounds
 
 p=argparse.ArgumentParser(description=__doc__)
 for k in ['worker','output']:p.add_argument('--'+k,type=Path,required=True)
+p.add_argument('--complete-trajectory',action='store_true',help='Restore the attributed dense opening/withdrawal wrist path too; remains an unqualified geometry diagnostic')
 a=p.parse_args();receipt=a.worker/'report.json';prior=json.loads(receipt.read_text());assert prior['complete']
 refs=a.worker/'references';manifest=json.loads((refs/'manifest.json').read_text());assert len(manifest['clips'])==1
 c=manifest['clips'][0];lock=c['grasp_posture_lock'];first,last=lock['interval_frames'];dense=None
@@ -35,6 +36,9 @@ if dense is not None:
  # preserve the attributed approach, so fit them from the first frame.
  first=0
 model=RegisteredModel(refs,c);clock,Q,O,names=model.load();source=Q.copy()
+if a.complete_trajectory:
+ assert dense is not None,'Complete restoration requires attributed dense targets'
+ last=len(Q)-1
 file=a.worker/'states'/(c['clip']+'_candidate.npz')
 with np.load(file) as z:
  for k,v in [('time',clock),('qpos',Q),('object_pose_wxyz',O),('joint_names',names)]:np.testing.assert_array_equal(z[k],v)
@@ -92,7 +96,10 @@ for label,V in [('parent',source),('candidate',Q)]:
  metrics[label]=audit(model,clock,V,O,names,True);np.savez(states/(c['clip']+'_'+label+'.npz'),time=clock,qpos=V,object_pose_wxyz=O,joint_names=np.array(names))
 with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
 data['body_joint_positions']=Q[:,7:36];data['finger_joint_positions']=Q[:,36:];np.savez(outrefs/c['reference'],**data)
+if 'finger_physical_joint_positions' in data:
+ data['finger_physical_joint_positions']=Q[:,36:].copy();np.savez(outrefs/c['reference'],**data)
 evidence=dict(source_worker=str(a.worker.resolve()),source_report_sha256=digest(receipt),source_candidate_sha256=digest(file),interval_frames=[first,last],maximum_wrist_position_error_m=maximum_position,maximum_wrist_orientation_error_rad=maximum_angle,fingers_bitwise_fixed=finger_revision is None,finger_restoration=finger_revision,root_bitwise_fixed=True,requires_supported_body_clearance=True)
+evidence['complete_dense_trajectory_restored']=a.complete_trajectory
 new=copy.deepcopy(manifest);new['clips'][0].update(reference_sha256=digest(outrefs/c['reference']),rigid_grasp_restoration=evidence)
 new['clips'][0]['grasp_posture_lock']['object_relative_wrist']=relative
 if finger_revision:new['clips'][0]['grasp_posture_lock']['tolerance_rad']=0.
