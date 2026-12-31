@@ -7,6 +7,15 @@ def contact_repair_first_frame(acquired_frame, unsafe_time_s, lead_s=.2):
     return int(acquired_frame) if unsafe_time_s is None else max(0,int(math.floor((unsafe_time_s-lead_s)*30+1e-9)))
 
 
+def known_upper_body_fault_time(native_time,audit,*,fingers_only=False):
+    times=[] if native_time is None else [float(native_time)]
+    if not fingers_only:
+        for row in audit.get('metrics',{}).get('unwanted_geometry_worst',[]):
+            if row['depth_m']>.001 and any(any(k in body for k in ['shoulder','elbow','wrist','hand','torso','waist']) for body in row['bodies']):
+                times.append(float(row['time_s']))
+    return min(times) if times else None
+
+
 def validate_carry_motor_composition(body,recipe,parent,anchor):
     """Independent body/motor branches must share exact source commands/clock."""
     import numpy as np

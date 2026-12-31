@@ -96,11 +96,12 @@ def main(problem_type=MeasuredTaskProblem):
         physical[:,3:7]=Slerp(rt,Rotation.from_quat(z['qpos'][:,[4,5,6,3]]))(t).as_quat()[:,[3,0,1,2]]
         take=(rt>=c['contact_interval'][0]/30)&(rt<c.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(t)])[0]/30)
         forces=np.median(np.linalg.norm(z['object_robot_force'][take],axis=-1),axis=0)
-        if inverse_actuation:
-            assert 'native_contact_min_separation' in z
+        if inverse_actuation:assert 'native_contact_min_separation' in z
+        if 'native_contact_min_separation' in z:
             hand=np.array([any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in c['active_hands']) for n in raw['robot_contact_filter_bodies']])
             depth=-z['native_contact_min_separation'];bad=(depth[:,hand]>.003).any(1)|(depth[:,~hand]>.001).any(1)
             if bad.any():unsafe_time=float(rt[np.flatnonzero(bad)[0]])
+        if inverse_actuation:
             # Resampling already clipped 200-Hz drives into a 30-Hz reference
             # changes the next replay's interpolation/clamping order, including
             # its supposedly unchanged prefix. Reuse the original zero-control
@@ -122,9 +123,9 @@ def main(problem_type=MeasuredTaskProblem):
         assert len(acquired)
         meta['measured_acquired_frame']=int(np.ceil((t[acquired[0]]+.1)*30))
         meta['measured_pad_hold_first_frame']=meta['measured_acquired_frame']
-        if inverse_actuation:
-            from .refinement_evidence import contact_repair_first_frame
-            meta['measured_acquired_frame']=contact_repair_first_frame(meta['measured_acquired_frame'],unsafe_time)
+        from .refinement_evidence import contact_repair_first_frame,known_upper_body_fault_time
+        unsafe_time=known_upper_body_fault_time(unsafe_time,checked,fingers_only=getattr(problem_type,'freeze_body',False))
+        meta['measured_acquired_frame']=contact_repair_first_frame(meta['measured_acquired_frame'],unsafe_time)
     pm=copy.deepcopy(manifest);pm['clips']=[meta];(planning/'manifest.json').write_text(json.dumps(pm,indent=2))
     model=RegisteredModel(planning,meta);problem=problem_type(model,Q,Q.copy(),O,names,wrists(model,Q,O,names));problem.output_dir=a.output
     # Exact timestamp check of the error scenario before any optimization.
@@ -142,6 +143,7 @@ def main(problem_type=MeasuredTaskProblem):
     refsout=a.output/'references';states=a.output/'states';refsout.mkdir();states.mkdir();new=copy.deepcopy(manifest)
     evidence=dict(method=problem_type.__doc__ or __doc__,source_case_sha256=digest(trace),source_task_audit_sha256=digest(a.audit),load_bodies=load_bodies,tracking_scenario=spec,root_legs_scene_object_unchanged=True,all_motor_references_unchanged=not editable_fingers,acquisition_prefix_fixed_until_frame=problem.edit_first_frame,maximum_body_joint_change_rad=float(abs(result[:,7:36]-Q[:,7:36]).max()),fresh_native_required=True)
     evidence['input_carry_evidence']=input_evidence
+    evidence['first_known_controlled_contact_fault_s']=unsafe_time
     evidence['measured_contact_prediction_targets']=dict(loaded_hand_object_maximum_deflection_m=.0015,nominal_clearance_m=.00025,final_native_hand_limit_m=.003,independent_qualification_limits_unchanged=True,scope='Allow bounded force-bearing contact in the measured error scenario only. Nominal geometry constraints retain positive clearance; no measured scenario certifies fresh dynamics.')
     for v in new['clips']:
         dst=refsout/v['reference']
