@@ -44,12 +44,11 @@ def fit(model,q,obj,names,side):
         load_face_revision=dict(original_nearest_pair=hit['pair'],selected_component=model.m.geom(component).name,desired_middle_contact=target.tolist(),desired_hand_to_object_normal=normal.tolist(),pad_displacement_m=float(distance),reason='Select support beneath a nearby horizontal rim and keep competing upright-post contacts clear; this is a new geometric hypothesis, not native acceptance.')
     opposite=w[1]+normal*((verts@normal).max()-w[1]@normal+.00035)
     body=model.m.body(side+'_wrist_yaw_link').id;W=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3)
-    selected=[j for j,n in enumerate(names) if n.startswith(side+'_') and (any(k in n for k in ['shoulder','elbow','wrist']) or '_hand_' in n)]
+    selected=[j for j,n in enumerate(names) if n.startswith(side+'_') and (any(k in n for k in ['shoulder','elbow','wrist']) or '_hand_thumb_' in n)]
     cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);bounds=model.m.jnt_range[joints].copy();prior=q[cols].copy()
     fingers=np.array(['_hand_' in names[j] for j in selected]);bounds[fingers]=planning_bounds(model,[names[j] for j in selected if '_hand_' in names[j]])
     bounds[:,0]=np.maximum(bounds[:,0],prior-np.where(fingers,.9,.65));bounds[:,1]=np.minimum(bounds[:,1],prior+np.where(fingers,.9,.65))
     thumb=[g for g in model.hands[side]['thumb'] if model.m.body(model.m.geom_bodyid[g]).name==side+'_hand_thumb_2_link']
-    index_geoms=[g for g in model.hands[side]['index'] if model.m.body(model.m.geom_bodyid[g]).name==side+'_hand_index_1_link']
     owned={model.m.body(model.m.geom_bodyid[g]).name for groups in model.hands[side].values() for g in groups}
     finger_geoms=[g for group in model.hands[side].values() for g in group]
     post_pairs=[(g,h) for g in finger_geoms for h in posts if mj.mj_geomDistance(model.m,model.d,g,h,.07,None)<.06] if load_face_revision else []
@@ -60,28 +59,28 @@ def fit(model,q,obj,names,side):
         return float(gap),points,n/max(np.linalg.norm(n),1e-9)
     def sample(v):
         probe=q.copy();probe[cols]=v;model.pose(probe,obj,names)
-        mg,mp,mn=contact(middle);tg,g,tp,tn=min([(contact(g)[0],g,*contact(g)[1:]) for g in thumb],key=lambda z:z[0]);ig,iggeom,ip,inn=min([(contact(h)[0],h,*contact(h)[1:]) for h in index_geoms],key=lambda z:z[0])
+        mg,mp,mn=contact(middle);tg,g,tp,tn=min([(contact(g)[0],g,*contact(g)[1:]) for g in thumb],key=lambda z:z[0])
         hits=[h for h in model.collisions() if any(b in owned for b in h['bodies'])]
         depth=max([0.]+[h['depth_m'] for h in hits if h['category']=='object_robot']);selfdepth=max([0.]+[h['depth_m'] for h in hits if h['category']=='robot_robot' and all(b in owned for b in h['bodies'])])
         p=model.R@model.d.xpos[body]+model.t;r=Rotation.from_matrix(B.T@model.R@model.d.xmat[body].reshape(3,3)).as_rotvec()
-        return probe,mg,mp,mn,tg,g,tp,tn,depth,selfdepth,p,r,ig,iggeom,ip,inn
+        return probe,mg,mp,mn,tg,g,tp,tn,depth,selfdepth,p,r
     def residual(v):
-        _,mg,mp,mn,tg,g,tp,tn,depth,sd,p,r,ig,iggeom,ip,inn=sample(v)
+        _,mg,mp,mn,tg,g,tp,tn,depth,sd,p,r=sample(v)
         me=mp[0]-w[0];me-=.9*tangent*(me@tangent);te=tp[0]-opposite;te-=.9*tangent*(te@tangent)
         clearance=np.array([mj.mj_geomDistance(model.m,model.d,g,h,.1,None) for g,h in post_pairs])
-        return np.r_[1000*me,700*te,1800*(mg-.00035),1800*(tg-.00035),1800*(ig-.00035),2.*(mn-normal),2.*(inn-normal),2.*(tn+normal),2500*np.minimum(0.,clearance-.003),5000*max(0.,depth-.0001),5000*max(0.,sd-.0001),10*(p-W),2*r,4000*max(0.,np.linalg.norm(p-W)-maximum_wrist_shift),100*max(0.,np.linalg.norm(r)-.65),.01*(v-prior)]
+        return np.r_[1000*me,700*te,1800*(mg-.00035),1800*(tg-.00035),2.*(mn-normal),2.*(tn+normal),2500*np.minimum(0.,clearance-.003),5000*max(0.,depth-.0001),5000*max(0.,sd-.0001),10*(p-W),2*r,4000*max(0.,np.linalg.norm(p-W)-maximum_wrist_shift),100*max(0.,np.linalg.norm(r)-.65),.01*(v-prior)]
     starts=[prior.copy() for _ in range(3)]
     for v,delta in zip(starts,[0.,-.35,.35]):
         for j,index in enumerate(selected):
             if names[index].endswith('wrist_yaw_joint'):v[j]+=delta
     fits=[least_squares(residual,np.clip(v,bounds[:,0]+1e-7,bounds[:,1]-1e-7),bounds=(bounds[:,0],bounds[:,1]),max_nfev=120,diff_step=1e-4,ftol=1e-8,xtol=1e-8,gtol=1e-8) for v in starts]
-    best=min(fits,key=lambda f:np.linalg.norm(residual(f.x)));probe,mg,mp,mn,tg,g,tp,tn,depth,sd,p,r,ig,iggeom,ip,inn=sample(best.x)
+    best=min(fits,key=lambda f:np.linalg.norm(residual(f.x)));probe,mg,mp,mn,tg,g,tp,tn,depth,sd,p,r=sample(best.x)
     minimum_post_gap=min([1.]+[float(mj.mj_geomDistance(model.m,model.d,g,h,.1,None)) for g,h in post_pairs])
-    valid=bool(abs(mg)<.002 and abs(tg)<.002 and abs(ig)<.002 and mn@tn<-.5 and inn@tn<-.5 and depth<.00075 and sd<.001 and minimum_post_gap>.001 and np.linalg.norm(p-W)<maximum_wrist_shift+.0005 and np.linalg.norm(r)<.66)
+    valid=bool(abs(mg)<.002 and abs(tg)<.002 and mn@tn<-.5 and depth<.00075 and sd<.001 and minimum_post_gap>.001 and np.linalg.norm(p-W)<maximum_wrist_shift+.0005 and np.linalg.norm(r)<.66)
     force_terms=[]
-    for digit,geom,points,n in [('middle',middle,mp,mn),('index',iggeom,ip,inn),('thumb',g,tp,tn)]:
+    for digit,geom,points,n in [('middle',middle,mp,mn),('thumb',g,tp,tn)]:
         ids=[j for j,name in enumerate(names[29:]) if name.startswith(side+'_hand_'+digit+'_')];dofs=np.array([model.m.jnt_dofadr[model.m.joint(names[29+j]).id] for j in ids]);P,A=np.zeros((2,3,model.m.nv));mj.mj_jac(model.m,model.d,P,A,model.R.T@(points[0]-model.t),int(model.m.geom_bodyid[geom]));gradient=-n@model.R@P[:,dofs];force_terms.append((np.array(ids),gradient,digit,.5*(points[0]+points[1]),n.copy()))
-    evidence=dict(valid=valid,side=side,middle_gap_m=mg,index_gap_m=ig,thumb_gap_m=tg,opposing_normal_dot=float(mn@tn),index_thumb_normal_dot=float(inn@tn),object_depth_m=depth,hand_self_depth_m=sd,wrist_shift_m=(p-W).tolist(),wrist_rotation_rad=r.tolist(),load_bearing_face_revision=load_face_revision,minimum_nonload_post_gap_m=minimum_post_gap,evaluations=sum(f.nfev for f in fits))
+    evidence=dict(valid=valid,side=side,middle_gap_m=mg,thumb_gap_m=tg,opposing_normal_dot=float(mn@tn),object_depth_m=depth,hand_self_depth_m=sd,wrist_shift_m=(p-W).tolist(),wrist_rotation_rad=r.tolist(),load_bearing_face_revision=load_face_revision,minimum_nonload_post_gap_m=minimum_post_gap,evaluations=sum(f.nfev for f in fits))
     return probe,force_terms,evidence
 
 
@@ -116,7 +115,7 @@ def main():
                 command=fitted[36:].copy();radius=max(bundle['clips'][int(c['clip'][-2:])-1]['extent'])/2
                 matrix=np.array([np.r_[n,np.cross(point-obj[:3],n)/radius] for _,_,_,point,n in terms]).T
                 rhs=np.array([0.,0.,c['mass_kg']*9.81,0.,0.,0.])
-                preferred=np.array([(force+c['mass_kg']*9.81/len(c['active_hands']))/2 if digit in ['middle','index'] else force for _,_,digit,_,_ in terms])
+                preferred=np.array([force+c['mass_kg']*9.81/len(c['active_hands']) if digit=='middle' else force for _,_,digit,_,_ in terms])
                 allocation=lsq_linear(np.vstack([100*matrix,.1*np.eye(len(terms))]),np.r_[100*rhs,.1*preferred],bounds=(np.full(len(terms),.5),np.full(len(terms),80.)),tol=1e-10)
                 wrench_error=matrix@allocation.x-rhs
                 for (cols,gradient,digit,point,n),normal_force in zip(terms,allocation.x):
