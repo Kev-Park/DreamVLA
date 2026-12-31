@@ -20,7 +20,8 @@ from .retain_acquired_grasp import smooth
 from .stance_lock import audit
 
 
-def main():
+def main(mode='reacquisition'):
+    assert mode in ('reacquisition','carry_relief')
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['candidate','probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
@@ -44,6 +45,7 @@ def main():
     # A rail can also trap a digit while closing on a supported object. Repair
     # the contacting patch before acquisition instead of ignoring that prefix.
     before_release=stamps<clock[opening]
+    if mode=='carry_relief':before_release &= carry
     ranked=np.where(before_release[:,None]&hand[None],depth,0.);frame,column=np.unravel_index(ranked.argmax(),ranked.shape)
     assert ranked[frame,column]>.003;side=body_names[column].split('_hand_')[0]
     q,obj=observed_q[frame],observed_o[frame];basis=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix()
@@ -54,12 +56,19 @@ def main():
         loaded[digit]=float(np.median(forces[window,ids].sum(-1)))
     required=[d for d,f in loaded.items() if f>max(.1,.1*max(loaded.values()))];assert required
     geoms=np.unique(np.concatenate(list(model.hands[side].values())))
+    model.pose(q,obj,names,collisions=False)
+    original_gap=model.gaps(geoms,distance_limit=1.)['gap_m']
+    # A small carry repair retains acquired contact. Request a measured
+    # clearance improvement, rather than a new wholly separated grasp patch.
+    # The SDK/geometry difference is a forecast only, never a certificate.
+    desired_gap=original_gap+max(0.,float(ranked[frame,column])-.0025) if mode=='carry_relief' else .0001
+    grid=np.arange(-.004,.0041,.001) if mode=='carry_relief' else np.arange(-.03,.0301,.005)
     samples=[];feasible=[]
-    for x in np.arange(-.03,.0301,.005):
-      for y in np.arange(-.03,.0301,.005):
-       for z in np.arange(-.03,.0301,.005):
+    for x in grid:
+      for y in grid:
+       for z in grid:
         shift=np.array([x,y,z]);norm=float(np.linalg.norm(shift))
-        if norm>.04:continue
+        if norm>(.004 if mode=='carry_relief' else .04):continue
         # Translating only the query object oppositely is exactly equivalent
         # for hand/object distances. No candidate object is moved or saved.
         query=obj.copy();query[:3]-=basis@shift;model.pose(q,query,names,collisions=False)
@@ -67,7 +76,7 @@ def main():
         digit_gaps={d:model.gaps(model.hands[side][d],distance_limit=1.)['gap_m'] for d in required}
         row=dict(shift_object_axes_m=shift.tolist(),norm_m=norm,minimum_hand_gap_m=gap,required_digit_gaps_m=digit_gaps)
         samples.append(row)
-        if gap>=.0001 and all(v<=.003 for v in digit_gaps.values()):feasible.append(row)
+        if gap>=desired_gap and all(v<=.003 for v in digit_gaps.values()):feasible.append(row)
     assert feasible,'No nearby clear patch retains measured digit contact; a different grasp topology is required'
     selected=min(feasible,key=lambda v:(v['norm_m'],-v['minimum_hand_gap_m']))
     shift=np.array(selected['shift_object_axes_m'])
@@ -75,6 +84,12 @@ def main():
     width=max(1,int(round(.05/np.median(np.diff(stamps)))))
     runs=np.flatnonzero(np.convolve(touch.astype(int),np.ones(width,dtype=int),'valid')==width);assert len(runs)
     first_contact=float(stamps[runs[0]]);full=max(.1,first_contact-.1);begin=max(0.,full-.8)
+    if mode=='carry_relief':
+        unsafe=before_release&(depth[:,column]>.003)
+        assert unsafe.any()
+        full=float(stamps[np.flatnonzero(unsafe)[0]])
+        begin=max(float(c['retained_native_grasp']['anchor_time_s']),full-.5)
+        assert full>begin,'The retained grasp has no clean interval for local carry relief'
     neutral=min(len(clock)-1,c['contact_release_evidence']['neutral_return_frame'])
     clear=None
     for i in range(opening+1,neutral):
@@ -131,6 +146,10 @@ def main():
     evidence=dict(method=__doc__,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),source_reference_sha256=c['reference_sha256'],side=side,measured_source_time_s=float(stamps[frame]),measured_source_sdk_depth_m=float(ranked[frame,column]),required_digits=required,measured_digit_loads_N=loaded,geometry_only_search=True,search_samples=len(samples),feasible_samples=len(feasible),selected=selected,other_feasible=sorted(feasible,key=lambda v:v['norm_m'])[:20],query_object_translation_is_not_a_candidate_object_change=True,offset_rise_interval_s=[begin,full],first_measured_contact_s=first_contact,return_interval_s=[float(clock[clear]),float(end)],maximum_wrist_target_error_m=position_error,maximum_wrist_target_angle_error_rad=angle_error,arm_only_wrist_error_m=arm_only_error,waist_escalation=expanded,root_legs_fingers_motor_object_scene_and_video_clock_unchanged=True,fresh_native_required=True)
     evidence['return_gate']='Measured whole-hand clearance and native contact force below 0.1 N; reference finger poses are not taken as release truth'
     evidence['source_contact_selection_scope']='Deepest digit/object SDK contact before release, including acquisition; source full-task audit passed, but no qualification is inherited'
+    evidence.update(mode=mode,original_measured_geometry_gap_m=original_gap,desired_measured_geometry_gap_m=desired_gap,clearance_forecast_is_not_native_evidence=True)
+    if mode=='carry_relief':
+        evidence['method']='Millimeter-scale object-relative wrist correction after a verified acquired grasp, initialized by measured contact geometry. Finger poses/drives, approach, root, legs, object and clock remain fixed. Full native replay is mandatory.'
+        evidence['source_contact_selection_scope']='Deepest measured unsupported-carry SDK contact; preserve the successful acquisition exactly through the retained anchor'
     evidence.update(source_native_path=str(trace.resolve()),source_native_report_path=str((a.probe/'report.json').resolve()),source_native_report_sha256=digest(a.probe/'report.json'),source_audit_path=str(a.audit.resolve()),source_candidate_bundle_path=str((a.candidate/'bundle.json').resolve()),source_candidate_bundle_sha256=digest(a.candidate/'bundle.json'),generator_sha256=digest(Path(__file__)),generator_revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())
     new=copy.deepcopy(manifest)
     for v in new['clips']:
