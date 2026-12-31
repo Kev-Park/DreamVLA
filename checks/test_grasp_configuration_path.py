@@ -57,3 +57,11 @@ def test_contact_escape_routes_tangent_to_loaded_surface():
     assert path is not None
     np.testing.assert_array_equal(path[0],start);np.testing.assert_array_equal(path[-1],goal)
     assert all(valid(v) for a,b in zip(path[:-1],path[1:]) for v in np.linspace(a,b,101))
+
+
+def test_loaded_float32_archive_does_not_erase_small_optimization_steps():
+    from cluster.motion_pipeline.grasp_configuration_path import wrist_pose
+    q=np.r_[[.1,.2,.8],[1.,0.,0.,0.],np.zeros(43)].astype(np.float32)
+    step=np.array([1.e-9,0.,0.]);out=wrist_pose(q,np.array([.5,0.,1.]),step,np.zeros(3))
+    assert out.dtype==np.float64
+    np.testing.assert_allclose(out[:3]-q[:3],step,rtol=1.e-5,atol=1.e-17)

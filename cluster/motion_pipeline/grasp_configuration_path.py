@@ -74,7 +74,7 @@ def sample(path,progress,scale=None):
 def wrist_pose(held,origin,translation,rotvec):
     """Rigidly move a diagnostic hand about its wrist; no physical root change."""
     from scipy.spatial.transform import Rotation
-    delta=Rotation.from_rotvec(rotvec);q=held.copy()
+    delta=Rotation.from_rotvec(rotvec);q=np.asarray(held,dtype=float).copy()
     q[:3]=origin+np.asarray(translation)+delta.apply(held[:3]-origin)
     q[3:7]=(delta*Rotation.from_quat(held[[4,5,6,3]])).as_quat()[[3,0,1,2]]
     return q
