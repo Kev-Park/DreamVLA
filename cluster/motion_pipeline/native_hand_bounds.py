@@ -5,7 +5,16 @@ import numpy as np
 from .reference_diagnostics import digest
 
 
+def physical_bounds(model,names):
+    """Physical pose ranges, distinct from soft-clamped motor target ranges."""
+    joints=np.array([model.m.joint(n).id for n in names])
+    bounds=model.m.jnt_range[joints].copy()
+    assert (bounds[:,0]<bounds[:,1]).all()
+    return bounds
+
+
 def planning_bounds(model,names):
+    """Motor-target proposal ranges; do not apply these to measured joint poses."""
     joints=np.array([model.m.joint(n).id for n in names]);bounds=model.m.jnt_range[joints].copy()
     spec=model.clip.get('native_hand_target_limits')
     if spec:

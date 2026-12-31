@@ -873,3 +873,11 @@ geometry checks help attribute discrepancies; a no-hit scene query is not a
 clearance measurement. A shadow audit does not change acceptance thresholds.
 Do not silently replace a failed contact-stage gate with the more favorable
 measurement or describe an unresolved discrepancy as a confirmed SDK bug.
+
+Physical pose bounds are not motor-target clamps. Constrain physical trajectory
+variables using the robot's physical joint ranges. Keep the separately recorded
+native soft target limits on proposed/exported motor commands. A measured loaded
+finger may legally lie beyond a soft target margin because contact deflects it;
+forcing that pose into the motor range creates an artificial grasp-lock conflict.
+Keep native gains, effort/velocity limits and command clamps unchanged, and
+validate both channels during the fresh replay.
