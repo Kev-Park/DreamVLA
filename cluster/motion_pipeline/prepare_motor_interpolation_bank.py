@@ -28,7 +28,13 @@ def main():
     a.output.mkdir(parents=True,exist_ok=False);bank=a.output/'motor_references';bank.mkdir()
     variants=[]
     for weight in [0.,.25,.5,1.]:
-        file=bank/('motor_mix_'+str(weight)+'.npz');np.savez(file,time=clock,finger_joint_positions=base+weight*(motor-base),finger_joint_names=names)
+        # Attribute exact endpoints to their source files. Besides avoiding
+        # redundant data, this lets matched controls recognize the true source
+        # reference rather than a newly serialized numerical near-copy.
+        if weight==0.:file=(old_refs/old['reference']).resolve()
+        elif weight==1.:file=(refs/c['reference']).resolve()
+        else:
+            file=bank/('motor_mix_'+str(weight)+'.npz');np.savez(file,time=clock,finger_joint_positions=base+weight*(motor-base),finger_joint_names=names)
         variants.append(dict(path=str(file.resolve()),sha256=digest(file),label='motor_mix_'+str(weight)))
     source=b['pickup_probe']['profiles'];assert len(source)==32
     profiles=[]
