@@ -33,13 +33,15 @@ def held_finger_channels(clock,physical,motor,measured,active,anchor,opening,dep
         release=smooth((clock[i]-clock[opening])/max(clock[departure]-clock[opening],1e-9))
         held=(1-load)*physical[anchor,active]+load*measured[active]
         if i<opening:
-            desired[i,active]=held;commands[i,active]=motor[anchor,active]
+            desired[i,active]=held
         else:
             # The source is already an opening waveform. Transfer only the
             # held-grasp offset; blending toward its instantaneous value again
             # would square opening progress and delay release.
             desired[i,active]=physical[i,active]+(1-release)*(held-physical[opening,active])
-            commands[i,active]=motor[i,active]+(1-release)*(motor[anchor,active]-motor[opening,active])
+            # Retaining a physical grip is not permission to flatten a tested
+            # drive waveform. It can encode deliberate, timed preload relief.
+            # Opening synthesis, if needed, is a separate attributed stage.
     return desired,commands,duration
 
 
@@ -176,6 +178,8 @@ def main():
     evidence['native_anchor_sdk_hand_depth_m']=native_hand_depth
     evidence['release_transport_method']='Source opening/withdrawal residual with fading held-grasp offset; no second blending of the source waveform'
     evidence.update(source_reference_wrist_relation=initial_relative,observed_physical_wrist_object_relation=relative,grasp_relation_method='Smoothly transition from the exact source anchor to the observed actual wrist/actual object frame; preserve the independent object trajectory.',maximum_grasp_relation_position_change_m=float(relation_position_change),maximum_grasp_relation_angle_change_rad=float(relation_angle_change),grasp_relation_transition_s=float(physical_transition))
+    np.testing.assert_array_equal(motor,source_motor)
+    evidence['source_motor_waveform_bitwise_preserved']=True
     evidence['object_path_clearance_proposal']=object_path_evidence
     for c in new['clips']:
         dest=outrefs/c['reference']

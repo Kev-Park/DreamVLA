@@ -21,6 +21,14 @@ def test_observed_grasp_correction_preserves_anchor_and_rigid_end_relation():
     np.testing.assert_array_equal(commands[60],motor[30])
 
 
+def test_grip_transport_does_not_flatten_timed_loaded_motor_relief():
+    clock=np.arange(121)/30;physical=np.full((121,14),.2)
+    motor=np.tile(np.linspace(.8,.3,121)[:,None],(1,14))
+    desired,commands,_=held_finger_channels(clock,physical,motor,np.full(14,.25),np.arange(14),30,90,110)
+    np.testing.assert_array_equal(commands,motor)
+    np.testing.assert_allclose(desired[60],.25)
+
+
 def test_loaded_physical_measurement_does_not_replace_compensated_motor_target():
     clock=np.arange(121)/30
     physical=np.zeros((121,14));motor=np.ones_like(physical)*.8
