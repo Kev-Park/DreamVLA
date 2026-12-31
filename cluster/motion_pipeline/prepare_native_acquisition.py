@@ -73,7 +73,7 @@ def closed_control(source,output):
 
 def refine_closure(source,case_data,output,mode='order'):
     """Separate proximal insertion from distal wrapping, keeping the loaded drive."""
-    assert mode in ['order','preload','contact-opening'];preload=mode=='preload';opening=mode=='contact-opening'
+    assert mode in ['order','preload','contact-opening','timing'];preload=mode=='preload';opening=mode=='contact-opening';timing=mode=='timing'
     report=json.loads(source.read_text());assert report['complete'] and report['search_complete']
     case=next(c for c in report['acquisition_cases'] if c['data']==case_data)
     record=source.parent/case_data;assert digest(record)==case['data_sha256']
@@ -109,6 +109,7 @@ def refine_closure(source,case_data,output,mode='order'):
     # Include the original timing alongside changes in the order of proximal
     # flexion and distal wrapping. All eight keep the same final drive.
     recipes=[((.8,1.3),(.8,1.3)),((.2,.9),(.7,1.3)),((.2,.9),(1.,1.4)),((.6,1.1),(.9,1.4)),((.7,1.3),(.2,.9)),((1.,1.4),(.2,.9)),((.2,1.4),(.2,1.4)),((.4,1.1),(.8,1.4))]
+    if timing:recipes=[(interval,interval) for interval in [(.8,1.3),(.6,1.3),(.4,1.3),(.2,1.3),(0.,1.3),(0.,1.5),(.2,1.5),(.4,1.5)]]
     commands=[]
     caps=[0.,.02,.04,.06,.08,.12,.16,.24];fractions=[0.,.025,.05,.1,.15,.25,.4,.6]
     for k,(proximal,distal) in enumerate(recipes):
@@ -119,6 +120,7 @@ def refine_closure(source,case_data,output,mode='order'):
         value=np.tile(initial,(len(time),1))
         for j,name in enumerate(names):
             interval=proximal if any(d+'_0_joint' in name for d in ['index','middle']) else distal if any(d+'_1_joint' in name for d in ['index','middle']) else (.8,1.3)
+            if timing:interval=proximal
             u=smooth((time-interval[0])/(interval[1]-interval[0]));value[:,j]=(1-u)*initial[j]+u*goal[j]
         commands.append(value)
     data['finger_command_positions']=np.array(commands)
@@ -133,7 +135,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     g=p.add_mutually_exclusive_group(required=True);g.add_argument('--grip',type=Path);g.add_argument('--closed-control-of',type=Path);g.add_argument('--refine-closure-of',type=Path,help='Completed native acquisition report')
     p.add_argument('--case-data',help='Exact native acquisition trace for closure refinement')
-    p.add_argument('--refinement',choices=['order','preload','contact-opening'],default='order',help='Diagnostic proposal family; no physics or task qualification changes')
+    p.add_argument('--refinement',choices=['order','preload','contact-opening','timing'],default='order',help='Diagnostic proposal family; no physics or task qualification changes')
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args()
     if a.closed_control_of:return closed_control(a.closed_control_of,a.output)
