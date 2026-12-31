@@ -81,8 +81,8 @@ def fit(model,q,obj,names,side):
     minimum_post_gap=min([1.]+[float(mj.mj_geomDistance(model.m,model.d,g,h,.1,None)) for g,h in post_pairs])
     valid=bool(abs(mg)<.002 and abs(tg)<.002 and mn@tn<-.5 and depth<.00075 and sd<.001 and minimum_post_gap>.001 and np.linalg.norm(p-W)<maximum_wrist_shift+.0005 and np.linalg.norm(r)<.66)
     force_terms=[]
-    for digit,geom,points,n in [('thumb',g,tp,tn)]:
-        ids=[j for j,name in enumerate(names[29:]) if name.startswith(side+'_hand_'+digit+'_')];dofs=np.array([model.m.jnt_dofadr[model.m.joint(names[29+j]).id] for j in ids]);P,A=np.zeros((2,3,model.m.nv));mj.mj_jac(model.m,model.d,P,A,model.R.T@(points[0]-model.t),int(model.m.geom_bodyid[geom]));gradient=-n@model.R@P[:,dofs];force_terms.append((np.array(ids),gradient))
+    for digit,geom,points,n in [('middle',middle,mp,mn),('thumb',g,tp,tn)]:
+        ids=[j for j,name in enumerate(names[29:]) if name.startswith(side+'_hand_'+digit+'_')];dofs=np.array([model.m.jnt_dofadr[model.m.joint(names[29+j]).id] for j in ids]);P,A=np.zeros((2,3,model.m.nv));mj.mj_jac(model.m,model.d,P,A,model.R.T@(points[0]-model.t),int(model.m.geom_bodyid[geom]));gradient=-n@model.R@P[:,dofs];force_terms.append((np.array(ids),gradient,digit))
     evidence=dict(valid=valid,side=side,middle_gap_m=mg,thumb_gap_m=tg,opposing_normal_dot=float(mn@tn),object_depth_m=depth,hand_self_depth_m=sd,wrist_shift_m=(p-W).tolist(),wrist_rotation_rad=r.tolist(),load_bearing_face_revision=load_face_revision,minimum_nonload_post_gap_m=minimum_post_gap,evaluations=sum(f.nfev for f in fits))
     return probe,force_terms,evidence
 
@@ -111,8 +111,14 @@ def main():
                 b=model.m.body(side+'_wrist_yaw_link').id;p=model.R@model.d.xpos[b]+model.t;B=model.R@model.d.xmat[b].reshape(3,3);prior_p,prior_B=original_frames[side];old_frame=old['templates'][0]['wrist_frames'][side]
                 frames[side]=dict(position=(np.array(old_frame['position'])+p-prior_p).tolist(),rotation=(B@prior_B.T@np.array(old_frame['rotation'])).tolist())
             for force in [5.,10.,15.,20.,25.,30.,35.]:
-                command=motor+fitted[36:]-q[36:]
-                for cols,gradient in terms:command[cols]=fitted[36+cols]+np.clip(-force*gradient,-3.,3.)/15.
+                # Counter-opening commands from a post-interlocked incumbent
+                # can unfold a newly cleared grip during unloaded acquisition.
+                # Start at its actual desired posture. Add opposing pressure
+                # and the object's static weight share on the lower pad.
+                command=fitted[36:].copy()
+                for cols,gradient,digit in terms:
+                    normal_force=force+(c['mass_kg']*9.81/len(c['active_hands']) if digit=='middle' else 0.)
+                    command[cols]=fitted[36+cols]+np.clip(-normal_force*gradient,-3.,3.)/15.
                 limits=planning_bounds(model,names[29:]);command=np.clip(command,limits[:,0],limits[:,1]);v=copy.deepcopy(old['templates'][0]);v.pop('measured_native_incumbent',None);v.update(index=len(pool),wrist_frames=frames,reference_fingers=fitted[36:].tolist(),motor_reference=command.tolist(),loaded_contact_hypothesis=dict(method=__doc__,source_data_sha256=digest(path),fitted_contacts=evidence,proposed_normal_force_N=force,native_validated=False));pool.append(v)
         old.update(templates=pool,opposed_wrist_augmentation=dict(method=__doc__,source_data_sha256=digest(path),native_validated=False))
         (folder/'templates.json').write_text(json.dumps(old,indent=2));reports.append(dict(clip=c['clip'],fits=evidence,generated=len(pool)-1))
