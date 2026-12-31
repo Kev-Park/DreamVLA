@@ -18,7 +18,19 @@ from .prepare_native_contact_command_bank import smooth, bounded_local_offset
 from .reference_diagnostics import digest
 
 
-def main(fine=False):
+def earliest_fault(chains, clock, limit=.003, cluster_gap=.2):
+    """Attribute the first violation before chasing a deeper downstream fault."""
+    firsts = {name: np.flatnonzero(values > limit) for name, values in chains.items()}
+    firsts = {name: ids for name, ids in firsts.items() if len(ids)}
+    assert firsts, 'No native digit penetration to repair'
+    selected = min(firsts, key=lambda name: (clock[firsts[name][0]], name))
+    ids = firsts[selected]
+    breaks = np.flatnonzero(np.diff(clock[ids]) > cluster_gap)
+    stop = int(breaks[0]) + 1 if len(breaks) else len(ids)
+    return selected, float(clock[ids[0]]), float(clock[ids[stop-1]])
+
+
+def main(fine=False, earliest=False):
     p = argparse.ArgumentParser(description=__doc__)
     for key in ['probe', 'audit', 'output']:
         p.add_argument('--' + key, type=Path, required=True)
@@ -57,12 +69,16 @@ def main(fine=False):
             continue
         digit = side + '_hand_' + suffix.split('_')[0]
         chains[digit] = np.maximum(chains.get(digit, np.zeros(len(clock))), depth[:, j])
-    selected = max(chains, key=lambda k: chains[k].max())
+    if earliest:
+        selected, first, last = earliest_fault(chains, clock)
+    else:
+        selected = max(chains, key=lambda k: chains[k].max())
     columns = [j for j, name in enumerate(names) if str(name).startswith(selected + '_')][-2:]
     assert len(columns) == 2
     unsafe = chains[selected] > .003
     assert unsafe.any(), 'No native digit penetration to repair'
-    first, last = clock[np.flatnonzero(unsafe)[[0, -1]]]
+    if not earliest:
+        first, last = clock[np.flatnonzero(unsafe)[[0, -1]]]
     # Start after the retained clean grasp when the fault is in carry; for an
     # acquisition fault, retain the original approach up to the local window.
     anchor = float(clip.get('retained_native_grasp', {}).get('anchor_time_s', 0.))
@@ -114,6 +130,7 @@ def main(fine=False):
                     first_unsafe_s=float(first), last_unsafe_s=float(last), onset_s=onset, end_s=end,
                     baseline_original_slot=baseline_slot, variants=records,
                     diagnostic_resolution='fine' if fine else 'coarse',
+                    contact_selection='Earliest violating digit and first temporal cluster' if earliest else 'Deepest digit across complete trace',
                     coordinate_levels_rad=levels, isolated_step_rad=step,
                     body_object_clock_physical_finger_prior_and_native_actuation_unchanged=True,
                     requires_materialization_and_fresh_zero_residual_replay=True,
