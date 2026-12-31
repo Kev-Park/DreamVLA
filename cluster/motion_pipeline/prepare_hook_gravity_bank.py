@@ -31,7 +31,10 @@ def main():
         pool=json.loads(file.read_text());assert pool['source_sha256']==c['reference_sha256'] and len(pool['templates'])>=2
         seed=copy.deepcopy(pool['templates'][1]);source_checks=seed['loaded_contact_hypothesis']['fitted_contacts']
         model=RegisteredModel(refs,c);t,Q,O,names=model.load();assert names==calibration['joint_names']
-        frame=int(pool['frame']);q=Q[frame].copy();obj=O[frame].copy();q[36:]=np.array(seed['reference_fingers'])
+        # Finite differences of float32 native snapshots at 1e-6 radians have
+        # quantized step sizes. Solve/check geometry in float64; physics and
+        # the measured source data retain their original precision.
+        frame=int(pool['frame']);q=Q[frame].astype(np.float64);obj=O[frame].astype(np.float64);q[36:]=np.array(seed['reference_fingers'])
         goals={s:[(model.R.T@(np.array(v['position'])-model.t),model.R.T@np.array(v['rotation']))] for s,v in seed['wrist_frames'].items()}
         q=restore_wrists(model,q[None],obj[None],names,goals)[0];model.pose(q,obj,names,collisions=False)
         errors=[]
