@@ -55,13 +55,16 @@ def fit_contact_scale(model,pose,obj,names,deltas):
     return pose,errors
 
 
-def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_native_commands=False):
+def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_native_commands=False,absolute_native_command=None):
     """Reuse geometric patch/normal fitting and preserve motor-minus-pose preload."""
     from scipy.optimize import least_squares
     from scipy.spatial.transform import Rotation
     from .native_hand_bounds import planning_bounds
     pose=np.asarray(pose,dtype=np.float64).copy()
-    native_command=pose[36:]+bias
+    if preserve_native_commands:
+        assert absolute_native_command is not None
+        native_command=np.asarray(absolute_native_command).copy();assert native_command.shape==(14,)
+    else:native_command=pose[36:]+bias
     selected=[j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in digits) and
               ('_hand_' in n if preserve_native_commands else any(k in n for k in ['shoulder','elbow','wrist','_hand_']))]
     cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);lo=np.maximum(model.m.jnt_range[joints,0],pose[cols]-.25);hi=np.minimum(model.m.jnt_range[joints,1],pose[cols]+.25);prior=pose[cols].copy()
@@ -186,7 +189,7 @@ def main():
         guides,guide_audit=extract(model,data,i,names,parts,digits,source_bounds,target_bounds)
         assert all(any(g['side']==s and g['digit']==d for g in guides) for s,ds in digits.items() for d in ds),'Missing force-attributed patch for object-size transfer'
         identity=bool(np.allclose(scale,1.,atol=1.e-6,rtol=0.))
-        pose,command,patch_refit=refit_contact_patches(m,pose,O[0],names,guides,digits,data['finger_target']-q[36:],preserve_native_commands=identity);patch_refit['source_guides']=guides;patch_refit['guide_audit']=guide_audit
+        pose,command,patch_refit=refit_contact_patches(m,pose,O[0],names,guides,digits,data['finger_target']-q[36:],preserve_native_commands=identity,absolute_native_command=data['finger_target']);patch_refit['source_guides']=guides;patch_refit['guide_audit']=guide_audit
         state=a.output/(name+'.npz');np.savez(state,qpos=pose[None],object_pose_wxyz=O[:1],finger_target=command,joint_names=np.array(names))
         doc=dict(schema='geometric_grip_initialization_v1',clip=name,qualified=False,state_file=str(state.resolve()),state_sha256=digest(state),required_contact_digits=digits,
             source_native_report=str(report_file.resolve()),source_native_report_sha256=digest(report_file),source_native_state=str(file.resolve()),source_native_state_sha256=digest(file),source_frame=int(i),source_time_s=float(data['time'][i]),

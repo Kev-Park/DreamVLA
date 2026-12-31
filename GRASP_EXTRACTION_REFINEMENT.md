@@ -657,3 +657,20 @@ targets. A motor-offset search is offline reference synthesis with the same
 position drives and limits; it is not a change to policy actions or inputs.
 Retention and geometry must both hold. A static positive result, including a
 single clean repetition, remains insufficient for full-motion qualification.
+
+For an identical object, preserve attributed wrist frames and absolute native
+motor commands when clearing the nominal physical finger pose. Rebasing the old
+motor/physical offset onto a changed posture changes the actual tested command.
+Keep the measured absolute command directly, including its recorded precision;
+do not reconstruct it by subtracting and adding float32 finger coordinates.
+Different object geometries still require a new wrist/shape proposal and native
+validation. No retention certificate is inherited even for identical geometry,
+because the physical initialization or acquisition route has changed.
+
+A supported near-miss may initialize a local correction if it demonstrably
+completed near-reference unsupported transport with sustained required-hand
+contact and a stable support transfer. Keep this input eligibility separate from
+the stricter final motion gate. Never fit a dropped object's path, move the
+independent object reference toward the rollout, or promote the input near-miss.
+After at most three loaded-contact window passes, measure fresh native dynamics
+rather than repeatedly extrapolating the same local tracking-error scenario.

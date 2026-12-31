@@ -30,7 +30,9 @@ def main():
     change=commands[0]-commands[1];assert abs(change).max()<=.15001
     sa=Path(sr['assets_path']);assert digest(sa)==sr['assets_sha256'];sd=json.loads(sa.read_text());asset=next(v for v in sd['clips'] if v['clip']==a.clip);assert digest(asset['object'])==case['object_asset_sha256']
     with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
-    audit=json.loads(a.audit.read_text());assert audit['task_motion_screen_passed'] and audit['raw_data_sha256']==case['data_sha256']
+    audit=json.loads(a.audit.read_text());assert audit['raw_data_sha256']==case['data_sha256']
+    from .refinement_evidence import carry_input
+    input_evidence=carry_input(audit)
     with np.load(a.audit.parent/'support_contact_masks.npz') as z:lift=float(z['time'][z['unsupported_carry']][0])
     contact=c['contact_interval'][0]/30;timings=[('closure',contact-.65,contact),('post_contact',contact+.1,contact+.5),('pre_lift',lift-.5,lift),('load_transfer',lift,lift+.35),('carry',lift+.35,lift+.7)]
     t=data['time'];base=data['finger_joint_positions'];release=c.get('contact_release_evidence');tail=np.ones(len(t))
@@ -45,7 +47,7 @@ def main():
             path=bank/f'variant{i}.npz';np.savez(path,time=t,finger_joint_positions=values,finger_joint_names=data['finger_joint_names'])
         spec=dict(path=str(path.resolve()),sha256=digest(path),label=f'{name}_gain{gain}')
         profile=copy.deepcopy(case['profile']);profile.update(label=spec['label'],parameters=[0.]*8,per_clip={v['clip']:(case['profile']['parameters'] if v['clip']==a.clip else [0.]*8) for v in manifest['clips']},finger_reference_variants={a.clip:spec});profiles.append(profile);records.append(dict(profile=i,label=spec['label'],gain=gain,interval_s=[begin,end],reference=spec))
-    bundle['pickup_probe']=dict(profiles=profiles,search_rounds=1);(a.output/'bundle.json').write_text(json.dumps(bundle,indent=2));evidence=dict(method=__doc__,source_case_sha256=case['data_sha256'],source_isolated_best_sha256=best['data_sha256'],source_isolated_baseline_sha256=baseline['data_sha256'],source_search_sha256=digest(a.search/'report.json'),motor_change_rad=change.tolist(),variants=records,body_object_scene_clock_unchanged=True,accepted=False,training_gate_passed=False);(a.output/'report.json').write_text(json.dumps(dict(complete=True,evidence=evidence),indent=2));print('TRANSPORT_GRIP_BANK',a.clip,abs(change).max(),flush=True)
+    bundle['pickup_probe']=dict(profiles=profiles,search_rounds=1);(a.output/'bundle.json').write_text(json.dumps(bundle,indent=2));evidence=dict(method=__doc__,source_case_sha256=case['data_sha256'],source_isolated_best_sha256=best['data_sha256'],source_isolated_baseline_sha256=baseline['data_sha256'],source_search_sha256=digest(a.search/'report.json'),motor_change_rad=change.tolist(),variants=records,input_carry_evidence=input_evidence,body_object_scene_clock_unchanged=True,accepted=False,training_gate_passed=False);(a.output/'report.json').write_text(json.dumps(dict(complete=True,evidence=evidence),indent=2));print('TRANSPORT_GRIP_BANK',a.clip,abs(change).max(),flush=True)
 
 
 if __name__=='__main__':main()
