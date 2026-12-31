@@ -17,8 +17,8 @@ from .native_hand_bounds import planning_bounds
 
 
 def fit(model,q,obj,names,side,support_surface='middle'):
-    assert support_surface in ['middle','palm']
-    model.pose(q,obj,names);hit=model.gaps(model.hands[side][support_surface]);assert hit['pair'] and abs(hit['gap_m'])<(.2 if support_surface=='palm' else .004)
+    assert support_surface in ['middle','palm','deep_hook'];deep_hook=support_surface=='deep_hook';support_digit='middle' if deep_hook else support_surface
+    model.pose(q,obj,names);hit=model.gaps(model.hands[side][support_digit]);assert hit['pair'] and abs(hit['gap_m'])<(.2 if support_surface=='palm' else .004)
     middle,component=[model.m.geom(n).id for n in hit['pair']]
     w=np.array(hit['witness_world']);normal=(w[1]-w[0])/hit['gap_m']
     if normal@(model.R@(model.d.geom_xpos[component]-model.d.geom_xpos[middle]))<0:normal=-normal
@@ -45,11 +45,12 @@ def fit(model,q,obj,names,side,support_surface='middle'):
         load_face_revision=dict(original_nearest_pair=hit['pair'],selected_component=model.m.geom(component).name,desired_middle_contact=target.tolist(),desired_hand_to_object_normal=normal.tolist(),pad_displacement_m=float(distance),reason='Select support beneath a nearby horizontal rim and keep competing upright-post contacts clear; this is a new geometric hypothesis, not native acceptance.')
     opposite=w[1]+normal*((verts@normal).max()-w[1]@normal+.00035)
     body=model.m.body(side+'_wrist_yaw_link').id;W=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3)
-    selected=[j for j,n in enumerate(names) if n.startswith(side+'_') and (any(k in n for k in ['shoulder','elbow','wrist']) or ('_hand_' in n if support_surface=='palm' else '_hand_thumb_' in n))]
+    selected=[j for j,n in enumerate(names) if n.startswith(side+'_') and (any(k in n for k in ['shoulder','elbow','wrist']) or ('_hand_' in n if support_surface in ['palm','deep_hook'] else '_hand_thumb_' in n))]
     cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);bounds=model.m.jnt_range[joints].copy();prior=q[cols].copy()
     fingers=np.array(['_hand_' in names[j] for j in selected]);bounds[fingers]=planning_bounds(model,[names[j] for j in selected if '_hand_' in names[j]])
     bounds[:,0]=np.maximum(bounds[:,0],prior-np.where(fingers,.9,1.2 if support_surface=='palm' else .65));bounds[:,1]=np.minimum(bounds[:,1],prior+np.where(fingers,.9,1.2 if support_surface=='palm' else .65))
     maximum_rotation=2.2 if support_surface=='palm' else .65
+    hook_ids=np.array([i for i,j in enumerate(selected) if '_hand_middle_' in names[j]],dtype=int);closing_sign=1. if side=='right' else -1.
     thumb=[g for g in model.hands[side]['thumb'] if model.m.body(model.m.geom_bodyid[g]).name==side+'_hand_thumb_2_link']
     owned={model.m.body(model.m.geom_bodyid[g]).name for groups in model.hands[side].values() for g in groups}
     finger_geoms=[g for group in model.hands[side].values() for g in group]
@@ -70,12 +71,13 @@ def fit(model,q,obj,names,side,support_surface='middle'):
         _,mg,mp,mn,tg,g,tp,tn,depth,sd,p,r=sample(v)
         me=mp[0]-w[0];me-=.9*tangent*(me@tangent);te=tp[0]-opposite;te-=.9*tangent*(te@tangent)
         clearance=np.array([mj.mj_geomDistance(model.m,model.d,g,h,.1,None) for g,h in post_pairs])
-        return np.r_[1000*me,700*te,1800*(mg-.00035),1800*(tg-.00035),2.*(mn-normal),2.*(tn+normal),2500*np.minimum(0.,clearance-.003),5000*max(0.,depth-.0001),5000*max(0.,sd-.0001),10*(p-W),2*r,4000*max(0.,np.linalg.norm(p-W)-maximum_wrist_shift),100*max(0.,np.linalg.norm(r)-maximum_rotation),.01*(v-prior)]
+        contact_error=np.r_[2000*min(0.,tg-.001),3.*(closing_sign*v[hook_ids].sum()-2.4)] if deep_hook else np.r_[700*te,1800*(tg-.00035),2.*(tn+normal)]
+        return np.r_[1000*me,1800*(mg-.00035),2.*(mn-normal),contact_error,2500*np.minimum(0.,clearance-.003),5000*max(0.,depth-.0001),5000*max(0.,sd-.0001),10*(p-W),2*r,4000*max(0.,np.linalg.norm(p-W)-maximum_wrist_shift),100*max(0.,np.linalg.norm(r)-maximum_rotation),.01*(v-prior)]
     starts=[prior.copy() for _ in range(3)]
     for v,delta in zip(starts,[0.,-.35,.35]):
         for j,index in enumerate(selected):
             if names[index].endswith('wrist_yaw_joint'):v[j]+=delta
-    if support_surface=='palm':
+    if support_surface in ['palm','deep_hook']:
         # A local fit starting above a solid rim cannot cross it to discover an
         # under-rim support pose. Seed complete, geometry-derived wrist frames
         # on the other side first; the final contact/clearance fit remains the
@@ -88,24 +90,27 @@ def fit(model,q,obj,names,side,support_surface='middle'):
                     J,K=np.zeros((2,3,model.m.nv));mj.mj_jacBody(model.m,model.d,J,K,body);return np.vstack([1000*model.R@J[:,arm_dofs],100*basis.T@model.R@K[:,arm_dofs],.01*np.eye(len(x))])
                 return np.r_[1000*(p-position),100*Rotation.from_matrix(basis.T@C).as_rotvec(),.01*(x-prior[arm])]
             solution=least_squares(fun,np.clip(value[arm],bounds[arm,0]+1e-7,bounds[arm,1]-1e-7),jac=lambda x:fun(x,True),bounds=(bounds[arm,0],bounds[arm,1]),max_nfev=80,ftol=1e-9,xtol=1e-9,gtol=1e-9);out=value.copy();out[arm]=solution.x;fun(solution.x);return out
-        for axis in ['y','z']:
-            for angle in [-np.pi/2,np.pi/2]:
-                basis=B@Rotation.from_euler(axis,angle).as_matrix();value=wrist_ik(prior.copy(),W,basis);points=model.vertices(middle);top=points[points@normal>(points@normal).max()-.001].mean(0);position=model.R@model.d.xpos[body]+model.t+w[0]-top;starts.append(wrist_ik(value,position,basis))
+        orientations=[B@Rotation.from_euler(axis,angle).as_matrix() for axis in ['y','z'] for angle in [-np.pi/2,np.pi/2]] if not deep_hook else [B,B,B]
+        for k,basis in enumerate(orientations):
+            value=prior.copy()
+            if deep_hook:value[hook_ids]=closing_sign*np.array([[1.1,1.3],[1.2,1.2],[1.3,1.1]][k])
+            value=wrist_ik(value,W,basis);points=model.vertices(middle);top=points[points@normal>(points@normal).max()-.001].mean(0);position=model.R@model.d.xpos[body]+model.t+w[0]-top;starts.append(wrist_ik(value,position,basis))
     fits=[least_squares(residual,np.clip(v,bounds[:,0]+1e-7,bounds[:,1]-1e-7),bounds=(bounds[:,0],bounds[:,1]),max_nfev=120,diff_step=1e-4,ftol=1e-8,xtol=1e-8,gtol=1e-8) for v in starts]
     best=min(fits,key=lambda f:np.linalg.norm(residual(f.x)));probe,mg,mp,mn,tg,g,tp,tn,depth,sd,p,r=sample(best.x)
     minimum_post_gap=min([1.]+[float(mj.mj_geomDistance(model.m,model.d,g,h,.1,None)) for g,h in post_pairs])
-    valid=bool(abs(mg)<.002 and abs(tg)<.002 and mn@tn<-.5 and depth<.00075 and sd<.001 and minimum_post_gap>.001 and np.linalg.norm(p-W)<maximum_wrist_shift+.0005 and np.linalg.norm(r)<maximum_rotation+.01)
+    contact_valid=(tg>.0005 and closing_sign*best.x[hook_ids].sum()>2.2 and mn[2]>.5) if deep_hook else (abs(tg)<.002 and mn@tn<-.5)
+    valid=bool(abs(mg)<.002 and contact_valid and depth<.00075 and sd<.001 and minimum_post_gap>.001 and np.linalg.norm(p-W)<maximum_wrist_shift+.0005 and np.linalg.norm(r)<maximum_rotation+.01)
     force_terms=[]
-    for digit,geom,points,n in [(support_surface,middle,mp,mn),('thumb',g,tp,tn)]:
+    for digit,geom,points,n in [(support_digit,middle,mp,mn),('thumb',g,tp,tn)]:
         ids=[j for j,name in enumerate(names[29:]) if name.startswith(side+'_hand_'+digit+'_')];dofs=np.array([model.m.jnt_dofadr[model.m.joint(names[29+j]).id] for j in ids],dtype=int);P,A=np.zeros((2,3,model.m.nv));mj.mj_jac(model.m,model.d,P,A,model.R.T@(points[0]-model.t),int(model.m.geom_bodyid[geom]));force_terms.append((np.array(ids,dtype=int),model.R@P[:,dofs],digit,.5*(points[0]+points[1]),n.copy()))
-    evidence=dict(valid=valid,side=side,support_surface=support_surface,support_gap_m=mg,thumb_gap_m=tg,opposing_normal_dot=float(mn@tn),object_depth_m=depth,hand_self_depth_m=sd,wrist_shift_m=(p-W).tolist(),wrist_rotation_rad=r.tolist(),load_bearing_face_revision=load_face_revision,minimum_nonload_post_gap_m=minimum_post_gap,evaluations=sum(f.nfev for f in fits))
+    evidence=dict(valid=valid,side=side,support_surface=support_surface,support_gap_m=mg,thumb_gap_m=tg,hook_flexion_sum_rad=float(closing_sign*best.x[hook_ids].sum()) if len(hook_ids) else None,opposing_normal_dot=float(mn@tn),object_depth_m=depth,hand_self_depth_m=sd,wrist_shift_m=(p-W).tolist(),wrist_rotation_rad=r.tolist(),load_bearing_face_revision=load_face_revision,minimum_nonload_post_gap_m=minimum_post_gap,evaluations=sum(f.nfev for f in fits))
     return probe,force_terms,evidence
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['assets','search','output']:p.add_argument('--'+k,type=Path,required=True)
-    p.add_argument('--clips',nargs='+',required=True);p.add_argument('--support-surface',choices=['middle','palm'],default='middle');a=p.parse_args();bundle=json.loads(a.assets.read_text());refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());source=json.loads((a.search/'report.json').read_text());root=Path(bundle['grasp_search_geometry']['template_root']);a.output.mkdir(parents=True,exist_ok=False);out=a.output/'templates';out.mkdir();reports=[]
+    p.add_argument('--clips',nargs='+',required=True);p.add_argument('--support-surface',choices=['middle','palm','deep_hook'],default='middle');a=p.parse_args();bundle=json.loads(a.assets.read_text());refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());source=json.loads((a.search/'report.json').read_text());root=Path(bundle['grasp_search_geometry']['template_root']);a.output.mkdir(parents=True,exist_ok=False);out=a.output/'templates';out.mkdir();reports=[]
     for c in manifest['clips']:
         original=root/c['clip']/'templates.json';folder=out/c['clip'];folder.mkdir()
         if c['clip'] not in a.clips:(folder/'templates.json').symlink_to(original.resolve());continue
@@ -144,6 +149,10 @@ def main():
                 contact_forces=[D@allocation.x[4*i:4*i+4] for i,D in enumerate(directions)]
                 for (cols,jacobian,digit,point,n),vector in zip(terms,contact_forces):
                     command[cols]=fitted[36+cols]+np.clip(jacobian.T@vector,-3.,3.)/15.
+                if a.support_surface=='deep_hook':
+                    command=fitted[36:].copy();closing_preload=force/250.
+                    for side in c['active_hands']:
+                        ids=[j for j,n in enumerate(names[29:]) if n.startswith(side+'_hand_middle_')];command[ids]+=(1 if side=='right' else -1)*closing_preload
                 limits=planning_bounds(model,names[29:]);command=np.clip(command,limits[:,0],limits[:,1]);v=copy.deepcopy(old['templates'][0]);v.pop('measured_native_incumbent',None);v.update(index=len(pool),wrist_frames=frames,reference_fingers=fitted[36:].tolist(),motor_reference=command.tolist(),loaded_contact_hypothesis=dict(method=__doc__,source_data_sha256=digest(path),fitted_contacts=evidence,preferred_thumb_pressure_N=force,allocated_contact_force_vectors_N=[f.tolist() for f in contact_forces],friction_cone_mu=1.,unclamped_wrench_force_error_N=wrench_error[:3].tolist(),unclamped_wrench_moment_error_Nm=(wrench_error[3:]*radius).tolist(),allocation_scope='Approximate static four-ray friction-cone balance about geometric object root, matching native mu=1; actuator clamping and native dynamics require fresh validation.',native_validated=False));pool.append(v)
         old.update(templates=pool,opposed_wrist_augmentation=dict(method=__doc__,source_data_sha256=digest(path),native_validated=False))
         (folder/'templates.json').write_text(json.dumps(old,indent=2));reports.append(dict(clip=c['clip'],fits=evidence,generated=len(pool)-1))
