@@ -38,22 +38,29 @@ def build(model,Q,objects,names,proposal_path,worker):
     Q[:,:3]+=delta
     endpoint_checks=[]
     for frame in [0,len(Q)-1]:
-        initial=Q[frame].copy();columns=np.r_[2,leg_columns]
-        lower=np.r_[initial[2]-.06,model.m.jnt_range[leg_joints,0]]
-        upper=np.r_[initial[2]+.06,model.m.jnt_range[leg_joints,1]]
+        initial=Q[frame].copy()
+        # The proposed initial XY placement stays fixed. The free-space
+        # ending may recenter the pelvis over the same planted feet; freezing
+        # an old retargeted endpoint XY can make an otherwise valid new stance
+        # artificially infeasible at native leg/ankle limits.
+        root_columns=np.array([2]) if frame==0 else np.arange(3)
+        columns=np.r_[root_columns,leg_columns]
+        width=np.array([.06]) if frame==0 else np.array([.08,.08,.06])
+        lower=np.r_[initial[root_columns]-width,model.m.jnt_range[leg_joints,0]]
+        upper=np.r_[initial[root_columns]+width,model.m.jnt_range[leg_joints,1]]
         def value(v,jac=False):
             row=initial.copy();row[columns]=v;model.pose(row,objects[frame],names,collisions=False);rows=[]
             for body,(p,B) in supports.items():
                 if jac:
                     P,A=np.zeros((2,3,model.m.nv));mj.mj_jacBody(model.m,model.d,P,A,body)
-                    rows.extend([1000*np.c_[model.R.T[:,2],P[:,dofs]],-100*np.c_[np.zeros(3),A[:,dofs]]])
+                    rows.extend([1000*np.c_[model.R.T[:,root_columns],P[:,dofs]],-100*np.c_[np.zeros((3,len(root_columns))),A[:,dofs]]])
                 else:rows.extend([1000*(model.d.xpos[body]-p),100*Rotation.from_matrix(B@model.d.xmat[body].reshape(3,3).T).as_rotvec()])
             rows.append(np.eye(len(columns))*.001 if jac else .001*(v-initial[columns]))
             return np.vstack(rows) if jac else np.concatenate(rows)
         fit=least_squares(value,np.clip(initial[columns],lower,upper),jac=lambda v:value(v,True),bounds=(lower,upper),max_nfev=150,ftol=1e-11,xtol=1e-11,gtol=1e-11)
         Q[frame,columns]=fit.x
         scaled=float(abs(value(fit.x)[:12]).max());assert scaled<.05,('Initial/final planted stance IK failed',frame,scaled)
-        endpoint_checks.append(dict(frame=frame,maximum_scaled_task_error=scaled,pelvis_height_change_m=float(Q[frame,2]-original[frame,2])))
+        endpoint_checks.append(dict(frame=frame,maximum_scaled_task_error=scaled,pelvis_delta_world_m=(Q[frame,:3]-original[frame,:3]).tolist()))
     frames=np.r_[0,spec['sample_frames'],len(Q)-1]
     sample=np.array(spec['fitted_sample_variables']);sample[:,:3]+=delta
     values=np.vstack([Q[0,indices],sample,Q[-1,indices]])
