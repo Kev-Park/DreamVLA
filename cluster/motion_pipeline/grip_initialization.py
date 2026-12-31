@@ -26,6 +26,35 @@ def read(path, names, clip):
     return doc,case,q[0],obj[0],q[0,36:].copy(),command
 
 
+def fit_contact_scale(model,pose,obj,names,deltas):
+    """Move wrists by attributed contact-surface size differences, fingers fixed."""
+    import mujoco as mj
+    from scipy.optimize import least_squares
+    from scipy.spatial.transform import Rotation
+    model.pose(pose,obj,names,collisions=False);goals={}
+    for side,delta in deltas.items():
+        body=model.m.body(side+'_wrist_yaw_link').id
+        goals[side]=(model.R@model.d.xpos[body]+model.t+delta,model.R@model.d.xmat[body].reshape(3,3))
+    selected=[j for j,n in enumerate(names[:29]) if any(n.startswith(s+'_') for s in deltas) and any(k in n for k in ['shoulder','elbow','wrist'])]
+    cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints];lo,hi=model.m.jnt_range[joints].T;prior=pose[cols].copy()
+    def value(v,jac=False):
+        q=pose.copy();q[cols]=v;model.pose(q,obj,names,collisions=False);rows=[]
+        for side,(p,B) in goals.items():
+            body=model.m.body(side+'_wrist_yaw_link').id
+            if jac:
+                P,A=np.zeros((2,3,model.m.nv));mj.mj_jacBody(model.m,model.d,P,A,body);rows.extend([1000*model.R@P[:,dofs],100*B.T@model.R@A[:,dofs]])
+            else:rows.extend([1000*(model.R@model.d.xpos[body]+model.t-p),100*Rotation.from_matrix(B.T@model.R@model.d.xmat[body].reshape(3,3)).as_rotvec()])
+        rows.append(np.eye(len(v))*.001 if jac else .001*(v-prior));return np.vstack(rows) if jac else np.concatenate(rows)
+    if max(np.linalg.norm(d) for d in deltas.values())>1.e-6:
+        fit=least_squares(value,np.clip(prior,lo+1.e-9,hi-1.e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=100,ftol=1.e-10,xtol=1.e-10,gtol=1.e-10)
+        pose=pose.copy();pose[cols]=fit.x
+    model.pose(pose,obj,names,collisions=False);errors=[]
+    for side,(p,B) in goals.items():
+        body=model.m.body(side+'_wrist_yaw_link').id;errors.append(dict(side=side,position_m=float(np.linalg.norm(model.R@model.d.xpos[body]+model.t-p)),orientation_rad=float(Rotation.from_matrix(B.T@model.R@model.d.xmat[body].reshape(3,3)).magnitude())))
+    assert max(v['position_m'] for v in errors)<1.e-4 and max(v['orientation_rad'] for v in errors)<1.e-3
+    return pose,errors
+
+
 def main():
     """Extract one attributed unsupported native pose as a NEW hypothesis."""
     import argparse
@@ -68,17 +97,22 @@ def main():
     if not options:raise ValueError('No attributed unsupported two-hand near-contact state within existing geometry limits; no hypothesis exported')
     score,i,digits=min(options,key=lambda v:v[0]);q=data['qpos'][i];obj=data['object_pose_wxyz'][i]
     model.pose(q,obj,names,collisions=False);Rs=Rotation.from_quat(obj[[4,5,6,3]])
-    source_anchor=obj[:3]+Rs.apply(object_frame_bounds(model,obj).mean(0))
+    source_bounds=object_frame_bounds(model,obj);source_anchor=obj[:3]+Rs.apply(source_bounds.mean(0));source_contacts={}
+    for side,participating in digits.items():
+        points=[np.array(model.gaps(model.hands[side][digit])['witness_world'])[1] for digit in participating]
+        source_contacts[side]=Rs.inv().apply(np.mean(points,axis=0)-source_anchor)
     manifest=json.loads((a.references/'manifest.json').read_text());a.output.mkdir(parents=True,exist_ok=False);results=[]
     for name in a.target_clips:
         target=next(c for c in manifest['clips'] if c['clip']==name);m=RegisteredModel(a.references,target)
         _,Q,O,target_names=m.load();assert target_names==names;m.pose(Q[0],O[0],names,collisions=False)
-        Rt=Rotation.from_quat(O[0,[4,5,6,3]]);C=Rt*Rs.inv();anchor=O[0,:3]+Rt.apply(object_frame_bounds(m,O[0]).mean(0))
+        target_bounds=object_frame_bounds(m,O[0]);Rt=Rotation.from_quat(O[0,[4,5,6,3]]);C=Rt*Rs.inv();anchor=O[0,:3]+Rt.apply(target_bounds.mean(0));scale=(target_bounds[1]-target_bounds[0])/(source_bounds[1]-source_bounds[0])
         pose=q.copy();pose[:3]=anchor+C.apply(q[:3]-source_anchor);pose[3:7]=(C*Rotation.from_quat(q[[4,5,6,3]])).as_quat()[[3,0,1,2]]
+        deltas={side:Rt.apply((scale-1.)*point) for side,point in source_contacts.items()}
+        pose,ik=fit_contact_scale(m,pose,O[0],names,deltas);np.testing.assert_array_equal(pose[36:],q[36:])
         state=a.output/(name+'.npz');np.savez(state,qpos=pose[None],object_pose_wxyz=O[:1],finger_target=data['finger_target'],joint_names=np.array(names))
         doc=dict(schema='geometric_grip_initialization_v1',clip=name,qualified=False,state_file=str(state.resolve()),state_sha256=digest(state),required_contact_digits=digits,
             source_native_report=str(report_file.resolve()),source_native_report_sha256=digest(report_file),source_native_state=str(file.resolve()),source_native_state_sha256=digest(file),source_frame=int(i),source_time_s=float(data['time'][i]),
-            selection_score=score,source_retention_fraction=case['retained_fraction'],scope='Observed unsupported pose only, not an equilibrium/retention certificate. Object-geometry-center transfer; new body fitting and ordinary full-motion native qualification required.')
+            selection_score=score,source_retention_fraction=case['retained_fraction'],geometry_scale_transfer=dict(object_axis_size_ratio=scale.tolist(),hand_displacement_world_m={s:v.tolist() for s,v in deltas.items()},arm_ik=ik,fingers_preserved=True),scope='Observed unsupported pose only, not an equilibrium/retention certificate. Object-geometry-center and contact-size transfer; new body fitting and ordinary full-motion native qualification required.')
         out=a.output/(name+'.json');out.write_text(json.dumps(doc,indent=2));read(out,names,name);results.append(doc)
     template_bundle=None
     source_bundle=json.loads(assets.read_text())
