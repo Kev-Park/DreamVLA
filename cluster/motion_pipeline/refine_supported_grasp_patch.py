@@ -1,8 +1,8 @@
 """Fit an otherwise unreachable grasp patch with planted-foot whole-body IK.
 
 Use only after the recorded arm, waist and coherent-stance attempts fail.
-Keep the independent scene, object, clock, root orientation/XY, physical fingers
-and motor commands fixed. Permit a small smooth pelvis-height adjustment with
+Keep the independent scene, object, clock, root orientation, physical fingers
+and motor commands fixed. Permit a small smooth pelvis-position adjustment with
 compensating legs, constraining both foot frames in space. This is a kinematic
 proposal, never a balance, native-contact or full-pickup certificate.
 """
@@ -23,7 +23,7 @@ def frame_jacobian(model,body,dofs):
     P,A=np.zeros((2,3,model.m.nv));mj.mj_jacBody(model.m,model.d,P,A,body)
     # Registered qpos root translations are world coordinates. MuJoCo's free
     # joint linear axes are the model/world axes before registration.
-    return np.c_[model.R.T[:,2],P[:,dofs]],np.c_[np.zeros(3),A[:,dofs]]
+    return np.c_[model.R.T,P[:,dofs]],np.c_[np.zeros((3,3)),A[:,dofs]]
 
 
 def check_jacobian(model,q,obj,names,bodies,columns,dofs):
@@ -71,11 +71,11 @@ def main():
     for i in range(len(t)):
         model.pose(Q[i],O[i],names,collisions=False)
         for foot in feet:targets[foot].append((model.d.xpos[foot].copy(),model.d.xmat[foot].reshape(3,3).copy()))
-    columns=np.r_[2,np.arange(7,36)];joint_ids=np.array([model.m.joint(n).id for n in names[:29]])
+    columns=np.r_[0,1,2,np.arange(7,36)];joint_ids=np.array([model.m.joint(n).id for n in names[:29]])
     dofs=model.m.jnt_dofadr[joint_ids];joint_ranges=model.m.jnt_range[joint_ids]
-    widths=np.r_[.015,[.06 if j<12 else .04 if n.startswith('waist_') else .3 for j,n in enumerate(names[:29])]]
-    regularization=np.r_[300.,[5. if j<12 else 3. if n.startswith('waist_') else .1 if 'shoulder' in n else .03 for j,n in enumerate(names[:29])]]
-    rates=np.r_[.04,np.full(12,1.5),np.full(17,7.2)]
+    widths=np.r_[.01,.01,.015,[.06 if j<12 else .04 if n.startswith('waist_') else .3 for j,n in enumerate(names[:29])]]
+    regularization=np.r_[np.full(3,300.),[5. if j<12 else 3. if n.startswith('waist_') else .1 if 'shoulder' in n else .03 for j,n in enumerate(names[:29])]]
+    rates=np.r_[np.full(3,.04),np.full(12,1.5),np.full(17,7.2)]
     editable=np.flatnonzero(weight>0);assert len(editable) and editable[0]>0 and editable[-1]<len(t)-1
     test_frame=editable[len(editable)//2]
     jacobian=check_jacobian(model,parent[test_frame],O[test_frame],names,list(targets),columns,dofs)
@@ -88,7 +88,7 @@ def main():
             prior=result[neighbor,columns].copy()
             if 0<=second<len(t):prior+=np.clip(result[neighbor,columns]-result[second,columns],-rates/30,rates/30)
             lo=Q[i,columns]-widths*weight[i];hi=Q[i,columns]+widths*weight[i]
-            lo[1:]=np.maximum(lo[1:],joint_ranges[:,0]+1e-8);hi[1:]=np.minimum(hi[1:],joint_ranges[:,1]-1e-8)
+            lo[3:]=np.maximum(lo[3:],joint_ranges[:,0]+1e-8);hi[3:]=np.minimum(hi[3:],joint_ranges[:,1]-1e-8)
             delta=np.maximum(rates*abs(t[i]-t[neighbor]),abs(Q[i,columns]-Q[neighbor,columns])+1e-7)
             lo=np.maximum(lo,result[neighbor,columns]-delta);hi=np.minimum(hi,result[neighbor,columns]+delta)
             for boundary in [editable[0]-1,editable[-1]+1]:
@@ -108,7 +108,7 @@ def main():
                 return np.vstack(rows) if jac else np.concatenate(rows)
             fit=least_squares(value,np.clip(result[i,columns],lo,hi),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=100,ftol=1e-11,xtol=1e-11,gtol=1e-11)
             result[i,columns]=fit.x
-        history.append(dict(sweep=sweep,maximum_pelvis_height_change_m=float(abs(result[:,2]-Q[:,2]).max()),maximum_leg_joint_change_rad=float(abs(result[:,7:19]-Q[:,7:19]).max())))
+        history.append(dict(sweep=sweep,maximum_pelvis_height_change_m=float(abs(result[:,2]-Q[:,2]).max()),maximum_pelvis_xy_change_m=float(np.linalg.norm(result[:,:2]-Q[:,:2],axis=1).max()),maximum_leg_joint_change_rad=float(abs(result[:,7:19]-Q[:,7:19]).max())))
         print('SUPPORTED_BODY_IK_SWEEP',history[-1],flush=True)
     immutable=[j for j in range(Q.shape[1]) if j not in columns]
     np.testing.assert_array_equal(result[:,immutable],Q[:,immutable]);np.testing.assert_array_equal(result[weight==0],Q[weight==0])
@@ -121,7 +121,7 @@ def main():
             errors[kind]['angle_rad']=max(errors[kind]['angle_rad'],float(Rotation.from_matrix(basis@model.d.xmat[body].reshape(3,3).T).magnitude()))
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';outrefs.mkdir();states=a.output/'states';states.mkdir()
     record=dict(method=__doc__,source_patch_report_sha256=digest(a.candidate/'report.json'),source_patch_bundle_sha256=digest(a.candidate/'bundle.json'),source_reference_sha256=clip['reference_sha256'],original_reference_sha256=original_clip['reference_sha256'],jacobian_check=jacobian,
-                maximum_pelvis_height_deviation_m=.015,maximum_leg_joint_deviation_rad=.06,maximum_waist_deviation_rad=.04,maximum_arm_deviation_rad=.3,root_xy_orientation_object_scene_fingers_motor_and_clock_fixed=True,initial_root_displacement_world_m=[0.,0.,0.],feet_constrained_to_original_source_frames=True,errors=errors,history=history,
+                maximum_pelvis_height_deviation_m=.015,maximum_pelvis_xy_coordinate_deviation_m=.01,maximum_leg_joint_deviation_rad=.06,maximum_waist_deviation_rad=.04,maximum_arm_deviation_rad=.3,root_orientation_object_scene_fingers_motor_and_clock_fixed=True,initial_root_displacement_world_m=[0.,0.,0.],feet_constrained_to_original_source_frames=True,errors=errors,history=history,
                 arm_waist_and_stance_failures=e,requires_full_native_and_visual_revalidation=True,generator_revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())
     with np.load(refs/clip['reference']) as z:data={k:z[k].copy() for k in z.files}
     new=copy.deepcopy(manifest)
