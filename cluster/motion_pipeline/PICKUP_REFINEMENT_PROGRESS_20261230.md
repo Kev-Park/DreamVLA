@@ -810,3 +810,41 @@ witnesses. Both crate motions are still unqualified. No tracker pilot or
 training has been launched. The user's physical-finger reward-target approval
 is implemented separately; hand/object reward weights remain 1 and 2 and the
 motor commands, observations and policy action law are unchanged.
+
+## Subsequent native checks and bounded contact prediction
+
+The local Clip05 support polish reached zero nominal penetration at240Hz and
+about0.147mm foot drift. Its exact lineage was assembled against the preceding
+supported-body candidate, with independently checked5mm per-axis root bounds
+and0.12radian leg bounds. Motor compilation/retiming reintroduced1.181mm nominal
+hand depth, which was explicitly recorded rather than inheriting the zero
+pre-compilation result. All32 native repetitions failed acquisition. The paired
+actual-state comparison is local under pickup_path05_actual_review_20261230;
+the measured orange crate stays on the floor while the cyan reference rises.
+Its late arm return is also visually poor. No motion was promoted.
+
+The Clip06 identity proposal retained5/7 new static repetitions. Its newly fitted
+trajectory was nominally clear before compilation and0.569mm afterward. Of32
+zero-control full replays,4 finished within8cm after a full-height lift, but none
+qualified mechanically. Selectedcase5 completed the task-motion screen:71.623cm
+lift,99.893% required-hand carry contact,0.832cm mean /2.078cm maximum carry error,
+3.999cm final error,98.182% actual unsupported carry, stable supported finish.
+Its unwanted depth was0.895mm; hand depth was11.772mm geometrically /12.635mm in
+SDK contacts. Paired review is pickup_identity06_actual_review_20261230.
+
+A prior three-pass finger-and-arm correction lost retention in its fresh native
+replay. Current arm-only repairs therefore preserve all motor commands and the
+observed acquired prefix. One comparison retains the original positive-clearance
+prediction; a second uses1.5mm force-bearing hand/object deflection in the
+measured scenario only, with positive nominal clearance and unchanged final
+qualification limits. Deepest contacts arise around placement/withdrawal;
+earlier carry SDK depths are roughly3–4mm. Fresh dynamics are mandatory after
+each bounded three-pass prediction.
+
+The Clip05 identity projection remained infeasible under both2mm/0.01rad and
+5mm/0.05rad wrist bounds. Its saved checkpoint localized the remaining overlap
+to the left middle finger. A new unqualified two-hand proposal permits an
+attributed pad subset instead of requiring every observed pad to stay near the
+rail. Every collider must remain clear and actual bilateral retention/full
+pickup are still required. This proposal is running; it has no retained-grasp
+or full-motion certificate. No tracker training or pilot has started.

@@ -678,3 +678,25 @@ the stricter final motion gate. Never fit a dropped object's path, move the
 independent object reference toward the rollout, or promote the input near-miss.
 After at most three loaded-contact window passes, measure fresh native dynamics
 rather than repeatedly extrapolating the same local tracking-error scenario.
+
+For measured loaded-contact predictions, preserve force-bearing compliance:
+the local arm repair targets at most 1.5 mm hand/object deflection in its
+correlated native-error scenario. The nominal pose still targets positive
+clearance. This prediction target has headroom below the existing 3 mm native
+hand limit; it does not change the independent pickup, contact, continuity,
+unwanted-collision or visual gates. A safe measured contact need not be removed
+merely because it is a contact. Protect the observed acquired prefix and motor
+commands when testing an arm-only correction, then remeasure native dynamics.
+
+Do not force every incidental observed pad to remain in contact. For two-handed
+proposals, allow a subset of attributed pads with at least one near-contact pad
+on each opposed hand, while clearing every enabled collider. Record both the
+observed and retained pad sets. This is a grasp-topology proposal, not a wrench
+closure or retention certificate. Single-hand proposals retain their original
+multi-pad proximity requirements. Actual bilateral forces and full free-object
+acquisition/transport/release remain necessary independent checks.
+
+Persist failed projection checkpoints with an explicit unaccepted status and
+checksums. Diagnose the remaining geometry, bounds and contact topology from
+that state before making another proposal; optimizer termination alone neither
+establishes feasibility nor proves that the grasp is impossible.
