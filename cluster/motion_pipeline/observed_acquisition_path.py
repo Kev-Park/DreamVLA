@@ -34,3 +34,13 @@ def plan(held_object,names,side,spec):
 
 def motor(evidence,progress):
     return interpolate(evidence['observed_progress_knots'],evidence['motor_waypoints'],progress)
+
+
+def compose_motor(physical_proposal,motor_proposal,fitted_physical,limits):
+    """Retain observed preload/history while applying the fitted pose delta."""
+    assert physical_proposal.shape==motor_proposal.shape==fitted_physical.shape
+    raw=motor_proposal+(fitted_physical-physical_proposal)
+    output=np.clip(raw,limits[:,0],limits[:,1])
+    return output,dict(maximum_motor_clamp_adjustment_rad=float(abs(raw-output).max()),
+        measured_motor_history_preserved_before_physical_fit_delta=True,
+        added_velocity_feedforward=False,command_limits_unchanged=True)

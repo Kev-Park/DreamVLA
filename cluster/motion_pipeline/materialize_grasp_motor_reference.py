@@ -51,8 +51,20 @@ for v in new['clips']:
   first,last=np.array(release['finger_opening_interval_frames'])/30;strength*=1-smooth((t-first)/(last-first))
  mask=np.array([any(n.startswith(s+'_') for s in v['active_hands']) for n in data['finger_joint_names'].tolist()]);bias=(screened_command-physical)*mask
  desired=data['finger_joint_positions'].copy();data['finger_physical_joint_positions']=desired;data['finger_joint_positions']=desired+strength[:,None]*bias
+ observed=None
+ if a.geometric_grip and raw.get('observed_acquisition_path'):
+  from .observed_acquisition_path import compose_motor
+  from .native_hand_bounds import planning_bounds
+  from .reference_diagnostics import RegisteredModel
+  with np.load(plan_spec['path']) as z:
+   np.testing.assert_array_equal(t,z['time']);physical_proposal=z['finger_physical_target'].copy();motor_proposal=z['finger_command_proposal'].copy()
+  model=RegisteredModel(src,v);limits=planning_bounds(model,data['finger_joint_names'].tolist())
+  command,observed=compose_motor(physical_proposal,motor_proposal,desired,limits)
+  data['finger_joint_positions'][:,mask]=command[:,mask]
+  data['finger_velocity_feedforward_rad']=np.zeros_like(desired)
  np.testing.assert_array_equal(data['finger_joint_positions'][:,~mask],desired[:,~mask]);np.savez(target,**data)
  evidence=dict(method=__doc__,source_physical_reference_sha256=v['reference_sha256'],source_physical_manifest_sha256=digest(src/'manifest.json'),source_search_report_sha256=None if a.geometric_grip else digest(source_report),source_geometric_initialization_sha256=digest(source_report) if a.geometric_grip else None,source_static_data_sha256=digest(file),source_fixture_reference_sha256=digest(fixture_file) if fixture_file else None,reference_minus_settled_finger_rad=bias.tolist(),physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',screened_fourteen_motor_commands_baked=not bool(a.geometric_grip),unqualified_geometric_motor_proposal_baked=bool(a.geometric_grip),six_axis_residual_not_baked=[0.]*6,controller_law_unchanged=True,requires_fresh_native_full_motion_test=True)
+ if observed:evidence.update(observed_acquisition_motor_export=observed,source_full_acquisition_screen_failed=raw['source_full_acquisition_screen_failed'],source_dense_targets_sha256=digest(plan_spec['path']))
  v.update(reference_sha256=digest(target),finger_motor_reference=evidence)
  if 'native_tracking_clearance' in v:v.setdefault('superseded_tracking_scenarios',[]).append(v.pop('native_tracking_clearance'))
 (refs/'manifest.json').write_text(json.dumps(new,indent=2));assets['reference_dir']=str(refs.resolve());profiles=[]
