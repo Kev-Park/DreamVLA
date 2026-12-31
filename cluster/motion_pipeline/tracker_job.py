@@ -8,7 +8,7 @@ import sys
 import time
 
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument("mode",choices=("preflight","pilot","train","evaluate","support-check","grasp-check","grasp-hold","grasp-search","pickup-check","kinematics-check","render"))
+parser.add_argument("mode",choices=("preflight","pilot","train","evaluate","support-check","grasp-check","grasp-hold","grasp-search","pickup-check","kinematics-check","geometry-export","render"))
 parser.add_argument("output",type=Path)
 parser.add_argument("--gpu",type=int,required=True)
 parser.add_argument("--sonic",type=Path)
@@ -75,7 +75,9 @@ try:
     env["PYTHONPATH"]=os.pathsep.join(map(str,packages))
     common=["--headless","--device","cuda:0","--kit_args",
             f"--/renderer/activeGpu={args.gpu} --/renderer/multiGpu/enabled=false --/renderer/multiGpu/autoEnable=false"]
-    if args.mode=="support-check":
+    if args.mode=="geometry-export":
+        command=[sys.executable,str(repo/"cluster/motion_pipeline/export_tracker_collision_geometry.py"),"--assets",str(assets),"--output",str(args.output/"geometry"),*common]
+    elif args.mode=="support-check":
         command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_support.py"),
                  "--assets",str(assets),"--output",str(args.output/"support"),*common]
     elif args.mode in ("grasp-check","grasp-hold","grasp-search"):
@@ -128,8 +130,8 @@ try:
         receipt=args.output/"review/report.json"
         if not receipt.is_file() or not json.loads(receipt.read_text()).get("complete"):
             result=1
-    if args.mode in ("support-check","grasp-check","grasp-hold","grasp-search","pickup-check","kinematics-check","render") and result==0:
-        receipt=args.output/({"support-check":"support/report.json","grasp-check":"grasp/report.json","grasp-hold":"grasp/report.json","grasp-search":"grasp/report.json","pickup-check":"pickup/report.json","kinematics-check":"kinematics/report.json","render":"videos/render.json"}[args.mode])
+    if args.mode in ("support-check","grasp-check","grasp-hold","grasp-search","pickup-check","kinematics-check","geometry-export","render") and result==0:
+        receipt=args.output/({"support-check":"support/report.json","grasp-check":"grasp/report.json","grasp-hold":"grasp/report.json","grasp-search":"grasp/report.json","pickup-check":"pickup/report.json","kinematics-check":"kinematics/report.json","geometry-export":"geometry/native_cooked_hand_geometry.json","render":"videos/render.json"}[args.mode])
         if not receipt.is_file() or not json.loads(receipt.read_text()).get("complete"):
             result=1
     if args.mode=="evaluate" and result==0:
