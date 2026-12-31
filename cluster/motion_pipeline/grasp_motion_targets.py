@@ -110,7 +110,7 @@ def main():
             # Try insertion from above for a hook that cannot enter radially.
             # Original radial solutions and their validation remain unchanged.
             directions=[outward+np.array([0.,0.,1.]),np.array([0.,0.,1.])]
-            directions=[v/np.linalg.norm(v) for v in directions]
+            directions=[v/np.linalg.norm(v) for v in directions if np.linalg.norm(v)>1.e-8]
             found=None
             for distance in [0.,.015,.03,.045,.06]:
                 for candidate_direction in directions:
@@ -127,10 +127,18 @@ def main():
         grip_offsets[side]=(distance*chosen_direction).tolist();approach_directions[side]=preferred
         if not check['feasible']:raise ValueError('Native grip has no swept-clear pregrasp aperture: '+str(check))
     change=max(float(abs(finger_physical[[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]-apertures[side][[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]).max()) for side in clip['active_hands'])
+    extension=None;original_frames=len(Q)
     if release:
         minimum_steps=int(np.ceil(1.875*change/2.3*30))
         departure=max(departure,opening_start+minimum_steps);returned=max(returned,departure+6)
-        if returned>=len(Q):raise ValueError('No feasible open-before-withdraw interval within the source clip; revise the grasp/opening hypothesis')
+        if returned>=len(Q):
+            extra=returned+1-len(Q)
+            if extra>60:raise ValueError('Actuator-feasible supported release needs more than two seconds of extra time; revise the grasp hypothesis')
+            np.testing.assert_allclose(np.diff(clock),1/30,atol=1.e-8)
+            extension=dict(extra_frames=extra,extra_seconds=extra/30,original_frames=original_frames,source_reference_sha256=clip['reference_sha256'],reason='Keep the supported ending fixed while allowing native-speed finger opening before withdrawal; source video ends are repeated, never reconstructed')
+            clock=np.r_[clock,clock[-1]+np.arange(1,extra+1)/30]
+            def pad(value):return np.concatenate([value,np.repeat(value[-1:],extra,axis=0)])
+            Q,objects,rawworld,neutral=[pad(v) for v in [Q,objects,rawworld,neutral]]
         end=departure;release['finger_opening_interval_frames']=[opening_start,departure];release['neutral_return_frame']=returned
         release['g1_timing_adaptation']=dict(source_annotation=source_timing,maximum_opening_joint_change_rad=change,opening_velocity_bound_rad_s=2.3,minimum_opening_duration_s=minimum_steps/30,opened_hand_target='Swept-clear aperture; full neutral straightening is not needed before withdrawal',reason='Finish actuator-feasible opening before beginning withdrawal; preserve the observed withdrawal arc')
     duration=max(.35,1.875*change/2.3);arrival=max(1,start-int(np.ceil(duration*30)));duration=clock[start]-clock[arrival]
@@ -208,9 +216,17 @@ def main():
     file=a.output/'targets.npz';np.savez(file,**arrays)
     metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=None if a.geometric_grip else digest(source_report),grip_initialization_sha256=digest(source_report),grip_source_kind='unqualified_geometric_initialization' if a.geometric_grip else 'native_grasp_measurement',native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,native_grip_wrist_offset_world_m=grip_offsets,wrist_arrival_frame=arrival,grasp_frame=start,annotated_grasp_frame=annotated_start,closure_duration_s=float(duration),contact_release_evidence=release,grasp_hypothesis_only=True,full_pickup_validated=False,dense_prior='Previously reviewed robot reference; raw JOSH/Holosoma supplies reviewed neutral arm return when explicit release evidence is present')
     metadata['wrist_offset_application']='Pregrasp insertion fades to zero during closure, reverses during supported opening, and joins a cleared withdrawal. Original object-relative closed grip is preserved.'
+    metadata['supported_release_tail_extension']=extension
     (a.output/'targets.json').write_text(json.dumps(metadata,indent=2));refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
     for c in new['clips']:
-        (refs/c['reference']).symlink_to((a.references/c['reference']).resolve())
+        if extension and c['clip']==clip['clip']:
+            with np.load(a.references/c['reference']) as z:parent_data={k:z[k].copy() for k in z.files}
+            for key,value in parent_data.items():
+                if value.ndim and len(value)==original_frames:parent_data[key]=np.concatenate([value,np.repeat(value[-1:],extension['extra_frames'],axis=0)])
+            parent_data['time']=clock
+            np.savez(refs/c['reference'],**parent_data)
+            c.update(reference_sha256=digest(refs/c['reference']),frames=len(clock),last_timestamp_s=float(clock[-1]),supported_release_tail_extension=extension)
+        else:(refs/c['reference']).symlink_to((a.references/c['reference']).resolve())
         if c['clip']==clip['clip']:
             c['motion_revision_interval_frames']=[0,len(Q)-1]
             if 'grasp_posture_lock' in c:
@@ -237,12 +253,12 @@ def main():
     for c in new['clips']:
         row=next((v for v in receipt.get('clips',[]) if v['clip']==c['clip']),None)
         metrics=row.get('metrics',{}).get('candidate') if row else None
-        if metrics is None:
-            m=RegisteredModel(a.references,c);t,V,O,n=m.load();metrics=audit(m,t,V,O,n,True)
+        if metrics is None or (extension and c['clip']==clip['clip']):
+            m=RegisteredModel(refs,c);t,V,O,n=m.load();metrics=audit(m,t,V,O,n,True)
         rows.append(dict(clip=c['clip'],metrics=dict(candidate=metrics)))
     states=a.output/'states';states.mkdir()
     np.savez(states/(clip['clip']+'_candidate.npz'),time=clock,qpos=Q,object_pose_wxyz=objects,joint_names=np.array(names))
-    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,executable=False,training_gate_passed=False,method='Dense target export only; source physical references unchanged',focus_clip=clip['clip'],calibration=clip['kinematic_calibration'],source_manifest_sha256=digest(a.references/'manifest.json'),clips=rows),indent=2))
+    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,executable=False,training_gate_passed=False,method='Dense target export; any bounded stationary source-end extension is explicitly attributed',supported_release_tail_extension=extension,focus_clip=clip['clip'],calibration=clip['kinematic_calibration'],source_manifest_sha256=digest(a.references/'manifest.json'),clips=rows),indent=2))
     source_bundle=a.references.parent/'bundle.json'
     if source_bundle.exists():
         bundle=json.loads(source_bundle.read_text());assert Path(bundle['reference_dir']).resolve()==a.references.resolve()
