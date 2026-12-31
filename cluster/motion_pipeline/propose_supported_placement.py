@@ -109,16 +109,30 @@ def main():
     _,g=P.gap_gradient(int(worst.geom1),int(worst.geom2))
     direction=g[:2]/max(1e-10,np.linalg.norm(g[:2]))
     across=np.array([-direction[1],direction[0]])
-    starts=[np.zeros(2),.1*direction,.1*across,-.1*across]
+    # Also test a different leg-posture branch. A crouched retarget can put a
+    # knee inside the lifted object; translating that same crouch repeatedly
+    # need not find the nearby upright, supported solution. This changes only
+    # the optimizer's initial guess, never its wrist/foot targets or objective.
+    upright=seed.copy()
+    for slot,i in enumerate(selected):
+        if P.actionable_bad.get(i,0.)<.01:continue
+        first=shared+slot*k
+        upright[first+2]=parent[-1,2]
+        for j,coordinate in enumerate(P.indices):
+            if coordinate>=7 and any(token in names[coordinate-7] for token in ['hip_','knee_','ankle_']):
+                upright[first+j]=parent[-1,coordinate]
+    starts=[('upright_leg_seed',upright)]
+    for j,offset in enumerate([np.zeros(2),.1*direction,.1*across,-.1*across]):
+        guess=seed.copy();guess[:2]=offset;starts.append(('placement_'+str(j),guess))
     fits=[];attempts=[]
-    for offset in starts:
-        guess=seed.copy();guess[:2]=offset
+    for label,guess in starts:
         attempt=least_squares(residual,np.clip(guess,lower,upper),jac=lambda v:residual(v,True),
                               bounds=(lower,upper),max_nfev=200,ftol=1e-9,xtol=1e-9,gtol=1e-9)
         score=float(np.linalg.norm(residual(attempt.x)));fits.append((score,attempt))
-        attempts.append(dict(initial_offset_world_xy_m=offset.tolist(),residual_norm=score,
+        attempts.append(dict(label=label,initial_offset_world_xy_m=guess[:2].tolist(),residual_norm=score,
                              status=int(attempt.status),evaluations=attempt.nfev))
-        print('STANCE_BASIN',offset.tolist(),score,flush=True)
+        print('STANCE_BASIN',label,guess[:2].tolist(),score,flush=True)
+        if score<.1:break
     _,fit=min(fits,key=lambda item:item[0])
     # Attribute remaining residuals before deciding whether a stance is useful.
     sample_checks=[]
