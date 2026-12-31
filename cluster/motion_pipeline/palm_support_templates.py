@@ -31,9 +31,12 @@ def shape(g,basis,location,upper_digit,side_clamp=False):
         c=np.array([v[0],v[1]*g.sign,v[2]]);d.qpos[g.fc]=v[3:];d.mocap_pos[g.mc]=W+U@c-V@location;mj.mj_fwdPosition(m,d);mj.mj_collision(m,d)
         gaps=g.distances();contacts=[]
         for geom in pads:
-            choices=[]
-            for other in (g.obj if side_clamp and geom!=palm else [g.rail]):
+            choices=[];others=np.array(g.obj if side_clamp and geom!=palm else [g.rail]);bounds=np.linalg.norm(d.geom_xpos[others]-d.geom_xpos[geom],axis=1)-m.geom_rbound[others]-m.geom_rbound[geom];best_gap=1.
+            for k in np.argsort(bounds):
+                if bounds[k]>best_gap:break
+                other=others[k]
                 p=np.zeros(6);gap=mj.mj_geomDistance(m,d,geom,int(other),1.,p);choices.append((gap,int(other),p.copy()))
+                best_gap=min(best_gap,gap)
             gap,other,p=min(choices,key=lambda z:z[0]);normal=(p[3:]-p[:3])/gap if abs(gap)>1e-9 else up.copy()
             if normal@(d.geom_xpos[other]-d.geom_xpos[geom])<0:normal=-normal
             normal/=max(np.linalg.norm(normal),1e-9);contacts.append((gap,normal,p.copy()))
