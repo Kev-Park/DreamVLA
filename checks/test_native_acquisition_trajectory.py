@@ -40,3 +40,18 @@ def test_open_initial_pose_and_command_path_are_separate(tmp_path,monkeypatch):
 def test_changed_bank_rejected_before_reading_or_allocating_simulation(tmp_path,monkeypatch):
  cls,spec,env,groups,names=fixture(tmp_path,monkeypatch);Path(spec['path']).write_bytes(b'corrupt')
  with pytest.raises(AssertionError):cls(spec,env,groups,torch.zeros((48,7)),torch.zeros((48,43)),torch.zeros((48,14)),names)
+
+
+def test_prescribed_wrist_pair_root_path_keeps_world_origin_explicit(tmp_path,monkeypatch):
+ cls,spec,env,groups,names=fixture(tmp_path,monkeypatch);path=Path(spec['path'])
+ with np.load(path) as z:data={k:z[k].copy() for k in z.files}
+ roots=np.tile(data['root_pose_wxyz'],(301,1));roots[:,2]+=.1*(1-data['time']/1.5)
+ data['root_pose_wxyz']=roots;data['physical_initial_qpos'][:7]=roots[0]
+ data['root_velocity_world']=np.zeros((301,6));data['root_velocity_world'][:,2]=-.1/1.5
+ np.savez(path,**data);spec['sha256']=hashlib.sha256(path.read_bytes()).hexdigest()
+ out=cls(spec,env,groups,torch.zeros((48,7)),torch.zeros((48,43)),torch.zeros((48,14)),names)
+ chosen=groups[4];others=np.setdiff1d(np.arange(48),chosen);root,velocity=out.sample_root(.75)
+ torch.testing.assert_close(root[chosen,:3],env.scene.env_origins[chosen]+torch.tensor([[1.,2.,3.05]]))
+ torch.testing.assert_close(velocity[chosen,2],torch.full((8,),-.1/1.5))
+ torch.testing.assert_close(root[others],torch.zeros((40,7)))
+ torch.testing.assert_close(out.initial_root[chosen,2],torch.full((8,),3.1))

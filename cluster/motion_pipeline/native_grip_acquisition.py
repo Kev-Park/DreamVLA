@@ -20,6 +20,7 @@ class AcquisitionTrajectory:
             self.initial=torch.as_tensor(z['physical_initial_qpos'],device=env.device,dtype=targets.dtype)
             roots=z['root_pose_wxyz'];roots=np.tile(roots,(301,1)) if roots.ndim==1 else roots
             assert roots.shape==(301,7)
+            np.testing.assert_allclose(z['physical_initial_qpos'][:7],roots[0],atol=1e-9,rtol=0.)
             self.roots=torch.as_tensor(roots,device=env.device,dtype=targets.dtype)
             self.root_velocity=torch.as_tensor(z['root_velocity_world'] if 'root_velocity_world' in z else np.zeros((301,6)),device=env.device,dtype=targets.dtype)
             expected=torch.as_tensor(z['object_pose_wxyz'],device=env.device,dtype=targets.dtype)
