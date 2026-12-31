@@ -13,6 +13,7 @@ import mujoco as mj
 from .reference_diagnostics import RegisteredModel,digest
 from .repair_reference_support import restore_wrists
 from .native_hand_bounds import planning_bounds
+from .native_grasp_geometry import GeometryPlanner
 
 
 def main():
@@ -38,6 +39,9 @@ def main():
             body=model.m.body(s+'_wrist_yaw_link').id
             from scipy.spatial.transform import Rotation
             errors.append(dict(side=s,position_m=float(np.linalg.norm(model.R@model.d.xpos[body]+model.t-v['position'])),angle_rad=float(Rotation.from_matrix(np.array(v['rotation']).T@model.R@model.d.xmat[body].reshape(3,3)).magnitude())))
+        if not all(v['position_m']<.0001 and v['angle_rad']<.001 for v in errors):
+            q,isolated=GeometryPlanner.fit_isolated_pose(model,q,obj,names,{s:(np.array(v['position']),np.array(v['rotation'])) for s,v in seed['wrist_frames'].items()})
+            errors=[dict(side=v['side'],position_m=v['position_m'],angle_rad=v['orientation_rad']) for v in isolated]
         assert all(v['position_m']<.0001 and v['angle_rad']<.001 for v in errors),errors
         base=np.array(seed['reference_fingers']);incumbent=np.array(pool['templates'][0]['motor_reference']);torque=np.zeros(14);valid_sides=[];contacts=[]
         for check in source_checks:

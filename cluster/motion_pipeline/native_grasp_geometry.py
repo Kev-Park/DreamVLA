@@ -5,7 +5,10 @@ import numpy as np
 import mujoco as mj
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
-from reference_diagnostics import RegisteredModel
+if __package__:
+    from .reference_diagnostics import RegisteredModel
+else:
+    from reference_diagnostics import RegisteredModel
 
 
 class GeometryPlanner:
@@ -18,17 +21,18 @@ class GeometryPlanner:
         name=model.m.body(model.m.geom_bodyid[g]).name
         return any(name.startswith(side+'_hand_') or name in [side+'_wrist_yaw_link',side+'_rubber_hand'] for side in ['left','right'])
 
-    def refit_isolated_wrists(self,model,q,obj,goals):
+    @staticmethod
+    def fit_isolated_pose(model,q,obj,names,goals):
         """Resolve isolated wrist registration after arm-only IK misses.
 
         Add waist and at most six centimeters of root translation; leg joints
         stay fixed. This isolated fixture placement is not grounded task/body
         approval and must never be transferred as a whole-body motion.
         """
-        selected=[j for j,n in enumerate(self.names[:29]) if n.startswith('waist_') or (any(n.startswith(side+'_') for side in goals) and any(k in n for k in ['shoulder','elbow','wrist']))]
-        cols=7+np.array(selected);joints=np.array([model.m.joint(self.names[j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints];lo,hi=model.m.jnt_range[joints].T;prior=q[cols].copy();root=q[:3].copy();lower=np.r_[lo,root-.06];upper=np.r_[hi,root+.06];anchor=np.r_[prior,root]
+        selected=[j for j,n in enumerate(names[:29]) if n.startswith('waist_') or (any(n.startswith(side+'_') for side in goals) and any(k in n for k in ['shoulder','elbow','wrist']))]
+        cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints];lo,hi=model.m.jnt_range[joints].T;prior=q[cols].copy();root=q[:3].copy();lower=np.r_[lo,root-.06];upper=np.r_[hi,root+.06];anchor=np.r_[prior,root]
         def value(v,jac=False):
-            probe=q.copy();probe[cols]=v[:-3];probe[:3]=v[-3:];model.pose(probe,obj,self.names,collisions=False);rows=[]
+            probe=q.copy();probe[cols]=v[:-3];probe[:3]=v[-3:];model.pose(probe,obj,names,collisions=False);rows=[]
             for side,(position,basis) in goals.items():
                 body=model.m.body(side+'_wrist_yaw_link').id;p=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3)
                 if jac:
@@ -39,6 +43,9 @@ class GeometryPlanner:
         for side,(position,basis) in goals.items():
             body=model.m.body(side+'_wrist_yaw_link').id;p=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3);errors.append(dict(side=side,position_m=float(np.linalg.norm(p-position)),orientation_rad=float(Rotation.from_matrix(basis.T@B).magnitude())))
         return q,errors
+
+    def refit_isolated_wrists(self,model,q,obj,goals):
+        return self.fit_isolated_pose(model,q,obj,self.names,goals)
 
     def release_fingers(self,model,q,obj):
         selected=[j for j,n in enumerate(self.names[29:]) if any(n.startswith(s+'_') for s in model.clip['active_hands'])];cols=36+np.array(selected)
