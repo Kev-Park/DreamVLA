@@ -38,7 +38,14 @@ def main():
         if c['clip'] not in selected:(folder/'templates.json').symlink_to(file.resolve());continue
         pool=json.loads(file.read_text());assert pool['source_sha256']==c['reference_sha256']
         if a.search_motors:
-            proposal=copy.deepcopy(selected[c['clip']]);proposal['index']=0;pool['templates']=[proposal]
+            proposal=copy.deepcopy(selected[c['clip']]);proposal['index']=0
+            # A new physical finger posture cannot generally use the donor's
+            # absolute motor coordinates. Infer preload around this exact clear
+            # posture with the existing bounded native search, rather than
+            # centering a small search outside its attainable contact range.
+            proposal['loaded_contact_hypothesis']['motor_search_seed']=dict(method='Clear physical finger posture; native search must infer load-bearing motor offsets',previous_absolute_motor_reference=proposal['motor_reference'],qualification_inherited=False)
+            proposal['motor_reference']=list(proposal['reference_fingers'])
+            pool['templates']=[proposal]
         else:pool['templates']=[copy.deepcopy(pool['templates'][0]),selected[c['clip']]]
         (folder/'templates.json').write_text(json.dumps(pool,indent=2))
     bundle['grasp_search_geometry']['template_root']=str(root.resolve())
