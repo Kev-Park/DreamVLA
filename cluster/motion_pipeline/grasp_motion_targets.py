@@ -93,7 +93,17 @@ def main():
     # rather than using a late proximity interval as the closing trigger.
     rest=np.median(objects[:min(15,len(objects)),:3],axis=0)
     moving=np.flatnonzero(np.linalg.norm(objects[:,:3]-rest,axis=1)>.008)
-    if len(moving):start=min(start,int(moving[0]))
+    if len(moving):
+        if report.get('observed_acquisition_path'):
+            # Historical proximity annotations can precede the real lift by
+            # seconds. A new measured closure should finish at the supported
+            # dwell's end, not be forced into that obsolete early interval.
+            timing=clip.get('supported_acquisition_retiming')
+            start=int(moving[0])
+            if timing:
+                endpoint=timing.get('dwell_motion_interval_s',[0.,timing['anchor_time_s']+.2+timing['dwell_seconds']])[1]
+                start=min(start,int(round(endpoint*30)))
+        else:start=min(start,int(moving[0]))
     apertures={};opening_audits={};grip_offsets={};per_hand_held={};approach_directions={};observed_paths={}
     for side in clip['active_hands']:
         if report.get('observed_acquisition_path'):

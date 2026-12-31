@@ -881,3 +881,13 @@ finger may legally lie beyond a soft target margin because contact deflects it;
 forcing that pose into the motor range creates an artificial grasp-lock conflict.
 Keep native gains, effort/velocity limits and command clamps unchanged, and
 validate both channels during the fresh replay.
+
+If a new acquisition needs longer than the body can spend at the object, do not
+pull low wrist targets earlier into an upright, unreachable pose. Add a smooth
+stop/dwell/restart at the last geometrically supported pre-lift pose instead.
+Retain all spatial paths, resample every time-dependent channel consistently,
+update frame-indexed annotations and preserve an explicit source-video time map.
+Schedule completion against that supported dwell and the observed object motion,
+not a historical proximity annotation that may precede lift by several seconds.
+A modeled support test only authorizes a timing proposal; the subsequent replay
+must use the ordinary freely simulated object without added support.

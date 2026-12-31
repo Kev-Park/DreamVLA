@@ -70,6 +70,7 @@ def main():
     unique,ids=np.unique(np.round(source,10),return_index=True)
     frame=lambda i:int(round(np.interp(i/30,unique,clock[ids])*30))
     evidence=dict(method=__doc__,source_reference_sha256=c['reference_sha256'],source_assets_sha256=digest(a.assets),source_proposal_sha256=digest(a.proposal),anchor_frame=index,anchor_time_s=anchor,dwell_seconds=float(hold),geometric_support=support,object_bottom_world_m=bottom,source_duration_s=float(t[-1]),duration_s=float(clock[-1]),spatial_paths_preserved_up_to_resampling=True,source_video_clock_explicit=True,physics_unchanged=True,fresh_full_native_replay_required=True)
+    evidence['dwell_motion_interval_s']=[anchor+.2,anchor+.2+float(hold)]
     a.output.mkdir(parents=True,exist_ok=False);refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
     for v in new['clips']:
         f=refs/v['reference']
