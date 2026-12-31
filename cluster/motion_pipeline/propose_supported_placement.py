@@ -95,6 +95,23 @@ def main():
 
     fit=least_squares(residual,np.clip(seed,lower,upper),jac=lambda v:residual(v,True),
                       bounds=(lower,upper),max_nfev=200,ftol=1e-9,xtol=1e-9,gtol=1e-9)
+    # Attribute remaining residuals before deciding whether a stance is useful.
+    sample_checks=[]
+    for slot,i in enumerate(selected):
+        row=state[i].copy();row[P.indices]=fit.x[shared+slot*k:shared+(slot+1)*k]
+        row[:2]+=fit.x[:2];model.pose(row,objects[i],names)
+        gaps=[]
+        for ga,gb in pairs:
+            if P.pair_controllable(ga,gb,i):
+                gap=mj.mj_geomDistance(model.m,model.d,ga,gb,.35,None)
+                if gap<0:gaps.append(dict(depth_m=-float(gap),geoms=[model.m.geom(g).name for g in [ga,gb]]))
+        task=[]
+        for body,(position,basis) in targets[slot].items():
+            if body in P.anchor:
+                j=feet.index(body);position=position+root_basis@(fit.x[:2]+fit.x[2+2*j:4+2*j])
+            task.append(dict(body=model.m.body(body).name,position_error_m=float(np.linalg.norm(model.d.xpos[body]-position)),
+                             orientation_error_rad=float(Rotation.from_matrix(basis@model.d.xmat[body].reshape(3,3).T).magnitude())))
+        sample_checks.append(dict(frame=i,targets=task,worst_contacts=sorted(gaps,key=lambda v:v['depth_m'],reverse=True)[:3]))
     evidence=dict(complete=True,method=__doc__,source_checkpoint_sha256=checksum,
                   source_worker_report_sha256=digest(a.worker/'report.json'),
                   clip=c['clip'],sample_frames=selected,initial_root_translation_world_m=[*fit.x[:2],0.],
@@ -103,6 +120,7 @@ def main():
                   before_residual_norm=float(np.linalg.norm(residual(seed))),
                   after_residual_norm=float(np.linalg.norm(residual(fit.x))),
                   sample_residual_maximum=float(abs(residual(fit.x)).max()),
+                  sample_checks=sample_checks,
                   references_exported=False,accepted=False,training_gate_passed=False)
     a.output.write_text(json.dumps(evidence,indent=2));print('STANCE_PROPOSAL',evidence,flush=True)
 
