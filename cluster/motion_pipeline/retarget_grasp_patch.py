@@ -21,7 +21,8 @@ from .stance_lock import audit
 
 
 def main(mode='reacquisition'):
-    assert mode in ('reacquisition','carry_relief','contact_pivot','contact_pivot_acquisition')
+    assert mode in ('reacquisition','carry_relief','contact_pivot','contact_pivot_acquisition','contact_event')
+    event_mode=mode=='contact_event'
     pivot_mode=mode.startswith('contact_pivot')
     preserve_acquisition=mode in ('carry_relief','contact_pivot')
     p=argparse.ArgumentParser(description=__doc__)
@@ -49,6 +50,18 @@ def main(mode='reacquisition'):
     before_release=stamps<clock[opening]
     if preserve_acquisition:before_release &= carry
     ranked=np.where(before_release[:,None]&hand[None],depth,0.);frame,column=np.unravel_index(ranked.argmax(),ranked.shape)
+    event_first=event_last=None
+    if event_mode:
+        from .prepare_measured_flexion_offsets import earliest_fault
+        chain_depth={}
+        for j,name in enumerate(body_names):
+            if not hand[j]:continue
+            chain=name.rsplit('_',2)[0]
+            chain_depth[chain]=np.maximum(chain_depth.get(chain,np.zeros(len(stamps))),ranked[:,j])
+        chain,event_first,event_last=earliest_fault(chain_depth,stamps)
+        event_columns=[j for j,n in enumerate(body_names) if n.startswith(chain+'_')]
+        event_rank=np.where(((stamps>=event_first)&(stamps<=event_last))[:,None],ranked[:,event_columns],0.)
+        frame,local=np.unravel_index(event_rank.argmax(),event_rank.shape);column=event_columns[local]
     assert ranked[frame,column]>.003;side=body_names[column].split('_hand_')[0]
     q,obj=observed_q[frame],observed_o[frame];basis=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix()
     loaded={}
@@ -65,7 +78,7 @@ def main(mode='reacquisition'):
     # clearance improvement, rather than a new wholly separated grasp patch.
     # The SDK/geometry difference is a forecast only, never a certificate.
     desired_gap=original_gap+max(0.,float(ranked[frame,column])-.0025) if mode!='reacquisition' else .0001
-    grid=np.arange(-.004,.0041,.001) if mode=='carry_relief' else np.arange(-.03,.0301,.005)
+    grid=np.arange(-.004,.0041,.001) if mode=='carry_relief' or event_mode else np.arange(-.03,.0301,.005)
     samples=[];feasible=[]
     if pivot_mode:
         from .contact_pivot_patch import forward_points,inverse_object_query
@@ -100,7 +113,7 @@ def main(mode='reacquisition'):
       for y in grid:
        for z in grid:
         shift=np.array([x,y,z]);norm=float(np.linalg.norm(shift))
-        if norm>(.004 if mode=='carry_relief' else .04):continue
+        if norm>(.004 if mode=='carry_relief' or event_mode else .04):continue
         # Translating only the query object oppositely is exactly equivalent
         # for hand/object distances. No candidate object is moved or saved.
         query=obj.copy();query[:3]-=basis@shift;model.pose(q,query,names,collisions=False)
@@ -133,6 +146,13 @@ def main(mode='reacquisition'):
             clear=i;break
     assert clear is not None,'No source hand-clear return point'
     end=min(clock[neutral],clock[clear]+.5);assert end>clock[clear]
+    if event_mode:
+        # A short pulse returns before subsequent acquisition/carry instead of
+        # relocating the grasp for the entire task. This return is a hypothesis,
+        # not the measured whole-hand-clear release used by other modes.
+        full=max(.05,event_first-.05);begin=max(0.,full-.45)
+        clear=min(len(clock)-2,int(np.searchsorted(clock,event_last+.1)))
+        end=min(float(clock[-1]),event_last+.5);assert end>clock[clear]>full
     weight=smooth((clock-begin)/(full-begin))*(1-smooth((clock-clock[clear])/(end-clock[clear])))
     targets=wrists(model,Q,O,names);axes=Rotation.from_quat(O[:,[4,5,6,3]]).as_matrix()
     for i,(position,rotation) in enumerate(targets[side]):
@@ -190,6 +210,11 @@ def main(mode='reacquisition'):
     if mode=='carry_relief':
         evidence['method']='Millimeter-scale object-relative wrist correction after a verified acquired grasp, initialized by measured contact geometry. Finger poses/drives, approach, root, legs, object and clock remain fixed. Full native replay is mandatory.'
         evidence['source_contact_selection_scope']='Deepest measured unsupported-carry SDK contact; preserve the successful acquisition exactly through the retained anchor'
+    if event_mode:
+        evidence.update(method='Bounded whole-hand spatial pulse around the earliest native digit contact event. Restore the original wrist path after that event; all finger targets and motor references remain fixed. Full fresh native validation is required.',
+                        first_contact_event_s=[event_first,event_last],return_gate='Short event-local return hypothesis; no clearance certificate inherited',
+                        source_contact_selection_scope='Earliest violating digit, deepest witness within its first temporal cluster',
+                        motor_finger_object_and_clock_unchanged=True)
     if pivot_mode:
         evidence['method']='Object-relative hand rotation about a measured contact pivot with at most 2 mm normal relief. Fingers/drives and independent object remain fixed. The measured contact is an initializer, not an attachment or a force certificate.'
         evidence['source_contact_selection_scope']='Deepest unsupported-carry digit SDK contact; preserve acquired approach' if preserve_acquisition else 'Deepest pre-release digit SDK contact including acquisition; establish the revised hand patch before contact'
