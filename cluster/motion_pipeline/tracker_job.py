@@ -136,6 +136,9 @@ try:
         receipt=args.output/({"support-check":"support/report.json","grasp-check":"grasp/report.json","grasp-hold":"grasp/report.json","grasp-search":"grasp/report.json","pickup-check":"pickup/report.json","kinematics-check":"kinematics/report.json","geometry-export":"geometry/native_cooked_hand_geometry.json","render":"videos/render.json"}[args.mode])
         if not receipt.is_file() or not json.loads(receipt.read_text()).get("complete"):
             result=1
+        if args.mode=="geometry-export" and args.native_contact_record:
+            query=args.output/"geometry/frozen_native_contact_query.json"
+            if not query.is_file() or not json.loads(query.read_text()).get('complete'):result=1
     if args.mode=="evaluate" and result==0:
         receipt=args.output/"results/report.json"
         if not receipt.is_file() or not json.loads(receipt.read_text()).get("complete"):

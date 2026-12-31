@@ -1,11 +1,11 @@
 """Load the existing reconstruction scene and export its native collision hulls."""
-import argparse,os,json,hashlib
+import argparse,os,json,hashlib,traceback
 from pathlib import Path
 from isaaclab.app import AppLauncher
 p=argparse.ArgumentParser(description=__doc__)
 for key in ['assets','output']:p.add_argument('--'+key,type=Path,required=True)
 p.add_argument('--native-contact-record',type=Path,help='Freeze an attributed recorded state and independently ray-query its deepest contact')
-AppLauncher.add_app_launcher_args(p);a=p.parse_args();os.environ['HS_RECONSTRUCTION_ASSETS']=str(a.assets.resolve());launcher=AppLauncher(a);app=launcher.app;env=None
+AppLauncher.add_app_launcher_args(p);a=p.parse_args();os.environ['HS_RECONSTRUCTION_ASSETS']=str(a.assets.resolve());launcher=AppLauncher(a);app=launcher.app;env=None;exit_code=0
 try:
     import gymnasium as gym,isaaclab_tasks
     from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
@@ -16,6 +16,7 @@ try:
     if a.native_contact_record:
         from isaaclab.sensors import ContactSensorCfg
         source=json.loads((a.native_contact_record.parent/'report.json').read_text());parts=source['object_contact_filter_bodies'];cfg.sim.enable_scene_query_support=True
+        cfg.scene.object.spawn.activate_contact_sensors=True
         cfg.scene.contact_query=ContactSensorCfg(prim_path='{ENV_REGEX_NS}/Object',update_period=0.,history_length=1,track_contact_points=True,max_contact_data_count_per_prim=512,filter_prim_paths_expr=['{ENV_REGEX_NS}/Robot/'+name for name in parts])
     apply_sonic_physics_overrides(cfg);apply_hand_gain_override(cfg);apply_29dof_waist_override(cfg)
     a.output.mkdir(parents=True,exist_ok=False);env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped;env.reset()
@@ -54,6 +55,8 @@ try:
         gap=float(normal@(np.array(hand['position_world'])-object_hit['position_world'])) if hand and object_hit else None
         proof=dict(complete=True,training_gate_passed=False,scope='One-step diagnostic from an exactly verified recorded input state; post-step native rays and SDK data, not a trajectory qualification',source_state_sha256=case['data_sha256'],frame=int(frame),source_time_s=float(data['time'][frame]),part=part,frozen_joint_error_rad=joint_error,frozen_link_error_m=link_error,post_joint_change_rad=float(abs(post_q[7:]-q[7:]).max()),post_object_translation_m=float(np.linalg.norm(post_obj[:3]-data['object_pose_wxyz'][frame,:3])),recorded_sdk_separation_m=float(data['native_contact_min_separation'][frame,column]),post_sdk_separation_m=post_sdk,native_ray_surface_gap_m=gap,rays=rays)
         (a.output/'frozen_native_contact_query.json').write_text(json.dumps(proof,indent=2));print('FROZEN_NATIVE_QUERY',proof['recorded_sdk_separation_m'],gap,flush=True)
+except BaseException:
+    exit_code=1;a.output.mkdir(parents=True,exist_ok=True);error=traceback.format_exc();(a.output/'error.json').write_text(json.dumps(dict(complete=False,error=error),indent=2));print(error,flush=True)
 finally:
     if env is not None:env.close()
-    app.close(wait_for_replicator=False)
+    app.close(wait_for_replicator=False,exit_code=exit_code)
