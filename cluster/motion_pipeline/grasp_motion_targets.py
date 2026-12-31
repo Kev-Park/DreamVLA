@@ -159,7 +159,8 @@ def main():
             if extra>60:raise ValueError('Actuator-feasible supported release needs more than two seconds of extra time; revise the grasp hypothesis')
             np.testing.assert_allclose(np.diff(clock),1/30,atol=1.e-8)
             extension=dict(extra_frames=extra,extra_seconds=extra/30,original_frames=original_frames,source_reference_sha256=clip['reference_sha256'],reason='Keep the supported ending fixed while allowing native-speed finger opening before withdrawal; source video ends are repeated, never reconstructed')
-            clock=np.r_[clock,clock[-1]+np.arange(1,extra+1)/30]
+            np.testing.assert_allclose(clock,np.arange(len(clock))/30,atol=1.e-12,rtol=0.)
+            clock=np.arange(len(clock)+extra)/30
             def pad(value):return np.concatenate([value,np.repeat(value[-1:],extra,axis=0)])
             Q,objects,rawworld,neutral=[pad(v) for v in [Q,objects,rawworld,neutral]]
         end=departure;release['finger_opening_interval_frames']=[opening_start,departure];release['neutral_return_frame']=returned
