@@ -27,8 +27,20 @@ def main():
     for row in [best,baseline]:
         path=a.search/row['data'];assert digest(path)==row['data_sha256']
         with np.load(path) as z:commands.append(z['finger_target'].copy());np.testing.assert_array_equal(z['joint_names'],np.array(raw['joint_names']))
-    change=commands[0]-commands[1];assert abs(change).max()<=.15001
     sa=Path(sr['assets_path']);assert digest(sa)==sr['assets_sha256'];sd=json.loads(sa.read_text());asset=next(v for v in sd['clips'] if v['clip']==a.clip);assert digest(asset['object'])==case['object_asset_sha256']
+    baseline_binding=None
+    if sr.get('motor_search_initialization'):
+        # The search's zero offset is a physical-pose command, whereas the
+        # full task already contains donor preload. Transfer the improvement
+        # from that exact donor, not the entire preload a second time.
+        templates=Path(sd['grasp_search_geometry']['template_root'])/a.clip/'templates.json'
+        seed=json.loads(templates.read_text())['templates'][0]['loaded_contact_hypothesis']
+        packet=Path(seed['source_initialization']);assert digest(packet)==seed['source_initialization_sha256']
+        doc=json.loads(packet.read_text());state=Path(doc['state_file']);assert digest(state)==doc['state_sha256']==c['finger_motor_reference']['source_static_data_sha256']
+        with np.load(state) as z:commands[1]=z['finger_target'].copy()
+        np.testing.assert_array_equal(commands[1],seed['motor_search_seed']['previous_absolute_motor_reference'])
+        baseline_binding=dict(kind='Exact donor commands already baked in the full task',packet_sha256=digest(packet),state_sha256=digest(state),search_zero_is_physical_pose_only=True)
+    change=commands[0]-commands[1];assert abs(change).max()<=.15001
     with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
     audit=json.loads(a.audit.read_text());assert audit['raw_data_sha256']==case['data_sha256']
     from .refinement_evidence import carry_input
@@ -47,7 +59,7 @@ def main():
             path=bank/f'variant{i}.npz';np.savez(path,time=t,finger_joint_positions=values,finger_joint_names=data['finger_joint_names'])
         spec=dict(path=str(path.resolve()),sha256=digest(path),label=f'{name}_gain{gain}')
         profile=copy.deepcopy(case['profile']);profile.update(label=spec['label'],parameters=[0.]*8,per_clip={v['clip']:(case['profile']['parameters'] if v['clip']==a.clip else [0.]*8) for v in manifest['clips']},finger_reference_variants={a.clip:spec});profiles.append(profile);records.append(dict(profile=i,label=spec['label'],gain=gain,interval_s=[begin,end],reference=spec))
-    bundle['pickup_probe']=dict(profiles=profiles,search_rounds=1);(a.output/'bundle.json').write_text(json.dumps(bundle,indent=2));evidence=dict(method=__doc__,source_case_sha256=case['data_sha256'],source_isolated_best_sha256=best['data_sha256'],source_isolated_baseline_sha256=baseline['data_sha256'],source_search_sha256=digest(a.search/'report.json'),motor_change_rad=change.tolist(),variants=records,input_carry_evidence=input_evidence,body_object_scene_clock_unchanged=True,accepted=False,training_gate_passed=False);(a.output/'report.json').write_text(json.dumps(dict(complete=True,evidence=evidence),indent=2));print('TRANSPORT_GRIP_BANK',a.clip,abs(change).max(),flush=True)
+    bundle['pickup_probe']=dict(profiles=profiles,search_rounds=1);(a.output/'bundle.json').write_text(json.dumps(bundle,indent=2));evidence=dict(method=__doc__,source_case_sha256=case['data_sha256'],source_isolated_best_sha256=best['data_sha256'],source_isolated_baseline_sha256=baseline['data_sha256'],source_search_sha256=digest(a.search/'report.json'),donor_baseline_binding=baseline_binding,motor_change_rad=change.tolist(),variants=records,input_carry_evidence=input_evidence,body_object_scene_clock_unchanged=True,accepted=False,training_gate_passed=False);(a.output/'report.json').write_text(json.dumps(dict(complete=True,evidence=evidence),indent=2));print('TRANSPORT_GRIP_BANK',a.clip,abs(change).max(),flush=True)
 
 
 if __name__=='__main__':main()

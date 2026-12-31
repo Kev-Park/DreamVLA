@@ -687,6 +687,11 @@ Their difference can exceed a small local offset box. Include the donor in
 the proposal bounds rather than implicitly excluding it, retain native target
 clamping and every physical parameter, and measure retention/contact again.
 The two initializations and their midpoint are hypotheses, not certificates.
+When transferring an inferred motor improvement into a full task, subtract
+the exact donor command already present there. The search's zero-offset
+physical-pose seed is not that donor. Verify packet/state checksums against
+the full task's motor provenance, preserve the bounded change, and never add
+the whole contact preload twice.
 
 A supported near-miss may initialize a local correction if it demonstrably
 completed near-reference unsupported transport with sustained required-hand
