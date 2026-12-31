@@ -179,6 +179,23 @@ def contact_escape(start,goal,valid,clearance,low,high,scale):
 
 
 def plan(model,held,obj,names,side,opened,offset):
+    # This stage has always checked only the selected hand/object and hand/self
+    # pairs. Avoid computing ignored whole-room/donor-body contacts on each RRT
+    # query; restore every collider bit even when the planner fails. Full-body
+    # fitting/auditing and native simulation use the unchanged complete scene.
+    import mujoco as mj
+    hand=np.unique(np.concatenate(list(model.hands[side].values())))
+    keep=np.unique(np.r_[hand,model.object_geoms]);mask=np.ones(model.m.ngeom,dtype=bool);mask[keep]=False
+    original=(model.m.geom_contype.copy(),model.m.geom_conaffinity.copy())
+    try:
+        model.m.geom_contype[mask]=0;model.m.geom_conaffinity[mask]=0
+        return _plan(model,held,obj,names,side,opened,offset)
+    finally:
+        model.m.geom_contype[:]=original[0];model.m.geom_conaffinity[:]=original[1]
+        mj.mj_fwdPosition(model.m,model.d)
+
+
+def _plan(model,held,obj,names,side,opened,offset):
     from .native_hand_bounds import planning_bounds
     cols=np.array([j for j,n in enumerate(names[29:]) if n.startswith(side+'_')])
     start=np.r_[offset,opened[cols]];goal=np.r_[np.zeros(3),held[36+cols]]
@@ -283,7 +300,7 @@ def plan(model,held,obj,names,side,opened,offset):
     change=np.diff(dense,axis=0)*1000
     seconds=max(float(abs(change[:,finger_start:]).max())/2.3,float(np.linalg.norm(change[:,:3],axis=1).max())/.4,.35)
     if finger_start==6:seconds=max(seconds,float(np.linalg.norm(change[:,3:6],axis=1).max())/3.)
-    evidence.update(finger_start_column=finger_start,sampling_scale=scale.tolist(),wrist_rotation_enabled=finger_start==6,fixed_orientation_failure=failed_fixed,wrist_rotation_coordinates='World-axis rotvec about measured wrist, transported in object frame; endpoints unchanged',maximum_wrist_rotation_component_rad=.6 if finger_start==6 else 0.,diagnostic_root_transform_only=True,hand_geometry_radius_m=hand_radius,fallback_translation_extent_derived_from_hand_geometry=True)
+    evidence.update(finger_start_column=finger_start,sampling_scale=scale.tolist(),wrist_rotation_enabled=finger_start==6,fixed_orientation_failure=failed_fixed,wrist_rotation_coordinates='World-axis rotvec about measured wrist, transported in object frame; endpoints unchanged',maximum_wrist_rotation_component_rad=.6 if finger_start==6 else 0.,diagnostic_root_transform_only=True,hand_geometry_radius_m=hand_radius,fallback_translation_extent_derived_from_hand_geometry=True,query_scope='Selected hand/object and hand/self only; complete collider masks restored before returning',full_scene_body_ik_and_native_checks_unchanged=True)
     evidence.update(side=side,waypoints=path.tolist(),finger_columns=cols.tolist(),bounds_lower=lo.tolist(),bounds_upper=hi.tolist(),minimum_duration_s=seconds,physical_geometry_only=True,minimum_hand_object_gap_m=.00005,body_ik_and_native_replay_required=True,interpolation='Piecewise quintic with zero velocity and acceleration at checked waypoints')
     if contact_reference:evidence.update(method='Contact-aware '+evidence['method'],minimum_hand_object_gap_m=-envelope,minimum_gap_away_from_compressed_source_faces_m=0.,measured_source_face_contact_envelope_m=envelope,source_contact_face_normal_minimum_dot=.8,source_contact_geom_pairs=[[model.m.geom(a).name,model.m.geom(b).name] for a,b in source_faces],opposite_face_or_new_rail_contact_rejected=True,native_physics_and_final_gates_unchanged=True)
     return path,cols,evidence
