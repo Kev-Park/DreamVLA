@@ -11,6 +11,20 @@ import numpy as np
 import torch
 
 
+def deepest_contact_witnesses(separations,points,normals,counts,starts):
+    """Keep each pair's actual minimum-separation witness, including sparse rows."""
+    counts=counts.reshape(-1).long();starts=starts.reshape(-1).long();sep=separations.reshape(-1)
+    rows=torch.repeat_interleave(torch.arange(len(counts),device=counts.device),counts)
+    flat=starts[rows]+torch.arange(len(rows),device=counts.device)-(counts.cumsum(0)-counts).repeat_interleave(counts)
+    assert torch.isfinite(sep[flat]).all()
+    minimum=torch.full((len(counts),),float('inf'),device=sep.device,dtype=sep.dtype);minimum.scatter_reduce_(0,rows,sep[flat],reduce='amin',include_self=True)
+    first=torch.full((len(counts),),len(sep),device=counts.device,dtype=torch.long)
+    first.scatter_reduce_(0,rows,torch.where(sep[flat]==minimum[rows],flat,len(sep)),reduce='amin',include_self=True)
+    valid=counts>0;index=first.clamp(max=len(sep)-1)
+    point=torch.where(valid[:,None],points[index],0.);normal=torch.where(valid[:,None],normals[index],0.)
+    return torch.where(valid,minimum,1.),point,normal,valid
+
+
 def motor_search_anchors(pools):
     """Include both clear-pose and attributed donor-command initializations."""
     anchors=[]
@@ -286,13 +300,13 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     links=robot.root_physx_view.get_link_transforms()
                     frames[-1].update(native_link_position=(links[:,:,:3]-env.scene.env_origins[:,None,:]).cpu().numpy(),native_link_quaternion_wxyz=links[:,:,[6,3,4,5]].cpu().numpy())
                 if acquisition is not None:
-                    _,_,_,separations,counts,starts=object_sensor.contact_physx_view.get_contact_data(dt=dt)
-                    counts=counts.reshape(-1);starts=starts.reshape(-1);rows=torch.repeat_interleave(torch.arange(len(counts),device=device),counts)
-                    flat=starts[rows]+torch.arange(len(rows),device=device)-(counts.cumsum(0)-counts).repeat_interleave(counts)
-                    minimum=torch.ones(len(counts),device=device,dtype=targets.dtype)
-                    minimum.scatter_reduce_(0,rows,separations.reshape(-1)[flat],reduce='amin',include_self=True)
+                    _,points,normals,separations,counts,starts=object_sensor.contact_physx_view.get_contact_data(dt=dt)
+                    minimum,points,normals,valid=deepest_contact_witnesses(separations,points,normals,counts,starts)
                     minimum=object_sensor._view_rows(minimum,len(report['object_contact_filter_bodies'])).reshape(n,len(report['object_contact_filter_bodies']))
-                    frames[-1].update(body_target=requested_body.cpu().numpy(),finger_command_reference=requested_targets.cpu().numpy(),finger_target_applied=last_targets.cpu().numpy(),native_contact_min_separation=minimum.cpu().numpy())
+                    valid=object_sensor._view_rows(valid,len(report['object_contact_filter_bodies'])).reshape(n,-1)
+                    points=object_sensor._view_rows(points,len(report['object_contact_filter_bodies']),3).reshape(n,-1,3)-env.scene.env_origins[:,None,:]
+                    points=torch.where(valid[:,:,None],points,0.);normals=object_sensor._view_rows(normals,len(report['object_contact_filter_bodies']),3).reshape(n,-1,3)
+                    frames[-1].update(body_target=requested_body.cpu().numpy(),finger_command_reference=requested_targets.cpu().numpy(),finger_target_applied=last_targets.cpu().numpy(),native_contact_min_separation=minimum.cpu().numpy(),native_contact_point_world=points.cpu().numpy(),native_contact_normal_world=normals.cpu().numpy(),native_contact_valid=valid.cpu().numpy())
             if step==int(round(duration/dt)):break
             current_root,current_root_velocity=(acquisition.sample_root(step*dt) if acquisition is not None else (roots[step],velocities[step]) if robust or document.get('grasp_transport_load') else (episode_root,torch.zeros((n,6),device=device)))
             robot.write_root_pose_to_sim(current_root);robot.write_root_velocity_to_sim(current_root_velocity)
@@ -357,7 +371,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         score+=100*np.maximum(self_depth-.001,0.)
         def store(path,eid):
             extra={k:np.stack([f[k][eid] for f in frames]) for k in ['native_link_position','native_link_quaternion_wxyz']} if incumbent_only or acquisition is not None or report.get('prescribed_body_constraint_diagnostic') else {}
-            if acquisition is not None:extra.update({k:np.stack([f[k][eid] for f in frames]) for k in ['body_target','finger_command_reference','finger_target_applied','native_contact_min_separation']})
+            if acquisition is not None:extra.update({k:np.stack([f[k][eid] for f in frames]) for k in ['body_target','finger_command_reference','finger_target_applied','native_contact_min_separation','native_contact_point_world','native_contact_normal_world','native_contact_valid']})
             extra.update({k:np.stack([f[k][eid] for f in frames]) for k in ['object_velocity','object_total_contact_force','object_hand_contact_force']})
             endpoint=acquisition.base_targets[eid] if acquisition is not None else targets[eid]
             np.savez(path,time=times,qpos=qposes[:,eid],object_pose_wxyz=poses[:,eid],expected_object_pose_wxyz=expected[:,eid],finger_torque=torques[:,eid],finger_target=endpoint.cpu().numpy(),joint_names=np.array(names),**extra)
