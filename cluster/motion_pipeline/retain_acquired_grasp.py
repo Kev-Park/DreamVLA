@@ -1,10 +1,10 @@
 """Retain an observed safe acquisition without changing its approach.
 
-At an exact source frame, preserve the source wrists relative to the independent
-object reference. From that frame on, transport both wrists through one shared
-rigid object frame and retain the existing finger motor-reference posture.
-Unlike snapping wrists to a measured displaced object, this is world-continuous
-at acquisition. Blend to the source withdrawal over its opening interval.
+At an exact source frame, preserve the source wrists, then smoothly acquire the
+observed physical wrist/object relation. Transport both wrists through one
+shared rigid object frame and retain the existing finger motor-reference
+posture. The independent object path is not snapped to a displaced measurement.
+Blend to the source withdrawal over its opening interval.
 Arm IK is attempted first; a measured reach failure permits strongly
 regularized waist IK. Root, feet, legs and clock stay fixed. The object stays
 fixed unless a separately attributed clearance proposal is provided. Native
@@ -24,10 +24,10 @@ def smooth(u):
     u=np.clip(u,0.,1.);return u*u*u*(10+u*(-15+6*u))
 
 
-def held_finger_channels(clock,physical,motor,measured,active,anchor,opening,departure):
+def held_finger_channels(clock,physical,motor,measured,active,anchor,opening,departure,minimum_transition_s=0.):
     """Keep compensated drives separate from measured physical grip targets."""
     desired=physical.copy();commands=motor.copy()
-    duration=max(.2,1.875*float(abs(measured[active]-physical[anchor,active]).max())/2.5)
+    duration=max(.2,minimum_transition_s,1.875*float(abs(measured[active]-physical[anchor,active]).max())/2.5)
     for i in range(anchor+1,departure+1):
         load=smooth((clock[i]-clock[anchor])/duration)
         release=smooth((clock[i]-clock[opening])/max(clock[departure]-clock[opening],1e-9))
@@ -41,6 +41,14 @@ def held_finger_channels(clock,physical,motor,measured,active,anchor,opening,dep
             desired[i,active]=physical[i,active]+(1-release)*(held-physical[opening,active])
             commands[i,active]=motor[i,active]+(1-release)*(motor[anchor,active]-motor[opening,active])
     return desired,commands,duration
+
+
+def blend_grasp_relation(initial,observed,progress):
+    """Blend local rigid frames; never blend or rewrite the world object path."""
+    p=(1-progress)*np.asarray(initial['position_object'])+progress*np.asarray(observed['position_object'])
+    A=np.asarray(initial['rotation_object']);B=np.asarray(observed['rotation_object'])
+    C=Rotation.from_rotvec(progress*Rotation.from_matrix(B@A.T).as_rotvec()).as_matrix()@A
+    return dict(position_object=p,rotation_object=C)
 
 
 def source_release_relation(position,rotation,opening_position,opening_rotation,held,progress):
@@ -100,12 +108,20 @@ def main():
     opening,depart=clip.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(Q)-1,len(Q)-1])
     assert anchor<opening<=depart<len(Q)
     active=np.array([j for j,n in enumerate(names[29:]) if any(n.startswith(s+'_') for s in clip['active_hands'])])
-    physical,motor,physical_transition=held_finger_channels(clock,Q[:,36:],source_motor,actual[36:],active,anchor,opening,depart)
-    model.pose(Q[anchor],O[anchor],names,collisions=False);axes=Rotation.from_quat(O[:,[4,5,6,3]]).as_matrix();relative={}
-    for side in clip['active_hands']:
-        body=model.m.body(side+'_wrist_yaw_link').id
-        position=model.R@model.d.xpos[body]+model.t;basis=model.R@model.d.xmat[body].reshape(3,3)
-        relative[side]=dict(position_object=(axes[anchor].T@(position-O[anchor,:3])).tolist(),rotation_object=(axes[anchor].T@basis).tolist())
+    axes=Rotation.from_quat(O[:,[4,5,6,3]]).as_matrix()
+    def relations(pose,object_pose):
+        model.pose(pose,object_pose,names,collisions=False);A=Rotation.from_quat(object_pose[[4,5,6,3]]).as_matrix();out={}
+        for side in clip['active_hands']:
+            body=model.m.body(side+'_wrist_yaw_link').id
+            position=model.R@model.d.xpos[body]+model.t;basis=model.R@model.d.xmat[body].reshape(3,3)
+            out[side]=dict(position_object=(A.T@(position-object_pose[:3])).tolist(),rotation_object=(A.T@basis).tolist())
+        return out
+    initial_relative=relations(Q[anchor],O[anchor]);relative=relations(actual,actual_obj)
+    relation_position_change=max(np.linalg.norm(np.array(relative[s]['position_object'])-initial_relative[s]['position_object']) for s in relative)
+    relation_angle_change=max(Rotation.from_matrix(np.array(relative[s]['rotation_object'])@np.array(initial_relative[s]['rotation_object']).T).magnitude() for s in relative)
+    relation_transition=max(.2,1.875*relation_position_change/.1,1.875*relation_angle_change/.6)
+    physical,motor,physical_transition=held_finger_channels(clock,Q[:,36:],source_motor,actual[36:],active,anchor,opening,depart,relation_transition)
+    assert physical_transition<clock[opening]-clock[anchor],'Insufficient carry time for a continuous observed-grasp transition'
     model.pose(Q[opening],original_objects[opening],names,collisions=False)
     opening_axes=Rotation.from_quat(original_objects[opening,[4,5,6,3]]).as_matrix()
     opening_relations={}
@@ -121,6 +137,7 @@ def main():
             release=smooth((clock[i]-clock[opening])/max(clock[depart]-clock[opening],1e-9)) if i>=opening else 0.
             model.pose(Q[i],O[i],names,collisions=False);goals={}
             for side,r in relative.items():
+                r=blend_grasp_relation(initial_relative[side],r,smooth((clock[i]-clock[anchor])/physical_transition))
                 body=model.m.body(side+'_wrist_yaw_link').id;original=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3)
                 carried=O[i,:3]+axes[i]@np.array(r['position_object']);carried_B=axes[i]@np.array(r['rotation_object'])
                 if i<opening:position,rotation=carried,carried_B
@@ -158,6 +175,7 @@ def main():
     evidence=dict(source_data=str(file.resolve()),source_data_sha256=digest(file),anchor_time_s=a.anchor_time,anchor_frame=anchor,native_post_step_body_deflection=body_deflection,native_anchor_hand_overlap_m=depth,native_anchor_hand_forces_N=contact,native_anchor_supported=supported,source_wrist_relation_to_reference_object=relative,arm_only_wrist_error_m=arm_only_error,waist_escalation=waist_escalation,maximum_wrist_IK_error_m=maximum_position,maximum_wrist_IK_error_rad=maximum_angle,acquisition_prefix_bitwise_preserved=True,physical_finger_target_transition_s=physical_transition,compensated_motor_targets_held_separately=True,scope=__doc__)
     evidence['native_anchor_sdk_hand_depth_m']=native_hand_depth
     evidence['release_transport_method']='Source opening/withdrawal residual with fading held-grasp offset; no second blending of the source waveform'
+    evidence.update(source_reference_wrist_relation=initial_relative,observed_physical_wrist_object_relation=relative,grasp_relation_method='Smoothly transition from the exact source anchor to the observed actual wrist/actual object frame; preserve the independent object trajectory.',maximum_grasp_relation_position_change_m=float(relation_position_change),maximum_grasp_relation_angle_change_rad=float(relation_angle_change),grasp_relation_transition_s=float(physical_transition))
     evidence['object_path_clearance_proposal']=object_path_evidence
     for c in new['clips']:
         dest=outrefs/c['reference']
