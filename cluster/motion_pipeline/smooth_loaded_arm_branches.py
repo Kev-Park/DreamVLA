@@ -41,11 +41,12 @@ def dense_wrist_errors(model,t,Q,O,names,targets,first,last):
                 scope='Quarter-video-frame joint interpolation relative to the same source wrist poses; native integration and true swept collision are separate checks')
 
 
-def project_smooth_arms(model,t,Q,O,names,targets,first,source_width=.35):
+def project_smooth_arms(model,t,Q,O,names,targets,first,source_width=.35,include_waist=False):
     """Project a smooth branch onto supplied wrist frames; other coordinates fixed."""
-    columns=np.array([7+j for j,n in enumerate(names[:29]) if any(n.startswith(s+'_') for s in model.clip['active_hands']) and any(v in n for v in ['shoulder','elbow','wrist'])])
+    columns=np.array([7+j for j,n in enumerate(names[:29]) if (include_waist and n.startswith('waist_')) or any(n.startswith(s+'_') for s in model.clip['active_hands']) and any(v in n for v in ['shoulder','elbow','wrist'])])
     joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints]
     ranges=model.m.jnt_range[joints];last=len(t)-1;result=Q.copy();history=[]
+    waist=np.array([names[j-7].startswith('waist_') for j in columns]);widths=np.where(waist,.04,source_width);regularization=np.where(waist,10.,1.)
     for sweep in [1,-1]:
         filtered=gaussian_filter1d(result[:,columns],.12/np.median(np.diff(t)),axis=0,mode='nearest')
         weight=smooth((t-t[first-1])/.4)*(1-smooth((t-(t[-1]-.4))/.4))
@@ -55,7 +56,7 @@ def project_smooth_arms(model,t,Q,O,names,targets,first,source_width=.35):
             neighbor=i-sweep;second=i-2*sweep
             prediction=result[neighbor,columns].copy()
             if first-1<=second<len(t):prediction+=np.clip(result[neighbor,columns]-result[second,columns],-.08,.08)
-            lo=np.maximum(ranges[:,0]+1e-8,Q[i,columns]-source_width);hi=np.minimum(ranges[:,1]-1e-8,Q[i,columns]+source_width)
+            lo=np.maximum(ranges[:,0]+1e-8,Q[i,columns]-widths);hi=np.minimum(ranges[:,1]-1e-8,Q[i,columns]+widths)
             width=np.maximum(7.2*abs(t[i]-t[neighbor]),abs(Q[i,columns]-Q[neighbor,columns])+1e-7)
             lo=np.maximum(lo,result[neighbor,columns]-width);hi=np.minimum(hi,result[neighbor,columns]+width)
             # Both immutable ends must remain continuous after either sweep,
@@ -74,7 +75,7 @@ def project_smooth_arms(model,t,Q,O,names,targets,first,source_width=.35):
                         rows.extend([10000*P[:,dofs],-1000*A[:,dofs]])
                     else:rows.extend([10000*(model.d.xpos[body]-position),1000*Rotation.from_matrix(basis@model.d.xmat[body].reshape(3,3).T).as_rotvec()])
                 for factor,target in [(1.,guide[i]),(2.,prediction),(.03,Q[i,columns])]:
-                    rows.append(factor*np.eye(len(v)) if jacobian else factor*(v-target))
+                    rows.append(factor*np.diag(regularization) if jacobian else factor*regularization*(v-target))
                 return np.vstack(rows) if jacobian else np.concatenate(rows)
             fit=least_squares(value,np.clip(result[i,columns],lo,hi),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=65,ftol=1e-10,xtol=1e-10,gtol=1e-10)
             result[i,columns]=fit.x
