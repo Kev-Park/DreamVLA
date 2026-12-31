@@ -85,8 +85,8 @@ def refine_closure(source,case_data,output):
         np.testing.assert_array_equal(z['joint_names'],data['joint_names'])
         endpoint=z['finger_target_applied'][-1].copy()
     initial=data['physical_initial_qpos'][36:].copy();time=data['time'];names=data['joint_names'][29:].tolist()
-    # Two identical-timing baseline controls bracket changes in the order of
-    # proximal flexion and distal wrapping. All eight keep the same final drive.
+    # Include the original timing alongside changes in the order of proximal
+    # flexion and distal wrapping. All eight keep the same final drive.
     recipes=[((.8,1.3),(.8,1.3)),((.2,.9),(.7,1.3)),((.2,.9),(1.,1.4)),((.6,1.1),(.9,1.4)),((.7,1.3),(.2,.9)),((1.,1.4),(.2,.9)),((.2,1.4),(.2,1.4)),((.4,1.1),(.8,1.4))]
     commands=[]
     for proximal,distal in recipes:

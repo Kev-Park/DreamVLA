@@ -5,7 +5,7 @@ controls into a policy, change masses/materials/gains, or certify free-body robo
 execution. All object motion after initialization is simulated.
 """
 from pathlib import Path
-import hashlib,json
+import hashlib,json,time
 import os
 import numpy as np
 import torch
@@ -119,7 +119,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
           'No arm/wrist geometry search in this control-space experiment.'])
     if robust:
         report['grasp_robustness_screen']=dict(method='Prescribed small six-dimensional wrist/body disturbance; freely simulated object must follow. Native gravity, finger gains and object properties unchanged. Isolated hypothesis screen, not a complete pickup.',translation_amplitude_m=[.015,.01,.01],rotation_amplitude_degrees=[8.,6.,8.],frequencies_hz=[.5,1.,1.5],shake_seconds=2.,settle_seconds=.5)
-    def save(): (output/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
+    def save():
+        temporary=output/'report.json.tmp';temporary.write_text(json.dumps(report,indent=2,allow_nan=False));temporary.replace(output/'report.json')
     if planner:
         report.update(search_geometry=planner.provenance,parent_search_report=settings['parent_report'],baseline_definition='Prior digit-search controls with settled-grasp registration, zero wrist perturbation.',
           search_variables=report['search_variables']+planner.variable_names,search_limits_rad_or_m=dict(lower=low.tolist(),upper=high.tolist()))
@@ -265,6 +266,9 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             expected_motion=torch.cat([expected_position-env.scene.env_origins[None],expected_rotation],dim=-1).cpu().numpy()
         for step in range(int(round(duration/dt))+1):
             stamp=step*dt-preload
+            if step%100==0:
+                report['progress']=dict(stage='native_acquisition' if acquisition is not None else 'native_hold',round=iteration,step=step,total_steps=int(round(duration/dt)),simulation_time_s=stamp,updated_unix=time.time());save()
+                print('NATIVE_PROGRESS',report['progress'],flush=True)
             if stamp>=-dt/2 and not withdrawn:
                 away=support_pose.clone();away[:,2]-=2.;support.write_root_pose_to_sim(away);withdrawn=True
             requested_body,requested_velocity,requested_targets=(acquisition.sample(step*dt) if acquisition is not None else (episode_body,torch.zeros_like(episode_body),targets))
@@ -340,6 +344,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             for clip in selected:
                 model=collision_models[clip]
                 for eid in groups[clip]:
+                    report['progress']=dict(stage='dense_acquisition_geometry',round=iteration,clip=clip+1,env_id=int(eid),samples=len(times),updated_unix=time.time());save()
                     for frame in range(len(times)):
                         model.pose(qposes[frame,eid],poses[frame,eid],names)
                         for hit in model.collisions():
@@ -393,4 +398,4 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             selected=next(c for c in best if c['clip']==screen)
             if selected['retained_fraction']>=.95 and selected['hand_geometry_screen_passed'] and selected['maximum_object_drop_m']<.01:
                 report['early_screen_complete']=dict(clip=screen,round=iteration,scope='Isolated physical-grip hypothesis qualified; full trajectory still unvalidated');break
-    report['search_complete']=True;save()
+    report['search_complete']=True;report['progress']=dict(stage='search_complete',updated_unix=time.time());save()
