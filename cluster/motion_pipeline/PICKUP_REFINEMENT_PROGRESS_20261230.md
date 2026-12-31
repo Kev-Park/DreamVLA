@@ -767,3 +767,46 @@ uses the explicitly synchronized support-orientation trial, with contact-depth
 penalties added to complete-replay proposal ranking. The independent native/
 dense/visual gate is unchanged. Revision327f992b passed four focused checks in
 the approved Bluesclues dreamcontrol_62 environment. No tracker training began.
+
+## Clearance paths and synchronized native replay
+
+The new coupled wrist/finger acquisition paths for both crates were direct,
+densely checked two-node paths. The generic bounded RRT fallback was exercised
+in a synthetic obstacle test; it was not needed by these two acquisition paths.
+No actual obstacle detour should be inferred from the presence of that planner.
+
+Clip06's completed arm fit had zero sampled 240 Hz penetration before motor
+compilation. The compiled, slowed candidate had about 0.701 mm nominal hand
+penetration, so the pre-compilation audit cannot be inherited. Its full native
+32-repeat trial completed with no qualifying repetition. The selected case9
+lifted 0.71755 m, retained required-hand contact over 99.14% of the carry, and
+finished supported with 5.269 cm position error. Its actual hand penetration was
+10.513 mm (SDK maximum 10.88 mm), disqualifying it. Paired actual-state review:
+pickup_path06_actual_review_20261230. Sampled visual review preserves the gross
+floor-to-table task; it does not override the failed physical gate.
+
+This near-miss is eligible only as an attributed local correction input. The
+loaded-contact optimizer is bounded to three window passes before measuring
+fresh native dynamics. Source references and the final qualification thresholds
+are unchanged. A separate bounded 14-motor-command refinement bank is prepared
+from an attributed isolated native grip; it likewise requires full native
+replay, materialization of any selected commands, and a new zero-control replay.
+
+Clip05's completed supported-body fit reduced its peak penetration to 7.120 mm,
+but did not pass. A local arm/finger polish is running with the supported root
+and legs retained. The older supported v3 candidate also has an excessive
+backward lean at the ending and remains rejected, irrespective of its grasp.
+
+Strictly fixed-wrist, finger-only endpoint projections failed for both crates.
+The subsequent identity-grip proposal preserves the recorded absolute native
+motor values exactly and allows at most 2 mm / 0.01 radian wrist correction.
+Clip05 remained infeasible within these bounds; no packet was exported.
+Clip06 produced a geometrically screened packet and is undergoing a fresh
+isolated native-load comparison against an unchanged positive control. Neither
+donor retention nor a clear physical target constitutes full-motion approval.
+
+Four bottle motions retain their individual qualified two-second terminal-hold
+witnesses. Both crate motions are still unqualified. No tracker pilot or
+training has been launched. The user's physical-finger reward-target approval
+is implemented separately; hand/object reward weights remain 1 and 2 and the
+motor commands, observations and policy action law are unchanged.

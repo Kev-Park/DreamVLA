@@ -658,8 +658,11 @@ position drives and limits; it is not a change to policy actions or inputs.
 Retention and geometry must both hold. A static positive result, including a
 single clean repetition, remains insufficient for full-motion qualification.
 
-For an identical object, preserve attributed wrist frames and absolute native
-motor commands when clearing the nominal physical finger pose. Rebasing the old
+For an identical object, preserve absolute native motor commands and keep the
+attributed wrist frames as close as clearance allows. The current identity
+projection bounds wrist translation to 2 mm and rotation to 0.01 radian, records
+the actual correction, and rejects infeasible projections. These are proposal
+bounds, not evidence of load retention. Rebasing the old
 motor/physical offset onto a changed posture changes the actual tested command.
 Keep the measured absolute command directly, including its recorded precision;
 do not reconstruct it by subtracting and adding float32 finger coordinates.

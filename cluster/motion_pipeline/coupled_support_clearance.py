@@ -275,7 +275,11 @@ def main(problem_type=Problem):
   if label=='candidate' or getattr(problem,'compare_seed',False):entry['kinematic_calibration']=calibration
   cases.append(entry)
  with np.load(a.references/clip['reference']) as z:data={k:z[k].copy() for k in z.files}
- data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_joint_positions=result[:,36:])
+ data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36])
+ if getattr(problem,'keep_motor_commands',False):
+  np.testing.assert_array_equal(result[:,36:],seed[:,36:])
+  report['finger_motor_reference_preserved']=True
+ else:data['finger_joint_positions']=result[:,36:]
  if 'finger_physical_joint_positions' in data:data['finger_physical_joint_positions']=result[:,36:].copy()
  file=refs/clip['reference'];np.savez(file,**data)
  cumulative_root=np.array(clip.get('root_initial_displacement_world_m',[0.,0.,0.]))+result[0,:3]-parent[0,:3]
