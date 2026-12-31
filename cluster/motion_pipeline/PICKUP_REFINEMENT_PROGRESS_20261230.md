@@ -695,3 +695,40 @@ resets prevent normal grasp forces from accumulating. This is a hypothesis,
 not a confirmed cause. It changes only the isolated static fixture and is
 explicitly barred from grip-seed registration and training qualification.
 Production replay and training settings remain unchanged.
+
+
+## Body-prescription comparison and fresh geometric grip fitting
+
+Five isolated static protocol comparisons are locally archived under
+out/demo_vid/residual_tracker6_20261227/body_constraint_diagnostic. Of seven new
+clamp/preload proposals for each crate, five retained under fixed-root plus
+body-joint constraints and three with free-root plus body-joint constraints.
+None retained under original resets, fixed-root resets, or fixed-root ordinary
+body PD without resets. These are proposal counts, not repeatability statistics.
+Constraints were imperfect. All remain nonqualifying isolated diagnostics.
+
+The constrained-body full-motion follow-up also failed all four selected
+repetitions per crate. Selected Clip05 final error was65.7cm; Clip06 was71.9cm.
+No protocol change was adopted. Dense audits and paired native three-panel,
+three-time/contact/release renders are local and indexed under
+pickup_full_constraint{05,06}_review_v2_20261230. Orange bounds distinguish the
+actual dropped object from the cyan independent reference. The earlier GPU0
+render wrappers reported no_reservation and launched no worker; successful
+replacements used free GPU1 and released its context. Other researchers' GPU
+processes were untouched.
+
+The next fit uses geometry-only initializations with explicit false qualification,
+not a constrained-body donor certificate. Generic grip_initialization.py binds
+one preshape/command proposal and required contacts by checksum. Existing grasp
+targets, windowed fitting and motor-reference export accept that attributed
+hypothesis. The original full-motion gate remains mandatory. Source video time
+maps are respected for retimed parent clips; old equal-frame assumptions failed
+clearly and their logs are preserved.
+
+A geometry-reader bug was corrected: physical finger poses are used when present,
+instead of compensated motor coordinates. A focused remote check passed physical
+channel selection, legacy fallback and unchanged motor files. Tracker controls
+and physics were unchanged. Target exports now include an explicitly unpromoted
+seed state and focus clip. Fresh Clip05/06 windowed fits are running from
+pickup_geometric_clamp{05,06}_targets_v3_20261230. No fresh native qualification
+has run for these new motions, and training has not started.

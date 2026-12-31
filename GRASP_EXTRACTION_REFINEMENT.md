@@ -567,3 +567,34 @@ Implementation entry points are under `cluster/motion_pipeline/`:
 `grasp_motion_targets.py`, `native_grasp_contacts.py`,
 `constrained_pickup_refinement.py`, `transfer_pickup_grasp.py`,
 `tracker_pickup_probe.py`, `audit_pickup_trial.py`, and `tracker_render.py`.
+
+
+## Physical geometry, motor proposals and validation scope
+
+Geometry and pose-fitting code must read the physical finger channel when one
+exists; compensated motor targets are actuator inputs, not mesh coordinates.
+Legacy files without a physical channel retain their original interpretation.
+Preserve both channels when exporting a fitted candidate. Re-bake any proposed
+motor preload explicitly and require fresh native replay; do not apply it twice.
+The hand reward uses physical poses under the user's 2026-12-30 approval, while
+motor observation/actions and hand/object reward weights 1/2 remain unchanged.
+
+An explicitly unqualified geometric grasp can initialize the existing fitting
+pipeline without inheriting a native grip certificate. Bind the single proposed
+physical state, fourteen motor targets, contact roles and source geometry by
+checksum. Mark it geometry-only throughout target generation and materialization.
+A static constrained-body hold may motivate a hypothesis but cannot qualify it.
+The complete original native pickup gate, clearance/continuity evidence and
+source-video comparison still apply to the resulting independently fitted motion.
+
+When source and candidate durations differ, use an explicit attributed
+source-video-time map to sample the original retargeting. Interpolate positions
+and joints and use quaternion interpolation for rotations. Reject absent or
+out-of-range mappings; never silently equate frame indices across retimed clips.
+
+Per-step body-state resets do not establish exact within-step kinematic tracking.
+Measure this limitation rather than assuming it away. Fixed-root/joint-constraint
+experiments are diagnostic-only; preserve their imperfect constraint errors.
+The tested static clamps retained objects under joint constraints but complete
+motions still failed acquisition/carry. These results do not justify replacing
+the original gate or changing production dynamics. Training remains blocked.
