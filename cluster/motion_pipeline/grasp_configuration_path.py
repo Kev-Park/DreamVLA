@@ -82,14 +82,31 @@ def plan(model,held,obj,names,side,opened,offset):
     contact_reference=model.clip.get('measured_loaded_contact_reference')
     envelope=float(contact_reference['maximum_nominal_load_contact_m']) if contact_reference else 0.
     assert 0<=envelope<=.001
+    source_faces={};hand_set=set(map(int,hand));object_set=set(map(int,model.object_geoms))
+    if envelope:
+        model.pose(held,obj,names)
+        for c in model.d.contact:
+            a,b=int(c.geom1),int(c.geom2)
+            if a in object_set and b in hand_set:a,b=b,a
+            if a in hand_set and b in object_set and c.dist<0:
+                normal=np.array(c.frame[:3])*(1 if int(c.geom1)==a else -1)
+                source_faces.setdefault((a,b),[]).append(normal)
     def valid(v):
         q=held.copy();q[:3]+=v[:3];q[36+cols]=v[3:]
         model.pose(q,obj,names)
-        # Only the small neighborhood of a measured loaded endpoint may use
-        # its reported numerical contact compression. All other approach
-        # poses retain positive clearance; native replay has unchanged gates.
-        near_loaded=envelope>0 and np.linalg.norm(v[:3])<=.002 and abs(v[3:]-goal[3:]).max()<=.05
-        if model.gaps(hand)['gap_m']<(-envelope if near_loaded else .00005):return False
+        gap=model.gaps(hand)['gap_m']
+        if not envelope and gap<.00005:return False
+        if envelope and gap<0:
+            if gap < -envelope:return False
+            # Contact may slide during closure, but it must stay on an
+            # observed source face. Reject another rail or the opposite side
+            # of a thin wall instead of allowing a contact-envelope shortcut.
+            for c in model.d.contact:
+                a,b=int(c.geom1),int(c.geom2)
+                if a in object_set and b in hand_set:a,b=b,a
+                if a not in hand_set or b not in object_set or c.dist>=0:continue
+                normal=np.array(c.frame[:3])*(1 if int(c.geom1)==a else -1)
+                if (a,b) not in source_faces or max(normal@n for n in source_faces[a,b])<.8:return False
         # Native model exclusions remain authoritative for adjacent links.
         for contact in model.d.contact:
             if contact.dist<-.000001 and all(int(model.m.geom_bodyid[g]) in bodies for g in [contact.geom1,contact.geom2]):return False
@@ -99,5 +116,5 @@ def plan(model,held,obj,names,side,opened,offset):
     change=np.diff(dense,axis=0)*1000
     seconds=max(float(abs(change[:,3:]).max())/2.3,float(np.linalg.norm(change[:,:3],axis=1).max())/.4,.35)
     evidence.update(side=side,waypoints=path.tolist(),finger_columns=cols.tolist(),bounds_lower=lo.tolist(),bounds_upper=hi.tolist(),minimum_duration_s=seconds,physical_geometry_only=True,minimum_hand_object_gap_m=.00005,body_ik_and_native_replay_required=True,interpolation='Piecewise quintic with zero velocity and acceleration at checked waypoints')
-    if contact_reference:evidence.update(measured_loaded_endpoint_contact_envelope_m=envelope,loaded_neighborhood_wrist_translation_m=.002,loaded_neighborhood_finger_difference_rad=.05,native_physics_and_final_gates_unchanged=True)
+    if contact_reference:evidence.update(measured_source_face_contact_envelope_m=envelope,source_contact_face_normal_minimum_dot=.8,source_contact_geom_pairs=[[model.m.geom(a).name,model.m.geom(b).name] for a,b in source_faces],opposite_face_or_new_rail_contact_rejected=True,native_physics_and_final_gates_unchanged=True)
     return path,cols,evidence

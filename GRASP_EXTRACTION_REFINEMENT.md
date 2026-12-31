@@ -664,9 +664,11 @@ eligible only with at least 95% static retention, 98% required-hand contact,
 the existing sampled native geometry screen, at most 1 mm selected-pose
 hand/object contact, no hand/self intersection, and unchanged native motor
 limits. Record source checksums and the raw contact depth explicitly. The
-near-closed acquisition endpoint may retain that measured numerical contact
-within 2 mm wrist / 0.05 radian finger proximity; the rest of the approach
-retains positive clearance. This is a nominal loaded-contact convention for
+acquisition may retain that measured numerical contact only on the same
+observed hand/object geometry pair and contact face (normal dot at least 0.8).
+Another rail or the opposite face of a thin wall is rejected; an angular
+distance-to-goal cutoff must not artificially disconnect a sliding contact.
+This is a nominal loaded-contact convention for
 an unqualified diagnostic, not permission to disable colliders, attach props,
 change physics, or relax the existing 3 mm native hand-contact gate. All other
 geometry and the complete native task/visual gates remain required.
