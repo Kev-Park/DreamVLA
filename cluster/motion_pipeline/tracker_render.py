@@ -139,7 +139,10 @@ def main():
             release_times=([*release['finger_opening_interval_frames'],release['neutral_return_frame']] if release else [])
             release_indices=[int(np.argmin(abs(clock-value/30))) for value in release_times]
         comparison_indices=([0,len(clock)//2,len(clock)-1] if freeze is not None else
-            [int(np.argmin(abs(source_clock-value))) for value in [0.,float(source_clock[-1])/2,float(source_clock[-1])]])
+            [0,int(np.argmin(abs(source_clock-float(source_clock[-1])/2))),len(clock)-1])
+        # A supported ending may repeat the final video frame while the robot
+        # finishes withdrawal. Show the actual last motion pose, not the first
+        # occurrence of that repeated source timestamp.
         # Both cases share one alternate camera even when root placement changed.
         with np.load(args.references/common_source['reference']) as common:
             aim=common['root_pose_wxyz'][:,:3].mean(0)
