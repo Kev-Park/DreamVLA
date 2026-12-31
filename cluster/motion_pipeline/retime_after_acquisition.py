@@ -57,6 +57,8 @@ def main():
     a=p.parse_args();raw=json.loads((a.probe/'report.json').read_text())
     checked=json.loads(a.audit.read_text());assert raw['complete'] and checked['task_motion_screen_passed']
     case,=[c for c in raw['cases'] if c['clip']==a.clip and c['data']==a.case_data]
+    from .refinement_evidence import original_zero_control_motor_history
+    original_zero_control_motor_history(np.zeros((1,14)),case['profile'])
     assert digest(a.probe/case['data'])==case['data_sha256']==checked['raw_data_sha256']
     assert digest(a.probe/'report.json')==checked['raw_report_sha256']
     bundle=json.loads((a.candidate/'bundle.json').read_text());refs=Path(bundle['reference_dir'])
@@ -65,7 +67,13 @@ def main():
     with np.load(a.probe/case['data']) as z:
         prefix=z['time']<=a.anchor+1e-9
         assert prefix.any() and z['time'][-1]>a.anchor
-        assert np.maximum(0.,-z['native_contact_min_separation'][prefix]).max()<=.003
+        hand=np.array([any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in c['active_hands']) for n in raw['robot_contact_filter_bodies']])
+        depth=np.maximum(0.,-z['native_contact_min_separation'][prefix])
+        assert depth[:,hand].max()<=.003 and depth[:,~hand].max()<=.001
+    with np.load(a.audit.parent/'support_contact_masks.npz') as z:
+        k=int(np.argmin(abs(z['time']-a.anchor)))
+        assert abs(z['time'][k]-a.anchor)<1e-6
+        assert z['required_hand_contact'][k] and z['unsupported_carry'][k] and z['object_error_m'][k]<.05
     with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
     clock,source=transport_clock(data['time'],a.anchor,a.rate);arrays=resample(data,clock,source,a.anchor)
     evidence=dict(method=__doc__,source_reference_sha256=c['reference_sha256'],source_raw_sha256=case['data_sha256'],

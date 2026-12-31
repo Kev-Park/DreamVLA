@@ -982,3 +982,15 @@ and task-passing audit. Its complete measured error scenario can then guide
 clearance; a failed carry supplies only its independently safe acquisition
 prefix. Preserve both provenance chains and never substitute an initializer's
 old data hash for the new physical evidence.
+
+Separate acquisition timing from loaded-transport timing. Globally slowing a
+clip also changes how its grasp settles, so it does not isolate transport
+inertia or collision-stage spikes. When testing a slower carry, first bind an
+exact task-passing native trace and a prefix with safe hand/nonhand contact
+separations. Preserve every acquisition sample bitwise through an attributed,
+unsupported, bilateral-contact anchor. Smoothly reduce the subsequent clock
+rate while retaining the same spatial paths and explicit source-video clock.
+Remap contact/release annotations and invalidate old time-bound scenarios.
+Resampling is an unqualified new reference: perform synchronized comparisons,
+dense geometry/continuity checks and a fresh zero-control native replay. A
+successful slower diagnostic is not evidence for the original-speed motion.
