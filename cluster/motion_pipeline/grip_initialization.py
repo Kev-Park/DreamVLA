@@ -60,6 +60,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias):
     from scipy.optimize import least_squares
     from scipy.spatial.transform import Rotation
     from .native_hand_bounds import planning_bounds
+    pose=np.asarray(pose,dtype=np.float64).copy()
     selected=[j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in digits) and any(k in n for k in ['shoulder','elbow','wrist','_hand_'])]
     cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);lo=np.maximum(model.m.jnt_range[joints,0],pose[cols]-.25);hi=np.minimum(model.m.jnt_range[joints,1],pose[cols]+.25);prior=pose[cols].copy()
     commands=planning_bounds(model,names[29:])
@@ -74,7 +75,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias):
             b=model.m.body(g['body']).id;B=model.R@model.d.xmat[b].reshape(3,3);point=model.R@model.d.xpos[b]+model.t+B@np.array(g['hand_point_body']);normal=O@np.array(g['normal_object']);want=obj[:3]+O@np.array(g['object_point'])-.0002*normal;W=2*np.eye(3)+100*np.outer(normal,normal)
             rows.extend(W@(point-want));rows.extend(2*(B@np.array(g['normal_body'])-normal))
         return np.r_[rows,retention*(v-prior)]
-    fit=least_squares(residual,np.clip(prior,lo+1.e-9,hi-1.e-9),bounds=(lo,hi),max_nfev=100)
+    fit=least_squares(residual,np.clip(prior,lo+1.e-9,hi-1.e-9),bounds=(lo,hi),max_nfev=100,diff_step=1.e-4)
     out=pose.copy();out[cols]=fit.x;command=out[36:]+bias
     assert (command>=commands[:,0]-1.e-6).all() and (command<=commands[:,1]+1.e-6).all()
     model.pose(out,obj,names);gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
