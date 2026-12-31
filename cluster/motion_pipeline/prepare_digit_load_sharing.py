@@ -1,8 +1,8 @@
 """Recruit a nearby unengaged digit before relieving a loaded finger.
 
 Use actual loaded-hand geometry to select a nearby auxiliary digit and its
-most effective coordinate. Test bounded motor references after acquisition,
-with both signs of primary-digit relief. Body, physical pose prior, scene,
+most effective coordinate. Acquire auxiliary contact while still supported,
+then test both signs of primary-digit relief after acquisition. Body, physical pose prior, scene,
 object and native gains/limits remain unchanged. This is an unqualified
 full-task search, not a force-control certificate or a policy modification.
 """
@@ -41,6 +41,7 @@ def main():
         frame,column=np.unravel_index(ranked.argmax(),ranked.shape);assert ranked[frame,column]>.003
         q=z['qpos'][frame].copy();obj=z['object_pose_wxyz'][frame].copy()
         forces=np.linalg.norm(z['object_robot_force'][frame],axis=-1)
+        force_history=np.linalg.norm(z['object_robot_force'],axis=-1)
     body=raw['robot_contact_filter_bodies'][column];side,suffix=body.split('_hand_');primary=suffix.split('_')[0]
     nearby=[];gradient_records={}
     for digit in ['thumb','index','middle']:
@@ -61,14 +62,19 @@ def main():
     closing_sign=-float(np.sign(aux_grad))
     anchor=float(clip['retained_native_grasp']['anchor_time_s'])
     unsafe=carry&(depth[:,column]>.003);first=float(stamps[np.flatnonzero(unsafe)[0]])
-    begin=max(anchor,first-1.3);primary_begin=begin+.5
+    side_columns=[j for j,n in enumerate(raw['robot_contact_filter_bodies']) if n.startswith(side+'_hand_')]
+    touch=force_history[:,side_columns].sum(-1)>.1
+    width=max(1,int(round(.05/np.median(np.diff(stamps)))))
+    runs=np.flatnonzero(np.convolve(touch.astype(int),np.ones(width,dtype=int),'valid')==width);assert len(runs)
+    first_contact=float(stamps[runs[0]])
+    begin=max(0.,first_contact-.6);primary_begin=max(anchor,first-.5)
     opening=clip['contact_release_evidence']['finger_opening_interval_frames'][0]/30
     assert primary_begin+.35<opening
     aux_weight=smooth((t-begin)/.4)*(1-smooth((t-opening)/.15))
     primary_weight=smooth((t-primary_begin)/.35)*(1-smooth((t-opening)/.15))
     limits=raw['finger_target_limits_rad'];np.testing.assert_array_equal(finger_names,limits['names'])
     lower,upper=np.array(limits['lower']),np.array(limits['upper'])
-    grid=[(x,y) for x in [-.1,-.05,0.,.05,.1] for y in [0.,.025,.05,.075,.1,.15]]
+    grid=[(x,y) for x in [-.1,-.05,0.,.05,.1] for y in [0.,.05,.1,.15,.2,.3]]
     grid.append((0.,0.));baseline_slot=int(case['env_id'])//len(manifest['clips']);grid.insert(baseline_slot,(0.,0.));assert len(grid)==32
     a.output.mkdir(parents=True,exist_ok=False);bank=a.output/'motor_references';bank.mkdir();profiles=[];records=[]
     for i,(primary_delta,aux_amount) in enumerate(grid):
@@ -87,7 +93,7 @@ def main():
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
     evidence=dict(method=__doc__,source_native_path=str(trace.resolve()),source_native_sha256=digest(trace),source_audit_sha256=digest(a.audit),source_native_report_sha256=digest(a.probe/'report.json'),source_reference_sha256=digest(reference),
                   selected_primary_joint=finger_names[primary_joint],selected_auxiliary_joint=finger_names[aux_joint],auxiliary_closing_sign=closing_sign,
-                  geometry_linearization=gradient_records,measured_source_time_s=float(stamps[frame]),auxiliary_onset_s=begin,primary_onset_s=primary_begin,commands_restored_by_s=opening+.15,
+                  geometry_linearization=gradient_records,measured_source_time_s=float(stamps[frame]),first_measured_hand_contact_s=first_contact,auxiliary_onset_s=begin,primary_onset_s=primary_begin,commands_restored_by_s=opening+.15,
                   baseline_original_slot=baseline_slot,variants=records,requires_materialization_and_fresh_zero_residual_replay=True,
                   generator_sha256=digest(Path(__file__)),generator_revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())
     (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence),indent=2))
