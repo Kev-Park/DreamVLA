@@ -11,6 +11,19 @@ import numpy as np
 import torch
 
 
+def motor_search_anchors(pools):
+    """Include both clear-pose and attributed donor-command initializations."""
+    anchors=[]
+    for pool in pools:
+        seed=pool[0];physical_center=np.asarray(seed['motor_reference'],dtype=float)
+        previous=seed.get('loaded_contact_hypothesis',{}).get('motor_search_seed',{}).get('previous_absolute_motor_reference')
+        offset=np.zeros(14) if previous is None else np.asarray(previous,dtype=float)-physical_center
+        assert physical_center.shape==offset.shape==(14,) and np.isfinite(offset).all()
+        anchors.append(offset)
+    anchors=np.asarray(anchors)
+    return anchors,np.minimum(-.15,anchors.min(0)-.15),np.maximum(.15,anchors.max(0)+.15)
+
+
 def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     from vla_sonic.digit_control import closure_residual_targets,FINGER_NAMES
     output=Path(output);rng=np.random.default_rng(291229)
@@ -63,7 +76,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     if motor_mode:
         assert planner is not None and planner.pools is not None
         geometry_dimensions=len(low)
-        low=np.full(14,-.15);high=np.full(14,.15);means=np.zeros((6,14));std=np.full((6,14),.025)
+        motor_anchors,low,high=motor_search_anchors(planner.pools)
+        means=np.zeros((6,14));std=np.full((6,14),.025)
     preload=float(document.get('grasp_acquisition_settle_seconds',.7 if planner is not None and planner.pools is not None else .3));assert .2<=preload<=1.5
     rounds=12 if planner is not None and planner.pools is not None else 8
     loaded_seed_pool=bool(planner is not None and planner.pools is not None and any(any(t.get('loaded_contact_hypothesis') for t in pool) for pool in planner.pools))
@@ -108,6 +122,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         report.update(search_algorithm='Exact synthetic loaded-seed controls first, eight force-direction patterns, then four bounded cross-entropy rounds.',synthetic_loaded_seeds_tested_without_extra_closure=True)
     if motor_mode:
         report.update(search_algorithm='Eight bounded rounds over fourteen offline motor-reference offsets, retaining exact measured-grip body and physical initialization.',search_variables=[n+'_motor_offset' for n in FINGER_NAMES],search_limits_rad=dict(lower=low.tolist(),upper=high.tolist()),offline_motor_reference_search=True,policy_actions_changed=False)
+        report['motor_search_initialization']=dict(donor_offsets_rad=motor_anchors.tolist(),method='Retain clear physical-pose center and explicitly test attributed donor absolute commands, their midpoint and nearby proposals. Native target clamping and physics unchanged; no donor qualification inherited.')
     if proposal_validation:report.update(search_algorithm='One exact loaded-proposal bank replay; no additional digit controls or adaptive search.',loaded_proposal_validation_only=True)
     if exact_profiles:report.update(search_algorithm='One checksum-bound, data-defined reference proposal bank; no adaptive search.',exact_reference_profile_bank=True)
     report['hold_preload']=dict(duration_s=preload,method='Physical support while fingers acquire the object; support then withdraws. Object is initialized once per trial.')
@@ -122,6 +137,13 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             elif motor_mode:
                 samples[0]=0. if best[clip] is None else best[clip]['parameters']
                 samples[1]=means[clip]
+                if np.any(motor_anchors[clip]):
+                    anchor=motor_anchors[clip]
+                    samples[2]=anchor
+                    samples[3]=.5*anchor
+                    samples[4]=np.clip(anchor+rng.normal(0.,.025,14),low,high)
+                    samples[5]=np.clip(.75*anchor,low,high)
+                    samples[6]=np.clip(1.25*anchor,low,high)
             elif incumbent_only:
                 samples=np.zeros((8,len(low)))
             elif planner is not None and planner.pools is not None and iteration<(9 if loaded_seed_pool else 8):

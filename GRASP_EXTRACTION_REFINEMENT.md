@@ -678,6 +678,12 @@ joint range if the close projection fails. Wrist/arm limits stay separately
 bounded. A new grasp may need substantial digit reshaping; a small arbitrary
 finger-angle box must not be mistaken for the embodiment's real joint limits.
 Infer and validate new motor preload separately for any changed physical pose.
+When inferring that preload, include both the clear physical-pose command and
+the attributed donor absolute command as explicit search initializations.
+Their difference can exceed a small local offset box. Include the donor in
+the proposal bounds rather than implicitly excluding it, retain native target
+clamping and every physical parameter, and measure retention/contact again.
+The two initializations and their midpoint are hypotheses, not certificates.
 
 A supported near-miss may initialize a local correction if it demonstrably
 completed near-reference unsupported transport with sustained required-hand
