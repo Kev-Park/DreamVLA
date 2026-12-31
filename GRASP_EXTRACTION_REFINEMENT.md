@@ -1259,3 +1259,32 @@ are proposal bounds, not evidence of dynamic balance. Report pelvis displacement
 foot-frame error, dense support/slip and collision/continuity deltas for the full
 trajectory, followed by the same paired visual and native pickup checks. Do not
 promote a merely reachable pose or silently inherit a prior grasp certificate.
+
+### Signed-load hypotheses and measured contact-driven motor synthesis
+
+For an alternative hook topology, use a contact-point Jacobian and the proposed
+object support wrench to estimate signed joint torques. A uniform closing bias
+is not equivalent to load compensation. Check virtual work numerically at high
+precision, preserve an exact measured-grasp positive control, and test native
+retention before spending effort fitting a whole-body approach. These torque
+estimates do not establish force closure. In the current crate test all seven
+signed-load hook proposals failed stationary retention while both unchanged
+controls held; none may be transferred to a training reference.
+
+An alternative offline synthesis experiment keeps body commands and independent
+object evidence exact and observes native SDK finger contact depth. When a
+finger link exceeds 1.5 mm depth, estimate that link's geometric clearance
+gradient with respect to its finger joints at the actual measured state. Apply
+a small minimum-norm integral motor-target correction, limited to 0.12 radians
+and 0.6 radians/second. Preserve the acquired compensation through release, then
+decay it smoothly. All other robot channels, physics and scene geometry remain
+unchanged. Degenerate gradients produce no speculative direction change.
+
+This feedback is a reference-synthesis oracle, never a trained action law or a
+qualifying manipulation witness. Record its exact native motor targets and
+physical fingers separately. Freeze a useful trace, audit its resampling and
+continuity, render synchronized parent/candidate comparisons, and repeat the
+entire task without feedback before applying the unchanged qualification gate.
+Use fresh processes on the same physical GPU and attributed actor slot; retain
+all other scene contexts and measure unchanged-prefix comparability. The gate
+explicitly rejects feedback-enabled probe receipts.
