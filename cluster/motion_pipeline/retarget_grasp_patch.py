@@ -21,7 +21,9 @@ from .stance_lock import audit
 
 
 def main(mode='reacquisition'):
-    assert mode in ('reacquisition','carry_relief','contact_pivot')
+    assert mode in ('reacquisition','carry_relief','contact_pivot','contact_pivot_acquisition')
+    pivot_mode=mode.startswith('contact_pivot')
+    preserve_acquisition=mode in ('carry_relief','contact_pivot')
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['candidate','probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
@@ -45,7 +47,7 @@ def main(mode='reacquisition'):
     # A rail can also trap a digit while closing on a supported object. Repair
     # the contacting patch before acquisition instead of ignoring that prefix.
     before_release=stamps<clock[opening]
-    if mode!='reacquisition':before_release &= carry
+    if preserve_acquisition:before_release &= carry
     ranked=np.where(before_release[:,None]&hand[None],depth,0.);frame,column=np.unravel_index(ranked.argmax(),ranked.shape)
     assert ranked[frame,column]>.003;side=body_names[column].split('_hand_')[0]
     q,obj=observed_q[frame],observed_o[frame];basis=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix()
@@ -65,7 +67,7 @@ def main(mode='reacquisition'):
     desired_gap=original_gap+max(0.,float(ranked[frame,column])-.0025) if mode!='reacquisition' else .0001
     grid=np.arange(-.004,.0041,.001) if mode=='carry_relief' else np.arange(-.03,.0301,.005)
     samples=[];feasible=[]
-    if mode=='contact_pivot':
+    if pivot_mode:
         from .contact_pivot_patch import forward_points,inverse_object_query
         contact_geoms=[g for g in geoms if model.m.body(model.m.geom_bodyid[g]).name==body_names[column]]
         hit=model.gaps(contact_geoms,distance_limit=1.);assert hit['pair'] is not None
@@ -114,7 +116,7 @@ def main(mode='reacquisition'):
     width=max(1,int(round(.05/np.median(np.diff(stamps)))))
     runs=np.flatnonzero(np.convolve(touch.astype(int),np.ones(width,dtype=int),'valid')==width);assert len(runs)
     first_contact=float(stamps[runs[0]]);full=max(.1,first_contact-.1);begin=max(0.,full-.8)
-    if mode!='reacquisition':
+    if preserve_acquisition:
         unsafe=before_release&(depth[:,column]>.003)
         assert unsafe.any()
         full=float(stamps[np.flatnonzero(unsafe)[0]])
@@ -134,7 +136,7 @@ def main(mode='reacquisition'):
     weight=smooth((clock-begin)/(full-begin))*(1-smooth((clock-clock[clear])/(end-clock[clear])))
     targets=wrists(model,Q,O,names);axes=Rotation.from_quat(O[:,[4,5,6,3]]).as_matrix()
     for i,(position,rotation) in enumerate(targets[side]):
-        if mode=='contact_pivot':
+        if pivot_mode:
             pivot_world=O[i,:3]+axes[i]@np.array(selected['pivot_object_axes_m'])
             rotvec=np.array(selected['rotation_object_axes_rotvec_rad'])
             world_position=model.R@position+model.t
@@ -188,9 +190,9 @@ def main(mode='reacquisition'):
     if mode=='carry_relief':
         evidence['method']='Millimeter-scale object-relative wrist correction after a verified acquired grasp, initialized by measured contact geometry. Finger poses/drives, approach, root, legs, object and clock remain fixed. Full native replay is mandatory.'
         evidence['source_contact_selection_scope']='Deepest measured unsupported-carry SDK contact; preserve the successful acquisition exactly through the retained anchor'
-    if mode=='contact_pivot':
-        evidence['method']='Object-relative hand rotation about a measured contact pivot with at most 2 mm normal relief, after successful acquisition. Fingers/drives and independent object remain fixed. The measured contact is an initializer, not an attachment or a force certificate.'
-        evidence['source_contact_selection_scope']='Deepest unsupported-carry digit SDK contact; preserve acquired approach and pivot geometry while changing hand orientation'
+    if pivot_mode:
+        evidence['method']='Object-relative hand rotation about a measured contact pivot with at most 2 mm normal relief. Fingers/drives and independent object remain fixed. The measured contact is an initializer, not an attachment or a force certificate.'
+        evidence['source_contact_selection_scope']='Deepest unsupported-carry digit SDK contact; preserve acquired approach' if preserve_acquisition else 'Deepest pre-release digit SDK contact including acquisition; establish the revised hand patch before contact'
     evidence.update(source_native_path=str(trace.resolve()),source_native_report_path=str((a.probe/'report.json').resolve()),source_native_report_sha256=digest(a.probe/'report.json'),source_audit_path=str(a.audit.resolve()),source_candidate_bundle_path=str((a.candidate/'bundle.json').resolve()),source_candidate_bundle_sha256=digest(a.candidate/'bundle.json'),generator_sha256=digest(Path(__file__)),generator_revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())
     new=copy.deepcopy(manifest)
     for v in new['clips']:
