@@ -60,5 +60,7 @@ try:
 except BaseException:
     r['error']=traceback.format_exc();save();raise
 finally:
-    if app is not None:app.close()
+    if 'context' in locals():
+        context.clear_all_callbacks();context.clear_instance()
+    if app is not None:app.close(wait_for_replicator=False)
     subprocess.run([sys.executable,str(slots),'release','--owner',owner,'--gpu',str(a.gpu)],check=True)

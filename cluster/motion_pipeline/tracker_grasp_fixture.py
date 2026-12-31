@@ -122,6 +122,9 @@ try:
   r['limitations'].append('Hold fixture disables non-hand robot colliders and room colliders before physics initialization. Global floor is a fall catch. No articulation-root pair filters are used. This is not training physics.')
  env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped
  env.reset();robot,obj=env.scene['robot'],env.scene['object']
+ if acquisition_requested:
+  from native_collision_export import export_native_hand_hulls
+  r['native_cooked_hand_geometry']=export_native_hand_hulls(env,a.output);save()
  if prescribed_body:assert robot.is_fixed_base==fixed_base
  body_names=list(env.motion_lib.joint_names);names=body_names+list(FINGER_NAMES)
  body=torch.tensor([robot.joint_names.index(n) for n in body_names],device=env.device)
