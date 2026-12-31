@@ -105,7 +105,10 @@ def main():
                     else:rows.extend([1000*(model.d.xpos[body]-position),100*Rotation.from_matrix(rotation@model.d.xmat[body].reshape(3,3).T).as_rotvec()])
                 rows.append(np.diag(regularization) if jacobian else regularization*(v-prior))
                 return np.vstack(rows) if jacobian else np.concatenate(rows)
-            solved=least_squares(value,np.clip(prior,lo+1e-10,hi-1e-10),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=70,ftol=1e-11,xtol=1e-11,gtol=1e-11)
+            # At a source joint limit, the feasible temporal interval can be
+            # narrower than a fixed inward epsilon. SciPy safely makes its own
+            # strictly feasible adjustment from an exact bounded endpoint.
+            solved=least_squares(value,np.clip(prior,lo,hi),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=70,ftol=1e-11,xtol=1e-11,gtol=1e-11)
             result[i,columns]=solved.x;value(solved.x)
             for s in (c['active_hands'] if expanded else [side]):
                 body=model.m.body(s+'_wrist_yaw_link').id;position,rotation=targets[s][i]
