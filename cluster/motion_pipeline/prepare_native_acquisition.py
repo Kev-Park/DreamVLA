@@ -98,7 +98,7 @@ def normal_relief(data,record,report,bundle):
 
 def refine_closure(source,case_data,output,mode='order'):
     """Separate proximal insertion from distal wrapping, keeping the loaded drive."""
-    assert mode in ['order','preload','contact-opening','timing','wrist-relief','normal-relief'];preload=mode=='preload';opening=mode=='contact-opening';timing=mode in ['timing','wrist-relief','normal-relief']
+    assert mode in ['order','preload','contact-opening','timing','wrist-relief','normal-relief','seating-relief'];preload=mode=='preload';opening=mode=='contact-opening';timing=mode in ['timing','wrist-relief','normal-relief']
     report=json.loads(source.read_text());assert report['complete'] and report['search_complete']
     case=next(c for c in report['acquisition_cases'] if c['data']==case_data)
     record=source.parent/case_data;assert digest(record)==case['data_sha256']
@@ -110,11 +110,15 @@ def refine_closure(source,case_data,output,mode='order'):
     with np.load(record) as z:
         np.testing.assert_array_equal(z['joint_names'],data['joint_names'])
         endpoint=z['finger_target_applied'][-1].copy()
-        if opening:
+        if opening or mode=='seating-relief':
             depth=np.maximum(0.,-z['native_contact_min_separation'])
             part=report['object_contact_filter_bodies'][int(depth.max(axis=0).argmax())]
             assert any('_hand_'+d+'_' in part for d in ['index','middle']),part
             opening_joint=part.replace('_link','_joint')
+        if mode=='seating-relief':
+            native_time=z['time'].copy()+bundle['grasp_acquisition_settle_seconds']
+            native_reference=z['finger_command_reference'].copy()
+            peak_seconds=float(native_time[depth.max(axis=1).argmax()])
         if preload:
             # Preserve one actual loaded pose, not a median configuration that
             # was never observed. Its preload is a proposal, not a force bound.
@@ -149,6 +153,12 @@ def refine_closure(source,case_data,output,mode='order'):
             u=smooth((time-interval[0])/(interval[1]-interval[0]));value[:,j]=(1-u)*initial[j]+u*goal[j]
         commands.append(value)
     data['finger_command_positions']=np.array(commands)
+    seating=None
+    if mode=='seating-relief':
+        from .contact_seating_relief import propose
+        reference=np.column_stack([np.interp(time,native_time,native_reference[:,j]) for j in range(14)])
+        data['finger_command_positions'],seating=propose(time,reference,peak_seconds,names.index(opening_joint),initial)
+        seating.update(joint=opening_joint,source_requested_commands=True,source_contact_peak_seconds=peak_seconds)
     relief=normal_relief(data,record,report,bundle) if mode=='normal-relief' else None
     if mode=='wrist-relief':
         # Isolated hand-pair translation only, never a task root correction.
@@ -161,6 +171,9 @@ def refine_closure(source,case_data,output,mode='order'):
     bundle['grasp_acquisition_trajectory']=dict(clip=spec['clip'],path=str(path.resolve()),sha256=digest(path))
     (output/'bundle.json').write_text(json.dumps(bundle,indent=2))
     (output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,mode=mode,method='Bounded motor-minus-measured-physical posture proposal; not force control' if preload else 'Open the measured worst-contact finger coordinate toward its clear initial preshape; preserve every other endpoint drive' if opening else normal_relief.__doc__ if relief else 'Whole-hand closure timing with fixed endpoint; isolated wrist pair rises 3 mm during seating' if mode=='wrist-relief' else 'Whole-hand closure timing with fixed endpoint' if timing else refine_closure.__doc__,source_native_report_sha256=digest(source),source_state_sha256=digest(record),source_assets_sha256=digest(assets),absolute_endpoint_from_last_applied_command=not(preload or opening),body_root_object_and_initial_physical_pose_unchanged=mode not in ['wrist-relief','normal-relief'],contact_normal_relief=relief,isolated_wrist_pair_translation_m=[0.,0.,.003] if mode=='wrist-relief' else None,task_body_and_root_not_transferable=True,object_not_prescribed=True,closure_intervals_s=[((.8,1.3),(.8,1.3))]*8 if preload or opening else recipes,preload_caps_rad=caps if preload else None,observed_loaded_state=observed if preload else None,opened_joint=opening_joint if opening else None,opening_fractions=fractions if opening else None),indent=2))
+    if seating:
+        summary=json.loads((output/'report.json').read_text());summary.update(method=seating['method'],seating_relief=seating,closure_intervals_s=None,absolute_endpoint_from_last_applied_command=False)
+        (output/'report.json').write_text(json.dumps(summary,indent=2))
     print('SEQUENTIAL_CLOSURE_READY',spec['clip'],flush=True)
 
 
@@ -168,7 +181,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     g=p.add_mutually_exclusive_group(required=True);g.add_argument('--grip',type=Path);g.add_argument('--closed-control-of',type=Path);g.add_argument('--refine-closure-of',type=Path,help='Completed native acquisition report')
     p.add_argument('--case-data',help='Exact native acquisition trace for closure refinement')
-    p.add_argument('--refinement',choices=['order','preload','contact-opening','timing','wrist-relief','normal-relief'],default='order',help='Diagnostic proposal family; no physics or task qualification changes')
+    p.add_argument('--refinement',choices=['order','preload','contact-opening','timing','wrist-relief','normal-relief','seating-relief'],default='order',help='Diagnostic proposal family; no physics or task qualification changes')
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args()
     if a.closed_control_of:return closed_control(a.closed_control_of,a.output)
