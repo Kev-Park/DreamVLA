@@ -20,6 +20,32 @@ def validate_carry_motor_composition(body,recipe,parent,anchor):
         np.testing.assert_array_equal(recipe[key][prefix],parent[key][prefix])
 
 
+def supported_handoff_input(audit,time,pose,reference,masks):
+    """A measured carry and real handoff can seed a failed-release repair only."""
+    import numpy as np
+    m=audit['metrics'];assert audit['complete'] and m['expected_supported_finish']
+    checks=dict(full_lift=m['maximum_object_lift_m']>=.8*m['reference_lift_m'],
+        required_hand_contact=m['carry_contact_fraction']>=.95,
+        bounded_carry=m['carry_max_object_error_m']<.05,
+        near_reference=m['carry_near_reference_fraction']>=.95)
+    if not all(checks.values()):raise ValueError('No observed carry for release synthesis: '+str(checks))
+    dt=float(np.median(np.diff(time)));width=max(1,int(round(.1/dt)))
+    near=np.linalg.norm(pose[:,:2]-reference[-1,:2],axis=1)<.05
+    elevated=pose[:,2]-pose[0,2]>.5*(reference[:,2].max()-reference[0,2])
+    good=masks['actual_support']&near&elevated&(masks['object_error_m']<.05)
+    runs=np.flatnonzero(np.convolve(good.astype(int),np.ones(width,dtype=int),'valid')==width)
+    if not len(runs):raise ValueError('No sustained native supported handoff near the target')
+    handoff=int(runs[0]+width-1)
+    free=masks['unsupported_carry']&~masks['actual_support']&masks['required_hand_contact']&(masks['object_error_m']<.05)
+    free[handoff:]=False;carry_width=max(1,int(round(.5/dt)))
+    if not np.any(np.convolve(free.astype(int),np.ones(carry_width,dtype=int),'valid')==carry_width):
+        raise ValueError('No sustained unsupported hand carry before placement')
+    return dict(source_task_screen_passed=bool(audit['task_motion_screen_passed']),
+        safe_handoff_time_s=float(time[handoff]),observed_unsupported_fraction=m['actual_unsupported_fraction_during_reference_carry'],
+        checks=checks,qualification_inherited=False,qualification_thresholds_changed=False,
+        scope='Input for local synthesis only: a real carry and supported handoff were observed, but the source release may fail. Exclude its failed future from the geometry-error scenario. Fresh full-task native qualification remains mandatory.')
+
+
 def original_zero_control_motor_history(reference,profile):
     """Retain original interpolation/clamping order, not resampled clipped drives."""
     import numpy as np

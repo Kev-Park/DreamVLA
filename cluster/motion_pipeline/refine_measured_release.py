@@ -41,7 +41,9 @@ def main(problem_type=FixedMotorReleaseProblem):
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['candidate','probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
-    raw=json.loads((a.probe/'report.json').read_text());checked=json.loads(a.audit.read_text());assert raw['complete'] and checked['task_motion_screen_passed']
+    raw=json.loads((a.probe/'report.json').read_text());checked=json.loads(a.audit.read_text());assert raw['complete'] and checked['complete']
+    editable_fingers=getattr(problem_type,'editable_fingers',False)
+    assert checked['task_motion_screen_passed'] or editable_fingers,'A failed release requires the explicitly scoped disengagement synthesizer'
     case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data];trace=a.probe/case['data'];assert digest(trace)==case['data_sha256']==checked['raw_data_sha256'] and digest(a.probe/'report.json')==checked['raw_report_sha256']
     b=json.loads((a.candidate/'bundle.json').read_text());refs=Path(b['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());c=next(c for c in manifest['clips'] if c['clip']==a.clip)
     assert c['reference_sha256']==case['reference_sha256'] or c['materialized_contact_preload']['source_reference_sha256']==case['reference_sha256']
@@ -53,12 +55,13 @@ def main(problem_type=FixedMotorReleaseProblem):
         physical=np.stack([np.interp(t,rt,z['qpos'][:,36+j]) for j in range(14)],-1)
         body_actual=np.stack([np.interp(t,rt,z['qpos'][:,j]) for j in range(36)],-1)
         body_actual[:,3:7]=Slerp(rt,Rotation.from_quat(z['qpos'][:,[4,5,6,3]]))(t).as_quat()[:,[3,0,1,2]]
-    editable_fingers=getattr(problem_type,'editable_fingers',False)
+    observed_scenario_error=float(np.linalg.norm(actual[:,:3]-O[:,:3],axis=1).max())
+    handoff_evidence=None
     first_edit=c['contact_release_evidence']['finger_opening_interval_frames'][0]+1
     if editable_fingers:
         assert checked['metrics']['expected_supported_finish']
         with np.load(a.audit.parent/'support_contact_masks.npz') as z:
-            supported=z['actual_support'];stamps=z['time'];errors=z['object_error_m']
+            masks={k:z[k].copy() for k in z.files};supported=z['actual_support'];stamps=z['time'];errors=z['object_error_m']
         with np.load(trace) as z:
             pose=z['object_pose_wxyz'];reference=z['reference_object']
         near=np.linalg.norm(pose[:,:2]-reference[-1,:2],axis=1)<.05
@@ -67,6 +70,26 @@ def main(problem_type=FixedMotorReleaseProblem):
         stable=np.convolve((supported&near&elevated&(errors<.05)).astype(int),np.ones(width,dtype=int),mode='valid')==width
         assert stable.any(),'No stable measured load transfer near the target support'
         first_edit=max(c['contact_interval'][0]+1,int(np.ceil(stamps[np.flatnonzero(stable)[0]+width-1]*30)))
+        if not checked['task_motion_screen_passed']:
+            from .refinement_evidence import supported_handoff_input
+            handoff_evidence=supported_handoff_input(checked,stamps,pose,reference,masks)
+            handoff=handoff_evidence['safe_handoff_time_s'];sample=np.minimum(t,handoff)
+            # Retain observed correlated errors only through the real handoff.
+            # The later dropped/dragged object never becomes a target/scenario.
+            error=actual[:,:3]-O[:,:3]
+            object_delta=Rotation.from_quat(actual[:,[4,5,6,3]])*Rotation.from_quat(O[:,[4,5,6,3]]).inv()
+            held_error=np.column_stack([np.interp(sample,t,error[:,j]) for j in range(3)])
+            held_rotation=Slerp(t,object_delta)(sample)
+            actual=np.c_[O[:,:3]+held_error,(held_rotation*Rotation.from_quat(O[:,[4,5,6,3]])).as_quat()[:,[3,0,1,2]]]
+            end=c['contact_release_evidence']['finger_opening_interval_frames'][1]/30
+            u=np.clip((t-handoff)/max(end-handoff,.1),0.,1.);fade=1-u**3*(10+u*(-15+6*u))
+            def bounded_error(measured,base):
+                error=measured-base;return base+np.column_stack([np.interp(sample,t,error[:,j]) for j in range(error.shape[1])])*fade[:,None]
+            physical=bounded_error(physical,Q[:,36:])
+            body_actual[:,:3]=bounded_error(body_actual[:,:3],Q[:,:3]);body_actual[:,7:36]=bounded_error(body_actual[:,7:36],Q[:,7:36])
+            delta=Rotation.from_quat(body_actual[:,[4,5,6,3]])*Rotation.from_quat(Q[:,[4,5,6,3]]).inv()
+            delta=Slerp(t,delta)(sample)
+            body_actual[:,3:7]=(Rotation.from_rotvec(delta.as_rotvec()*fade[:,None])*Rotation.from_quat(Q[:,[4,5,6,3]])).as_quat()[:,[3,0,1,2]]
         print('MEASURED_LOAD_TRANSFER',a.clip,first_edit,first_edit/30,flush=True)
     scenario_error=float(np.linalg.norm(actual[:,:3]-O[:,:3],axis=1).max());asset=next(v for v in b['clips'] if v['clip']==a.clip)
     assert checked['metrics']['carry_max_object_error_m']<.05
@@ -77,6 +100,7 @@ def main(problem_type=FixedMotorReleaseProblem):
     np.savez(scenario,time=t,finger_error=physical-Q[:,36:],finger_names=np.array(names[29:]),body_joint_error=body_actual[:,7:36]-Q[:,7:36],body_joint_names=np.array(names[:29]),root_position_error_world=body_actual[:,:3]-Q[:,:3],root_rotation_error_wxyz=root_delta.as_quat()[:,[3,0,1,2]],object_position_error_world=actual[:,:3]-O[:,:3],object_rotation_error_wxyz=delta.as_quat()[:,[3,0,1,2]])
     planning_data={k:v.copy() for k,v in data.items()};planning_data['finger_joint_positions']=data['finger_physical_joint_positions'].copy();pf=planning/c['reference'];np.savez(pf,**planning_data)
     spec=dict(path=str(scenario.resolve()),sha256=digest(scenario),source_reference_sha256=digest(pf),source_data=str(trace.resolve()),source_data_sha256=digest(trace),source_report_sha256=digest(a.probe/'report.json'),object_guard_until_s=0.,object_guard_after_s=c['contact_release_evidence']['finger_opening_interval_frames'][0]/30,method='Measured physical fingers minus the physical planning channel, with correlated measured object pose. Motor commands are separate and unchanged; source task audit passed, but mechanics still require repair.')
+    if handoff_evidence:spec.update(method='Observed correlated errors through a real supported handoff; hold only its bounded object error and fade held body/finger error during disengagement. Failed future excluded. This is a hypothetical planning scenario, not an actual completed release.',supported_handoff_input=handoff_evidence)
     meta=copy.deepcopy(c);meta.update(reference_sha256=digest(pf),native_tracking_clearance=spec,motion_revision_interval_frames=[first_edit,len(Q)-1],measured_supported_disengagement_frame=first_edit);meta.pop('finger_motor_reference',None)
     pm=copy.deepcopy(manifest);pm.update(clips=[meta],status='Physical planning view only; not a training/reference command export');(planning/'manifest.json').write_text(json.dumps(pm,indent=2))
     model=RegisteredModel(planning,meta);problem=problem_type(model,Q,Q.copy(),O,names,wrists(model,Q,O,names));problem.output_dir=a.output
@@ -87,6 +111,7 @@ def main(problem_type=FixedMotorReleaseProblem):
     if not editable_fingers:np.testing.assert_array_equal(result[:,36:],Q[:,36:])
     outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir();new=copy.deepcopy(manifest)
     evidence=dict(method=problem_type.__doc__ or __doc__,source_candidate_report_sha256=digest(a.candidate/'report.json'),source_raw_report_sha256=digest(a.probe/'report.json'),source_case_sha256=digest(trace),task_audit_sha256=digest(a.audit),tracking_scenario=spec,maximum_measured_release_scenario_displacement_m=scenario_error,independent_object_reference_unchanged=True,first_edit_frame=first_edit,acquisition_prefix_root_and_legs_bitwise_fixed=True,all_finger_commands_fixed=not editable_fingers,arm_deviation_bound_rad=.18,waist_deviation_bound_rad=.04,maximum_joint_change_rad=float(abs(result[:,7:36]-Q[:,7:36]).max()),fresh_native_required=True)
+    evidence.update(supported_handoff_input=handoff_evidence,observed_source_maximum_object_error_m=observed_scenario_error,source_failed_future_excluded=bool(handoff_evidence))
     for v in new['clips']:
         dest=outrefs/v['reference']
         if v['clip']!=a.clip:dest.symlink_to((refs/v['reference']).resolve());continue

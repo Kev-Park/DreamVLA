@@ -1,6 +1,7 @@
 """Refine hand and arm disengagement after measured stable placement.
 
-Preserve the exact native-qualified acquisition and transport prefix. Once the
+Preserve the observed acquisition and transport prefix, without inheriting its
+mechanical acceptance. Once the
 object is stably supported near its target, allow bounded physical finger and
 arm corrections with native joint/rate constraints. Bake the finger delta and
 the existing damping compensation into motor-reference data. Scene, independent
