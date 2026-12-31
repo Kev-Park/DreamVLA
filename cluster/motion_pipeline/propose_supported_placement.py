@@ -23,6 +23,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for key in ['assets','worker','checkpoint','output']:
         p.add_argument('--'+key,type=Path,required=True)
+    p.add_argument('--seed-proposal',type=Path,help='Reconstruct and attribute a previously tested initial-stance basin')
     a=p.parse_args()
     receipt=json.loads(a.checkpoint.with_suffix('.json').read_text())
     c=copy.deepcopy(receipt['reference_metadata'])
@@ -124,6 +125,12 @@ def main():
     starts=[('upright_leg_seed',upright)]
     for j,offset in enumerate([np.zeros(2),.1*direction,.1*across,-.1*across]):
         guess=seed.copy();guess[:2]=offset;starts.append(('placement_'+str(j),guess))
+    if a.seed_proposal:
+        old=json.loads(a.seed_proposal.read_text())
+        assert old['clip']==c['clip'] and old['source_worker_report_sha256']==digest(a.worker/'report.json')
+        guess=seed.copy();guess[:2]=old['initial_root_translation_world_m'][:2]
+        for j,body in enumerate(feet):guess[2+2*j:4+2*j]=old['support_displacement_world_m'][model.m.body(body).name][:2]
+        starts=[('attributed_stance_seed',guess)]
     fits=[];attempts=[]
     for label,guess in starts:
         attempt=least_squares(residual,np.clip(guess,lower,upper),jac=lambda v:residual(v,True),
@@ -158,6 +165,7 @@ def main():
                   bound_per_axis_m=.12,optimizer_status=int(fit.status),evaluations=fit.nfev,
                   diagnostic_pelvis_envelope_m=.20,
                   basin_attempts=attempts,
+                  initialization_proposal_sha256=digest(a.seed_proposal) if a.seed_proposal else None,
                   fitted_sample_variables=fit.x[shared:].reshape(n,k).tolist(),
                   variable_coordinates=P.indices.tolist(),
                   joint_names=list(names),
