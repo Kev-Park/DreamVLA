@@ -30,19 +30,19 @@ class CollisionFeedback:
     def __init__(self,env,robot,manifest,assets,profiles,assignment,body_names,body_ids):
         self.env,self.robot=env,robot
         self.margin=np.array([p.get('diagnostic_collision_projection_margin_m',0.) for p in profiles])
-        assert ((self.margin>=0)&(self.margin<=.001)).all()
+        assert ((self.margin>=0)&(self.margin<=.0025)).all()
         self.gain=torch.as_tensor(self.margin>0,device=env.device,dtype=torch.float32)
-        self.lifted=torch.ones_like(self.gain);self.previous=None
+        self.lifted=torch.zeros_like(self.gain);self.previous=None;self.contact_ticks={};self.height={}
         refs=Path(assets['reference_dir']);self.entries={}
         for eid in np.flatnonzero(self.margin>0):
             c=manifest['clips'][int(assignment[eid])];model=RegisteredModel(refs,c)
-            _,_,_,names=model.load()
+            _,_,objects,names=model.load();self.height[eid]=float(np.median(objects[:min(15,len(objects)),2]));self.contact_ticks[eid]=0
             cols=np.array([j for j,n in enumerate(body_names) if any(n.startswith(s+'_') for s in c['active_hands']) and any(k in n for k in ['shoulder','elbow','wrist'])])
             joints=np.array([model.m.joint(body_names[j]).id for j in cols]);dofs=model.m.jnt_dofadr[joints]
             self.entries[eid]=(model,names,cols,dofs,model.m.jnt_range[joints].copy())
         self.body_ids=body_ids
         self.finger_ids=torch.tensor([robot.joint_names.index(n) for n in next(iter(self.entries.values()))[1][29:]],device=env.device)
-        self.statistics=dict(projected_steps=0,linear_solver_failures=0,maximum_joint_correction_rad=0.,maximum_predicted_input_depth_m=0.,maximum_predicted_output_depth_m=0.)
+        self.statistics=dict(projected_steps=0,linear_solver_failures=0,maximum_joint_correction_rad=0.,maximum_predicted_input_depth_m=0.,maximum_predicted_output_depth_m=0.,activation_time_s={})
 
     def target(self,state,clock,dt):
         nominal=state['dof_pos'];lengths=self.env.motion_lib._motion_lengths[self.env.motion_ids]
@@ -54,8 +54,16 @@ class CollisionFeedback:
         physical=self.robot.data.joint_pos[:,self.finger_ids].cpu().numpy()
         velocity=self.robot.data.joint_vel[:,self.finger_ids].cpu().numpy()
         expected=state['object_poses'].cpu().numpy();result=base.copy()
+        sensor=self.env.scene['pickup_object_contacts'];force=sensor.data.force_matrix_w.squeeze(1).norm(dim=-1).cpu().numpy()
+        filters=[n.rsplit('/',1)[-1] for n in sensor.cfg.filter_prim_paths_expr]
         previous=self.previous if self.previous is not None else np.zeros_like(base)
         for eid,(model,names,cols,dofs,bounds) in self.entries.items():
+            touching=all(force[eid,[j for j,n in enumerate(filters) if n.startswith(side+'_hand_') or n in [side+'_wrist_yaw_link',side+'_rubber_hand']]].sum()>.1 for side in model.clip['active_hands'])
+            lifted=object_state[eid,2]-self.height[eid]>.03 and expected[eid,2]-self.height[eid]>.03
+            self.contact_ticks[eid]=self.contact_ticks[eid]+1 if touching and lifted else 0
+            if not self.lifted[eid] and self.contact_ticks[eid]>=max(1,int(np.ceil(.05/dt))):
+                self.lifted[eid]=1.;self.statistics['activation_time_s'][str(eid)]=float(clock[eid])
+            if not self.lifted[eid]:continue
             old=previous[eid,cols].astype(float)
             low=np.maximum(-.18,np.maximum(bounds[:,0]-base[eid,cols],old-2.*dt))
             high=np.minimum(.18,np.minimum(bounds[:,1]-base[eid,cols],old+2.*dt))

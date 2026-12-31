@@ -202,6 +202,7 @@ def plan(model,held,obj,names,side,opened,offset):
     model.pose(held,obj,names,collisions=False)
     wrist=model.m.body(side+'_wrist_yaw_link').id
     origin=model.R@model.d.xpos[wrist]+model.t
+    hand_radius=max(float(np.linalg.norm(model.d.geom_xpos[g]-model.d.xpos[wrist])+model.m.geom_rbound[g]) for g in hand)
     def pose(v):
         finger_start=len(v)-len(cols)
         q=wrist_pose(held,origin,v[:3],v[3:6] if finger_start==6 else np.zeros(3));q[36+cols]=v[finger_start:]

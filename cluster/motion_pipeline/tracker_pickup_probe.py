@@ -150,7 +150,7 @@ try:
    assert rounds==1 and not any(v['diagnostic_body_feedback_gain'] for v in profiles)
    from pickup_collision_feedback import CollisionFeedback
    body_feedback=CollisionFeedback(env,robot,manifest,doc,profiles,assignment,body_names,body)
-   r['diagnostic_body_feedback']=dict(method='Offline predictive geometry projection using measured native object/fingers. Not a fixed-reference witness; freeze body targets and revalidate without feedback.',maximum_joint_offset_rad=.18,maximum_residual_speed_rad_s=2.,maximum_object_deviation_m=.05,root_legs_waist_finger_drives_and_independent_object_reference_unchanged=True,training_control_unchanged=True)
+   r['diagnostic_body_feedback']=dict(method='Offline predictive geometry projection using measured native object/fingers. Not a fixed-reference witness; freeze body targets and revalidate without feedback.',maximum_joint_offset_rad=.18,maximum_residual_speed_rad_s=2.,maximum_object_deviation_m=.05,root_legs_waist_finger_drives_and_independent_object_reference_unchanged=True,activation='After 50 ms of two-hand contact above 3 cm measured/reference lift; acquisition commands preserved',training_control_unchanged=True)
   elif any(v['diagnostic_body_feedback_gain'] for v in profiles):
    assert rounds==1
    from pickup_body_feedback import BodyFeedback
