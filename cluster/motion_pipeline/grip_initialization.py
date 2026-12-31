@@ -102,6 +102,8 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
         for hit in model.d.contact:
             if hit.dist<.001 and all(int(model.m.geom_bodyid[g]) in hand_bodies for g in [hit.geom1,hit.geom2]):self_pairs.add((int(hit.geom1),int(hit.geom2)))
     for outer in range(4):
+        translation_limit,rotation_limit=(.002,.01) if outer<2 else (.005,.05)
+        if preserve_native_commands and outer==2:value=np.clip(prior,lo,hi)
         discover(value);pairs=sorted(self_pairs)
         def constraints(v):
             q=pose.copy();q[cols]=v;model.pose(q,obj,names,collisions=False);rows=[]
@@ -112,7 +114,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             rows.extend(mj.mj_geomDistance(model.m,model.d,a,b,.1,None)-.0001 for a,b in pairs)
             if preserve_native_commands:
                 for b,p,B in wrists.values():
-                    rows.extend([.002-np.linalg.norm(model.d.xpos[b]-p),.01-np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec())])
+                    rows.extend([translation_limit-np.linalg.norm(model.d.xpos[b]-p),rotation_limit-np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec())])
             return 100*np.array(rows)
         def objective(v):
             r=residual(v);return .5*float(r@r)
@@ -124,10 +126,11 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
         clear=bool(np.isfinite(value).all() and np.isfinite(minimum) and min(g for v in hand_gaps.values() for g in v.values())>=.00005
                    and all(hand_gaps[s][d]<=.003 for s in digits for d in digits[s]) and self_gap>=.00005)
         if preserve_native_commands:
-            clear=clear and all(np.linalg.norm(model.d.xpos[b]-p)<=.002+1.e-8 and np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec())<=.01+1.e-8 for b,p,B in wrists.values())
+            clear=clear and all(np.linalg.norm(model.d.xpos[b]-p)<=translation_limit+1.e-8 and np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec())<=rotation_limit+1.e-8 for b,p,B in wrists.values())
         projection.append(dict(iterations=result.nit,converged=bool(result.success),minimum_optimization_constraint_m=minimum/100,new_self_pairs=len(self_pairs)-before,
             exact_geometry_screen=dict(minimum_object_gap_m=min(g for v in hand_gaps.values() for g in v.values()),minimum_self_gap_m=self_gap,required_contact_maximum_gap_m=max(hand_gaps[s][d] for s in digits for d in digits[s]),passed=clear),
-            optimization_clearance_target_m=.00015,positive_clearance_acceptance_m=.00005,native_qualification_inherited=False))
+            optimization_clearance_target_m=.00015,positive_clearance_acceptance_m=.00005,native_qualification_inherited=False,
+            identity_wrist_limits=dict(translation_m=translation_limit,rotation_rad=rotation_limit) if preserve_native_commands else None))
         if clear and len(self_pairs)==before:break
     if not clear or len(self_pairs)!=before:raise ValueError('No clear contact-preserving grasp endpoint within attributed bounds: '+str(projection))
     out=pose.copy();out[cols]=value;command=native_command.copy() if preserve_native_commands else out[36:]+bias
@@ -138,7 +141,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
     wrist_changes={s:dict(translation_m=float(np.linalg.norm(model.d.xpos[b]-p)),rotation_rad=float(np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec()))) for s,(b,p,B) in wrists.items()}
     return out,command,dict(evaluations=evaluations,maximum_joint_change_rad=float(abs(value-prior).max()),object_digit_gaps_m=gaps,clearance_projection=projection,
         source_preload_preserved=not preserve_native_commands,absolute_native_motor_commands_preserved=preserve_native_commands,object_relative_wrist_frames_preserved=all(v['translation_m']<1.e-9 and v['rotation_rad']<1.e-9 for v in wrist_changes.values()),wrist_changes=wrist_changes,
-        identity_transfer_wrist_limits=dict(translation_m=.002,rotation_rad=.01) if preserve_native_commands else None,
+        identity_transfer_wrist_limits=dict(translation_m=translation_limit,rotation_rad=rotation_limit) if preserve_native_commands else None,
         physical_target_scope='Clear nominal physical pose; loaded native fingers may deflect under contact and must be audited independently',qualified=False)
 
 
