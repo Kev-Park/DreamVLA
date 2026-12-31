@@ -37,6 +37,7 @@ def main():
     model=RegisteredModel(refs,c);t,Q,O,names=model.load();targets=wrists(model,Q,O,names)
     first=int(np.searchsorted(t,c['retained_native_grasp']['anchor_time_s']));last=int(np.searchsorted(t,c['contact_release_evidence']['finger_opening_interval_frames'][0]/30))
     source_dense=dense_wrist_errors(model,t,Q,O,names,targets,first,last)
+    source_acceleration=float(abs(np.diff(np.diff(Q[:,7:36],axis=0)/np.diff(t)[:,None],axis=0)/np.diff(t[:-1])[:,None]).max())
     stamp=source_dense['worst'][0]['time_s'];frame=int(np.argmin(abs(t-stamp)));model.pose(Q[frame],O[frame],names,collisions=False)
     shoulder=np.mean([model.R@model.d.xpos[model.m.body(s+'_shoulder_pitch_link').id]+model.t for s in c['active_hands']],axis=0)
     hand=np.mean([model.R@targets[s][frame][0]+model.t for s in c['active_hands']],axis=0)
@@ -75,7 +76,11 @@ def main():
             trial=dict(translation_world_m=shift.tolist(),norm_m=amount,maximum_frame_wrist_error_m=maximum_position,maximum_frame_wrist_angle_error_rad=maximum_angle,video_frame_unwanted_depth_m=unwanted,dense_wrist_errors=dense,maximum_body_acceleration_rad_s2=acceleration,kinematic_screen_passed=eligible,waist_escalated=include_waist,score=score)
             trials.append(trial);print('REACH_PLACEMENT_TRIAL',amount,'waist',include_waist,maximum_position,unwanted,dense['maximum_position_error_m'],acceleration,flush=True)
             if eligible and (best is None or score<best[0]):best=(score,result,shift,trial,columns)
-            if eligible and dense['maximum_position_error_m']<.0003 and acceleration<100.:
+            # Prefer the lowest hierarchy level that gives a substantial dense
+            # improvement without worsening source acceleration. Native replay
+            # follows before more speculative stance search; these are proposal
+            # stopping criteria, never relaxed pickup/collision gates.
+            if eligible and dense['maximum_position_error_m']<min(.0005,.5*source_dense['maximum_position_error_m']) and acceleration<=1.05*source_acceleration:
                 sufficient=True;break
         if sufficient:break
     assert best is not None,'No small supported placement passed frame-level wrist/scene screening; no candidate exported'
@@ -85,7 +90,7 @@ def main():
     np.testing.assert_array_equal(result[:,immutable],Q[:,immutable])
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
     evidence=dict(method=__doc__,arm_only_failures=failures,source_native_path=str((a.probe/a.case_data).resolve()),source_native_sha256=digest(a.probe/a.case_data),source_audit_sha256=digest(a.audit),source_reference_sha256=c['reference_sha256'],
-                  root_translation_world_m=shift.tolist(),maximum_translation_m=.05,direction_world=direction.tolist(),conditioning_source_time_s=stamp,source_dense_wrist_errors=source_dense,trials=trials,selected=selected,
+                  root_translation_world_m=shift.tolist(),maximum_translation_m=.05,direction_world=direction.tolist(),conditioning_source_time_s=stamp,source_dense_wrist_errors=source_dense,source_body_acceleration_rad_s2=source_acceleration,trials=trials,selected=selected,
                   first_measured_hand_contact_s=first_contact,neutral_wrist_translation_faded_by_s=float(t[arrival]),final_neutral_translation_fade_s=.75,neutral_start_and_end_follow_coherent_robot_placement=True,root_height_orientation_and_legs_fixed=True,physical_fingers_motor_scene_object_camera_and_clock_fixed=True,source_arm_bound_rad=.5,waist_bound_rad=.04,scene_and_object_not_translated=True,
                   requires_full_native_and_visual_revalidation=True,generator_sha256=digest(Path(__file__)),generator_revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())
     new=copy.deepcopy(manifest)
