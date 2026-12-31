@@ -1288,3 +1288,19 @@ entire task without feedback before applying the unchanged qualification gate.
 Use fresh processes on the same physical GPU and attributed actor slot; retain
 all other scene contexts and measure unchanged-prefix comparability. The gate
 explicitly rejects feedback-enabled probe receipts.
+
+The first full-task contact-driven experiment failed both crates. Its unchanged
+physical and object prefixes matched the source exactly up to intervention.
+Local clearance relief lost bilateral load-bearing contact and increased later
+penetration; it is a rejected diagnostic, not a recommended final controller.
+Improving instantaneous clearance without enforcing coupled retention is
+insufficient. Preserve the negative result and avoid treating the resulting
+near-object motion as a successful grasp.
+
+Keep validation-servo diagnostics separate from motion refinement. The ordinary
+prescribed-body witness writes body velocity into state, but its implicit drives
+retain zero velocity targets. A separate diagnostic can set those drive targets
+to the same prescribed velocities to investigate within-step braking. It must
+retain all native gains, finger drives, scene collisions and free-object physics,
+and disclose the difference. Its receipt is explicitly ineligible for the
+existing training gate; it does not silently change the qualification protocol.
