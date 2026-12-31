@@ -231,6 +231,10 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     self_depth[eid]=max(self_depth[eid],max([h['depth_m'] for h in model.collisions() if h['category']=='robot_robot' and any('_hand_' in b for b in h['bodies'])],default=0.))
         score+=100*np.maximum(hand_depth-.003,0.)
         if robust:score+=100*np.maximum(self_depth-.001,0.)
+        def store(path,eid):
+            extra={k:np.stack([f[k][eid] for f in frames]) for k in ['native_link_position','native_link_quaternion_wxyz']} if incumbent_only else {}
+            np.savez(path,time=times,qpos=qposes[:,eid],object_pose_wxyz=poses[:,eid],expected_object_pose_wxyz=expected[:,eid],finger_torque=torques[:,eid],finger_target=targets[eid].cpu().numpy(),joint_names=np.array(names),**extra)
+            return dict(data=path.name,data_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
         if geometry:score+=np.array([0. if g.get('isolated_hand_geometry_valid',g['valid']) else 1000.+g.get('isolated_hand_penetration_m',g['initial_penetration_m'])*1000 for g in geometry])
         for clip,ids in enumerate(groups):
             ordered=ids[np.argsort(score[ids])];elite=profiles[ordered[:3]]
@@ -243,13 +247,13 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     retained_fraction=float(((error[free,eid]<(.01 if robust else .015))&(angle[free,eid]<(.08 if robust else .25))).mean()))
                 report['search_history'].append(row)
                 if geometry:row['geometry']=geometry[eid]
+                if iteration==0 and clip in selected and geometry and geometry[eid].get('synthetic_loaded_contact_hypothesis'):
+                    path=output/f"{row['clip']}_hypothesis_r0_env{eid}.npz"
+                    report.setdefault('archived_hypotheses',[]).append(dict(row,**store(path,eid)))
                 if (iteration==0 and eid==ids[0]) or best[clip] is None or score[eid]<best[clip]['cost']:
                     label='baseline' if iteration==0 and eid==ids[0] else 'best'
                     path=output/f"{row['clip']}_{label}.npz"
-                    extra={k:np.stack([f[k][eid] for f in frames]) for k in ['native_link_position','native_link_quaternion_wxyz']} if incumbent_only else {}
-                    np.savez(path,time=times,qpos=qposes[:,eid],object_pose_wxyz=poses[:,eid],finger_torque=torques[:,eid],finger_target=targets[eid].cpu().numpy(),
-                        joint_names=np.array(list(env.motion_lib.joint_names)+list(__import__('vla_sonic.digit_control',fromlist=['FINGER_NAMES']).FINGER_NAMES)),**extra)
-                    entry=dict(row,data=path.name,data_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+                    entry=dict(row,**store(path,eid))
                     if label=='baseline':baseline[clip]=entry
                     if best[clip] is None or entry['cost']<best[clip]['cost']:
                         # Keep an immutable dedicated best file even when the baseline wins.

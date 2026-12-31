@@ -26,7 +26,7 @@ def fit(model,q,obj,names,side):
     posts=[g for g in model.object_geoms if model.m.geom_type[g]==6 and model.m.geom_size[g,2]>.03 and model.m.geom_size[g,2]>max(model.m.geom_size[g,:2])]
     post_gap=min([1.]+[float(mj.mj_geomDistance(model.m,model.d,middle,g,1.,None)) for g in posts])
     load_face_revision=None;maximum_wrist_shift=.022
-    # A nearest corner-post contact is not automatically a load-bearing rim
+    # A nearest upright-post contact is not automatically a load-bearing rim
     # grasp. For an open container, find the nearby upper horizontal rail and
     # place the middle pad beneath it before fitting an opposing thumb above.
     if normal[2]<.35 or post_gap<.003:
@@ -41,7 +41,7 @@ def fit(model,q,obj,names,side):
             target=center+V@local;rails.append((np.linalg.norm(target-top),g,target,V[:,2],V[:,long]))
         assert rails,'No reachable horizontal rail hypothesis'
         distance,component,target,normal,tangent=min(rails,key=lambda z:z[0]);w=np.array([target,target+.00035*normal]);verts=model.vertices(component);maximum_wrist_shift=.065
-        load_face_revision=dict(original_nearest_pair=hit['pair'],selected_component=model.m.geom(component).name,desired_middle_contact=target.tolist(),desired_hand_to_object_normal=normal.tolist(),pad_displacement_m=float(distance),reason='Replace a horizontal corner-post normal with support beneath a nearby horizontal rim; this is a new geometric hypothesis, not native acceptance.')
+        load_face_revision=dict(original_nearest_pair=hit['pair'],selected_component=model.m.geom(component).name,desired_middle_contact=target.tolist(),desired_hand_to_object_normal=normal.tolist(),pad_displacement_m=float(distance),reason='Select support beneath a nearby horizontal rim and keep competing upright-post contacts clear; this is a new geometric hypothesis, not native acceptance.')
     opposite=w[1]+normal*((verts@normal).max()-w[1]@normal+.00035)
     body=model.m.body(side+'_wrist_yaw_link').id;W=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3)
     # A loaded hook can be held by a counterintuitive opening motor command.
