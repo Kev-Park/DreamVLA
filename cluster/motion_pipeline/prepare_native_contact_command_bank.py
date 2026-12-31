@@ -40,7 +40,10 @@ def main():
         chains[key]=np.maximum(chains[key],separation[:,j])
     with np.load(a.audit.parent/'support_contact_masks.npz') as z:carry=z['unsupported_carry'].copy()
     assert carry.shape==clock.shape and carry.any()
-    selected=sorted(chains,key=lambda k:chains[k][carry].max(),reverse=True)[:2]
+    # Placement and opening can contain the worst intersection even when the
+    # unsupported carry is relatively clear. Rank the complete recorded task,
+    # rather than silently omitting the offending release finger.
+    selected=sorted(chains,key=lambda k:chains[k].max(),reverse=True)[:2]
     # These two proximal flexion coordinates provide the largest opening lever.
     # Thumb opposition is not altered by this experiment.
     assert all(not k.endswith('thumb') for k in selected),selected
@@ -70,7 +73,7 @@ def main():
         records.append(dict(profile=i,opening_offset_rad=amount,chains=[selected[j] for j in active],lead_s=lead,reference=spec))
     bundle['pickup_probe']=dict(profiles=profiles,search_rounds=1)
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
-    evidence=dict(method=__doc__,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),selected_chains=selected,chain_peak_native_depth_m={k:float(v.max()) for k,v in chains.items()},load_transfer_s=transfer,variants=records,body_scene_object_and_clock_unchanged=True,requires_materialization_and_zero_residual_replay=True)
+    evidence=dict(method=__doc__,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),selected_chains=selected,chain_ranking_scope='Complete acquisition, carry, placement and release SDK separation',chain_peak_native_depth_m={k:float(v.max()) for k,v in chains.items()},load_transfer_s=transfer,variants=records,body_scene_object_and_clock_unchanged=True,requires_materialization_and_zero_residual_replay=True)
     (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence),indent=2))
     print('MEASURED_CONTACT_COMMAND_BANK',a.clip,selected,transfer,len(profiles),flush=True)
 

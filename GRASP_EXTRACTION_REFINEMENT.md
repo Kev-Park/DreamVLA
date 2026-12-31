@@ -726,3 +726,9 @@ interval-aware optimizer and its bitwise outside-window assertions; supplying
 interval metadata to the general whole-clip solver does not restrict that
 solver. A failed or incorrectly scoped diagnostic must never supply a promoted
 reference.
+
+Select diagnostic motor chains from the entire measured task, including
+placement and opening. Ranking only unsupported carry can omit the actual
+worst release finger. Keep the fixed acquisition prefix, native actuator
+limits and unchanged body/object inputs; materialize and replay any selected
+command bank result before qualification.
