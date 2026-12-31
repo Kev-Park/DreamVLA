@@ -43,6 +43,16 @@ def main():
     sr=dict(complete=True,cases=[],success_assessed=False)
     for c in old['clips']:
         name=c['clip'];worker=a.workers/name;changed=(worker/'report.json').exists()
+        parent=a.parent/'states'/(name+'_candidate.npz')
+        if not parent.is_file():
+            # Target-only exports can contain six references but only the
+            # selected clip's seed state. Materialize other exact physical
+            # parent states into this NEW output, without mutating the source.
+            from .reference_diagnostics import RegisteredModel
+            clock,Q,O,names=RegisteredModel(a.parent/'references',c).load()
+            parent=states/(name+'_source.npz')
+            np.savez(parent,time=clock,qpos=Q,object_pose_wxyz=O,joint_names=np.array(names))
+            report.setdefault('materialized_parent_states',[]).append(dict(clip=name,data=str(parent),source_reference_sha256=c['reference_sha256'],physical_finger_channel_used=True))
         before=next(v for v in oldreport['clips'] if v['clip']==name)
         if changed:
             wr=json.loads((worker/'report.json').read_text());assert wr['complete'] and wr['comparison_parent']=='initialization candidate'
@@ -50,9 +60,8 @@ def main():
             candidate=worker/'states'/(name+'_candidate.npz');reference=worker/'references'/selected['reference']
             row=copy.deepcopy(wr['clips'][0]);report['workers'].append(dict(path=str(worker),report_sha256=digest(worker/'report.json'),revision=wr['revision']))
         else:
-            selected=copy.deepcopy(c);candidate=a.parent/'states'/(name+'_candidate.npz');reference=a.parent/'references'/c['reference']
+            selected=copy.deepcopy(c);candidate=parent;reference=a.parent/'references'/c['reference']
             row=copy.deepcopy(before);row['metrics']['parent']=copy.deepcopy(before['metrics']['candidate'])
-        parent=a.parent/'states'/(name+'_candidate.npz')
         assert digest(reference)==selected['reference_sha256']
         with np.load(parent) as x,np.load(candidate) as y:
             for key in ['time','object_pose_wxyz','joint_names']:np.testing.assert_array_equal(x[key],y[key])
