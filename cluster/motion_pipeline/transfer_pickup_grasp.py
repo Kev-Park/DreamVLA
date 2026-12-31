@@ -18,6 +18,7 @@ p.add_argument('--profile',default='reference');p.add_argument('--time',type=flo
 p.add_argument('--case-data');p.add_argument('--source-audit',type=Path,required=True)
 a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
 raw=json.loads((a.probe/'report.json').read_text());assert raw['complete']
+assert not raw.get('prescribed_body_constraint_diagnostic'),'Body-constraint diagnostic is not a qualified native grip donor'
 assert raw['object_pose_writes_after_initialization']==0 and not raw['artificial_support'] and not raw['disabled_colliders']
 matches=[c for c in raw['cases'] if c['clip']==a.source_clip and (c['data']==a.case_data if a.case_data else c['profile']['label']==a.profile)]
 assert len(matches)==1,'Choose an exact source trial';case=matches[0]

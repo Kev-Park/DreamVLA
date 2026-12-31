@@ -37,4 +37,7 @@ for i,c in enumerate(manifest['clips']):
   out['cases'][-1]['source_time_scale']=case['profile'].get('playback_rate',1.)
   if receipt.get('diagnostic_body_feedback'):
    out['cases'][-1]['review_note']='Offline object-feedback arm synthesis; not a fixed-reference feasibility witness. Freeze commands and revalidate without feedback.'
+  if receipt.get('prescribed_body_constraint_diagnostic'):
+   out['cases'][-1]['review_note']='Body-constraint diagnostic; dynamic fingers/free object. Not qualified for training or free-body execution.'
+   out['cases'][-1]['body_constraint_diagnostic']=receipt['prescribed_body_constraint_diagnostic']
 (a.output/'report.json').write_text(json.dumps(out,indent=2))
