@@ -75,8 +75,11 @@ def main():
     neutral=min(len(clock)-1,c['contact_release_evidence']['neutral_return_frame'])
     clear=None
     for i in range(opening+1,neutral):
-        model.pose(Q[i],O[i],names,collisions=False)
-        if model.gaps(geoms,distance_limit=1.)['gap_m']>selected['norm_m']+.015:
+        observed=int(np.argmin(abs(stamps-clock[i])))
+        model.pose(observed_q[observed],observed_o[observed],names,collisions=False)
+        side_columns=[j for j,n in enumerate(body_names) if n.startswith(side+'_hand_') or n in [side+'_wrist_yaw_link',side+'_rubber_hand']]
+        no_native_contact=forces[observed,side_columns].sum()<.1
+        if no_native_contact and model.gaps(geoms,distance_limit=1.)['gap_m']>selected['norm_m']+.015:
             clear=i;break
     assert clear is not None,'No source hand-clear return point'
     end=min(clock[neutral],clock[clear]+.5);assert end>clock[clear]
@@ -123,6 +126,7 @@ def main():
     np.testing.assert_array_equal(result[weight==0],Q[weight==0])
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
     evidence=dict(method=__doc__,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),source_reference_sha256=c['reference_sha256'],side=side,measured_source_time_s=float(stamps[frame]),measured_source_sdk_depth_m=float(ranked[frame,column]),required_digits=required,measured_digit_loads_N=loaded,geometry_only_search=True,search_samples=len(samples),feasible_samples=len(feasible),selected=selected,other_feasible=sorted(feasible,key=lambda v:v['norm_m'])[:20],query_object_translation_is_not_a_candidate_object_change=True,offset_rise_interval_s=[begin,full],first_measured_contact_s=first_contact,return_interval_s=[float(clock[clear]),float(end)],maximum_wrist_target_error_m=position_error,maximum_wrist_target_angle_error_rad=angle_error,arm_only_wrist_error_m=arm_only_error,waist_escalation=expanded,root_legs_fingers_motor_object_scene_and_video_clock_unchanged=True,fresh_native_required=True)
+    evidence['return_gate']='Measured whole-hand clearance and native contact force below 0.1 N; reference finger poses are not taken as release truth'
     new=copy.deepcopy(manifest)
     for v in new['clips']:
         path=outrefs/v['reference']
