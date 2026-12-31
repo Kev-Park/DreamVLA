@@ -20,13 +20,25 @@ assert digest(refs/c['reference'])==c['reference_sha256'] and digest(rr/rc['refe
 with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
 with np.load(rr/rc['reference']) as z:recipe={k:z[k].copy() for k in z.files}
 assert c['contact_interval']==rc['contact_interval'] and c['contact_release_evidence']['finger_opening_interval_frames']==rc['contact_release_evidence']['finger_opening_interval_frames']
-for field in ['time','root_pose_wxyz','finger_physical_joint_positions','body_joint_names','finger_joint_names','source_video_time_s']:np.testing.assert_array_equal(data[field],recipe[field])
-start=c['support_orientation_refinement']['transition_frames'][0];np.testing.assert_array_equal(data['body_joint_positions'][:start+1],recipe['body_joint_positions'][:start+1]);np.testing.assert_array_equal(data['object_pose_wxyz'][:start+1],recipe['object_pose_wxyz'][:start+1])
+common_parent=None
+carry=c.get('supported_carry_revision');motor=rc.get('materialized_contact_preload')
+if carry and motor:
+    source=Path(carry['source_original_motor_reference'])
+    assert digest(source)==carry['source_original_motor_reference_sha256']==motor['source_reference_sha256']
+    assert carry['original_native_motor_commands_bitwise_preserved'] and carry['scene_and_object_fixed']
+    with np.load(source) as z:parent={k:z[k].copy() for k in z.files}
+    from .refinement_evidence import validate_carry_motor_composition
+    validate_carry_motor_composition(data,recipe,parent,carry['safe_anchor_time_s'])
+    common_parent=dict(reference=str(source),sha256=digest(source),safe_anchor_time_s=carry['safe_anchor_time_s'],body_branch_preserves_original_motors=True,motor_branch_preserves_original_body=True,candidate_physical_targets_retained=True)
+else:
+    for field in ['time','root_pose_wxyz','finger_physical_joint_positions','body_joint_names','finger_joint_names','source_video_time_s']:np.testing.assert_array_equal(data[field],recipe[field])
+    start=c['support_orientation_refinement']['transition_frames'][0];np.testing.assert_array_equal(data['body_joint_positions'][:start+1],recipe['body_joint_positions'][:start+1]);np.testing.assert_array_equal(data['object_pose_wxyz'][:start+1],recipe['object_pose_wxyz'][:start+1])
 changed=[]
 for field in ['finger_joint_positions','finger_velocity_feedforward_rad','finger_loaded_motor_offset_fraction']:
     if field in recipe:data[field]=recipe[field].copy();changed.append(field)
 a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';outrefs.mkdir();new=copy.deepcopy(m)
 evidence=dict(method=__doc__,source_candidate_sha256=digest(a.candidate/'bundle.json'),source_recipe_sha256=digest(a.recipe/'bundle.json'),recipe_reference_sha256=rc['reference_sha256'],changed_fields=changed,physical_body_object_root_legs_fingers_and_clock_unchanged=True,requires_native_and_visual_validation=True)
+evidence['common_parent_composition']=common_parent
 for v in new['clips']:
     dst=outrefs/v['reference']
     if v['clip']!=a.clip:dst.symlink_to((refs/v['reference']).resolve());continue

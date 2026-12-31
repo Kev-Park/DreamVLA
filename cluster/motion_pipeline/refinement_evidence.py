@@ -7,6 +7,19 @@ def contact_repair_first_frame(acquired_frame, unsafe_time_s, lead_s=.2):
     return int(acquired_frame) if unsafe_time_s is None else max(0,int(math.floor((unsafe_time_s-lead_s)*30+1e-9)))
 
 
+def validate_carry_motor_composition(body,recipe,parent,anchor):
+    """Independent body/motor branches must share exact source commands/clock."""
+    import numpy as np
+    for key in ['time','object_pose_wxyz','body_joint_names','finger_joint_names','source_video_time_s']:
+        np.testing.assert_array_equal(body[key],parent[key]);np.testing.assert_array_equal(recipe[key],parent[key])
+    np.testing.assert_array_equal(body['finger_joint_positions'],parent['finger_joint_positions'])
+    for key in ['root_pose_wxyz','body_joint_positions']:np.testing.assert_array_equal(recipe[key],parent[key])
+    prefix=parent['time']<=anchor+1e-9
+    for key in ['root_pose_wxyz','body_joint_positions','finger_joint_positions']:
+        np.testing.assert_array_equal(body[key][prefix],parent[key][prefix])
+        np.testing.assert_array_equal(recipe[key][prefix],parent[key][prefix])
+
+
 def original_zero_control_motor_history(reference,profile):
     """Retain original interpolation/clamping order, not resampled clipped drives."""
     import numpy as np
