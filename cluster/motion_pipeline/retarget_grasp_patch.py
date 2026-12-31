@@ -168,21 +168,23 @@ def main(mode='reacquisition'):
         else:targets[side][i]=(position+model.R.T@(axes[i]@shift)*weight[i],rotation)
     editable=np.flatnonzero(weight>0);assert len(editable)
 
-    def fit(expanded=False):
+    def fit(expanded=False,root_shift=None):
+        root_shift=np.zeros(3) if root_shift is None else np.asarray(root_shift)
         position_scale,angle_scale=(10000.,1000.) if mode=='earliest_patch' else (1000.,100.)
         columns=np.array([7+j for j,n in enumerate(names[:29]) if
             ((n.startswith(side+'_') or expanded and any(n.startswith(s+'_') for s in c['active_hands'])) and any(v in n for v in ['shoulder','elbow','wrist'])) or (expanded and n.startswith('waist_'))])
         joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints]
         joint_bounds=model.m.jnt_range[joints];widths=np.array([.04 if names[j-7].startswith('waist_') else .3 for j in columns])
         regularization=np.array([2. if names[j-7].startswith('waist_') else .02 for j in columns])
-        result=Q.copy();max_position=max_angle=0.
+        result=Q.copy();result[:,:3]+=root_shift;max_position=max_angle=0.
         for i in editable:
             prior=Q[i,columns];lo=np.maximum(joint_bounds[:,0]+1e-8,prior-widths);hi=np.minimum(joint_bounds[:,1]-1e-8,prior+widths)
             lo=np.maximum(lo,result[i-1,columns]-7.2/30);hi=np.minimum(hi,result[i-1,columns]+7.2/30);assert (lo<hi).all()
             def value(v,jacobian=False):
-                pose=Q[i].copy();pose[columns]=v;model.pose(pose,O[i],names,collisions=False);rows=[]
+                pose=Q[i].copy();pose[:3]+=root_shift;pose[columns]=v;model.pose(pose,O[i],names,collisions=False);rows=[]
                 for s in (c['active_hands'] if expanded else [side]):
                     body=model.m.body(s+'_wrist_yaw_link').id;position,rotation=targets[s][i]
+                    position=position+(model.R.T@root_shift)*(1-weight[i])
                     if jacobian:
                         P,A=np.zeros((2,3,model.m.nv));mj.mj_jacBody(model.m,model.d,P,A,body)
                         rows.extend([position_scale*P[:,dofs],-angle_scale*A[:,dofs]])
@@ -196,6 +198,7 @@ def main(mode='reacquisition'):
             result[i,columns]=solved.x;value(solved.x)
             for s in (c['active_hands'] if expanded else [side]):
                 body=model.m.body(s+'_wrist_yaw_link').id;position,rotation=targets[s][i]
+                position=position+(model.R.T@root_shift)*(1-weight[i])
                 max_position=max(max_position,float(np.linalg.norm(model.d.xpos[body]-position)))
                 max_angle=max(max_angle,float(Rotation.from_matrix(rotation@model.d.xmat[body].reshape(3,3).T).magnitude()))
         return result,max_position,max_angle
@@ -204,13 +207,38 @@ def main(mode='reacquisition'):
     if position_error>position_tolerance or (mode=='earliest_patch' and angle_error>.001):
         alternate,e,aerr=fit(True)
         if max(e/position_tolerance,aerr/.001)<max(position_error/position_tolerance,angle_error/.001):result,position_error,angle_error,expanded=alternate,e,aerr,True
-    np.testing.assert_array_equal(result[:,:19],Q[:,:19]);np.testing.assert_array_equal(result[:,36:],Q[:,36:])
-    np.testing.assert_array_equal(result[weight==0],Q[weight==0])
+    root_shift=np.zeros(3);stance_trials=[]
+    if mode=='earliest_patch' and (position_error>position_tolerance or angle_error>.001):
+        # Only after arm and bounded-waist failure, use the actual FK residual
+        # to propose a tiny coherent horizontal stance adaptation. The scene,
+        # object and task wrist targets stay fixed; neutral wrists follow the
+        # robot outside contact. Feet translate together with unchanged legs.
+        residuals=[]
+        for i in editable:
+            model.pose(result[i],O[i],names,collisions=False)
+            for s in c['active_hands']:
+                body=model.m.body(s+'_wrist_yaw_link').id
+                residuals.append((float(np.linalg.norm(targets[s][i][0]-model.d.xpos[body])),model.R@(targets[s][i][0]-model.d.xpos[body])))
+        _,direction=max(residuals,key=lambda v:v[0]);direction[2]=0.
+        if np.linalg.norm(direction)>1e-6:
+            direction/=np.linalg.norm(direction)
+            for amount in [.001,-.001,.002,-.002,.004,-.004]:
+                shift=amount*direction;candidate,e,aerr=fit(True,shift)
+                stance_trials.append(dict(root_translation_world_m=shift.tolist(),maximum_wrist_error_m=e,maximum_wrist_angle_error_rad=aerr))
+                print('PATCH_STANCE_TRIAL',amount,e,aerr,flush=True)
+                if max(e/position_tolerance,aerr/.001)<max(position_error/position_tolerance,angle_error/.001):result,position_error,angle_error,expanded,root_shift=candidate,e,aerr,True,shift
+                if position_error<position_tolerance and angle_error<.001:break
+    np.testing.assert_allclose(result[:,:3]-Q[:,:3],np.tile(root_shift,(len(Q),1)),atol=1e-12)
+    np.testing.assert_array_equal(result[:,3:19],Q[:,3:19]);np.testing.assert_array_equal(result[:,36:],Q[:,36:])
+    neutral=Q[weight==0].copy();neutral[:,:3]+=root_shift
+    np.testing.assert_array_equal(result[weight==0],neutral)
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
     evidence=dict(method=__doc__,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),source_reference_sha256=c['reference_sha256'],side=side,measured_source_time_s=float(stamps[frame]),measured_source_sdk_depth_m=float(ranked[frame,column]),required_digits=required,measured_digit_loads_N=loaded,geometry_only_search=True,search_samples=len(samples),feasible_samples=len(feasible),selected=selected,other_feasible=sorted(feasible,key=lambda v:v['norm_m'])[:20],query_object_translation_is_not_a_candidate_object_change=True,offset_rise_interval_s=[begin,full],first_measured_contact_s=first_contact,return_interval_s=[float(clock[clear]),float(end)],maximum_wrist_target_error_m=position_error,maximum_wrist_target_angle_error_rad=angle_error,arm_only_wrist_error_m=arm_only_error,waist_escalation=expanded,root_legs_fingers_motor_object_scene_and_video_clock_unchanged=True,fresh_native_required=True)
     evidence['return_gate']='Measured whole-hand clearance and native contact force below 0.1 N; reference finger poses are not taken as release truth'
     evidence['source_contact_selection_scope']='Deepest digit/object SDK contact before release, including acquisition; source full-task audit passed, but no qualification is inherited'
     evidence.update(mode=mode,original_measured_geometry_gap_m=original_gap,desired_measured_geometry_gap_m=desired_gap,clearance_forecast_is_not_native_evidence=True)
+    evidence.update(root_translation_world_m=root_shift.tolist(),root_placement_after_arm_and_waist_failure=bool(np.linalg.norm(root_shift)),stance_trials=stance_trials,maximum_stance_translation_m=.004,root_height_orientation_and_legs_fixed=True)
+    evidence['root_legs_fingers_motor_object_scene_and_video_clock_unchanged']=not bool(np.linalg.norm(root_shift))
     if mode=='carry_relief':
         evidence['method']='Millimeter-scale object-relative wrist correction after a verified acquired grasp, initialized by measured contact geometry. Finger poses/drives, approach, root, legs, object and clock remain fixed. Full native replay is mandatory.'
         evidence['source_contact_selection_scope']='Deepest measured unsupported-carry SDK contact; preserve the successful acquisition exactly through the retained anchor'
@@ -233,8 +261,11 @@ def main(mode='reacquisition'):
     for v in new['clips']:
         path=outrefs/v['reference']
         if v['clip']!=a.clip:path.symlink_to((refs/v['reference']).resolve());continue
-        data['body_joint_positions']=result[:,7:36];np.savez(path,**data)
+        data['root_pose_wxyz']=result[:,:7];data['body_joint_positions']=result[:,7:36];np.savez(path,**data)
         v.update(reference_sha256=digest(path),grasp_patch_retarget=evidence)
+        if np.linalg.norm(root_shift):
+            v['root_initial_displacement_world_m']=(np.array(v.get('root_initial_displacement_world_m',[0.,0.,0.]))+root_shift).tolist()
+            v['root_placement_history']=[*v.get('root_placement_history',[]),dict(root_translation_world_m=root_shift.tolist(),reason='Arm and bounded-waist grasp-patch IK did not meet wrist accuracy',stance_trials=stance_trials)]
         if 'native_tracking_clearance' in v:v['superseded_patch_tracking_scenario']=v.pop('native_tracking_clearance')
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(outrefs.resolve());b.pop('full_pickup_validation',None)
     b['pickup_probe']=dict(profiles=[dict(label='patch_shift_zero_repeat'+str(i),parameters=[0.]*8,ramp=False,playback_rate=1.) for i in range(32)])
