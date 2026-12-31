@@ -43,6 +43,9 @@ def main():
     hand=np.mean([model.R@targets[s][frame][0]+model.t for s in c['active_hands']],axis=0)
     direction=hand-shoulder;direction[2]=0.;assert np.linalg.norm(direction)>.01;direction/=np.linalg.norm(direction)
     with np.load(a.probe/a.case_data) as z:
+        native_hand=np.array([any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in c['active_hands']) for n in raw['robot_contact_filter_bodies']])
+        unsafe=(np.maximum(0.,-z['native_contact_min_separation'])>np.where(native_hand,.003,.001)[None,:]).any(1)
+        first_unsafe=float(z['time'][np.flatnonzero(unsafe)[0]]) if unsafe.any() else None
         hand_columns=[j for j,n in enumerate(raw['robot_contact_filter_bodies']) if any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in c['active_hands'])]
         touch=np.linalg.norm(z['object_robot_force'][:,hand_columns],axis=-1).sum(-1)>.1
         width=max(1,int(round(.05/np.median(np.diff(z['time'])))))
@@ -53,12 +56,19 @@ def main():
     blend=smooth(t/max(float(t[arrival]),1e-6))
     neutral_weight=1-blend+smooth((t-(t[-1]-.75))/.75)
     trials=[];best=None
+    # A zero-translation proposal has no reason to rewrite safe acquisition.
+    # Start at the retained grasp, extending earlier only for measured faults.
+    anchor=float(c['retained_native_grasp']['anchor_time_s'])
+    repair_start=anchor if first_unsafe is None or first_unsafe>=anchor else max(0.,first_unsafe-.75)
+    retained_first=max(1,int(np.searchsorted(t,repair_start,side='right')))
     sufficient=False
     for amount in [0.,.01,.02,.03,.04,.05]:
         shift=direction*amount;seed=Q.copy();seed[:,:3]+=shift
         goals={s:[(p+neutral_weight[i]*(model.R.T@shift),A) for i,(p,A) in enumerate(values)] for s,values in targets.items()}
+        solver_first=retained_first if amount==0. else 1
         for include_waist in [False,True]:
-            result,history,columns=project_smooth_arms(model,t,seed,O,names,goals,1,source_width=.5,include_waist=include_waist)
+            result,history,columns=project_smooth_arms(model,t,seed,O,names,goals,solver_first,source_width=.5,include_waist=include_waist)
+            np.testing.assert_array_equal(result[:solver_first],seed[:solver_first])
             maximum_position=maximum_angle=0.;unwanted=0.
             for i,row in enumerate(result):
                 model.pose(row,O[i],names)
@@ -73,7 +83,7 @@ def main():
             acceleration=float(abs(np.diff(np.diff(result[:,7:36],axis=0)/np.diff(t)[:,None],axis=0)/np.diff(t[:-1])[:,None]).max())
             eligible=maximum_position<.0001 and maximum_angle<.001 and unwanted<.001
             score=max(dense['maximum_position_error_m']/.0001,dense['maximum_angle_error_rad']/.001,acceleration/80.)
-            trial=dict(translation_world_m=shift.tolist(),norm_m=amount,maximum_frame_wrist_error_m=maximum_position,maximum_frame_wrist_angle_error_rad=maximum_angle,video_frame_unwanted_depth_m=unwanted,dense_wrist_errors=dense,maximum_body_acceleration_rad_s2=acceleration,kinematic_screen_passed=eligible,waist_escalated=include_waist,score=score)
+            trial=dict(translation_world_m=shift.tolist(),norm_m=amount,original_body_prefix_preserved_through_s=float(t[solver_first-1]) if amount==0. else None,maximum_frame_wrist_error_m=maximum_position,maximum_frame_wrist_angle_error_rad=maximum_angle,video_frame_unwanted_depth_m=unwanted,dense_wrist_errors=dense,maximum_body_acceleration_rad_s2=acceleration,kinematic_screen_passed=eligible,waist_escalated=include_waist,score=score)
             trials.append(trial);print('REACH_PLACEMENT_TRIAL',amount,'waist',include_waist,maximum_position,unwanted,dense['maximum_position_error_m'],acceleration,flush=True)
             if eligible and (best is None or score<best[0]):best=(score,result,shift,trial,columns)
             # Prefer the lowest hierarchy level that gives a substantial dense
@@ -91,7 +101,7 @@ def main():
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
     evidence=dict(method=__doc__,arm_only_failures=failures,source_native_path=str((a.probe/a.case_data).resolve()),source_native_sha256=digest(a.probe/a.case_data),source_audit_sha256=digest(a.audit),source_reference_sha256=c['reference_sha256'],
                   root_translation_world_m=shift.tolist(),maximum_translation_m=.05,direction_world=direction.tolist(),conditioning_source_time_s=stamp,source_dense_wrist_errors=source_dense,source_body_acceleration_rad_s2=source_acceleration,trials=trials,selected=selected,
-                  first_measured_hand_contact_s=first_contact,neutral_wrist_translation_faded_by_s=float(t[arrival]),final_neutral_translation_fade_s=.75,neutral_start_and_end_follow_coherent_robot_placement=True,root_height_orientation_and_legs_fixed=True,physical_fingers_motor_scene_object_camera_and_clock_fixed=True,source_arm_bound_rad=.5,waist_bound_rad=.04,scene_and_object_not_translated=True,
+                  first_source_native_limit_violation_s=first_unsafe,retained_grasp_anchor_time_s=anchor,first_measured_hand_contact_s=first_contact,neutral_wrist_translation_faded_by_s=float(t[arrival]),final_neutral_translation_fade_s=.75,neutral_start_and_end_follow_coherent_robot_placement=True,root_height_orientation_and_legs_fixed=True,physical_fingers_motor_scene_object_camera_and_clock_fixed=True,source_arm_bound_rad=.5,waist_bound_rad=.04,scene_and_object_not_translated=True,
                   requires_full_native_and_visual_revalidation=True,generator_sha256=digest(Path(__file__)),generator_revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())
     new=copy.deepcopy(manifest)
     for clip in new['clips']:
