@@ -951,3 +951,34 @@ including the interpolation segment entering the first edited frame. Record
 the separate correction-rate budgets and unchanged prefix. Re-audit the
 complete interpolation and repeat the free-object test; smoothing is a new
 unqualified proposal and can reintroduce geometry or lose the grasp.
+
+Use the extracted world object path as a fidelity prior, not a guarantee of
+physical clearance. If native replay shows an unintended room-contact impulse
+during transport, query object/room distances explicitly. A mocap object and
+static room can produce an empty MuJoCo contact list despite overlap; use
+conservative broad phase and direct signed-distance queries. Add a small,
+bounded, smooth position residual when needed, retaining source orientation,
+clock, acquisition prefix and endpoint. Derive the carry buffer from measured
+tracking error. Fade it toward intentional sustained support, which can begin
+before a supported slide or orientation settling finishes. A numerical query
+tolerance at an existing resting contact does not change native qualification
+limits. Refit the rigid object-relative grasp to the new path, preserve the
+separate motor schedule, and repeat dense object/room, robot, continuity,
+three-panel visual and native free-object checks. Report the displacement from
+the extracted prior and any unchanged-prefix limitations explicitly.
+
+A sampled supported pose is not a continuous supported motion. Feed collision
+witness times from a failed full-motion fit back into the stance initializer,
+and retain the discovered constraint set. Previously fitted sample postures
+can initialize new witness times; source/grasp/support constraints remain
+independent. Keep free-space wrist tracking as a pose prior rather than an
+unconditional Cartesian lock. Loaded grasp constraints and planted support
+remain explicit. Audit interpolation and rates again after restoring dense
+targets, because feasible isolated poses can still connect through an obstacle.
+
+Distinguish original grasp-initializer identity from fresh revalidation
+identity. A new completed carry must bind its own reference bytes, raw trace
+and task-passing audit. Its complete measured error scenario can then guide
+clearance; a failed carry supplies only its independently safe acquisition
+prefix. Preserve both provenance chains and never substitute an initializer's
+old data hash for the new physical evidence.
