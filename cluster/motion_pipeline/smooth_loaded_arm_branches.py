@@ -41,29 +41,11 @@ def dense_wrist_errors(model,t,Q,O,names,targets,first,last):
                 scope='Quarter-video-frame joint interpolation relative to the same source wrist poses; native integration and true swept collision are separate checks')
 
 
-def main():
-    p=argparse.ArgumentParser(description=__doc__)
-    for k in ['candidate','probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
-    p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
-    raw=json.loads((a.probe/'report.json').read_text());checked=json.loads(a.audit.read_text())
-    assert raw['complete'] and checked['task_motion_screen_passed'] and digest(a.probe/'report.json')==checked['raw_report_sha256']
-    case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data]
-    assert digest(a.probe/a.case_data)==case['data_sha256']==checked['raw_data_sha256']
-    bundle=json.loads((a.candidate/'bundle.json').read_text());refs=Path(bundle['reference_dir'])
-    manifest=json.loads((refs/'manifest.json').read_text());clip=next(v for v in manifest['clips'] if v['clip']==a.clip)
-    assert digest(refs/clip['reference'])==clip['reference_sha256']==case['reference_sha256']
-    model=RegisteredModel(refs,clip);t,Q,O,names=model.load();targets=wrists(model,Q,O,names)
-    with np.load(refs/clip['reference']) as z:data={k:z[k].copy() for k in z.files}
-    columns=np.array([7+j for j,n in enumerate(names[:29]) if any(n.startswith(s+'_') for s in clip['active_hands']) and any(v in n for v in ['shoulder','elbow','wrist'])])
+def project_smooth_arms(model,t,Q,O,names,targets,first,source_width=.35):
+    """Project a smooth branch onto supplied wrist frames; other coordinates fixed."""
+    columns=np.array([7+j for j,n in enumerate(names[:29]) if any(n.startswith(s+'_') for s in model.clip['active_hands']) and any(v in n for v in ['shoulder','elbow','wrist'])])
     joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints]
-    with np.load(a.probe/a.case_data) as z:
-        hand=np.array([any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in clip['active_hands']) for n in raw['robot_contact_filter_bodies']])
-        depth=np.maximum(0.,-z['native_contact_min_separation']);unsafe=(depth>np.where(hand,.003,.001)[None,:]).any(1)
-        first_unsafe=float(z['time'][np.flatnonzero(unsafe)[0]]) if unsafe.any() else None
-    anchor=float(clip['retained_native_grasp']['anchor_time_s'])
-    start=anchor if first_unsafe is None or first_unsafe>=anchor else max(0.,first_unsafe-.75)
-    ranges=model.m.jnt_range[joints];first=max(1,int(np.searchsorted(t,start,side='right')))
-    last=len(t)-1;result=Q.copy();history=[]
+    ranges=model.m.jnt_range[joints];last=len(t)-1;result=Q.copy();history=[]
     for sweep in [1,-1]:
         filtered=gaussian_filter1d(result[:,columns],.12/np.median(np.diff(t)),axis=0,mode='nearest')
         weight=smooth((t-t[first-1])/.4)*(1-smooth((t-(t[-1]-.4))/.4))
@@ -73,7 +55,7 @@ def main():
             neighbor=i-sweep;second=i-2*sweep
             prediction=result[neighbor,columns].copy()
             if first-1<=second<len(t):prediction+=np.clip(result[neighbor,columns]-result[second,columns],-.08,.08)
-            lo=np.maximum(ranges[:,0]+1e-8,Q[i,columns]-.35);hi=np.minimum(ranges[:,1]-1e-8,Q[i,columns]+.35)
+            lo=np.maximum(ranges[:,0]+1e-8,Q[i,columns]-source_width);hi=np.minimum(ranges[:,1]-1e-8,Q[i,columns]+source_width)
             width=np.maximum(7.2*abs(t[i]-t[neighbor]),abs(Q[i,columns]-Q[neighbor,columns])+1e-7)
             lo=np.maximum(lo,result[neighbor,columns]-width);hi=np.minimum(hi,result[neighbor,columns]+width)
             # Both immutable ends must remain continuous after either sweep,
@@ -98,6 +80,33 @@ def main():
             result[i,columns]=fit.x
         history.append(dict(sweep=sweep,maximum_source_joint_change_rad=float(abs(result[:,columns]-Q[:,columns]).max())))
         print('ARM_BRANCH_SWEEP',history[-1],flush=True)
+    return result,history,columns
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for k in ['candidate','probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
+    p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
+    raw=json.loads((a.probe/'report.json').read_text());checked=json.loads(a.audit.read_text())
+    assert raw['complete'] and checked['task_motion_screen_passed'] and digest(a.probe/'report.json')==checked['raw_report_sha256']
+    case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data]
+    assert digest(a.probe/a.case_data)==case['data_sha256']==checked['raw_data_sha256']
+    bundle=json.loads((a.candidate/'bundle.json').read_text());refs=Path(bundle['reference_dir'])
+    manifest=json.loads((refs/'manifest.json').read_text());clip=next(v for v in manifest['clips'] if v['clip']==a.clip)
+    assert digest(refs/clip['reference'])==clip['reference_sha256']==case['reference_sha256']
+    model=RegisteredModel(refs,clip);t,Q,O,names=model.load();targets=wrists(model,Q,O,names)
+    with np.load(refs/clip['reference']) as z:data={k:z[k].copy() for k in z.files}
+    columns=np.array([7+j for j,n in enumerate(names[:29]) if any(n.startswith(s+'_') for s in clip['active_hands']) and any(v in n for v in ['shoulder','elbow','wrist'])])
+    joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints]
+    with np.load(a.probe/a.case_data) as z:
+        hand=np.array([any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in clip['active_hands']) for n in raw['robot_contact_filter_bodies']])
+        depth=np.maximum(0.,-z['native_contact_min_separation']);unsafe=(depth>np.where(hand,.003,.001)[None,:]).any(1)
+        first_unsafe=float(z['time'][np.flatnonzero(unsafe)[0]]) if unsafe.any() else None
+    anchor=float(clip['retained_native_grasp']['anchor_time_s'])
+    start=anchor if first_unsafe is None or first_unsafe>=anchor else max(0.,first_unsafe-.75)
+    ranges=model.m.jnt_range[joints];first=max(1,int(np.searchsorted(t,start,side='right')))
+    last=len(t)-1;result=Q.copy();history=[]
+    result,history,columns=project_smooth_arms(model,t,Q,O,names,targets,first)
     np.testing.assert_array_equal(result[:first],Q[:first]);np.testing.assert_array_equal(result[-1],Q[-1])
     immutable=[j for j in range(Q.shape[1]) if j not in columns];np.testing.assert_array_equal(result[:,immutable],Q[:,immutable])
     errors=[]
