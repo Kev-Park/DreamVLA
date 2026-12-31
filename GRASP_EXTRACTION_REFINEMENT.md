@@ -658,6 +658,19 @@ position drives and limits; it is not a change to policy actions or inputs.
 Retention and geometry must both hold. A static positive result, including a
 single clean repetition, remains insufficient for full-motion qualification.
 
+For identical geometry, preserve an actually retained bilateral loaded grasp
+before attempting to unfold it into zero-overlap rigid geometry. This path is
+eligible only with at least 95% static retention, 98% required-hand contact,
+the existing sampled native geometry screen, at most 1 mm selected-pose
+hand/object contact, no hand/self intersection, and unchanged native motor
+limits. Record source checksums and the raw contact depth explicitly. The
+near-closed acquisition endpoint may retain that measured numerical contact
+within 2 mm wrist / 0.05 radian finger proximity; the rest of the approach
+retains positive clearance. This is a nominal loaded-contact convention for
+an unqualified diagnostic, not permission to disable colliders, attach props,
+change physics, or relax the existing 3 mm native hand-contact gate. All other
+geometry and the complete native task/visual gates remain required.
+
 For an identical object, preserve absolute native motor commands and keep the
 attributed wrist frames as close as clearance allows. The current identity
 projection first bounds wrist translation to 2 mm and rotation to 0.01 radian;

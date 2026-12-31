@@ -23,6 +23,7 @@ def read(path, names, clip):
     np.testing.assert_allclose(np.linalg.norm(obj[:,3:7],axis=1),1.,atol=1.e-5)
     case=dict(data=str(file),data_sha256=digest(file),source_kind='unqualified_geometric_initialization',
               qualified=False,required_contact_digits=doc['required_contact_digits'])
+    if doc.get('measured_loaded_contact_reference'):case['measured_loaded_contact_reference']=doc['measured_loaded_contact_reference']
     return doc,case,q[0],obj[0],q[0,36:].copy(),command
 
 
@@ -327,11 +328,25 @@ def main():
         guides,guide_audit=extract(model,data,i,names,parts,digits,source_bounds,target_bounds)
         assert all(any(g['side']==s and g['digit']==d for g in guides) for s,ds in digits.items() for d in ds),'Missing force-attributed patch for object-size transfer'
         identity=bool(np.allclose(scale,1.,atol=1.e-6,rtol=0.))
-        pose,command,patch_refit=refit_contact_patches(m,pose,O[0],names,guides,digits,data['finger_target']-q[36:],preserve_native_commands=identity,absolute_native_command=data['finger_target'],diagnostic_output=a.output,projection_checkpoint=a.projection_checkpoint);patch_refit['source_guides']=guides;patch_refit['guide_audit']=guide_audit
+        m.pose(pose,O[0],names);hits=m.collisions();is_hand=lambda b:'_hand_' in b or b.endswith('_wrist_yaw_link')
+        hand_depth=max([0.]+[h['depth_m'] for h in hits if h['category']=='object_robot' and any(is_hand(b) for b in h['bodies'])])
+        self_depth=max([0.]+[h['depth_m'] for h in hits if h['category']=='robot_robot' and all(is_hand(b) for b in h['bodies'])])
+        observed=(identity and a.projection_checkpoint is None and case['retained_fraction']>=.95 and case['required_hand_contact_fraction']>=.98 and case['hand_geometry_screen_passed'] and hand_depth<=.001 and self_depth<=1e-6)
+        contact_reference=None
+        if observed:
+            from .native_hand_bounds import planning_bounds
+            limits=planning_bounds(m,names[29:]);assert (command>=limits[:,0]-1e-6).all() and (command<=limits[:,1]+1e-6).all()
+            contact_reference=dict(method='Retain the measured loaded physical fingers and absolute native motor commands for identical geometry; numerical load contact is reported, not unfolded into another grasp',maximum_nominal_load_contact_m=.001,observed_selected_pose_contact_m=hand_depth,source_native_report=str(report_file.resolve()),source_native_report_sha256=digest(report_file),source_native_state=str(file.resolve()),source_native_state_sha256=digest(file),source_frame=int(i),source_static_only=True,final_native_hand_limit_m=.003,qualification_inherited=False)
+            gaps={s:{d:m.gaps(m.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
+            patch_refit=dict(implementation_sha256=digest(Path(__file__)),measured_loaded_contact_reference=contact_reference,maximum_joint_change_rad=0.,object_digit_gaps_m=gaps,retained_attributed_contact_digits=digits,source_attributed_contact_digits=digits,physical_fingers_bitwise_preserved=True,absolute_native_motor_commands_preserved=True,qualified=False)
+        else:
+            pose,command,patch_refit=refit_contact_patches(m,pose,O[0],names,guides,digits,data['finger_target']-q[36:],preserve_native_commands=identity,absolute_native_command=data['finger_target'],diagnostic_output=a.output,projection_checkpoint=a.projection_checkpoint)
+        patch_refit['source_guides']=guides;patch_refit['guide_audit']=guide_audit
         state=a.output/(name+'.npz');np.savez(state,qpos=pose[None],object_pose_wxyz=O[:1],finger_target=command,joint_names=np.array(names))
         doc=dict(schema='geometric_grip_initialization_v1',clip=name,qualified=False,state_file=str(state.resolve()),state_sha256=digest(state),required_contact_digits=patch_refit['retained_attributed_contact_digits'],source_attributed_contact_digits=digits,
             source_native_report=str(report_file.resolve()),source_native_report_sha256=digest(report_file),source_native_state=str(file.resolve()),source_native_state_sha256=digest(file),source_frame=int(i),source_time_s=float(data['time'][i]),
             selection_score=score,source_retention_fraction=case['retained_fraction'],geometry_scale_transfer=dict(object_axis_size_ratio=scale.tolist(),hand_displacement_world_m={s:v.tolist() for s,v in deltas.items()},arm_ik=ik,fingers_preserved=bool(np.array_equal(pose[36:],q[36:])),contact_patch_refit=patch_refit),scope='Observed unsupported pose only, not an equilibrium/retention certificate. Object-geometry-center and contact-size transfer; new body fitting and ordinary full-motion native qualification required.')
+        if contact_reference:doc['measured_loaded_contact_reference']=contact_reference
         out=a.output/(name+'.json');out.write_text(json.dumps(doc,indent=2));read(out,names,name);results.append(doc)
     template_bundle=None
     source_bundle=json.loads(assets.read_text())

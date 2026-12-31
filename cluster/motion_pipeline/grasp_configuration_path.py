@@ -79,10 +79,17 @@ def plan(model,held,obj,names,side,opened,offset):
     hi=np.r_[np.maximum([.06,.06,.09],np.asarray(offset)+.03),np.minimum(limits[:,1],np.maximum(start[3:],goal[3:])+.25)]
     hand=np.unique(np.concatenate(list(model.hands[side].values())))
     bodies={int(model.m.geom_bodyid[g]) for g in hand}
+    contact_reference=model.clip.get('measured_loaded_contact_reference')
+    envelope=float(contact_reference['maximum_nominal_load_contact_m']) if contact_reference else 0.
+    assert 0<=envelope<=.001
     def valid(v):
         q=held.copy();q[:3]+=v[:3];q[36+cols]=v[3:]
         model.pose(q,obj,names)
-        if model.gaps(hand)['gap_m']<.00005:return False
+        # Only the small neighborhood of a measured loaded endpoint may use
+        # its reported numerical contact compression. All other approach
+        # poses retain positive clearance; native replay has unchanged gates.
+        near_loaded=envelope>0 and np.linalg.norm(v[:3])<=.002 and abs(v[3:]-goal[3:]).max()<=.05
+        if model.gaps(hand)['gap_m']<(-envelope if near_loaded else .00005):return False
         # Native model exclusions remain authoritative for adjacent links.
         for contact in model.d.contact:
             if contact.dist<-.000001 and all(int(model.m.geom_bodyid[g]) in bodies for g in [contact.geom1,contact.geom2]):return False
@@ -92,4 +99,5 @@ def plan(model,held,obj,names,side,opened,offset):
     change=np.diff(dense,axis=0)*1000
     seconds=max(float(abs(change[:,3:]).max())/2.3,float(np.linalg.norm(change[:,:3],axis=1).max())/.4,.35)
     evidence.update(side=side,waypoints=path.tolist(),finger_columns=cols.tolist(),bounds_lower=lo.tolist(),bounds_upper=hi.tolist(),minimum_duration_s=seconds,physical_geometry_only=True,minimum_hand_object_gap_m=.00005,body_ik_and_native_replay_required=True,interpolation='Piecewise quintic with zero velocity and acceleration at checked waypoints')
+    if contact_reference:evidence.update(measured_loaded_endpoint_contact_envelope_m=envelope,loaded_neighborhood_wrist_translation_m=.002,loaded_neighborhood_finger_difference_rad=.05,native_physics_and_final_gates_unchanged=True)
     return path,cols,evidence

@@ -26,6 +26,8 @@ def main():
     if a.geometric_grip:
         from .grip_initialization import read
         report,case,held,held_object,finger_physical,finger_command=read(a.geometric_grip,names,clip['clip'])
+        if report.get('measured_loaded_contact_reference'):
+            clip=copy.deepcopy(clip);clip['measured_loaded_contact_reference']=report['measured_loaded_contact_reference'];model.clip=clip
         source_report=a.geometric_grip;native=Path(case['data'])
     else:
         source_report=a.search/'report.json';report=json.loads(source_report.read_text());assert report['complete'];case=next(c for c in report['cases'] if c['clip']==clip['clip'])
@@ -264,6 +266,7 @@ def main():
             c.update(reference_sha256=digest(refs/c['reference']),frames=len(clock),last_timestamp_s=float(clock[-1]),supported_release_tail_extension=extension)
         else:(refs/c['reference']).symlink_to((a.references/c['reference']).resolve())
         if c['clip']==clip['clip']:
+            if clip.get('measured_loaded_contact_reference'):c['measured_loaded_contact_reference']=clip['measured_loaded_contact_reference']
             c['motion_revision_interval_frames']=[0,len(Q)-1]
             if 'grasp_posture_lock' in c:
                 c.setdefault('superseded_grasp_posture_locks',[]).append(c.pop('grasp_posture_lock'))
