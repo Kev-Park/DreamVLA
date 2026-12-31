@@ -11,13 +11,13 @@ from scipy.optimize import linprog
 from .reference_diagnostics import RegisteredModel,digest
 
 
-def solve(model,q,obj,names,coupled=False):
+def solve(model,q,obj,names,coupled=False,required_digits=None):
     model.m.opt.gravity[:]=model.R.T@np.array([0.,0.,-9.81]);model.pose(q,obj,names);mj.mj_forward(model.m,model.d)
     active=[j for j,n in enumerate(names[29:]) if any(n.startswith(s+'_') for s in model.clip['active_hands'])]
     joints=np.array([model.m.joint(names[29+j]).id for j in active]);dofs=model.m.jnt_dofadr[joints];mass=model.clip['mass_kg'];W=[];T=[];contacts=[]
     center=model.d.xipos[model.obj]
     for side in model.clip['active_hands']:
-        for digit in ['thumb','index','middle']:
+        for digit in (required_digits[side] if required_digits is not None else ['thumb','index','middle']):
             gap=model.gaps(model.hands[side][digit])
             if gap['pair'] is None or gap['gap_m']>.003:return dict(feasible=False,reason='Required digit lacks close geometric evidence',gap=gap)
             ga,gb=[model.m.geom(n).id for n in gap['pair']];points=np.zeros(6);distance=mj.mj_geomDistance(model.m,model.d,ga,gb,.03,points)
