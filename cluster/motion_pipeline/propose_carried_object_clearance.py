@@ -65,7 +65,7 @@ def main():
     objects=np.array(model.object_geoms);assert len(room) and len(objects)
     model.pose(Q[0],O[0],names,collisions=False);room_bounds=geom_bounds(model.m,model.d,room)
     def query(delta,jac=False):
-        rows=[];values=[];worst=0.;smallest=1.;pairs=0
+        rows=[];values=[];worst=0.;smallest=1.;pairs=0;violations=[]
         for i in range(anchor+1,n):
             pose=O[i].copy();pose[:3]+=delta[i];model.pose(Q[i],pose,names,collisions=False)
             # The reconstruction object is a mocap body. MuJoCo suppresses
@@ -76,19 +76,26 @@ def main():
                 ga,gb=int(objects[aidx]),int(room[bidx]);points=np.zeros(6);gap=mj.mj_geomDistance(model.m,model.d,ga,gb,1.,points)
                 if gap>.06:continue
                 smallest=min(smallest,float(gap));worst=max(worst,float(margin[i]-gap));pairs+=1
+                if margin[i]-gap>1e-5:
+                    violations.append(dict(frame=i,time_s=float(clock[i]),gap_m=float(gap),requested_margin_m=float(margin[i]),deficit_m=float(margin[i]-gap),object_geom=model.m.geom(ga).name,room_geom=model.m.geom(gb).name))
                 if not jac:continue
                 if abs(gap)>1e-9:gradient=-model.R@((points[3:]-points[:3])/gap)
                 else:raise ValueError('Degenerate zero-distance witness requires a nonzero clearance seed')
                 row=sp.csc_matrix((gradient,(np.zeros(3,dtype=int),3*i+np.arange(3))),shape=(1,size))
                 rows.append(row);values.append(float(margin[i]-gap+gradient@delta[i]))
         A=sp.vstack(rows,format='csc') if rows else sp.csc_matrix((0,size))
-        return A,np.array(values),dict(maximum_clearance_violation_m=max(0.,worst),minimum_queried_gap_m=smallest,nearby_object_room_pairs=pairs)
+        return A,np.array(values),dict(maximum_clearance_violation_m=max(0.,worst),minimum_queried_gap_m=smallest,nearby_object_room_pairs=pairs,worst_deficits=sorted(violations,key=lambda v:v['deficit_m'],reverse=True)[:8])
     delta=np.zeros((n,3));history=[];before=query(delta)[2]
     assert before['nearby_object_room_pairs']>0,'A carried-object room query must inspect actual nearby geometry'
+    print('OBJECT_CLEARANCE_INPUT',before,flush=True)
     for iteration in range(12):
         A,b,prior=query(delta,True)
         solver=osqp.OSQP();solver.setup(P=H,q=np.zeros(size),A=sp.vstack([linear,A],format='csc'),l=np.r_[lo,b],u=np.r_[hi,np.full(len(b),np.inf)],verbose=False,eps_abs=1e-8,eps_rel=1e-8,max_iter=30000,polishing=True)
-        fit=solver.solve();assert fit.x is not None and fit.info.status_val in (1,2),('Object clearance QP failed',fit.info.status)
+        fit=solver.solve()
+        if fit.x is None or fit.info.status_val not in (1,2):
+            a.output.mkdir(parents=True,exist_ok=False)
+            (a.output/'report.json').write_text(json.dumps(dict(complete=False,diagnostic_complete=True,accepted=False,training_gate_passed=False,proposal_exported=False,solver_status=fit.info.status,before=before,failed_iteration=iteration,query=prior),indent=2))
+            raise ValueError(('Object clearance QP failed; diagnostic receipt saved',fit.info.status))
         proposed=fit.x.reshape(n,3);proposed[fixed]=0.;after=query(proposed)[2]
         history.append(dict(iteration=iteration,status=fit.info.status,before=prior,after=after));delta=proposed
         print('OBJECT_CLEARANCE',iteration,after,flush=True)
