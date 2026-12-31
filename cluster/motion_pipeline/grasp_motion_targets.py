@@ -220,7 +220,9 @@ def main():
         if metrics is None:
             m=RegisteredModel(a.references,c);t,V,O,n=m.load();metrics=audit(m,t,V,O,n,True)
         rows.append(dict(clip=c['clip'],metrics=dict(candidate=metrics)))
-    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,executable=False,training_gate_passed=False,method='Dense target export only; source physical references unchanged',calibration=clip['kinematic_calibration'],source_manifest_sha256=digest(a.references/'manifest.json'),clips=rows),indent=2))
+    states=a.output/'states';states.mkdir()
+    np.savez(states/(clip['clip']+'_candidate.npz'),time=clock,qpos=Q,object_pose_wxyz=objects,joint_names=np.array(names))
+    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,executable=False,training_gate_passed=False,method='Dense target export only; source physical references unchanged',focus_clip=clip['clip'],calibration=clip['kinematic_calibration'],source_manifest_sha256=digest(a.references/'manifest.json'),clips=rows),indent=2))
     source_bundle=a.references.parent/'bundle.json'
     if source_bundle.exists():
         bundle=json.loads(source_bundle.read_text());assert Path(bundle['reference_dir']).resolve()==a.references.resolve()

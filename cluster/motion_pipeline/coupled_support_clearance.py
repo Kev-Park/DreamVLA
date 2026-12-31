@@ -211,7 +211,7 @@ def main(problem_type=Problem):
  p.add_argument('--interpolation-only',action='store_true',help='Refine an already fitted candidate using shared subframe constraints')
  a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False);refs=a.output/'references';states=a.output/'states';refs.mkdir();states.mkdir()
  seed_report=json.loads((a.seed_worker/'report.json').read_text());assert seed_report['complete']
- name=seed_report['clips'][0]['clip'];manifest=json.loads((a.references/'manifest.json').read_text());clip=next(c for c in manifest['clips'] if c['clip']==name)
+ name=seed_report.get('focus_clip',seed_report['clips'][0]['clip']);manifest=json.loads((a.references/'manifest.json').read_text());clip=next(c for c in manifest['clips'] if c['clip']==name)
  original=RegisteredModel(a.references,clip);clock,parent,objects,names=original.load()
  source=a.seed_worker/'states'/(name+'_candidate.npz')
  with np.load(source) as z:
@@ -273,7 +273,9 @@ def main(problem_type=Problem):
   if label=='candidate' or getattr(problem,'compare_seed',False):entry['kinematic_calibration']=calibration
   cases.append(entry)
  with np.load(a.references/clip['reference']) as z:data={k:z[k].copy() for k in z.files}
- data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_joint_positions=result[:,36:]);file=refs/clip['reference'];np.savez(file,**data)
+ data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_joint_positions=result[:,36:])
+ if 'finger_physical_joint_positions' in data:data['finger_physical_joint_positions']=result[:,36:].copy()
+ file=refs/clip['reference'];np.savez(file,**data)
  cumulative_root=np.array(clip.get('root_initial_displacement_world_m',[0.,0.,0.]))+result[0,:3]-parent[0,:3]
  placement_history=list(clip.get('root_placement_history',[]))
  for inherited in seed_report.get('root_placement_history',[]):

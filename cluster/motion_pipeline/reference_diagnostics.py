@@ -130,7 +130,11 @@ class RegisteredModel:
         assert digest(path) == self.clip['reference_sha256']
         with np.load(path) as z:
             names = z['body_joint_names'].tolist()+z['finger_joint_names'].tolist()
-            q = np.c_[z['root_pose_wxyz'],z['body_joint_positions'],z['finger_joint_positions']]
+            # Geometry uses desired physical poses, never compensated motor
+            # targets. Native actuation reads its motor channel independently.
+            finger = z['finger_physical_joint_positions'] if 'finger_physical_joint_positions' in z else z['finger_joint_positions']
+            assert finger.shape==z['finger_joint_positions'].shape and np.isfinite(finger).all()
+            q = np.c_[z['root_pose_wxyz'],z['body_joint_positions'],finger]
             return z['time'].copy(),q,z['object_pose_wxyz'].copy(),names
 
     def pose(self,q,obj,names,collisions=True):
