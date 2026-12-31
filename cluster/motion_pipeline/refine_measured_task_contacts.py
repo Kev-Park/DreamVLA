@@ -84,8 +84,9 @@ def main(problem_type=MeasuredTaskProblem):
     from .refinement_evidence import carry_input
     prefix_only=a.acquisition_anchor is not None
     if prefix_only:
-        assert not getattr(problem_type,'editable_fingers',False) and not getattr(problem_type,'inverse_actuation',False)
-        input_evidence=dict(source_task_screen_passed=checked['task_motion_screen_passed'],qualification_inherited=False,scope='Acquisition-prefix arm repair only; safe anchor and exact source-prefix identity required. Later native states are excluded and no full-task result is inherited.')
+        assert not getattr(problem_type,'inverse_actuation',False)
+        assert not getattr(problem_type,'editable_fingers',False) or getattr(problem_type,'freeze_body',False),'Prefix repair must isolate arms or fingers, never both'
+        input_evidence=dict(source_task_screen_passed=checked['task_motion_screen_passed'],qualification_inherited=False,scope='Acquisition-prefix repair of one joint group only; safe anchor and exact source-prefix identity required. Later native states are excluded and no full-task result is inherited.')
     else:input_evidence=carry_input(checked)
     case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data];trace=a.probe/case['data']
     assert digest(trace)==case['data_sha256']==checked['raw_data_sha256']
@@ -212,9 +213,19 @@ def main(problem_type=MeasuredTaskProblem):
             if 'materialized_contact_preload' in v:v['superseded_materialized_contact_preload']=v.pop('materialized_contact_preload')
             evidence.update(physical_initializer='Recorded native physical fingers; no inherited nominal finger-error offset',first_source_native_violation_s=unsafe_time,source_torque_estimate_used=True,maximum_torque_position_offset_rad=float(abs(source_torque/kp).max()),maximum_physical_finger_change_rad=float(abs(result[:,36:]-Q[:,36:]).max()),fresh_zero_residual_required=True)
         elif editable_fingers:
-            delta=result[:,36:]-Q[:,36:];gain=np.array(c['finger_motor_reference']['velocity_feedforward']['kd_over_kp_seconds'])
+            delta=result[:,36:]-Q[:,36:]
+            kp=np.array(raw['finger_gains']['joint_stiffness']);kd=np.array(raw['finger_gains']['joint_damping'])
+            for value in [kp,kd]:np.testing.assert_allclose(value,np.tile(value[0],(len(value),1)))
+            assert (kp>0).all();gain=kd[0]/kp[0]
+            old_gain=c.get('finger_motor_reference',{}).get('velocity_feedforward',{}).get('kd_over_kp_seconds')
+            if old_gain is not None:np.testing.assert_allclose(gain,old_gain)
             extra_ff=np.gradient(delta,t,axis=0)*gain;extra_ff[:problem.edit_first_frame]=0.
-            data['finger_physical_joint_positions']=result[:,36:];data['finger_joint_positions']+=delta+extra_ff;data['finger_velocity_feedforward_rad']+=extra_ff
+            if prefix_only:extra_ff[anchor:]=0.
+            original_motor=data['finger_joint_positions'].copy()
+            data['finger_physical_joint_positions']=result[:,36:];data['finger_joint_positions']+=delta+extra_ff
+            data['finger_velocity_feedforward_rad']=data.get('finger_velocity_feedforward_rad',np.zeros_like(extra_ff))+extra_ff
+            if prefix_only:
+                np.testing.assert_array_equal(data['finger_joint_positions'][anchor:],original_motor[anchor:])
             evidence.update(maximum_physical_finger_change_rad=float(abs(delta).max()),maximum_motor_reference_change_rad=float(abs(delta+extra_ff).max()),physical_delta_and_existing_damping_feedforward_baked=True)
         np.savez(dst,**data);v.update(reference_sha256=digest(dst),measured_task_contact_refinement=evidence)
     metrics={};cases=[]
