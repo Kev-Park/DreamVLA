@@ -41,7 +41,15 @@ def main():
     shoulder=np.mean([model.R@model.d.xpos[model.m.body(s+'_shoulder_pitch_link').id]+model.t for s in c['active_hands']],axis=0)
     hand=np.mean([model.R@targets[s][frame][0]+model.t for s in c['active_hands']],axis=0)
     direction=hand-shoulder;direction[2]=0.;assert np.linalg.norm(direction)>.01;direction/=np.linalg.norm(direction)
-    arrival=max(1,c['contact_interval'][0]-12);blend=smooth(t/max(float(t[arrival]),1e-6))
+    with np.load(a.probe/a.case_data) as z:
+        hand_columns=[j for j,n in enumerate(raw['robot_contact_filter_bodies']) if any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in c['active_hands'])]
+        touch=np.linalg.norm(z['object_robot_force'][:,hand_columns],axis=-1).sum(-1)>.1
+        width=max(1,int(round(.05/np.median(np.diff(z['time'])))))
+        spans=np.flatnonzero(np.convolve(touch.astype(int),np.ones(width,dtype=int),'valid')==width);assert len(spans)
+        first_contact=float(z['time'][spans[0]])
+    arrival=max(1,c['contact_interval'][0]-12)
+    arrival=min(arrival,max(1,int(np.searchsorted(t,max(1/30,first_contact-.4),side='right')-1)))
+    blend=smooth(t/max(float(t[arrival]),1e-6))
     neutral_weight=1-blend+smooth((t-(t[-1]-.75))/.75)
     trials=[];best=None
     for amount in [.01,.02,.03,.04,.05]:
@@ -74,7 +82,7 @@ def main():
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
     evidence=dict(method=__doc__,arm_only_failures=failures,source_native_path=str((a.probe/a.case_data).resolve()),source_native_sha256=digest(a.probe/a.case_data),source_audit_sha256=digest(a.audit),source_reference_sha256=c['reference_sha256'],
                   root_translation_world_m=shift.tolist(),maximum_translation_m=.05,direction_world=direction.tolist(),conditioning_source_time_s=stamp,source_dense_wrist_errors=source_dense,trials=trials,selected=selected,
-                  neutral_wrist_translation_faded_by_s=float(t[arrival]),final_neutral_translation_fade_s=.75,neutral_start_and_end_follow_coherent_robot_placement=True,root_height_orientation_and_legs_fixed=True,physical_fingers_motor_scene_object_camera_and_clock_fixed=True,source_arm_bound_rad=.5,scene_and_object_not_translated=True,
+                  first_measured_hand_contact_s=first_contact,neutral_wrist_translation_faded_by_s=float(t[arrival]),final_neutral_translation_fade_s=.75,neutral_start_and_end_follow_coherent_robot_placement=True,root_height_orientation_and_legs_fixed=True,physical_fingers_motor_scene_object_camera_and_clock_fixed=True,source_arm_bound_rad=.5,scene_and_object_not_translated=True,
                   requires_full_native_and_visual_revalidation=True,generator_sha256=digest(Path(__file__)),generator_revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())
     new=copy.deepcopy(manifest)
     for clip in new['clips']:
