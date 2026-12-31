@@ -117,11 +117,13 @@ def contact_escape(start,goal,valid,clearance,low,high,scale):
         if edge(current,start):
             return np.array([start]+path[::-1]),dict(method='Reverse constrained contact continuation with independently checked edges',steps=history,checks=checks)
         accepted=False
+        c0=clearance(current);eps=1.e-5
+        linear=np.column_stack([(clearance(current+scale*np.eye(len(current))[j]*eps)-c0)/eps for j in range(len(current))])
         for trust in [.12,.04,.015]:
             bounds=list(zip(np.maximum((low-current)/scale,-trust),np.minimum((high-current)/scale,trust)))
             target=(start-current)/scale
             fit=minimize(lambda d:.5*np.sum((d-target)**2),np.zeros(len(current)),jac=lambda d:d-target,
-                bounds=bounds,constraints=[dict(type='ineq',fun=lambda d:clearance(current+scale*d))],
+                bounds=bounds,constraints=[dict(type='ineq',fun=lambda d:clearance(current+scale*d)),dict(type='ineq',fun=lambda d:c0+linear@d,jac=lambda d:linear)],
                 method='SLSQP',options=dict(maxiter=45,ftol=1.e-10))
             proposal=current+scale*fit.x
             progress=np.linalg.norm(target)-np.linalg.norm((start-proposal)/scale)
