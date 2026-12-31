@@ -44,7 +44,14 @@ if dense is not None:
  # change the approach by tenths of a radian or use a loaded tolerance that
  # no longer reproduces the screened grip. Native commandable bounds remain
  # authoritative; virtual preload is added only by the separate motor export.
- assert not c.get('finger_motor_reference'),'Restore physical references before motor export'
+ if c.get('finger_motor_reference'):
+  # Older physical fitting outputs retained inherited motor metadata even
+  # after replacing the controller channel with physical poses. Accept that
+  # legacy form only with exact channel equality; real motor exports still
+  # fail this guard and cannot be reinterpreted as physical coordinates.
+  with np.load(refs/c['reference']) as z:np.testing.assert_array_equal(z['finger_joint_positions'],z['finger_physical_joint_positions'])
+  c=copy.deepcopy(c);c.setdefault('superseded_finger_motor_references',[]).append(dict(reason='Legacy physical-fit metadata corrected after bitwise physical/controller channel parity check; source file unchanged',evidence=c.pop('finger_motor_reference')))
+  manifest=copy.deepcopy(manifest);manifest['clips'][0]=c
  bounds_f=planning_bounds(model,names[29:]);desired=np.clip(dense['finger_physical_target'],bounds_f[:,0],bounds_f[:,1])
  mask=np.array([any(n.startswith(s+'_') for s in c['active_hands']) for n in names[29:]])
  Q[:,36+np.flatnonzero(mask)]=desired[:,mask]

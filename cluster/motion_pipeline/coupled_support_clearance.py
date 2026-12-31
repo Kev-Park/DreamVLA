@@ -290,6 +290,8 @@ def main(problem_type=Problem):
  for placement in [previous_placement,getattr(problem,'placement_attempt',{})]:
   if placement.get('accepted') and placement not in placement_history:placement_history.append(placement)
  amended=dict(meta,reference_sha256=digest(file),kinematic_calibration=calibration,repair_parent_sha256=clip['reference_sha256'],root_initial_displacement_world_m=cumulative_root.tolist(),root_placement_history=placement_history,local_repair_dofs=report['optimization_joint_names'])
+ if not getattr(problem,'keep_motor_commands',False) and amended.get('finger_motor_reference'):
+  amended.setdefault('superseded_finger_motor_references',[]).append(dict(reason='Physical fitting output; new motor-reference export and native replay required',evidence=amended.pop('finger_motor_reference')))
  if 'native_tracking_clearance' in amended and amended['native_tracking_clearance']['source_reference_sha256']!=amended['reference_sha256']:
   amended.setdefault('superseded_tracking_scenarios',[]).append(dict(reason='Used as a local prediction while fitting this revision; changed references require a fresh native replay before attributing a new error scenario',evidence=amended.pop('native_tracking_clearance')))
  report['root_placement_history']=placement_history
