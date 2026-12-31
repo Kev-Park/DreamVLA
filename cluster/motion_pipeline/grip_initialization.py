@@ -65,8 +65,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
         assert absolute_native_command is not None
         native_command=np.asarray(absolute_native_command).copy();assert native_command.shape==(14,)
     else:native_command=pose[36:]+bias
-    selected=[j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in digits) and
-              ('_hand_' in n if preserve_native_commands else any(k in n for k in ['shoulder','elbow','wrist','_hand_']))]
+    selected=[j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in digits) and any(k in n for k in ['shoulder','elbow','wrist','_hand_'])]
     cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);lo=np.maximum(model.m.jnt_range[joints,0],pose[cols]-.25);hi=np.minimum(model.m.jnt_range[joints,1],pose[cols]+.25);prior=pose[cols].copy()
     commands=planning_bounds(model,names[29:])
     for k,j in enumerate(selected):
@@ -74,6 +73,8 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             offset=0. if preserve_native_commands else bias[j-29]
             lo[k]=max(lo[k],commands[j-29,0]-offset);hi[k]=min(hi[k],commands[j-29,1]-offset)
     assert (hi>lo).all();O=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix();retention=np.array([.15 if '_hand_' in names[j] else .4 for j in selected])
+    model.pose(pose,obj,names,collisions=False)
+    wrists={s:(model.m.body(s+'_wrist_yaw_link').id,model.d.xpos[model.m.body(s+'_wrist_yaw_link').id].copy(),model.d.xmat[model.m.body(s+'_wrist_yaw_link').id].reshape(3,3).copy()) for s in digits}
     def residual(v):
         q=pose.copy();q[cols]=v;model.pose(q,obj,names,collisions=False);rows=[]
         for side in digits:
@@ -81,8 +82,13 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
         for g in guides:
             b=model.m.body(g['body']).id;B=model.R@model.d.xmat[b].reshape(3,3);point=model.R@model.d.xpos[b]+model.t+B@np.array(g['hand_point_body']);normal=O@np.array(g['normal_object']);want=obj[:3]+O@np.array(g['object_point'])-.0002*normal;W=2*np.eye(3)+100*np.outer(normal,normal)
             rows.extend(W@(point-want));rows.extend(2*(B@np.array(g['normal_body'])-normal))
+        if preserve_native_commands:
+            for b,p,B in wrists.values():
+                rows.extend(1000*(model.d.xpos[b]-p));rows.extend(10*Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec())
         return np.r_[rows,retention*(v-prior)]
-    fit=least_squares(residual,np.clip(prior,lo+1.e-9,hi-1.e-9),bounds=(lo,hi),max_nfev=100,diff_step=1.e-4)
+    if preserve_native_commands:value=np.clip(prior,lo,hi);evaluations=0
+    else:
+        fit=least_squares(residual,np.clip(prior,lo+1.e-9,hi-1.e-9),bounds=(lo,hi),max_nfev=100,diff_step=1.e-4);value=fit.x.copy();evaluations=fit.nfev
     # A soft patch fit can leave a few tenths of a millimeter of intersection,
     # or introduce unused-thumb self contact. Such endpoints cannot seed a
     # collision-free acquisition path. Project onto explicit clearance and
@@ -90,7 +96,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
     from scipy.optimize import minimize
     import mujoco as mj
     hand_bodies={int(model.m.geom_bodyid[g]) for side in digits for group in model.hands[side].values() for g in group}
-    self_pairs=set();value=fit.x.copy();projection=[]
+    self_pairs=set();projection=[]
     def discover(v):
         q=pose.copy();q[cols]=v;model.pose(q,obj,names)
         for hit in model.d.contact:
@@ -104,6 +110,9 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
                     gap=model.gaps(model.hands[side][digit])['gap_m'];rows.append(gap-.00015)
                     if digit in digits[side]:rows.append(.003-gap)
             rows.extend(mj.mj_geomDistance(model.m,model.d,a,b,.1,None)-.0001 for a,b in pairs)
+            if preserve_native_commands:
+                for b,p,B in wrists.values():
+                    rows.extend([.002-np.linalg.norm(model.d.xpos[b]-p),.01-np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec())])
             return 100*np.array(rows)
         def objective(v):
             r=residual(v);return .5*float(r@r)
@@ -114,6 +123,8 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
         self_gap=min([1.]+[float(mj.mj_geomDistance(model.m,model.d,a,b,.1,None)) for a,b in self_pairs])
         clear=bool(np.isfinite(value).all() and np.isfinite(minimum) and min(g for v in hand_gaps.values() for g in v.values())>=.00005
                    and all(hand_gaps[s][d]<=.003 for s in digits for d in digits[s]) and self_gap>=.00005)
+        if preserve_native_commands:
+            clear=clear and all(np.linalg.norm(model.d.xpos[b]-p)<=.002+1.e-8 and np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec())<=.01+1.e-8 for b,p,B in wrists.values())
         projection.append(dict(iterations=result.nit,converged=bool(result.success),minimum_optimization_constraint_m=minimum/100,new_self_pairs=len(self_pairs)-before,
             exact_geometry_screen=dict(minimum_object_gap_m=min(g for v in hand_gaps.values() for g in v.values()),minimum_self_gap_m=self_gap,required_contact_maximum_gap_m=max(hand_gaps[s][d] for s in digits for d in digits[s]),passed=clear),
             optimization_clearance_target_m=.00015,positive_clearance_acceptance_m=.00005,native_qualification_inherited=False))
@@ -121,11 +132,13 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
     if not clear or len(self_pairs)!=before:raise ValueError('No clear contact-preserving grasp endpoint within attributed bounds: '+str(projection))
     out=pose.copy();out[cols]=value;command=native_command.copy() if preserve_native_commands else out[36:]+bias
     if preserve_native_commands:
-        np.testing.assert_array_equal(out[:36],pose[:36]);np.testing.assert_array_equal(command,native_command)
+        fixed=[j for j in range(len(out)) if j not in cols];np.testing.assert_array_equal(out[fixed],pose[fixed]);np.testing.assert_array_equal(command,absolute_native_command)
     assert (command>=commands[:,0]-1.e-6).all() and (command<=commands[:,1]+1.e-6).all()
     model.pose(out,obj,names);gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
-    return out,command,dict(evaluations=fit.nfev,maximum_joint_change_rad=float(abs(value-prior).max()),object_digit_gaps_m=gaps,clearance_projection=projection,
-        source_preload_preserved=not preserve_native_commands,absolute_native_motor_commands_preserved=preserve_native_commands,object_relative_wrist_frames_preserved=preserve_native_commands,
+    wrist_changes={s:dict(translation_m=float(np.linalg.norm(model.d.xpos[b]-p)),rotation_rad=float(np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec()))) for s,(b,p,B) in wrists.items()}
+    return out,command,dict(evaluations=evaluations,maximum_joint_change_rad=float(abs(value-prior).max()),object_digit_gaps_m=gaps,clearance_projection=projection,
+        source_preload_preserved=not preserve_native_commands,absolute_native_motor_commands_preserved=preserve_native_commands,object_relative_wrist_frames_preserved=all(v['translation_m']<1.e-9 and v['rotation_rad']<1.e-9 for v in wrist_changes.values()),wrist_changes=wrist_changes,
+        identity_transfer_wrist_limits=dict(translation_m=.002,rotation_rad=.01) if preserve_native_commands else None,
         physical_target_scope='Clear nominal physical pose; loaded native fingers may deflect under contact and must be audited independently',qualified=False)
 
 
