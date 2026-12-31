@@ -1,4 +1,4 @@
-"""Read the live cooked collision hulls without changing the simulation stage."""
+"""Read current-stage PhysX collision cooking representations without stage edits."""
 import hashlib,json,traceback
 from pathlib import Path
 
@@ -7,7 +7,7 @@ def export_native_hand_hulls(env,output):
     import numpy as np
     import omni.usd
     from omni.physx import get_physx_cooking_interface
-    from pxr import Usd,UsdGeom,UsdPhysics,PhysxSchema,Gf
+    from pxr import Usd,UsdGeom,UsdPhysics,PhysxSchema,PhysicsSchemaTools,Sdf,Gf
     stage=omni.usd.get_context().get_stage();cache=UsdGeom.XformCache();cooking=get_physx_cooking_interface();rows=[];errors=[]
     root=stage.GetPrimAtPath('/World/envs/env_0/Robot');assert root.IsValid()
     robot=Path(env.cfg.scene.robot.spawn.usd_path).resolve()
@@ -20,14 +20,23 @@ def export_native_hand_hulls(env,output):
         paths=[str(prim.GetPath())]
         if prim.IsInstanceProxy():paths.append(str(prim.GetPrimInPrototype().GetPath()))
         try:
-            count=0;key=None
+            meshes=[];key=None;attempts=[]
             for path in paths:
-                count=cooking.get_nb_convex_mesh_data(path)
-                if count:key=path;break
-            assert count>0,'No live cooked hull for '+str(prim.GetPath())
+                if hasattr(cooking,'request_convex_collision_representation'):
+                    received=[]
+                    def on_result(result,convexes):
+                        received.append((result.name,[dict(vertices=[list(v) for v in c.vertices],num_polygons=len(c.polygons)) for c in convexes]))
+                    cooking.request_convex_collision_representation(stage_id=omni.usd.get_context().get_stage_id(),collision_prim_id=PhysicsSchemaTools.sdfPathToInt(Sdf.Path(path)),run_asynchronously=False,on_result=on_result)
+                    assert len(received)==1,'Synchronous cooking callback missing'
+                    status,meshes=received[0];attempts.append(dict(path=path,result=status))
+                    if status!='RESULT_VALID':meshes=[]
+                else:
+                    count=cooking.get_nb_convex_mesh_data(path);meshes=[cooking.get_convex_mesh_data(path,index) for index in range(count)]
+                if meshes:key=path;break
+            assert meshes,'No cooked representation for '+str(prim.GetPath())+': '+str(attempts)
             transform=cache.GetLocalToWorldTransform(prim)*cache.GetLocalToWorldTransform(body).GetInverse();hulls=[]
-            for index in range(count):
-                data=cooking.get_convex_mesh_data(key,index);assert data['num_polygons']>0
+            for data in meshes:
+                assert data['num_polygons']>0
                 vertices=np.array([transform.Transform(Gf.Vec3d(*map(float,v))) for v in data['vertices']]);assert vertices.ndim==2 and vertices.shape[1]==3 and np.isfinite(vertices).all()
                 hulls.append(dict(vertices_body=vertices.tolist(),polygons=int(data['num_polygons'])))
             api=PhysxSchema.PhysxCollisionAPI(prim)
