@@ -40,31 +40,39 @@ def main():
     D2=sp.kron(sp.diags([np.ones(n-2),-2*np.ones(n-2),np.ones(n-2)],[0,1,2],shape=(n-2,n)),sp.eye(3),format='csc')
     H=(I+2*D.T@D+100*D2.T@D2).tocsc()
     linear=sp.vstack([I,D,D2],format='csc');lo=np.r_[lower.ravel(),np.full(3*(n-1),-.1/30),np.full(3*(n-2),-.75/900)];hi=np.r_[upper.ravel(),np.full(3*(n-1),.1/30),np.full(3*(n-2),.75/900)]
-    original_margin=model.m.geom_margin.copy()
-    # Inflate only the planner's broad-phase query distance. mj_geomDistance
-    # still returns actual surface distance; no native stage or asset is edited.
-    model.m.geom_margin[model.object_geoms]=.06
+    room=np.array([g for g,k in enumerate(model.kinds) if k=='room' and model.enabled(g)])
+    objects=np.array(model.object_geoms);assert len(room) and len(objects)
+    def bounds(ids):
+        rotation=model.d.geom_xmat[ids].reshape(-1,3,3)
+        center=np.einsum('nij,nj->ni',rotation,model.m.geom_aabb[ids,:3])+model.d.geom_xpos[ids]
+        half=np.einsum('nij,nj->ni',abs(rotation),model.m.geom_aabb[ids,3:])
+        return center-half,center+half
+    model.pose(Q[0],O[0],names,collisions=False);room_low,room_high=bounds(room)
+    planes=model.m.geom_type[room]==mj.mjtGeom.mjGEOM_PLANE
     def query(delta,jac=False):
         rows=[];values=[];worst=0.;smallest=1.;pairs=0
         for i in range(anchor+1,n):
-            pose=O[i].copy();pose[:3]+=delta[i];model.pose(Q[i],pose,names)
-            found=set()
-            for hit in model.d.contact:
-                ga,gb=int(hit.geom1),int(hit.geom2)
-                if {model.kinds[ga],model.kinds[gb]}!={'object','room'}:continue
-                if model.kinds[ga]=='room':ga,gb=gb,ga
-                if (ga,gb) in found:continue
-                found.add((ga,gb));points=np.zeros(6);gap=mj.mj_geomDistance(model.m,model.d,ga,gb,1.,points)
+            pose=O[i].copy();pose[:3]+=delta[i];model.pose(Q[i],pose,names,collisions=False)
+            # The reconstruction object is a mocap body. MuJoCo suppresses
+            # its static/static contacts with the room, even with a margin.
+            # Use conservative AABB broad phase plus explicit signed-distance
+            # queries, rather than mistaking an empty contact list for clearance.
+            object_low,object_high=bounds(objects)
+            separation=np.maximum(np.maximum(room_low[None]-object_high[:,None],object_low[:,None]-room_high[None]),0.)
+            nearby=(np.linalg.norm(separation,axis=-1)<.06)|planes[None]
+            for aidx,bidx in np.argwhere(nearby):
+                ga,gb=int(objects[aidx]),int(room[bidx]);points=np.zeros(6);gap=mj.mj_geomDistance(model.m,model.d,ga,gb,1.,points)
+                if gap>.06:continue
                 smallest=min(smallest,float(gap));worst=max(worst,float(margin[i]-gap));pairs+=1
                 if not jac:continue
                 if abs(gap)>1e-9:gradient=-model.R@((points[3:]-points[:3])/gap)
-                else:
-                    normal=np.array(hit.frame[:3]);gradient=model.R@normal*(1. if int(hit.geom2)==ga else -1.)
+                else:raise ValueError('Degenerate zero-distance witness requires a nonzero clearance seed')
                 row=sp.csc_matrix((gradient,(np.zeros(3,dtype=int),3*i+np.arange(3))),shape=(1,size))
                 rows.append(row);values.append(float(margin[i]-gap+gradient@delta[i]))
         A=sp.vstack(rows,format='csc') if rows else sp.csc_matrix((0,size))
         return A,np.array(values),dict(maximum_clearance_violation_m=max(0.,worst),minimum_queried_gap_m=smallest,nearby_object_room_pairs=pairs)
     delta=np.zeros((n,3));history=[];before=query(delta)[2]
+    assert before['nearby_object_room_pairs']>0,'A carried-object room query must inspect actual nearby geometry'
     for iteration in range(12):
         A,b,prior=query(delta,True)
         solver=osqp.OSQP();solver.setup(P=H,q=np.zeros(size),A=sp.vstack([linear,A],format='csc'),l=np.r_[lo,b],u=np.r_[hi,np.full(len(b),np.inf)],verbose=False,eps_abs=1e-8,eps_rel=1e-8,max_iter=30000,polishing=True)
@@ -73,7 +81,6 @@ def main():
         history.append(dict(iteration=iteration,status=fit.info.status,before=prior,after=after));delta=proposed
         print('OBJECT_CLEARANCE',iteration,after,flush=True)
         if after['maximum_clearance_violation_m']<2e-5:break
-    model.m.geom_margin[:]=original_margin
     result=O.copy();result[:,:3]+=delta;np.testing.assert_array_equal(result[fixed],O[fixed]);np.testing.assert_array_equal(result[:,3:],O[:,3:])
     a.output.mkdir(parents=True,exist_ok=False);file=a.output/'object_path.npz';np.savez(file,time=clock,object_pose_wxyz=result,original_object_pose_wxyz=O,position_correction_world_m=delta)
     report=dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,clip=a.clip,source_reference_sha256=c['reference_sha256'],source_native_sha256=case['data_sha256'],source_audit_sha256=digest(a.audit),object_path_sha256=digest(file),anchor_frame=anchor,maximum_position_change_m=float(np.linalg.norm(delta,axis=1).max()),maximum_correction_speed_m_s=float(abs(np.diff(delta,axis=0)*30).max()),clearance_margin_m=base_margin,position_bound_per_axis_m=.03,source_orientation_prefix_endpoint_and_scene_unchanged=True,before=before,after=after,history=history,requires_retargeted_grasp_and_fresh_native_replay=True)
