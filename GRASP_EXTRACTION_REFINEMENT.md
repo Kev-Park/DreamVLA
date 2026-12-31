@@ -673,6 +673,12 @@ Different object geometries still require a new wrist/shape proposal and native
 validation. No retention certificate is inherited even for identical geometry,
 because the physical initialization or acquisition route has changed.
 
+Use a local finger-pose trust region initially, then the unchanged native finger
+joint range if the close projection fails. Wrist/arm limits stay separately
+bounded. A new grasp may need substantial digit reshaping; a small arbitrary
+finger-angle box must not be mistaken for the embodiment's real joint limits.
+Infer and validate new motor preload separately for any changed physical pose.
+
 A supported near-miss may initialize a local correction if it demonstrably
 completed near-reference unsupported transport with sustained required-hand
 contact and a stable support transfer. Keep this input eligibility separate from

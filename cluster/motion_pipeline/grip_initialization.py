@@ -67,11 +67,12 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
     else:native_command=pose[36:]+bias
     selected=[j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in digits) and any(k in n for k in ['shoulder','elbow','wrist','_hand_'])]
     cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);lo=np.maximum(model.m.jnt_range[joints,0],pose[cols]-.25);hi=np.minimum(model.m.jnt_range[joints,1],pose[cols]+.25);prior=pose[cols].copy()
-    commands=planning_bounds(model,names[29:])
+    commands=planning_bounds(model,names[29:]);physical_finger_bounds={}
     for k,j in enumerate(selected):
         if j>=29:
             offset=0. if preserve_native_commands else bias[j-29]
             lo[k]=max(lo[k],commands[j-29,0]-offset);hi[k]=min(hi[k],commands[j-29,1]-offset)
+            physical_finger_bounds[k]=(max(model.m.jnt_range[joints[k],0],commands[j-29,0]-offset),min(model.m.jnt_range[joints[k],1],commands[j-29,1]-offset))
     assert (hi>lo).all();O=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix();retention=np.array([.15 if '_hand_' in names[j] else .4 for j in selected])
     model.pose(pose,obj,names,collisions=False)
     wrists={s:(model.m.body(s+'_wrist_yaw_link').id,model.d.xpos[model.m.body(s+'_wrist_yaw_link').id].copy(),model.d.xmat[model.m.body(s+'_wrist_yaw_link').id].reshape(3,3).copy()) for s in digits}
@@ -108,6 +109,8 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             if hit.dist<.001 and all(int(model.m.geom_bodyid[g]) in hand_bodies for g in [hit.geom1,hit.geom2]):self_pairs.add((int(hit.geom1),int(hit.geom2)))
     for outer in range(6 if preserve_native_commands else 4):
         translation_limit,rotation_limit=(.002,.01) if outer<2 else (.005,.05) if outer<4 else (.02,.25)
+        if preserve_native_commands and outer>=2:
+            for k,(lower,upper) in physical_finger_bounds.items():lo[k],hi[k]=lower,upper
         if preserve_native_commands and outer in (2,4):value=soft_seed.copy()
         discover(value);pairs=sorted(self_pairs)
         def constraints(v):
@@ -148,6 +151,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             exact_geometry_screen=dict(minimum_object_gap_m=min(g for v in hand_gaps.values() for g in v.values()),minimum_self_gap_m=self_gap,required_contact_maximum_gap_m=max(hand_gaps[s][d] for s in digits for d in digits[s]),contact_rule='Retain every attributed loaded pad; native validation still required',passed=clear),
             optimization_clearance_target_m=.00015,positive_clearance_acceptance_m=.00005,native_qualification_inherited=False,
             identity_wrist_limits=dict(translation_m=translation_limit,rotation_rad=rotation_limit) if preserve_native_commands else None))
+        projection[-1]['physical_finger_full_native_range']=bool(preserve_native_commands and outer>=2)
         if diagnostic_output is not None:
             checkpoint=pose.copy();checkpoint[cols]=value
             np.savez(diagnostic_output/'projection_checkpoint.npz',qpos=checkpoint[None],source_qpos=pose[None],object_pose_wxyz=np.asarray(obj)[None],joint_names=np.array(names),finger_target=native_command,selected_columns=cols,low=lo,high=hi)
