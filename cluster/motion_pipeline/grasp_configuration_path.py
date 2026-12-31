@@ -54,7 +54,7 @@ def connect(start,goal,valid,low,high,scale,seed=301230,budget=1800):
                     if b>a+1 and edge(path[a],path[b]):path=np.vstack([path[:a+1],path[b:]])
                 assert all(edge(a,b) for a,b in zip(path[:-1],path[1:]))
                 return path,dict(method='Bounded bidirectional RRT with dense checked shortcuts',checks=checks,nodes=sum(len(t[0]) for t in trees),iterations=iteration+1,seed=seed)
-    raise ValueError(f'No clear bounded acquisition path after {budget} RRT iterations and {checks} checks')
+    raise ValueError(f'No clear bounded acquisition path after {budget} RRT iterations and {checks} checks; tree sizes {[len(t[0]) for t in trees]}')
 
 
 def sample(path,progress,scale=None):
@@ -97,6 +97,40 @@ def path_rotations(values,evidence,object_rotation,source_object_rotation):
     return object_rotation@local@np.swapaxes(object_rotation,1,2)
 
 
+def contact_escape(start,goal,valid,clearance,low,high,scale):
+    """Reverse constrained continuation out of a loaded endpoint's narrow basin.
+
+    Numerical optimization only proposes a step. Each saved edge is checked by
+    the same independent geometric validity predicate used for the RRT.
+    """
+    from scipy.optimize import minimize
+    start,goal,low,high,scale=map(np.asarray,(start,goal,low,high,scale))
+    path=[goal.copy()];history=[];checks=0
+    def edge(a,b):
+        nonlocal checks
+        for u in np.linspace(0.,1.,max(3,int(np.ceil(np.max(abs((b-a)/scale))*50))+1)):
+            checks+=1
+            if not valid((1-u)*a+u*b):return False
+        return True
+    for step in range(80):
+        current=path[-1]
+        if edge(current,start):
+            return np.array([start]+path[::-1]),dict(method='Reverse constrained contact continuation with independently checked edges',steps=history,checks=checks)
+        accepted=False
+        for trust in [.12,.04,.015]:
+            bounds=list(zip(np.maximum((low-current)/scale,-trust),np.minimum((high-current)/scale,trust)))
+            target=(start-current)/scale
+            fit=minimize(lambda d:.5*np.sum((d-target)**2),np.zeros(len(current)),jac=lambda d:d-target,
+                bounds=bounds,constraints=[dict(type='ineq',fun=lambda d:clearance(current+scale*d))],
+                method='SLSQP',options=dict(maxiter=45,ftol=1.e-10))
+            proposal=current+scale*fit.x
+            progress=np.linalg.norm(target)-np.linalg.norm((start-proposal)/scale)
+            if progress>1.e-5 and edge(current,proposal):
+                path.append(proposal);history.append(dict(step=step,trust=trust,progress=float(progress),solver_success=bool(fit.success)));accepted=True;break
+        if not accepted:break
+    return None,dict(method='Constrained escape failed; no path accepted',steps=history,checks=checks)
+
+
 def plan(model,held,obj,names,side,opened,offset):
     from .native_hand_bounds import planning_bounds
     cols=np.array([j for j,n in enumerate(names[29:]) if n.startswith(side+'_')])
@@ -121,10 +155,12 @@ def plan(model,held,obj,names,side,opened,offset):
     model.pose(held,obj,names,collisions=False)
     wrist=model.m.body(side+'_wrist_yaw_link').id
     origin=model.R@model.d.xpos[wrist]+model.t
-    def valid(v):
+    def pose(v):
         finger_start=len(v)-len(cols)
         q=wrist_pose(held,origin,v[:3],v[3:6] if finger_start==6 else np.zeros(3));q[36+cols]=v[finger_start:]
         model.pose(q,obj,names)
+    def valid(v):
+        pose(v)
         gap=model.gaps(hand)['gap_m']
         if not envelope and gap<.00005:return False
         if envelope and gap<0:
@@ -142,6 +178,14 @@ def plan(model,held,obj,names,side,opened,offset):
         for contact in model.d.contact:
             if contact.dist<-.000001 and all(int(model.m.geom_bodyid[g]) in bodies for g in [contact.geom1,contact.geom2]):return False
         return True
+    def clearance(v):
+        pose(v)
+        # Each digit's object gap supplies a local numerical gradient. The
+        # source-face validator independently rejects opposite/new-rail contact
+        # and every saved interpolation; these margins never grant approval.
+        gaps=[model.gaps(g)['gap_m']+envelope for g in model.hands[side].values() if len(g)]
+        self_gap=min([float(c.dist)+1.e-6 for c in model.d.contact if all(int(model.m.geom_bodyid[g]) in bodies for g in [c.geom1,c.geom2])]+[.01])
+        return np.r_[gaps,self_gap]
     scale=np.r_[np.full(3,.06),np.full(len(cols),.6)];failed_fixed=None;finger_start=3
     try:path,evidence=connect(start,goal,valid,lo,hi,scale)
     except ValueError as error:
@@ -149,7 +193,11 @@ def plan(model,held,obj,names,side,opened,offset):
         start=np.r_[start[:3],np.zeros(3),start[3:]];goal=np.r_[goal[:3],np.zeros(3),goal[3:]]
         lo=np.r_[lo[:3],np.full(3,-.6),lo[3:]];hi=np.r_[hi[:3],np.full(3,.6),hi[3:]]
         scale=np.r_[np.full(3,.06),np.full(3,.4),np.full(len(cols),.6)]
-        path,evidence=connect(start,goal,valid,lo,hi,scale,seed=301231)
+        path,escape=contact_escape(start,goal,valid,clearance,lo,hi,scale) if envelope else (None,None)
+        if path is None:
+            path,evidence=connect(start,goal,valid,lo,hi,scale,seed=301231)
+            evidence['failed_contact_escape']=escape
+        else:evidence=escape
     dense=sample(path,np.linspace(0.,1.,1001),scale);assert all(valid(v) for v in dense)
     change=np.diff(dense,axis=0)*1000
     seconds=max(float(abs(change[:,finger_start:]).max())/2.3,float(np.linalg.norm(change[:,:3],axis=1).max())/.4,.35)

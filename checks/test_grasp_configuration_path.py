@@ -44,3 +44,16 @@ def test_rotation_and_finger_columns_follow_object_frame():
     np.testing.assert_allclose(result[1],expected,atol=1e-14)
     np.testing.assert_allclose(result[[0,2]],np.broadcast_to(np.eye(3),(2,3,3)),atol=1e-14)
     np.testing.assert_array_equal(path_fingers(values,evidence),values[:,6:])
+
+
+def test_contact_escape_routes_tangent_to_loaded_surface():
+    from cluster.motion_pipeline.grasp_configuration_path import contact_escape
+    # The direct route from the loaded circle boundary crosses its interior.
+    # An escape must follow the curved boundary before a direct bridge clears.
+    start=np.array([1.,.5]);goal=np.array([-.4,0.])
+    clearance=lambda v:np.array([np.sum(v*v)-.16])
+    valid=lambda v:bool((clearance(v)>=-1.e-9).all())
+    path,evidence=contact_escape(start,goal,valid,clearance,[-.8,-.8],[1.2,1.2],[1.,1.])
+    assert path is not None
+    np.testing.assert_array_equal(path[0],start);np.testing.assert_array_equal(path[-1],goal)
+    assert all(valid(v) for a,b in zip(path[:-1],path[1:]) for v in np.linspace(a,b,101))
