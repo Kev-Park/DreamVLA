@@ -1173,3 +1173,18 @@ and closing direction, acquire it while the object is supported, then relieve
 the original digit after acquisition. These geometric and local-gradient
 forecasts do not establish load sharing; verify measured forces and all
 original pickup gates, materialize useful drive traces and replay them again.
+
+### Matched physical slots for causal refinement comparisons
+
+Do not infer a late correction's effect from a different simulation slot's
+failed initial grasp. Even identical references can yield different contact
+outcomes across environment positions or resets. For a controlled comparison,
+retain the complete physical scene layout, vary one attributed actor's motor
+reference between full resets, and bracket alternatives with its source
+controls. Keep other actors' reference controls fixed. Raw-output filtering may
+save only the selected actor after simulation; it must not remove physical
+contexts or change collision groups. Bind each round's reference-bank hashes
+separately for later materialization. Compare commanded and physical prefixes
+before the first intervention, and report repeated-control divergence. Matching
+a slot reduces one confound but does not prove deterministic replay, robust
+grasping or a causal improvement when the pre-intervention states diverge.

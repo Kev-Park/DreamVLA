@@ -100,6 +100,7 @@ try:
   r['matched_slot_source']=match
  r.update(search_rounds=rounds,search_seed=int(settings.get('search_seed',301230)),trials_reset_between_replays=True,search_method='Bounded complete-replay control search; incumbent retained; no geometry or policy changes',
           search_contact_cost=dict(hand_limit_m=.003,nonhand_limit_m=.001,hand_excess_weight=20.,nonhand_excess_weight=40.,missing_sdk_telemetry='Historical task-only cost; cannot qualify training',trained_policy_reward_changed=False))
+ if schedule:r['search_method']='Explicit matched-slot complete-replay schedule with bracketing source controls; all scene contexts simulated, selected actor recorded; no adaptive proposal search'
  for iteration in range(rounds):
   if schedule:settings['profiles']=schedule[iteration]
   elif iteration:
@@ -292,6 +293,11 @@ try:
    row['maximum_native_hand_object_penetration_m']=float(depth[:,grasp].max(initial=0.))
    row['maximum_native_nonhand_object_penetration_m']=float(depth[:,other].max(initial=0.))
    if finger_bank and finger_bank.specs[eid] is not None:row['finger_reference_variant']=finger_bank.specs[eid]
+   if schedule and iteration:
+    from matched_replay_metrics import prefix_comparison
+    baseline,=[v for v in r['cases'] if v['env_id']==eid and v['search_iteration']==0]
+    with np.load(a.output/baseline['data']) as base:row['matched_control_prefix']=prefix_comparison(base,data)
+    row['matched_control_prefix'].update(baseline_data=baseline['data'],baseline_sha256=baseline['data_sha256'])
    # A diagnostic screen, never the sole promotion criterion. Offline geometry,
    # native support/contact evidence and the video comparison are still required.
    row['numeric_pickup_screen_only']=bool(row['reference_lift_m']>.01 and row['maximum_object_lift_m']>=.8*row['reference_lift_m'] and
