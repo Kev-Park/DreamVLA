@@ -924,3 +924,30 @@ and support displacement, physical fingers, source clock, parameter bounds and
 proposal hashes. Require synchronized parent/candidate visual comparison and a
 fresh freely simulated-object pickup replay before promotion. Never inherit
 acceptance from a sampled stance solve or an expanded diagnostic pelvis box.
+
+Discover collision pairs again after each sampled stance solve. Clearing only
+the original left/right body obstruction can introduce a previously inactive
+opposite-leg collision. Add newly observed full-scene contacts to the next
+solve, rank basins against the final discovered constraint set, and retain an
+independent full-scene query in the sample report. A small residual over a
+fixed, incomplete pair list is not a collision-clearance result.
+
+For grip retention, keep commanded and physical finger channels separate all
+the way through export. A registered-model pose may contain desired physical
+digits; copying its last fourteen coordinates into motor targets can discard
+the compensation that maintained load. Preserve source compensated motor
+commands through acquisition, hold the attributed acquired motor posture
+during rigid object-relative wrist transport, and blend back during source
+withdrawal. A measured physical grip can supply the reward target through a
+rate-bounded transition, without replacing those motor commands. Require both
+the unchanged SDK contact limit and post-step geometric evidence at the anchor,
+and require a new complete native replay for the resulting trajectory.
+
+Native joint-rate bounds alone do not guarantee a gentle correction onset.
+A permitted small joint change over one reference interval can still disturb
+a loaded grasp. If a local repair introduces such a transient, construct a
+shared smooth onset for body, physical-digit and motor-reference corrections,
+including the interpolation segment entering the first edited frame. Record
+the separate correction-rate budgets and unchanged prefix. Re-audit the
+complete interpolation and repeat the free-object test; smoothing is a new
+unqualified proposal and can reintroduce geometry or lose the grasp.
