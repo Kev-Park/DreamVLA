@@ -191,6 +191,7 @@ def main(problem_type=MeasuredTaskProblem):
     evidence=dict(method=problem_type.__doc__ or __doc__,source_case_sha256=digest(trace),source_task_audit_sha256=digest(a.audit),load_bodies=load_bodies,tracking_scenario=spec,root_legs_scene_object_unchanged=True,all_motor_references_unchanged=not editable_fingers,acquisition_prefix_fixed_until_frame=problem.edit_first_frame,maximum_body_joint_change_rad=float(abs(result[:,7:36]-Q[:,7:36]).max()),fresh_native_required=True)
     evidence['input_carry_evidence']=input_evidence
     evidence['first_known_controlled_contact_fault_s']=unsafe_time
+    if hasattr(problem,'fixed_wrist_frame_scope'):evidence['fixed_wrist_frame_scope']=problem.fixed_wrist_frame_scope
     if prefix_only:evidence.update(last_editable_frame=problem.edit_last_frame,candidate_suffix_bitwise_preserved_from_frame=anchor)
     evidence['measured_contact_prediction_targets']=dict(loaded_hand_object_maximum_deflection_m=.0015,nominal_clearance_m=.00025,final_native_hand_limit_m=.003,independent_qualification_limits_unchanged=True,scope='Allow bounded force-bearing contact in the measured error scenario only. Nominal geometry constraints retain positive clearance; no measured scenario certifies fresh dynamics.')
     for v in new['clips']:
