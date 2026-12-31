@@ -128,7 +128,7 @@ def main():
         apertures[side]=aperture;opening_audits[side]=check;per_hand_held[side]=probe
         grip_offsets[side]=(distance*chosen_direction).tolist();approach_directions[side]=preferred
         if not check['feasible']:raise ValueError('Native grip has no swept-clear pregrasp aperture: '+str(check))
-    from .grasp_configuration_path import plan as plan_acquisition,sample as sample_acquisition
+    from .grasp_configuration_path import plan as plan_acquisition,sample as sample_acquisition,path_scale,path_fingers,path_rotations
     acquisition={}
     for side in clip['active_hands']:
         path,cols,evidence=plan_acquisition(model,held,held_object,names,side,apertures[side],np.array(grip_offsets[side]))
@@ -185,13 +185,15 @@ def main():
         closing=smooth((clock-clock[arrival])/duration)
         progress=np.clip((clock-clock[arrival])/duration,0.,1.)
         acquisition_path,acquisition_cols,acquisition_evidence=acquisition[side]
-        acquisition_samples=sample_acquisition(acquisition_path,progress)
+        acquisition_samples=sample_acquisition(acquisition_path,progress,path_scale(acquisition_evidence))
         acquisition_offset=np.einsum('nij,nj->ni',objectR,acquisition_samples[:,:3]@O)
         model.pose(Q[0],objects[0],names,collisions=False);p0=model.R@model.d.xpos[b]+model.t;B0=model.R@model.d.xmat[b].reshape(3,3)
         position=rawp+(1-alpha[:,None])*(p0-rawp[0])+alpha[:,None]*(goal[arrival]+pregrasp_offset[arrival]-rawp[arrival])
         correction=Slerp([0.,1.],Rotation.from_matrix(np.array([B0@rawB[0].T,orient[arrival]@rawB[arrival].T])))
         rotation=correction(alpha).as_matrix()@rawB;position[arrival:end+1]=goal[arrival:end+1]+(1-closing[arrival:end+1,None])*pregrasp_offset[arrival:end+1];rotation[arrival:end+1]=orient[arrival:end+1]
         position[arrival:start+1]=goal[arrival:start+1]+acquisition_offset[arrival:start+1]
+        acquisition_rotation=path_rotations(acquisition_samples,acquisition_evidence,objectR,O)
+        rotation[arrival:start+1]=acquisition_rotation[arrival:start+1]@orient[arrival:start+1]
         if end<len(Q)-1:
             finish=returned if release else len(Q)-1
             model.pose(neutral[finish],objects[finish],names,collisions=False);neutral_p=model.R@model.d.xpos[b]+model.t;neutral_B=model.R@model.d.xmat[b].reshape(3,3)
@@ -210,9 +212,11 @@ def main():
             adjustment=Slerp([0.,1.],Rotation.from_matrix(np.array([np.eye(3),neutral_B@endpointB.T])))(u).as_matrix()
             rotation[depart:]=adjustment@routeB
             position[finish:]=neutral_p;rotation[finish:]=neutral_B
-            reverse=sample_acquisition(acquisition_path,1-np.clip((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9),0.,1.))
+            reverse=sample_acquisition(acquisition_path,1-np.clip((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9),0.,1.),path_scale(acquisition_evidence))
             reverse_offset=np.einsum('nij,nj->ni',objectR,reverse[:,:3]@O)
             position[opening_start:departure]=goal[opening_start:departure]+reverse_offset[opening_start:departure]
+            reverse_rotation=path_rotations(reverse,acquisition_evidence,objectR,O)
+            rotation[opening_start:departure]=reverse_rotation[opening_start:departure]@orient[opening_start:departure]
             position[departure:]+=(1-u[:,None])*pregrasp_offset[departure:]
         arrays[side+'_position_world']=position;arrays[side+'_rotation_world']=rotation
         selected=[7+j for j,n in enumerate(names) if n.startswith(side+'_') and any(k in n for k in ['shoulder','elbow','wrist'])]
@@ -223,13 +227,13 @@ def main():
         opening=smooth(clock/max(begin,.1));closing=smooth((clock-begin)/duration)
         physical[:,cols]=(1-opening[:,None])*Q[0,36+np.array(cols)]+opening[:,None]*opened
         physical[:,cols]=(1-closing[:,None])*physical[:,cols]+closing[:,None]*finger_physical[cols]
-        physical[arrival:start+1,cols]=sample_acquisition(acquisition[side][0],np.clip((clock[arrival:start+1]-clock[arrival])/duration,0.,1.))[:,3:]
+        physical[arrival:start+1,cols]=path_fingers(sample_acquisition(acquisition[side][0],np.clip((clock[arrival:start+1]-clock[arrival])/duration,0.,1.),path_scale(acquisition[side][2])),acquisition[side][2])
         if end<len(Q)-1:
             u=smooth((clock[end:]-clock[end])/max(clock[-1]-clock[end],1e-9));physical[end:,cols]=(1-u[:,None])*finger_physical[cols]+u[:,None]*Q[-1,36+np.array(cols)]
         if release:
             u=smooth((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9))
             physical[opening_start:,cols]=(1-u[opening_start:,None])*finger_physical[cols]+u[opening_start:,None]*opened
-            physical[opening_start:departure+1,cols]=sample_acquisition(acquisition[side][0],1-np.clip((clock[opening_start:departure+1]-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9),0.,1.))[:,3:]
+            physical[opening_start:departure+1,cols]=path_fingers(sample_acquisition(acquisition[side][0],1-np.clip((clock[opening_start:departure+1]-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9),0.,1.),path_scale(acquisition[side][2])),acquisition[side][2])
         command[:,cols]=physical[:,cols]+closing[:,None]*(finger_command[cols]-finger_physical[cols])
         if release:
             release_strength=smooth((clock-clock[opening_start])/max(clock[departure]-clock[opening_start],1e-9))

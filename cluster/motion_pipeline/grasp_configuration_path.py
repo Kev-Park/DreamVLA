@@ -1,6 +1,7 @@
 """Bounded configuration-space acquisition between attributed hand endpoints.
 
-Plan wrist translation and physical finger joints together. Clear endpoints do
+Plan wrist translation and physical finger joints together, adding bounded wrist
+rotation only when fixed-orientation acquisition fails. Clear endpoints do
 not imply their coupled interpolation can pass a rail or lattice post. This
 hand/object path is an IK target proposal, never full-body or native approval.
 """
@@ -56,11 +57,11 @@ def connect(start,goal,valid,low,high,scale,seed=301230,budget=1800):
     raise ValueError(f'No clear bounded acquisition path after {budget} RRT iterations and {checks} checks')
 
 
-def sample(path,progress):
+def sample(path,progress,scale=None):
     """C2 stops at checked segment ends; no unchecked corner smoothing."""
     # Constant normalized arc speed would still kink at a corner. Separate
     # quintic segments have zero first/second derivatives at every endpoint.
-    scale=np.r_[np.full(3,.06),np.full(path.shape[1]-3,.6)]
+    scale=np.r_[np.full(min(3,path.shape[1]),.06),np.full(max(0,path.shape[1]-3),.6)] if scale is None else np.asarray(scale)
     distance=np.linalg.norm(np.diff(path,axis=0)/scale,axis=1)
     keep=np.r_[True,distance>1.e-10];path=path[keep]
     distance=np.linalg.norm(np.diff(path,axis=0)/scale,axis=1)
@@ -68,6 +69,32 @@ def sample(path,progress):
     p=np.clip(np.asarray(progress),0.,1.);i=np.minimum(np.searchsorted(knots,p,side='right')-1,len(path)-2);i=np.maximum(i,0)
     u=(p-knots[i])/(knots[i+1]-knots[i]);u=u**3*(10+u*(-15+6*u))
     return (1-u[:,None])*path[i]+u[:,None]*path[i+1]
+
+
+def wrist_pose(held,origin,translation,rotvec):
+    """Rigidly move a diagnostic hand about its wrist; no physical root change."""
+    from scipy.spatial.transform import Rotation
+    delta=Rotation.from_rotvec(rotvec);q=held.copy()
+    q[:3]=origin+np.asarray(translation)+delta.apply(held[:3]-origin)
+    q[3:7]=(delta*Rotation.from_quat(held[[4,5,6,3]])).as_quat()[[3,0,1,2]]
+    return q
+
+
+def path_scale(evidence):
+    return np.asarray(evidence['sampling_scale'])
+
+
+def path_fingers(values,evidence):
+    return values[:,evidence['finger_start_column']:]
+
+
+def path_rotations(values,evidence,object_rotation,source_object_rotation):
+    from scipy.spatial.transform import Rotation
+    if evidence['finger_start_column']==3:return np.broadcast_to(np.eye(3),(len(values),3,3)).copy()
+    # Rotation coordinates are fixed world axes at the measured grip. Carry
+    # the relative rotation with the independently observed object orientation.
+    local=source_object_rotation.T@Rotation.from_rotvec(values[:,3:6]).as_matrix()@source_object_rotation
+    return object_rotation@local@np.swapaxes(object_rotation,1,2)
 
 
 def plan(model,held,obj,names,side,opened,offset):
@@ -91,8 +118,12 @@ def plan(model,held,obj,names,side,opened,offset):
             if a in hand_set and b in object_set and c.dist<0:
                 normal=np.array(c.frame[:3])*(1 if int(c.geom1)==a else -1)
                 source_faces.setdefault((a,b),[]).append(normal)
+    model.pose(held,obj,names,collisions=False)
+    wrist=model.m.body(side+'_wrist_yaw_link').id
+    origin=model.R@model.d.xpos[wrist]+model.t
     def valid(v):
-        q=held.copy();q[:3]+=v[:3];q[36+cols]=v[3:]
+        finger_start=len(v)-len(cols)
+        q=wrist_pose(held,origin,v[:3],v[3:6] if finger_start==6 else np.zeros(3));q[36+cols]=v[finger_start:]
         model.pose(q,obj,names)
         gap=model.gaps(hand)['gap_m']
         if not envelope and gap<.00005:return False
@@ -111,10 +142,19 @@ def plan(model,held,obj,names,side,opened,offset):
         for contact in model.d.contact:
             if contact.dist<-.000001 and all(int(model.m.geom_bodyid[g]) in bodies for g in [contact.geom1,contact.geom2]):return False
         return True
-    path,evidence=connect(start,goal,valid,lo,hi,np.r_[np.full(3,.06),np.full(len(cols),.6)])
-    dense=sample(path,np.linspace(0.,1.,1001));assert all(valid(v) for v in dense)
+    scale=np.r_[np.full(3,.06),np.full(len(cols),.6)];failed_fixed=None;finger_start=3
+    try:path,evidence=connect(start,goal,valid,lo,hi,scale)
+    except ValueError as error:
+        failed_fixed=str(error);finger_start=6
+        start=np.r_[start[:3],np.zeros(3),start[3:]];goal=np.r_[goal[:3],np.zeros(3),goal[3:]]
+        lo=np.r_[lo[:3],np.full(3,-.6),lo[3:]];hi=np.r_[hi[:3],np.full(3,.6),hi[3:]]
+        scale=np.r_[np.full(3,.06),np.full(3,.4),np.full(len(cols),.6)]
+        path,evidence=connect(start,goal,valid,lo,hi,scale,seed=301231)
+    dense=sample(path,np.linspace(0.,1.,1001),scale);assert all(valid(v) for v in dense)
     change=np.diff(dense,axis=0)*1000
-    seconds=max(float(abs(change[:,3:]).max())/2.3,float(np.linalg.norm(change[:,:3],axis=1).max())/.4,.35)
+    seconds=max(float(abs(change[:,finger_start:]).max())/2.3,float(np.linalg.norm(change[:,:3],axis=1).max())/.4,.35)
+    if finger_start==6:seconds=max(seconds,float(np.linalg.norm(change[:,3:6],axis=1).max())/3.)
+    evidence.update(finger_start_column=finger_start,sampling_scale=scale.tolist(),wrist_rotation_enabled=finger_start==6,fixed_orientation_failure=failed_fixed,wrist_rotation_coordinates='World-axis rotvec about measured wrist, transported in object frame; endpoints unchanged',maximum_wrist_rotation_component_rad=.6 if finger_start==6 else 0.,diagnostic_root_transform_only=True)
     evidence.update(side=side,waypoints=path.tolist(),finger_columns=cols.tolist(),bounds_lower=lo.tolist(),bounds_upper=hi.tolist(),minimum_duration_s=seconds,physical_geometry_only=True,minimum_hand_object_gap_m=.00005,body_ik_and_native_replay_required=True,interpolation='Piecewise quintic with zero velocity and acceleration at checked waypoints')
     if contact_reference:evidence.update(method='Contact-aware '+evidence['method'],minimum_hand_object_gap_m=-envelope,minimum_gap_away_from_compressed_source_faces_m=0.,measured_source_face_contact_envelope_m=envelope,source_contact_face_normal_minimum_dot=.8,source_contact_geom_pairs=[[model.m.geom(a).name,model.m.geom(b).name] for a,b in source_faces],opposite_face_or_new_rail_contact_rejected=True,native_physics_and_final_gates_unchanged=True)
     return path,cols,evidence
