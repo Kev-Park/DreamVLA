@@ -1,6 +1,7 @@
 """Full approach/lift diagnostic with dynamic hands/object and native scene.
 
-The root and 29 body joints follow the candidate exactly. Fingers retain native
+The root and 29 body joints are prescribed before each physics step; the
+ordinary protocol allows within-step dynamic deflection. Fingers retain native
 PD actuation and the object is initialized once, then freely simulated. This
 tests manipulation under ideal body tracking, not robot balance or a policy.
 No temporary supports, collider exclusions or object attachments are installed.
@@ -35,6 +36,15 @@ try:
  from isaaclab.sensors import ContactSensorCfg
  cfg=parse_env_cfg('Isaac-Motion-Tracking-Reconstruction-v0',device=a.device,num_envs=nenv)
  cfg.seed=0;apply_sonic_physics_overrides(cfg);apply_hand_gain_override(cfg);apply_29dof_waist_override(cfg)
+ body_constraint=doc.get('pickup_body_prescription_diagnostic')
+ if body_constraint:
+  assert body_constraint=={'mode':'fixed_root_locked_body'}
+  assert all(not p.get('diagnostic_body_feedback_gain') for p in settings['profiles'])
+  cfg.scene.robot.spawn.articulation_props.fix_root_link=True
+  r['prescribed_body_constraint_diagnostic']=dict(settings=body_constraint,
+      method='Fixed root and body-joint limit centers updated to the moving reference every physics step; native dynamic fingers/free object and all scene colliders retained.',
+      joint_limit_halfwidth_rad=1.e-6,production_and_training_settings_changed=False,
+      may_qualify_training_reference=False,maximum_body_joint_displacement_rad=0.,maximum_root_position_error_m=0.)
  # One sensed rigid object against individual hand bodies: supported one-to-many
  # contact filtering, rather than an ambiguous multi-body net-force sum.
  parts=[f'{s}_hand_{d}_{j}_link' for s in ['left','right'] for d,n in [('thumb',3),('index',2),('middle',2)] for j in range(n)]
@@ -48,6 +58,7 @@ try:
      filter_prim_paths_expr=['{ENV_REGEX_NS}/Robot/'+name for name in all_contact_parts])
  env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped
  robot,obj=env.scene['robot'],env.scene['object'];env.reset()
+ if body_constraint:assert robot.is_fixed_base
  body_names=list(env.motion_lib.joint_names);names=body_names+list(FINGER_NAMES)
  body=torch.tensor([robot.joint_names.index(n) for n in body_names],device=env.device)
  fingers=torch.tensor([robot.joint_names.index(n) for n in FINGER_NAMES],device=env.device)
@@ -209,6 +220,13 @@ try:
    if step==0:r['raw_snapshot_transport']='One combined GPU-to-CPU copy per physics step; first snapshot bitwise checked against individual fields';save()
    frames.append(dict(time=stamp,**snapshot))
    if step==maximum:break
+   if body_constraint:
+    # The measured deviations remain explicit: joint limits are solver
+    # constraints, not an assumption of mathematically exact kinematics.
+    evidence=r['prescribed_body_constraint_diagnostic']
+    evidence['maximum_body_joint_displacement_rad']=max(evidence['maximum_body_joint_displacement_rad'],float(abs(robot.data.joint_pos[:,body]-body_target).max().item()))
+    evidence['maximum_root_position_error_m']=max(evidence['maximum_root_position_error_m'],float(torch.linalg.vector_norm(robot.data.root_pos_w-env.scene.env_origins-state['root_pos'],dim=-1).max().item()))
+    robot.write_joint_position_limit_to_sim(torch.stack([body_target-1.e-6,body_target+1.e-6],dim=-1),joint_ids=body,warn_limit_violation=False)
    pose=torch.cat([state['root_pos']+env.scene.env_origins,state['root_rot']],dim=-1)
    linear=(later['root_pos']-state['root_pos'])/dt
    angular=math_utils.axis_angle_from_quat(math_utils.quat_mul(later['root_rot'],math_utils.quat_conjugate(state['root_rot'])))/dt
