@@ -131,7 +131,11 @@ def main():
     from .grasp_configuration_path import plan as plan_acquisition,sample as sample_acquisition,path_scale,path_fingers,path_rotations
     acquisition={}
     for side in clip['active_hands']:
-        path,cols,evidence=plan_acquisition(model,held,held_object,names,side,apertures[side],np.array(grip_offsets[side]))
+        try:path,cols,evidence=plan_acquisition(model,held,held_object,names,side,apertures[side],np.array(grip_offsets[side]))
+        except ValueError as error:
+            import subprocess
+            failure=dict(complete=False,accepted=False,training_gate_passed=False,clip=clip['clip'],side=side,error=str(error),revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),source_manifest_sha256=digest(a.references/'manifest.json'),grip_source_sha256=digest(source_report),acquisition_diagnostic=getattr(error,'evidence',{}),body_candidate_not_generated=True)
+            (a.output/'acquisition_failure.json').write_text(json.dumps(failure,indent=2));raise
         acquisition[side]=(path,cols,evidence)
     acquisition_seconds=max(v[2]['minimum_duration_s'] for v in acquisition.values())
     change=max(float(abs(finger_physical[[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]-apertures[side][[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]).max()) for side in clip['active_hands'])

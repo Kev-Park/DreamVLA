@@ -8,6 +8,11 @@ hand/object path is an IK target proposal, never full-body or native approval.
 import numpy as np
 
 
+class AcquisitionPlanningFailure(ValueError):
+    def __init__(self,message,evidence):
+        super().__init__(message);self.evidence=evidence
+
+
 def connect(start,goal,valid,low,high,scale,seed=301230,budget=1800):
     """Deterministic bounded bidirectional RRT, checking every edge densely."""
     start,goal=np.asarray(start,float),np.asarray(goal,float)
@@ -44,7 +49,15 @@ def connect(start,goal,valid,low,high,scale,seed=301230,budget=1800):
         return out[::-1]
     for iteration in range(budget):
         side=iteration%2;other=1-side
-        if rng.random()<.25:target=trees[other][0][int(rng.integers(len(trees[other][0])))]
+        mode=rng.random()
+        if mode<.25:target=trees[other][0][int(rng.integers(len(trees[other][0])))]
+        elif mode<.65:
+            # Contact escape often needs a finger or wrist coordinate to move
+            # before other joints can follow. Retain global samples, but also
+            # explore sparse local moves instead of perturbing every joint.
+            target=trees[side][0][int(rng.integers(len(trees[side][0])))].copy()
+            cols=rng.choice(len(target),size=min(len(target),int(rng.integers(1,4))),replace=False)
+            target[cols]+=rng.uniform(-.45,.45,len(cols))*scale[cols];target=np.clip(target,low,high)
         else:target=rng.uniform(low,high)
         i,_=extend(trees[side],target)
         if i is None:continue
@@ -62,7 +75,11 @@ def connect(start,goal,valid,low,high,scale,seed=301230,budget=1800):
                     if b>a+1 and edge(path[a],path[b]):path=np.vstack([path[:a+1],path[b:]])
                 assert all(edge(a,b) for a,b in zip(path[:-1],path[1:]))
                 return path,dict(method='Bounded bidirectional RRT with dense checked shortcuts',checks=checks,nodes=sum(len(t[0]) for t in trees),iterations=iteration+1,seed=seed)
-    raise ValueError(f'No clear bounded acquisition path after {budget} RRT iterations and {checks} checks; tree sizes {[len(t[0]) for t in trees]}')
+    A,B=[np.array(t[0])/scale for t in trees]
+    distance=np.linalg.norm(A[:,None]-B[None,:],axis=-1);i,j=np.unravel_index(np.argmin(distance),distance.shape)
+    evidence=dict(iterations=budget,checks=checks,tree_sizes=[len(t[0]) for t in trees],minimum_normalized_frontier_distance=float(distance[i,j]),start_frontier_path=chain(trees[0],int(i)),goal_frontier_path=chain(trees[1],int(j)),seed=seed)
+    evidence['start_frontier_path']=[v.tolist() for v in evidence['start_frontier_path']];evidence['goal_frontier_path']=[v.tolist() for v in evidence['goal_frontier_path']]
+    raise AcquisitionPlanningFailure(f'No clear bounded acquisition path after {budget} RRT iterations and {checks} checks; tree sizes {evidence["tree_sizes"]}',evidence)
 
 
 def sample(path,progress,scale=None):
@@ -220,7 +237,9 @@ def plan(model,held,obj,names,side,opened,offset):
                         if np.all(v>=lo) and np.all(v<=hi) and valid(v):clear.append([j,int(sign)])
                 probes.append(dict(normalized_step=size,clear_coordinate_directions=clear,rejections={k:v-before.get(k,0) for k,v in rejections.items()}))
             print('ACQUISITION_ENDPOINT_DIAGNOSTIC',json.dumps(dict(side=side,escape=escape,goal_coordinate_probes=probes)),flush=True)
-            path,evidence=connect(start,goal,valid,lo,hi,scale,seed=301231)
+            try:path,evidence=connect(start,goal,valid,lo,hi,scale,seed=301231)
+            except AcquisitionPlanningFailure as error:
+                error.evidence.update(failed_contact_escape=escape,goal_coordinate_probes=probes,side=side,finger_start_column=finger_start,sampling_scale=scale.tolist());raise
             evidence['failed_contact_escape']=escape
         else:evidence=escape
     dense=sample(path,np.linspace(0.,1.,1001),scale);assert all(valid(v) for v in dense)
