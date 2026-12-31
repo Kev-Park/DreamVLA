@@ -661,7 +661,9 @@ single clean repetition, remains insufficient for full-motion qualification.
 For an identical object, preserve absolute native motor commands and keep the
 attributed wrist frames as close as clearance allows. The current identity
 projection first bounds wrist translation to 2 mm and rotation to 0.01 radian;
-after two failed projections it permits at most 5 mm and 0.05 radian. It records
+after two failed projections it permits at most 5 mm and 0.05 radian, and only
+after that also fails it tests a bounded 20 mm / 0.25 radian new wrist proposal.
+The wider proposal needs its own native load screen. It records
 each attempted bound and the actual correction, and rejects infeasible results. These are proposal
 bounds, not evidence of load retention. Rebasing the old
 motor/physical offset onto a changed posture changes the actual tested command.

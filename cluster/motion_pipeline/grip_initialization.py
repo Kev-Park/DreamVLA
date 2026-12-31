@@ -108,9 +108,9 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
         q=pose.copy();q[cols]=v;model.pose(q,obj,names)
         for hit in model.d.contact:
             if hit.dist<.001 and all(int(model.m.geom_bodyid[g]) in hand_bodies for g in [hit.geom1,hit.geom2]):self_pairs.add((int(hit.geom1),int(hit.geom2)))
-    for outer in range(4):
-        translation_limit,rotation_limit=(.002,.01) if outer<2 else (.005,.05)
-        if preserve_native_commands and outer==2:value=soft_seed.copy()
+    for outer in range(6 if preserve_native_commands else 4):
+        translation_limit,rotation_limit=(.002,.01) if outer<2 else (.005,.05) if outer<4 else (.02,.25)
+        if preserve_native_commands and outer in (2,4):value=soft_seed.copy()
         discover(value);pairs=sorted(self_pairs)
         def constraints(v):
             q=pose.copy();q[cols]=v;model.pose(q,obj,names,collisions=False);rows=[]
