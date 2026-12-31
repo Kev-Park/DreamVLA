@@ -66,13 +66,19 @@ def calibrate_model(model,spec):
 def native_hand_proxy(spec,original,document):
     """Use exported native hull vertices for geometry only; preserve inertial data."""
     assert document['complete'] and document['schema']=='native_cooked_hand_collision_v1'
-    for i,row in enumerate(document['rows']):
-        body=original.body(row['body']).id
+    grouped={}
+    for row in document['rows']:grouped.setdefault(row['body'],[]).extend(row['hulls'])
+    for i,(body_name,hulls) in enumerate(grouped.items()):
+        body=original.body(body_name).id
         ids=[g for g in range(original.ngeom) if original.geom_bodyid[g]==body and (original.geom_contype[g] or original.geom_conaffinity[g])]
-        assert len(ids)==1 and len(row['hulls'])==1,('Unsupported native collider decomposition',row['body'])
-        vertices=np.asarray(row['hulls'][0]['vertices_body']);assert vertices.ndim==2 and vertices.shape[1]==3 and np.isfinite(vertices).all()
-        name=f'native_cooked_hand_{i}';spec.add_mesh(name=name,uservert=vertices.ravel().tolist());geom=spec.geom(original.geom(ids[0]).name)
-        geom.type=mj.mjtGeom.mjGEOM_MESH;geom.meshname=name;geom.pos=[0.,0.,0.];geom.quat=[1.,0.,0.,0.];geom.size=[0.,0.,0.]
+        assert len(ids)>=len(hulls)>0,('Native hull count exceeds available source collider slots',body_name)
+        contype=int(np.bitwise_or.reduce(original.geom_contype[ids]));conaffinity=int(np.bitwise_or.reduce(original.geom_conaffinity[ids]))
+        for j,gid in enumerate(ids):
+            geom=spec.geom(original.geom(gid).name)
+            if j>=len(hulls):geom.contype=0;geom.conaffinity=0;geom.rgba[3]=0.;continue
+            vertices=np.asarray(hulls[j]['vertices_body']);assert vertices.ndim==2 and vertices.shape[1]==3 and np.isfinite(vertices).all()
+            name=f'native_cooked_hand_{i}_{j}';spec.add_mesh(name=name,uservert=vertices.ravel().tolist())
+            geom.type=mj.mjtGeom.mjGEOM_MESH;geom.meshname=name;geom.pos=[0.,0.,0.];geom.quat=[1.,0.,0.,0.];geom.size=[0.,0.,0.];geom.contype=contype;geom.conaffinity=conaffinity
     model=spec.compile();assert (model.nq,model.nv,model.nbody,model.ngeom)==(original.nq,original.nv,original.nbody,original.ngeom)
     for field in ['body_mass','body_inertia','body_ipos','body_iquat']:getattr(model,field)[:]=getattr(original,field)
     mj.mj_setConst(model,mj.MjData(model));return model
