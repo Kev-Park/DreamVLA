@@ -46,7 +46,7 @@ def extract(model,names,spec):
             selected.extend(sorted(options,key=load,reverse=True)[:minimum])
         contacts=selected
     assert all(sum(c['side']==s for c in contacts)>=minimum for s in model.clip['active_hands']), 'Insufficient native contact evidence for a grasp hypothesis'
-    return contacts,dict(metadata_path=str(meta_path),metadata_sha256=digest(meta_path),native_data_path=str(path),native_data_sha256=digest(path),
+    return contacts,dict(metadata_path=str(meta_path),metadata_sha256=digest(meta_path),native_data_path=str(path),native_data_sha256=digest(path),evidence_scope=('Unqualified geometry-only initialization, not measured load-bearing contact' if case.get('source_kind')=='unqualified_geometric_initialization' else 'Measured native geometry; full task still unvalidated'),
         contacts=contacts,grasp_frame=meta['grasp_frame'],full_pickup_validated=False)
 
 

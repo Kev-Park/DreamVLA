@@ -13,6 +13,7 @@ p.add_argument('--parent-case-data',help='Exact parent raw-state file for the sa
 a=p.parse_args();raw=json.loads((a.probe/'report.json').read_text());assert raw['complete']
 parent=json.loads((a.parent_probe/'report.json').read_text()) if a.parent_probe else raw;assert parent['complete']
 manifest=json.loads((a.references/'manifest.json').read_text());a.output.mkdir(parents=True,exist_ok=False)
+assert digest(a.references/'manifest.json')==raw['reference_manifest_sha256'],'Review calibration must come from the candidate exact reference manifest'
 out=dict(complete=True,cases=[],protocol=raw['protocol'],raw_report=str(a.probe/'report.json'),raw_report_sha256=digest(a.probe/'report.json'),policy_evaluated=False,training_gate_passed=False)
 out['parent_report']=str((a.parent_probe or a.probe)/'report.json');out['parent_report_sha256']=digest(out['parent_report'])
 for i,c in enumerate(manifest['clips']):

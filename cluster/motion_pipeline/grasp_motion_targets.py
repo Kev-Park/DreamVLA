@@ -1,4 +1,4 @@
-"""Dense retargeting priors plus an independently validated object-relative grip.
+"""Dense retargeting priors plus an attributed object-relative grip hypothesis.
 
 Produces targets and initialization only. Physical reference and virtual PD
 commands remain distinct. Object trajectory, source clock and support are fixed.
@@ -17,22 +17,31 @@ def smooth(x):x=np.clip(x,0,1);return x*x*x*(10+x*(-15+6*x))
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for key in ['references','search','output']:p.add_argument('--'+key,type=Path,required=True)
+    for key in ['references','output']:p.add_argument('--'+key,type=Path,required=True)
+    source=p.add_mutually_exclusive_group(required=True)
+    source.add_argument('--search',type=Path)
+    source.add_argument('--geometric-grip',type=Path,help='Explicitly unqualified pose/command initialization; never inherits a retention result')
     p.add_argument('--clip',type=int,required=True);a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
     manifest=json.loads((a.references/'manifest.json').read_text());clip=next(c for c in manifest['clips'] if c['clip']==f'clip{a.clip:02}');model=RegisteredModel(a.references,clip);clock,Q,objects,names=model.load()
-    report=json.loads((a.search/'report.json').read_text());assert report['complete'];case=next(c for c in report['cases'] if c['clip']==clip['clip'])
-    assert not report.get('prescribed_body_constraint_diagnostic'),'Artificial body-lock diagnostic is not a qualified motion seed'
-    if not case.get('geometry',{}).get('valid',True):
+    if a.geometric_grip:
+        from .grip_initialization import read
+        report,case,held,held_object,finger_physical,finger_command=read(a.geometric_grip,names,clip['clip'])
+        source_report=a.geometric_grip;native=Path(case['data'])
+    else:
+        source_report=a.search/'report.json';report=json.loads(source_report.read_text());assert report['complete'];case=next(c for c in report['cases'] if c['clip']==clip['clip'])
+        assert not report.get('prescribed_body_constraint_diagnostic'),'Artificial body-lock diagnostic is not a qualified motion seed'
+    if not a.geometric_grip and not case.get('geometry',{}).get('valid',True):
         # A failed isolated fixture body/IK proposal is not a valid pose seed.
         # Its independently measured grip may still seed new retargeting, just
         # as an unrelated donor hip collision does not invalidate hand contact.
         measured=case.get('measured_grip_geometry',{})
         assert measured.get('valid') and measured['source_case_sha256']==case['data_sha256'] and case['retained_fraction']>=.95
-    native=a.search/case['data'];assert digest(native)==case['data_sha256']
-    case=dict(case,data=str(native.resolve()))
-    with np.load(native) as z:
-        held=z['qpos'][-1].copy();held_object=z['object_pose_wxyz'][-1].copy();finger_physical=np.median(z['qpos'][-10:,36:],axis=0);finger_command=z['finger_target'].copy()
-        np.testing.assert_array_equal(z['joint_names'],np.array(names))
+    if not a.geometric_grip:
+        native=a.search/case['data'];assert digest(native)==case['data_sha256']
+        case=dict(case,data=str(native.resolve()))
+        with np.load(native) as z:
+            held=z['qpos'][-1].copy();held_object=z['object_pose_wxyz'][-1].copy();finger_physical=np.median(z['qpos'][-10:,36:],axis=0);finger_command=z['finger_target'].copy()
+            np.testing.assert_array_equal(z['joint_names'],np.array(names))
     rawpath,=[Path(k) for k in clip['capture_inputs'] if k.endswith('/dreamcontrol_motion.npz')];assert digest(rawpath)==clip['capture_inputs'][str(rawpath)]
     with np.load(rawpath) as z:
         raw=z['qpos'].copy();rawnames=z['joint_names'][1:].tolist()
@@ -163,7 +172,7 @@ def main():
         u=smooth((clock-clock[opening_start])/max(clock[returned]-clock[opening_start],1e-9))
         arrays['body_posture_target']=(1-u[:,None])*Q[:,7:]+u[:,None]*neutral[:,7:]
     file=a.output/'targets.npz';np.savez(file,**arrays)
-    metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=digest(a.search/'report.json'),native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,native_grip_wrist_offset_world_m=grip_offsets,wrist_arrival_frame=arrival,grasp_frame=start,annotated_grasp_frame=annotated_start,closure_duration_s=float(duration),contact_release_evidence=release,grasp_hypothesis_only=True,full_pickup_validated=False,dense_prior='Previously reviewed robot reference; raw JOSH/Holosoma supplies reviewed neutral arm return when explicit release evidence is present')
+    metadata=dict(clip=clip['clip'],complete=True,accepted=False,method=__doc__,native_search_report_sha256=None if a.geometric_grip else digest(source_report),grip_initialization_sha256=digest(source_report),grip_source_kind='unqualified_geometric_initialization' if a.geometric_grip else 'native_grasp_measurement',native_case=case,raw_retargeting_sha256=digest(rawpath),original_reference_sha256=clip['reference_sha256'],physical_vs_command_separated=True,production_changed=False,pregrasp_aperture=opening_audits,workspace_projection=projection,native_grip_wrist_offset_world_m=grip_offsets,wrist_arrival_frame=arrival,grasp_frame=start,annotated_grasp_frame=annotated_start,closure_duration_s=float(duration),contact_release_evidence=release,grasp_hypothesis_only=True,full_pickup_validated=False,dense_prior='Previously reviewed robot reference; raw JOSH/Holosoma supplies reviewed neutral arm return when explicit release evidence is present')
     metadata['wrist_offset_application']='Pregrasp insertion fades to zero during closure, reverses during supported opening, and joins a cleared withdrawal. Original object-relative closed grip is preserved.'
     (a.output/'targets.json').write_text(json.dumps(metadata,indent=2));refs=a.output/'references';refs.mkdir();new=copy.deepcopy(manifest)
     for c in new['clips']:
@@ -178,9 +187,9 @@ def main():
             # A settled physical grip is a posture, not a sequence of fresh
             # finger IK solutions. Retain it during loaded transport while
             # allowing the existing small geometric correction envelope.
-            if report.get('search_complete'):
+            if report.get('search_complete') or a.geometric_grip:
                 loaded_end=(release['finger_opening_interval_frames'][0]-1) if release else end
-                c['grasp_posture_lock']=dict(joint_names=[n for n in names[29:] if any(n.startswith(s+'_') for s in c['active_hands'])],interval_frames=[start,loaded_end],from_grasp_targets=True,tolerance_rad=.02,evidence=dict(static_search_report_sha256=digest(a.search/'report.json'),physical_grip_data_sha256=digest(native),reason='Preserve the screened physical finger posture during load; approach and supported release stay independently editable'))
+                c['grasp_posture_lock']=dict(joint_names=[n for n in names[29:] if any(n.startswith(s+'_') for s in c['active_hands'])],interval_frames=[start,loaded_end],from_grasp_targets=True,tolerance_rad=.02,evidence=dict(grip_initialization_sha256=digest(source_report),source_kind=metadata['grip_source_kind'],physical_grip_data_sha256=digest(native),reason='Preserve this explicitly unqualified posture hypothesis while fitting transport; approach and supported release stay independently editable. Full native pickup remains mandatory.'))
             if release:
                 c['contact_release_evidence']=release;c['contact_interval'][1]=departure
                 # This module replaces the complete grip/approach hypothesis.
