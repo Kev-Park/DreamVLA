@@ -25,7 +25,9 @@ a.output.mkdir(parents=True,exist_ok=False);refs=a.output/'references';states=a.
 for label,values in [('parent',parent),('candidate',Q)]:
  metrics[label]=audit(model,clock,values,O,names,True);target=states/(name+'_'+label+'.npz');np.savez(target,time=clock,qpos=values,object_pose_wxyz=O,joint_names=np.array(names));cases.append(dict(clip=name,label=label,motion=int(name[-2:]),data=target.name,data_sha256=digest(target),kinematic_calibration=c['kinematic_calibration'],termination=['Unfinished optimizer snapshot; unpromoted seed']))
 with np.load(a.references/c['reference']) as z:data={k:z[k].copy() for k in z.files}
-data.update(root_pose_wxyz=Q[:,:7],body_joint_positions=Q[:,7:36],finger_joint_positions=Q[:,36:]);target=refs/c['reference'];np.savez(target,**data)
+data.update(root_pose_wxyz=Q[:,:7],body_joint_positions=Q[:,7:36],finger_joint_positions=Q[:,36:])
+if 'finger_physical_joint_positions' in data:data['finger_physical_joint_positions']=Q[:,36:].copy()
+target=refs/c['reference'];np.savez(target,**data)
 new=copy.deepcopy(manifest);meta=copy.deepcopy(receipt['reference_metadata']);meta['reference_sha256']=digest(target);meta['root_initial_displacement_world_m']=(np.array(c.get('root_initial_displacement_world_m',[0.,0.,0.]))+offset[0]).tolist();history=list(c.get('root_placement_history',[]))
 if placement.get('accepted') and placement not in history:history.append(placement)
 meta['root_placement_history']=history;changed=[n for j,n in enumerate(names) if abs(Q[:,7+j]-parent[:,7+j]).max()>1e-10];meta['local_repair_dofs']=sorted(set(c.get('local_repair_dofs',[]))|set(changed));new.update(clips=[meta],status='Unfinished optimizer snapshot, pending refinement/physical validation',training_started=False)
