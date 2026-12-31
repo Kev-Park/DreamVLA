@@ -21,7 +21,8 @@ def bounded_local_offset(base,columns,signs,amount,weight,lower,upper):
     if amount==0:return values
     take=weight>0
     for col,sign in zip(columns,signs):
-        values[take,col]=np.clip(base[take,col]+sign*amount*weight[take],lower[col],upper[col])
+        effective=np.clip(base[take,col],lower[col],upper[col])
+        values[take,col]=np.clip(effective+sign*amount*weight[take],lower[col],upper[col])
     return values
 
 
@@ -57,10 +58,11 @@ def main(release_only=False):
     # These two proximal flexion coordinates provide the largest opening lever.
     # Thumb opposition is not altered by this experiment.
     assert all(not k.endswith('thumb') for k in selected),selected
-    if release_only:
-        selected=[selected[0],selected[0]]
-        columns=[names.index(selected[0]+'_0_joint'),names.index(selected[0]+'_1_joint')]
-    else:columns=[names.index(k+'_0_joint') for k in selected]
+    # Resolve the worst digit's two flexion coordinates before spreading
+    # changes across another loaded hand. This also permits distal relief when
+    # the proximal command already sits at its open soft limit.
+    selected=[selected[0],selected[0]]
+    columns=[names.index(selected[0]+'_0_joint'),names.index(selected[0]+'_1_joint')]
     signs=np.array([1. if k.startswith('left') else -1. for k in selected])
     with np.load(a.audit.parent/'support_contact_masks.npz') as z:
         ok=z['unsupported_carry']&~z['actual_support']&z['required_hand_contact']&(z['object_error_m']<.05)
@@ -100,7 +102,7 @@ def main(release_only=False):
     bundle['pickup_probe']=dict(profiles=profiles,search_rounds=1)
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
     evidence=dict(method=__doc__,release_only=release_only,command_joint_names=[names[j] for j in columns],release_onset_s=release_start,preserves_all_commands_before_s=(release_start-.2) if release_only else None,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),selected_chains=selected,chain_ranking_scope='Complete acquisition, carry, placement and release SDK separation',chain_peak_native_depth_m={k:float(v.max()) for k,v in chains.items()},load_transfer_s=transfer,variants=records,body_scene_object_and_clock_unchanged=True,requires_materialization_and_zero_residual_replay=True)
-    evidence.update(first_selected_chain_native_limit_violation_s=first_unsafe,post_acquisition_correction_start_s=correction_start,all_unchanged_motor_entries_preserved_bitwise=True,unchanged_source_trial_baseline_slot=baseline_slot)
+    evidence.update(first_selected_chain_native_limit_violation_s=first_unsafe,post_acquisition_correction_start_s=correction_start,all_unchanged_motor_entries_preserved_bitwise=True,unchanged_source_trial_baseline_slot=baseline_slot,offsets_relative_to_native_clamped_baseline=True)
     (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence),indent=2))
     print('MEASURED_CONTACT_COMMAND_BANK',a.clip,selected,transfer,len(profiles),flush=True)
 
