@@ -52,7 +52,10 @@ Find a swept-clear open preshape outside the prop. Plan wrist translation and
 physical fingers jointly between this preshape and the measured grip. Check
 intermediate configurations, rather than independently accepting two endpoints.
 Try the smaller fixed-orientation space first. If it fails, allow bounded wrist
-rotation about the wrist center, with unchanged start/end grip frames. Express
+rotation about the wrist center, with unchanged start/end grip frames. Derive
+fallback exterior/upward travel bounds from the actual hand extent; a small
+fixed Cartesian box may exclude a route over a rim. Keep the lower bound so
+this does not invent an entry beneath a supported prop. Express
 rotation/translation transport in the independent object's coordinate frame.
 The diagnostic free-root transform used to query an isolated hand is not a
 permission to move the actual robot root.
@@ -95,6 +98,31 @@ Keep root, legs, fingers, independent object and earlier poses unchanged in this
 bounded repair; polish its declared interval and review the actual final frame.
 A delayed or asymmetric return remains an explicit fidelity limitation.
 
+## Offline geometry-projection synthesis
+
+A task-reaching native replay may still have excessive hand penetration. Instead
+of following the object's pose error indiscriminately, an optional diagnostic
+projects the arm targets against measured object/finger geometry. Predict one
+physics step using the reference body velocity, measured finger velocities and
+free-object velocity. Linearize controllable contact distances with calibrated
+body Jacobians. Solve a bounded, pose-retaining arm correction, then requery the
+nonlinear geometry. Preserve root, legs, waist and finger drive commands.
+
+This is an oracle for offline trajectory generation. It is not installed in the
+tracker, cannot directly qualify a pickup, and must not substitute the measured
+object path for its independent reference. The tested diagnostic limits arm
+correction to .18 rad, residual rate to 2 rad/s, and only acts for an object within
+5 cm of its reference; it never chases a dropped object. Its linear solve can be
+infeasible, and its geometry is only a prediction of the next native step. Keep
+solver failures and both input/output depths visible. Existing simulator physics
+and final mechanical limits are unchanged.
+
+Record all body targets and motor commands. If useful, materialize the body
+sequence with a downsampling-error report, synchronized comparisons and nominal
+checks. Independently repeat the fixed motion with the oracle removed before
+any promotion. Failure of the fixed replay invalidates the witness even if the
+feedback rollout itself looked successful.
+
 ## Independent qualification and training
 
 Render every persisted parent/candidate with identical cameras and source-time
@@ -135,6 +163,9 @@ must not bypass the six-motion physical pickup prerequisite.
 - `restore_loaded_grasp`: exact target restoration to expose reach obstructions.
 - `fit_supported_grasp` and local/window polishers: body/support/contact fitting.
 - `restore_reviewed_neutral_return`: explicitly source-reviewed post-release prior.
+- `prepare_collision_feedback_synthesis` / `pickup_collision_feedback`: unqualified
+  predictive geometry-projection trial; `materialize_synthesized_body` freezes
+  body commands before an independent no-feedback replay.
 - `prepare_worker_review` and `tracker_render`: immutable paired comparison exports.
 - `tracker_pickup_probe`, native audit modules and `pickup_training_gate`: distinct
   physical measurement, independent screening and fail-closed training admission.
