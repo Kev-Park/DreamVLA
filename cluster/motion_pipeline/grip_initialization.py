@@ -115,9 +115,17 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
         def constraints(v):
             q=pose.copy();q[cols]=v;model.pose(q,obj,names,collisions=False);rows=[]
             for side in digits:
+                observed=[]
                 for digit in ['thumb','index','middle','palm']:
                     gap=model.gaps(model.hands[side][digit])['gap_m'];rows.append(gap-.00015)
-                    if digit in digits[side]:rows.append(.003-gap)
+                    if digit in digits[side]:observed.append(gap)
+                # Two hands can retain an opposed grip using a subset of
+                # their measured pads. Requiring every incidental load contact
+                # to stay near a rail can trap another finger in that rail.
+                # This is proposal topology only; native forces/retention and
+                # full-motion qualification remain independent requirements.
+                if len(digits)==2:rows.append(.003-min(observed))
+                else:rows.extend(.003-gap for gap in observed)
             rows.extend(mj.mj_geomDistance(model.m,model.d,a,b,.1,None)-.0001 for a,b in pairs)
             if preserve_native_commands:
                 for b,p,B in wrists.values():
@@ -141,11 +149,11 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
         hand_gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
         self_gap=min([1.]+[float(mj.mj_geomDistance(model.m,model.d,a,b,.1,None)) for a,b in self_pairs])
         clear=bool(np.isfinite(value).all() and np.isfinite(minimum) and min(g for v in hand_gaps.values() for g in v.values())>=.00005
-                   and all(hand_gaps[s][d]<=.003 for s in digits for d in digits[s]) and self_gap>=.00005)
+                   and all((min(hand_gaps[s][d] for d in digits[s]) if len(digits)==2 else max(hand_gaps[s][d] for d in digits[s]))<=.003 for s in digits) and self_gap>=.00005)
         if preserve_native_commands:
             clear=clear and all(np.linalg.norm(model.d.xpos[b]-p)<=translation_limit+1.e-8 and np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec())<=rotation_limit+1.e-8 for b,p,B in wrists.values())
         projection.append(dict(iterations=result.nit,converged=bool(result.success),feasibility_restoration=restoration,minimum_optimization_constraint_m=minimum/100,new_self_pairs=len(self_pairs)-before,
-            exact_geometry_screen=dict(minimum_object_gap_m=min(g for v in hand_gaps.values() for g in v.values()),minimum_self_gap_m=self_gap,required_contact_maximum_gap_m=max(hand_gaps[s][d] for s in digits for d in digits[s]),passed=clear),
+            exact_geometry_screen=dict(minimum_object_gap_m=min(g for v in hand_gaps.values() for g in v.values()),minimum_self_gap_m=self_gap,required_contact_maximum_gap_m=max((min(hand_gaps[s][d] for d in digits[s]) if len(digits)==2 else max(hand_gaps[s][d] for d in digits[s])) for s in digits),contact_rule='At least one attributed pad on each opposed hand; all attributed pads for a single hand',passed=clear),
             optimization_clearance_target_m=.00015,positive_clearance_acceptance_m=.00005,native_qualification_inherited=False,
             identity_wrist_limits=dict(translation_m=translation_limit,rotation_rad=rotation_limit) if preserve_native_commands else None))
         if diagnostic_output is not None:
@@ -161,6 +169,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
     model.pose(out,obj,names);gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
     wrist_changes={s:dict(translation_m=float(np.linalg.norm(model.d.xpos[b]-p)),rotation_rad=float(np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec()))) for s,(b,p,B) in wrists.items()}
     return out,command,dict(evaluations=evaluations,maximum_joint_change_rad=float(abs(value-prior).max()),object_digit_gaps_m=gaps,clearance_projection=projection,
+        retained_attributed_contact_digits={s:[d for d in digits[s] if gaps[s][d]<=.003] for s in digits},source_attributed_contact_digits=digits,
         source_preload_preserved=not preserve_native_commands,absolute_native_motor_commands_preserved=preserve_native_commands,object_relative_wrist_frames_preserved=all(v['translation_m']<1.e-9 and v['rotation_rad']<1.e-9 for v in wrist_changes.values()),wrist_changes=wrist_changes,
         identity_transfer_wrist_limits=dict(translation_m=translation_limit,rotation_rad=rotation_limit) if preserve_native_commands else None,
         physical_target_scope='Clear nominal physical pose; loaded native fingers may deflect under contact and must be audited independently',qualified=False)
@@ -228,7 +237,7 @@ def main():
         identity=bool(np.allclose(scale,1.,atol=1.e-6,rtol=0.))
         pose,command,patch_refit=refit_contact_patches(m,pose,O[0],names,guides,digits,data['finger_target']-q[36:],preserve_native_commands=identity,absolute_native_command=data['finger_target'],diagnostic_output=a.output);patch_refit['source_guides']=guides;patch_refit['guide_audit']=guide_audit
         state=a.output/(name+'.npz');np.savez(state,qpos=pose[None],object_pose_wxyz=O[:1],finger_target=command,joint_names=np.array(names))
-        doc=dict(schema='geometric_grip_initialization_v1',clip=name,qualified=False,state_file=str(state.resolve()),state_sha256=digest(state),required_contact_digits=digits,
+        doc=dict(schema='geometric_grip_initialization_v1',clip=name,qualified=False,state_file=str(state.resolve()),state_sha256=digest(state),required_contact_digits=patch_refit['retained_attributed_contact_digits'],source_attributed_contact_digits=digits,
             source_native_report=str(report_file.resolve()),source_native_report_sha256=digest(report_file),source_native_state=str(file.resolve()),source_native_state_sha256=digest(file),source_frame=int(i),source_time_s=float(data['time'][i]),
             selection_score=score,source_retention_fraction=case['retained_fraction'],geometry_scale_transfer=dict(object_axis_size_ratio=scale.tolist(),hand_displacement_world_m={s:v.tolist() for s,v in deltas.items()},arm_ik=ik,fingers_preserved=patch_refit is None,contact_patch_refit=patch_refit),scope='Observed unsupported pose only, not an equilibrium/retention certificate. Object-geometry-center and contact-size transfer; new body fitting and ordinary full-motion native qualification required.')
         out=a.output/(name+'.json');out.write_text(json.dumps(doc,indent=2));read(out,names,name);results.append(doc)
