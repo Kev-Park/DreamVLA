@@ -21,6 +21,13 @@ def cost(case):
     # missing telemetry must still fail the independent qualification gate.
     contact_cost=(20.*max(0.,case.get('maximum_native_hand_object_penetration_m',0.)-.003)
                   +40.*max(0.,case.get('maximum_native_nonhand_object_penetration_m',0.)-.001))
+    carry=case.get('unsupported_carry_task_metrics')
+    if carry:
+        return ((carry['carry_mean_object_error_m'] if carry['carry_mean_object_error_m'] is not None else case['final_object_error_m'])
+                +.5*case['final_object_error_m']+.5*max(0.,.9-ratio)
+                +.3*max(0.,.9-carry['carry_near_reference_fraction'])+.1*max(0.,.8-carry['carry_contact_fraction'])
+                +.3*max(0.,.9-carry['actual_unsupported_fraction_during_reference_carry'])
+                +.1*(not carry['endpoint_mechanism_satisfied'])+.1*(not carry['endpoint_stable'])+contact_cost)
     return (error+.5*case['final_object_error_m']+.5*max(0.,.9-ratio)
             +.3*max(0.,.9-case['close_to_reference_during_lift_fraction'])
             +.1*max(0.,.8-case['both_required_hands_contact_fraction_during_lift'])+contact_cost)

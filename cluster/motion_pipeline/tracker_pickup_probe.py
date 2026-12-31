@@ -69,6 +69,7 @@ try:
  r['native_object_mass_kg']=native_mass.tolist();r['expected_object_mass_kg']=expected_mass.tolist();save()
  np.testing.assert_allclose(native_mass,expected_mass,atol=1e-5,rtol=1e-5)
  groups=[np.flatnonzero(assignment==i) for i in range(6)];assert all(len(g)==count for g in groups)
+ support_geometries={};support_cache={}
  preload_bias=None
  if settings.get('diagnostic_preload_hypotheses'):
   bank=Path(settings['diagnostic_preload_hypotheses']);bank_report=json.loads((bank/'report.json').read_text());assert bank_report['complete']
@@ -320,6 +321,21 @@ try:
    # native support/contact evidence and the video comparison are still required.
    row['numeric_pickup_screen_only']=bool(row['reference_lift_m']>.01 and row['maximum_object_lift_m']>=.8*row['reference_lift_m'] and
      row['close_to_reference_during_lift_fraction']>=.8 and row['both_required_hands_contact_fraction_during_lift']>=.8)
+   # Height remains high after table placement. Do not count the subsequent
+   # supported release as missing two-hand carry contact. This postprocessing
+   # changes no simulator state, native controls or qualification thresholds.
+   from pickup_task_screen import SupportGeometry,task_metrics
+   if c['clip'] not in support_geometries:
+    from reference_diagnostics import RegisteredModel
+    model=RegisteredModel(Path(doc['reference_dir']),c);_,Q,O,model_names=model.load()
+    support_geometries[c['clip']]=SupportGeometry(model,Q,O,model_names)
+   key=(c['clip'],len(data['time']),profile['playback_rate'])
+   if key not in support_cache:support_cache[key]=(data['reference_object'].copy(),support_geometries[c['clip']].mask(data['reference_object']))
+   expected_path,supported=support_cache[key];np.testing.assert_array_equal(expected_path,data['reference_object'])
+   row['unsupported_carry_task_metrics'],task_pass=task_metrics(data,c,parts,supported)
+   row['legacy_height_only_numeric_pickup_screen']=row['numeric_pickup_screen_only']
+   row['numeric_pickup_screen_only']=task_pass
+   row['numeric_pickup_screen_scope']='v2: unsupported reference carry, required-hand contact, native unsupported load, near reference, stable supported/held endpoint; no collision or visual qualification'
    r['cases'].append(row);save();print('PICKUP_CASE',json.dumps(row),flush=True)
  if body_feedback is not None and hasattr(body_feedback,'statistics'):r['diagnostic_body_feedback']['projection_statistics']=body_feedback.statistics
  if finger_feedback is not None:r['diagnostic_finger_feedback']['statistics']=finger_feedback.statistics
