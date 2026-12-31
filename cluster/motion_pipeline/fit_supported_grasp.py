@@ -53,6 +53,24 @@ def main():
         physical_restoration=dict(target_sha256=spec['sha256'],maximum_finger_change_rad=float(abs(physical-Q[:,36:]).max()),native_qualification_inherited=False)
         Q[:,36:]=physical
     model=RegisteredModel(refs,c);a.output.mkdir(parents=True,exist_ok=False);states=a.output/'states';outrefs=a.output/'references';states.mkdir();outrefs.mkdir()
+    endpoint_alignment=None
+    if c.get('grasp_motion_targets'):
+        spec=c['grasp_motion_targets'];metadata=json.loads(Path(spec['metadata']).read_text())
+        with np.load(spec['path']) as z:targets={k:z[k].copy() for k in z.files}
+        release=c['contact_release_evidence'];endpoints={s:[] for s in c['active_hands']}
+        for i in [0,len(Q)-1]:
+            model.pose(Q[i],O[i],names,collisions=False)
+            for side in endpoints:
+                body=model.m.body(side+'_wrist_yaw_link').id
+                endpoints[side].append((model.R@model.d.xpos[body]+model.t,model.R@model.d.xmat[body].reshape(3,3)))
+        from .fixed_endpoint_priors import align
+        targets,endpoint_alignment=align(targets,clock,metadata['wrist_arrival_frame'],release['finger_opening_interval_frames'][1],release['neutral_return_frame'],endpoints)
+        target_file=a.output/'endpoint_aligned_targets.npz';np.savez(target_file,**targets)
+        endpoint_alignment.update(parent_targets_sha256=spec['sha256'],fixed_endpoint_source_state_sha256=digest(a.worker/'states'/(name+'_candidate.npz')))
+        metadata['fixed_endpoint_prior_alignment']=endpoint_alignment
+        meta_file=a.output/'endpoint_aligned_targets.json';meta_file.write_text(json.dumps(metadata,indent=2))
+        c['grasp_motion_targets']=dict(path=str(target_file.resolve()),sha256=digest(target_file),metadata=str(meta_file.resolve()))
+        c['fixed_endpoint_prior_alignment']=endpoint_alignment;model=RegisteredModel(refs,c)
     problem=SupportedCarryProblem(model,Q,O,names,1,None,a.output,Q.copy())
     if a.resume_state:
         with np.load(a.resume_state) as z:
@@ -74,7 +92,7 @@ def main():
     for label,V in [('parent',Q),('candidate',result)]:
         metrics[label]=audit(model,clock,V,O,names,True);file=states/(name+'_'+label+'.npz');np.savez(file,time=clock,qpos=V,object_pose_wxyz=O,joint_names=np.array(names));cases.append(dict(clip=name,label=label,motion=int(name[-2:]),data=file.name,data_sha256=digest(file),kinematic_calibration=c['kinematic_calibration'],termination=['Supported grasp fit only; not physical pickup']))
     new=copy.deepcopy(manifest);evidence=dict(method=__doc__,source_worker_report=str((a.worker/'report.json').resolve()),source_worker_report_sha256=digest(a.worker/'report.json'),arm_only_maximum_wrist_error_m=reach,arm_only_maximum_collision_depth_m=obstruction,initial_root_bitwise_fixed=True,scene_object_clock_and_physical_fingers_fixed=True,maximum_root_trajectory_change_m=float(np.linalg.norm(result[:,:3]-Q[:,:3],axis=1).max()),release_hand_body_contacts_deferred_to_hand_editable_windows=True,endpoint_seed=seed_report,training_gate_passed=False)
-    evidence.update(supported_ending_extension=extension,physical_target_restoration=physical_restoration,current_grasp_targets_sha256=c.get('grasp_motion_targets',{}).get('sha256'))
+    evidence.update(supported_ending_extension=extension,physical_target_restoration=physical_restoration,current_grasp_targets_sha256=c.get('grasp_motion_targets',{}).get('sha256'),fixed_endpoint_prior_alignment=endpoint_alignment)
     for v in new['clips']:
         target=outrefs/v['reference']
         if v['clip']!=name:target.symlink_to((refs/v['reference']).resolve());continue
