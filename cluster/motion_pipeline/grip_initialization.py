@@ -24,3 +24,64 @@ def read(path, names, clip):
     case=dict(data=str(file),data_sha256=digest(file),source_kind='unqualified_geometric_initialization',
               qualified=False,required_contact_digits=doc['required_contact_digits'])
     return doc,case,q[0],obj[0],q[0,36:].copy(),command
+
+
+def main():
+    """Extract one attributed unsupported native pose as a NEW hypothesis."""
+    import argparse
+    from scipy.spatial.transform import Rotation
+    from .reference_diagnostics import RegisteredModel,object_frame_bounds
+    p=argparse.ArgumentParser(description=__doc__)
+    for key in ['native-search','references','output']:p.add_argument('--'+key,type=Path,required=True)
+    p.add_argument('--case-data',required=True);p.add_argument('--clip',required=True)
+    p.add_argument('--target-clips',nargs='+',required=True);a=p.parse_args()
+    report_file=a.native_search/'report.json';r=json.loads(report_file.read_text())
+    assert r['complete'] and r['search_complete'] and r['protocol']=='hold'
+    assert not r.get('prescribed_body_constraint_diagnostic')
+    assert r['articulation_kinematics_flushed_before_step']
+    cases=r['cases']+r.get('archived_hypotheses',[])
+    rows=[v for v in cases if v['clip']==a.clip and v['data']==a.case_data];assert rows
+    case=rows[0];file=a.native_search/case['data'];assert digest(file)==case['data_sha256']
+    assets=Path(r['assets_path']);assert digest(assets)==r['assets_sha256']
+    src_refs=Path(json.loads(assets.read_text())['reference_dir'])
+    source=next(c for c in json.loads((src_refs/'manifest.json').read_text())['clips'] if c['clip']==a.clip)
+    model=RegisteredModel(src_refs,source)
+    with np.load(file,allow_pickle=False) as z:data={k:z[k].copy() for k in z.files}
+    names=data['joint_names'].tolist();parts=r['object_contact_filter_bodies']
+    force=np.linalg.norm(data['object_hand_contact_force'],axis=-1);options=[]
+    for i in np.flatnonzero(data['time']>=.5):
+        drop=max(0.,float(data['expected_object_pose_wxyz'][i,2]-data['object_pose_wxyz'][i,2]))
+        if drop>=.1 or r['initial_fixture_floor_clearance_m'][a.clip]-drop<=.15:continue
+        model.pose(data['qpos'][i],data['object_pose_wxyz'][i],names)
+        hits=model.collisions();hand=lambda b:'_hand_' in b or b.endswith('_wrist_yaw_link')
+        if max([0.]+[h['depth_m'] for h in hits if h['category']=='object_robot' and any(hand(b) for b in h['bodies'])])>.003:continue
+        if max([0.]+[h['depth_m'] for h in hits if h['category']=='robot_robot' and all(hand(b) for b in h['bodies'])])>.001:continue
+        digits={}
+        for side in source['active_hands']:
+            digits[side]=[]
+            for digit in ['thumb','index','middle','palm']:
+                ids=[j for j,n in enumerate(parts) if (n==side+'_wrist_yaw_link' if digit=='palm' else n.startswith(side+'_hand_'+digit+'_'))]
+                if ids and force[i,ids].sum()>.1 and model.gaps(model.hands[side][digit])['gap_m']<=.003:digits[side].append(digit)
+        if not all(digits.values()):continue
+        v=data['object_velocity'][i];score=float(np.linalg.norm(v[:3])+.05*np.linalg.norm(v[3:]))
+        options.append((score,i,digits))
+    if not options:raise ValueError('No attributed unsupported two-hand near-contact state within existing geometry limits; no hypothesis exported')
+    score,i,digits=min(options,key=lambda v:v[0]);q=data['qpos'][i];obj=data['object_pose_wxyz'][i]
+    model.pose(q,obj,names,collisions=False);Rs=Rotation.from_quat(obj[[4,5,6,3]])
+    source_anchor=obj[:3]+Rs.apply(object_frame_bounds(model,obj).mean(0))
+    manifest=json.loads((a.references/'manifest.json').read_text());a.output.mkdir(parents=True,exist_ok=False);results=[]
+    for name in a.target_clips:
+        target=next(c for c in manifest['clips'] if c['clip']==name);m=RegisteredModel(a.references,target)
+        _,Q,O,target_names=m.load();assert target_names==names;m.pose(Q[0],O[0],names,collisions=False)
+        Rt=Rotation.from_quat(O[0,[4,5,6,3]]);C=Rt*Rs.inv();anchor=O[0,:3]+Rt.apply(object_frame_bounds(m,O[0]).mean(0))
+        pose=q.copy();pose[:3]=anchor+C.apply(q[:3]-source_anchor);pose[3:7]=(C*Rotation.from_quat(q[[4,5,6,3]])).as_quat()[[3,0,1,2]]
+        state=a.output/(name+'.npz');np.savez(state,qpos=pose[None],object_pose_wxyz=O[:1],finger_target=data['finger_target'],joint_names=np.array(names))
+        doc=dict(schema='geometric_grip_initialization_v1',clip=name,qualified=False,state_file=str(state.resolve()),state_sha256=digest(state),required_contact_digits=digits,
+            source_native_report=str(report_file.resolve()),source_native_report_sha256=digest(report_file),source_native_state=str(file.resolve()),source_native_state_sha256=digest(file),source_frame=int(i),source_time_s=float(data['time'][i]),
+            selection_score=score,source_retention_fraction=case['retained_fraction'],scope='Observed unsupported pose only, not an equilibrium/retention certificate. Object-geometry-center transfer; new body fitting and ordinary full-motion native qualification required.')
+        out=a.output/(name+'.json');out.write_text(json.dumps(doc,indent=2));read(out,names,name);results.append(doc)
+    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,source_pass_inherited=False,proposals=results),indent=2))
+    print('OBSERVED_GRIP_INITIALIZATIONS',data['time'][i],score,digits,flush=True)
+
+
+if __name__=='__main__':main()
