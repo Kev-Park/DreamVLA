@@ -49,7 +49,7 @@ def fit(model,q,obj,names,side):
     fingers=np.array(['_hand_' in names[j] for j in selected]);bounds[fingers]=planning_bounds(model,[names[j] for j in selected if '_hand_' in names[j]])
     bounds[:,0]=np.maximum(bounds[:,0],prior-np.where(fingers,.9,.65));bounds[:,1]=np.minimum(bounds[:,1],prior+np.where(fingers,.9,.65))
     thumb=[g for g in model.hands[side]['thumb'] if model.m.body(model.m.geom_bodyid[g]).name==side+'_hand_thumb_2_link']
-    index=[g for g in model.hands[side]['index'] if model.m.body(model.m.geom_bodyid[g]).name==side+'_hand_index_1_link']
+    index_geoms=[g for g in model.hands[side]['index'] if model.m.body(model.m.geom_bodyid[g]).name==side+'_hand_index_1_link']
     owned={model.m.body(model.m.geom_bodyid[g]).name for groups in model.hands[side].values() for g in groups}
     finger_geoms=[g for group in model.hands[side].values() for g in group]
     post_pairs=[(g,h) for g in finger_geoms for h in posts if mj.mj_geomDistance(model.m,model.d,g,h,.07,None)<.06] if load_face_revision else []
@@ -60,7 +60,7 @@ def fit(model,q,obj,names,side):
         return float(gap),points,n/max(np.linalg.norm(n),1e-9)
     def sample(v):
         probe=q.copy();probe[cols]=v;model.pose(probe,obj,names)
-        mg,mp,mn=contact(middle);tg,g,tp,tn=min([(contact(g)[0],g,*contact(g)[1:]) for g in thumb],key=lambda z:z[0]);ig,iggeom,ip,inn=min([(contact(h)[0],h,*contact(h)[1:]) for h in index],key=lambda z:z[0])
+        mg,mp,mn=contact(middle);tg,g,tp,tn=min([(contact(g)[0],g,*contact(g)[1:]) for g in thumb],key=lambda z:z[0]);ig,iggeom,ip,inn=min([(contact(h)[0],h,*contact(h)[1:]) for h in index_geoms],key=lambda z:z[0])
         hits=[h for h in model.collisions() if any(b in owned for b in h['bodies'])]
         depth=max([0.]+[h['depth_m'] for h in hits if h['category']=='object_robot']);selfdepth=max([0.]+[h['depth_m'] for h in hits if h['category']=='robot_robot' and all(b in owned for b in h['bodies'])])
         p=model.R@model.d.xpos[body]+model.t;r=Rotation.from_matrix(B.T@model.R@model.d.xmat[body].reshape(3,3)).as_rotvec()
