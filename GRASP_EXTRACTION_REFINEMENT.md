@@ -673,10 +673,13 @@ Different object geometries still require a new wrist/shape proposal and native
 validation. No retention certificate is inherited even for identical geometry,
 because the physical initialization or acquisition route has changed.
 
-Use a local finger-pose trust region initially, then the unchanged native finger
-joint range if the close projection fails. Wrist/arm limits stay separately
-bounded. A new grasp may need substantial digit reshaping; a small arbitrary
-finger-angle box must not be mistaken for the embodiment's real joint limits.
+For same-object transfers, strongly retain the measured finger shape and use
+a 0.05-radian local finger trust region through the 2 mm and 5 mm wrist trials.
+Only after both fail, allow the unchanged native finger range with a wider
+wrist proposal. Wrist/arm limits stay separately bounded. These are optimizer
+trust regions, not the embodiment's real joint limits. Millimeter-scale wrist
+adjustments should not be traded for nearly a radian of loaded-digit unfolding
+merely because their prior weights use incomparable physical units.
 Infer and validate new motor preload separately for any changed physical pose.
 When inferring that preload, include both the clear physical-pose command and
 the attributed donor absolute command as explicit search initializations.

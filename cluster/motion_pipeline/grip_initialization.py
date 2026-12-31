@@ -73,7 +73,9 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             offset=0. if preserve_native_commands else bias[j-29]
             lo[k]=max(lo[k],commands[j-29,0]-offset);hi[k]=min(hi[k],commands[j-29,1]-offset)
             physical_finger_bounds[k]=(max(model.m.jnt_range[joints[k],0],commands[j-29,0]-offset),min(model.m.jnt_range[joints[k],1],commands[j-29,1]-offset))
-    assert (hi>lo).all();O=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix();retention=np.array([.15 if '_hand_' in names[j] else .4 for j in selected])
+            if preserve_native_commands:
+                lo[k]=max(lo[k],prior[k]-.05);hi[k]=min(hi[k],prior[k]+.05)
+    assert (hi>lo).all();O=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix();retention=np.array([(20. if preserve_native_commands else .15) if '_hand_' in names[j] else .4 for j in selected])
     model.pose(pose,obj,names,collisions=False)
     wrists={s:(model.m.body(s+'_wrist_yaw_link').id,model.d.xpos[model.m.body(s+'_wrist_yaw_link').id].copy(),model.d.xmat[model.m.body(s+'_wrist_yaw_link').id].reshape(3,3).copy()) for s in digits}
     def residual(v):
@@ -126,7 +128,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             if hit.dist<.001 and all(int(model.m.geom_bodyid[g]) in hand_bodies for g in [hit.geom1,hit.geom2]):self_pairs.add((int(hit.geom1),int(hit.geom2)))
     for outer in range(first_outer,6 if preserve_native_commands else 4):
         translation_limit,rotation_limit=(.002,.01) if outer<2 else (.005,.05) if outer<4 else (.02,.25)
-        if preserve_native_commands and outer>=2:
+        if preserve_native_commands and outer>=4:
             for k,(lower,upper) in physical_finger_bounds.items():lo[k],hi[k]=lower,upper
         if preserve_native_commands and outer in (2,4) and not (projection_checkpoint is not None and outer==first_outer):value=soft_seed.copy()
         discover(value);pairs=sorted(self_pairs)
@@ -172,7 +174,9 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             optimization_clearance_target_m=.00015,positive_clearance_acceptance_m=.00005,native_qualification_inherited=False,
             identity_wrist_limits=dict(translation_m=translation_limit,rotation_rad=rotation_limit) if preserve_native_commands else None))
         if resume_evidence:projection[-1]['initialization_checkpoint']=resume_evidence
-        projection[-1]['physical_finger_full_native_range']=bool(preserve_native_commands and outer>=2)
+        projection[-1]['physical_finger_full_native_range']=bool(preserve_native_commands and outer>=4)
+        projection[-1]['physical_finger_local_bound_rad']=None if preserve_native_commands and outer>=4 else .05 if preserve_native_commands else .25
+        projection[-1]['physical_finger_prior_weight']=20. if preserve_native_commands else .15
         if diagnostic_output is not None:
             checkpoint=pose.copy();checkpoint[cols]=value
             np.savez(diagnostic_output/'projection_checkpoint.npz',qpos=checkpoint[None],source_qpos=pose[None],object_pose_wxyz=np.asarray(obj)[None],joint_names=np.array(names),finger_target=native_command,selected_columns=cols,low=lo,high=hi)
