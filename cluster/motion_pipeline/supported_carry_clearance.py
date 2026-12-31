@@ -104,10 +104,23 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
 
     def restore_supported_targets(self,Q):
         """Make endpoint support/reach feasible before local clearance windows."""
+        # Propagate the same rate constraints backward before causal IK. A
+        # greedy supported pose can otherwise leave no admissible next pose
+        # when the root's per-frame displacement bounds narrow later on.
+        low=self.low.copy();high=self.high.copy();step=self.velocity_limit/30
+        for i in range(len(Q)-2,self.edit_first_frame-1,-1):
+            low[i]=np.maximum(low[i],low[i+1]-step)
+            high[i]=np.minimum(high[i],high[i+1]+step)
+        if not (low<=high).all():
+            i,j=np.argwhere(low>high)[0]
+            raise ValueError(f'Original support/rate bounds are infeasible at frame {i}, coordinate {self.indices[j]}')
         maximum_position=maximum_angle=0.
         for i in range(self.edit_first_frame,len(Q)):
             targets={**self.anchor,**self.source_wrists(i,0.)};prior=Q[i,self.indices].copy()
-            lo=np.maximum(self.low[i],Q[i-1,self.indices]-self.velocity_limit/30);hi=np.minimum(self.high[i],Q[i-1,self.indices]+self.velocity_limit/30);assert (lo<hi).all()
+            lo=np.maximum(low[i],Q[i-1,self.indices]-step);hi=np.minimum(high[i],Q[i-1,self.indices]+step)
+            if not (lo<hi).all():
+                j=int(np.flatnonzero(lo>=hi)[0])
+                raise ValueError(f'No positive-width supported IK interval at frame {i}, coordinate {self.indices[j]}: {lo[j]}..{hi[j]}')
             def value(v,jac=False):
                 self.pose(v,i);out=[]
                 for b,(p,B) in targets.items():
