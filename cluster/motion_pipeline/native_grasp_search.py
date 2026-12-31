@@ -119,6 +119,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
           'No arm/wrist geometry search in this control-space experiment.'])
     if robust:
         report['grasp_robustness_screen']=dict(method='Prescribed small six-dimensional wrist/body disturbance; freely simulated object must follow. Native gravity, finger gains and object properties unchanged. Isolated hypothesis screen, not a complete pickup.',translation_amplitude_m=[.015,.01,.01],rotation_amplitude_degrees=[8.,6.,8.],frequencies_hz=[.5,1.,1.5],shake_seconds=2.,settle_seconds=.5)
+    if acquisition_spec:
+        report.update(search_algorithm='Eight checksum-bound fixed native acquisition command trajectories; no learned controller or adaptive search',search_variables=['Prepared physical initialization, body/root trajectory and native finger motor-reference bank'],search_limitations=['Isolated body-prescribed acquisition and retention only; complete source-semantic task pickup and free-body policy execution remain unvalidated.'])
     def save():
         temporary=output/'report.json.tmp';temporary.write_text(json.dumps(report,indent=2,allow_nan=False));temporary.replace(output/'report.json')
     if planner:
