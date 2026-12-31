@@ -5,7 +5,7 @@ preserving the tested fingers and every pose outside its declared interval.
 This diagnostic is not promoted: its exact geometry identifies whether the
 supported-body layer is needed after documented arm-only attempts.
 """
-import argparse,copy,json
+import argparse,copy,json,subprocess
 from pathlib import Path
 import numpy as np
 import mujoco as mj
@@ -103,5 +103,5 @@ evidence['complete_dense_trajectory_restored']=a.complete_trajectory
 new=copy.deepcopy(manifest);new['clips'][0].update(reference_sha256=digest(outrefs/c['reference']),rigid_grasp_restoration=evidence)
 new['clips'][0]['grasp_posture_lock']['object_relative_wrist']=relative
 if finger_revision:new['clips'][0]['grasp_posture_lock']['tolerance_rad']=0.
-(outrefs/'manifest.json').write_text(json.dumps(new,indent=2));report=dict(complete=True,accepted=False,executable=False,training_gate_passed=False,method=__doc__,calibration=c['kinematic_calibration'],initialization=dict(path=str(file.resolve()),sha256=digest(file)),rigid_grasp_restoration=evidence,optimization_joint_names=[names[j-7] for j in cols],clips=[dict(clip=c['clip'],metrics=metrics)])
+(outrefs/'manifest.json').write_text(json.dumps(new,indent=2));report=dict(complete=True,accepted=False,executable=False,training_gate_passed=False,method=__doc__,comparison_parent='initialization candidate',revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),calibration=c['kinematic_calibration'],initialization=dict(path=str(file.resolve()),sha256=digest(file)),rigid_grasp_restoration=evidence,optimization_joint_names=[names[j-7] for j in cols]+(names[29:] if finger_revision else []),clips=[dict(clip=c['clip'],metrics=metrics)])
 (a.output/'report.json').write_text(json.dumps(report,indent=2));print('RIGID_GRASP_RESTORED',maximum_position,maximum_angle,metrics['candidate']['collision_240hz']['maximum_depth_m'])

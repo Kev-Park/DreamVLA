@@ -117,6 +117,12 @@ def main():
         finger_speed_under_3_rad_s=all(c['maximum_finger_speed_rad_s']<=3 for c in report['clips']))
     report['complete']=True
     for path,data in [(refs/'manifest.json',out),(states/'report.json',sr),(a.output/'report.json',report)]:path.write_text(json.dumps(data,indent=2,allow_nan=False))
+    bundles=[p for p in [a.parent/'bundle.json',a.parent.parent/'bundle.json'] if p.is_file() and Path(json.loads(p.read_text())['reference_dir']).resolve()==(a.parent/'references').resolve()]
+    if bundles:
+        assert len({digest(p) for p in bundles})==1,'Ambiguous parent native assets'
+        bundle=json.loads(bundles[0].read_text());bundle['reference_dir']=str(refs.resolve())
+        bundle['reference_refinement_binding']=dict(source_bundle_sha256=digest(bundles[0]),report_sha256=digest(a.output/'report.json'),physics_unchanged=True,training_gate_passed=False)
+        (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
     print('ASSEMBLED_REFERENCE_REFINEMENTS',report['numeric_gates'])
 
 
