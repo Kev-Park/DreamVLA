@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import osqp
+import mujoco as mj
 
 from .reference_diagnostics import RegisteredModel, digest
 from .supported_carry_clearance import SupportedCarryProblem
@@ -36,6 +37,32 @@ def main():
         state = z['qpos'].copy()
     checkpoint_hash = digest(a.checkpoint)
     assert checkpoint_hash == receipt['state_sha256'], 'Checkpoint changed during read; retry'
+    probe = SupportedCarryProblem(model, parent, objects, names, 1,
+                                  None, a.output.parent, parent.copy())
+    probe.model.pose(state[a.center], objects[a.center], names)
+    contacts = sorted([(float(c.dist), int(c.geom1), int(c.geom2))
+                       for c in probe.d.contact if c.dist < -.001])[:6]
+    gradients = []
+    for depth, ga, gb in contacts:
+        model.pose(state[a.center], objects[a.center], names, collisions=False)
+        gap, analytic = probe.gap_gradient(ga, gb)
+        numeric = np.zeros(probe.k)
+        for j, coordinate in enumerate(probe.indices):
+            values = []
+            for sign in [-1., 1.]:
+                row = state[a.center].copy()
+                row[coordinate] += sign * 1e-6
+                model.pose(row, objects[a.center], names, collisions=False)
+                values.append(mj.mj_geomDistance(model.m, model.d, ga, gb, .35, None))
+            numeric[j] = (values[1]-values[0])/2e-6
+        item = dict(geoms=[model.m.geom(g).name for g in [ga, gb]],
+                    signed_gap_m=gap, contact_depth_m=depth,
+                    maximum_derivative_error=float(abs(analytic-numeric).max()),
+                    cosine=float(analytic@numeric/max(1e-20, np.linalg.norm(analytic)*np.linalg.norm(numeric))),
+                    analytic=analytic.tolist(), numeric=numeric.tolist())
+        gradients.append(item)
+        print('GAP_JACOBIAN', item['geoms'], item['maximum_derivative_error'],
+              item['cosine'], flush=True)
     original = osqp.OSQP
     settings = [
         ('current', {}),
@@ -63,6 +90,7 @@ def main():
     a.output.write_text(json.dumps(dict(
         complete=True, checkpoint_sha256=checkpoint_hash,
         center=a.center, results=results, references_exported=False,
+        gap_derivative_checks=gradients,
         physical_constraints_unchanged=True, training_gate_passed=False), indent=2))
 
 
