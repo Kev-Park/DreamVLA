@@ -1,7 +1,7 @@
 """Bounded, measured-contact proposals for full-motion native hand refinement.
 
-Rank finger chains by their actual SDK contact separation, then test small
-opening drive offsets after grasp acquisition. Preserve body, scene, independent
+Rank finger chains by their actual SDK contact separation, then test bounded
+load targets after grasp acquisition. Preserve body, scene, independent
 object evidence and source timing. These are diagnostic motor-reference data,
 not policy actions or accepted motion; freeze and replay any selected result.
 """
@@ -26,6 +26,16 @@ def bounded_local_offset(base,columns,signs,amount,weight,lower,upper):
     return values
 
 
+def bounded_local_load(base,columns,target,weight,lower,upper):
+    """Change selected effective drives only; retain all untouched overdrive."""
+    result=base.copy();take=weight>0
+    for col in columns:
+        start=np.clip(base[take,col],lower[col],upper[col])
+        want=np.clip(target[take,col],lower[col],upper[col])
+        result[take,col]=start+weight[take]*(want-start)
+    return result
+
+
 def main(release_only=False):
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
@@ -40,7 +50,10 @@ def main(release_only=False):
     assert digest(refs/c['reference'])==c['reference_sha256']==case['reference_sha256']
     with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
     t=data['time'];base=data['finger_joint_positions'];names=data['finger_joint_names'].tolist()
-    with np.load(trace) as z:separation=np.maximum(0.,-z['native_contact_min_separation']);clock=z['time'].copy()
+    with np.load(trace) as z:
+        separation=np.maximum(0.,-z['native_contact_min_separation']);clock=z['time'].copy()
+        physical=np.stack([np.interp(t,clock,z['qpos'][:,36+j]) for j in range(14)],-1)
+        torque=np.stack([np.interp(t,clock,z['finger_torque'][:,j]) for j in range(14)],-1)
     chains={}
     for j,name in enumerate(raw['robot_contact_filter_bodies']):
         if '_hand_' not in name:continue
@@ -74,8 +87,8 @@ def main(release_only=False):
     first_unsafe=float(clock[np.flatnonzero(bad)[0]]) if bad.any() else None
     correction_start=max(transfer,(first_unsafe-.5) if first_unsafe is not None else transfer)
     records=[];profiles=[];bank=a.output/'motor_references';bank.mkdir()
-    recipes=[(0.,'both',0.)]
-    recipes.extend((amount,mode,lead) for lead in ([0.,.2] if release_only else [0.,.4]) for mode in ['both','first','second'] for amount in ([.01,.03,.06,.12,.24] if release_only else [.005,.015,.03,.06,.12]))
+    recipes=[(0. if release_only else None,'both',0.)]
+    recipes.extend((amount,mode,lead) for lead in ([0.,.2] if release_only else [0.,.4]) for mode in ['both','first','second'] for amount in ([.01,.03,.06,.12,.24] if release_only else [0.,.25,.5,.75,1.]))
     release_start=c['contact_release_evidence']['finger_opening_interval_frames'][0]/30 if release_only else None
     assert len(recipes)==31
     # Keep the 32-profile/192-scene layout, including an identical baseline in
@@ -85,24 +98,33 @@ def main(release_only=False):
     assert 0<=baseline_slot<32
     recipes.insert(baseline_slot,recipes[0])
     limits=raw['finger_target_limits_rad'];lower=np.array(limits['lower']);upper=np.array(limits['upper'])
+    gains=raw['finger_gains'];kp=np.array(gains['joint_stiffness']);kd=np.array(gains['joint_damping'])
+    for value in [kp,kd]:np.testing.assert_allclose(value,np.tile(value[0],(len(value),1)))
+    kp,kd=kp[0],kd[0];assert (kp>0).all()
+    velocity_compensation=np.gradient(physical,t,axis=0)*(kd/kp)
     for i,(amount,mode,lead) in enumerate(recipes):
         onset=release_start-lead if release_only else max(transfer,correction_start-lead)
-        weight=smooth((t-onset)/(.18 if release_only else .25))*(1-smooth((t-neutral)/.35))
+        weight=smooth((t-onset)/(.18 if release_only else .5))*(1-smooth((t-neutral)/.35))
         active=[0,1] if mode=='both' else [0 if mode=='first' else 1]
-        values=bounded_local_offset(base,[columns[j] for j in active],signs[active],amount,weight,lower,upper)
+        chosen=[columns[j] for j in active]
+        if release_only:values=bounded_local_offset(base,chosen,signs[active],amount,weight,lower,upper)
+        elif amount is None:values=base.copy()
+        else:values=bounded_local_load(base,chosen,physical+velocity_compensation+amount*torque/kp,weight,lower,upper)
         np.testing.assert_array_equal(values[t<=onset],base[t<=onset])
         untouched=[j for j in range(14) if j not in [columns[k] for k in active]]
         np.testing.assert_array_equal(values[:,untouched],base[:,untouched])
         if i==0:path=(refs/c['reference']).resolve()
         else:
             path=bank/f'variant{i}.npz';np.savez(path,time=t,finger_joint_positions=values,finger_joint_names=np.array(names))
-        spec=dict(path=str(path.resolve()),sha256=digest(path),label=f'open_{amount}_{mode}_lead{lead}')
+        label=(f'open_{amount}' if release_only else 'unchanged' if amount is None else f'load_fraction_{amount}')+f'_{mode}_lead{lead}'
+        spec=dict(path=str(path.resolve()),sha256=digest(path),label=label)
         profile=copy.deepcopy(case['profile']);profile.update(label=spec['label'],parameters=[0.]*8,finger_reference_variants={a.clip:spec},per_clip={v['clip']:(case['profile']['parameters'] if v['clip']==a.clip else [0.]*8) for v in manifest['clips']});profiles.append(profile)
-        records.append(dict(profile=i,opening_offset_rad=amount,chains=[selected[j] for j in active],lead_s=lead,reference=spec))
+        records.append(dict(profile=i,opening_offset_rad=amount if release_only else None,source_torque_fraction=amount if not release_only else None,unchanged_baseline=amount is None if not release_only else amount==0.,chains=[selected[j] for j in active],lead_s=lead,reference=spec))
     bundle['pickup_probe']=dict(profiles=profiles,search_rounds=1)
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
     evidence=dict(method=__doc__,release_only=release_only,command_joint_names=[names[j] for j in columns],release_onset_s=release_start,preserves_all_commands_before_s=(release_start-.2) if release_only else None,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),selected_chains=selected,chain_ranking_scope='Complete acquisition, carry, placement and release SDK separation',chain_peak_native_depth_m={k:float(v.max()) for k,v in chains.items()},load_transfer_s=transfer,variants=records,body_scene_object_and_clock_unchanged=True,requires_materialization_and_zero_residual_replay=True)
     evidence.update(first_selected_chain_native_limit_violation_s=first_unsafe,post_acquisition_correction_start_s=correction_start,all_unchanged_motor_entries_preserved_bitwise=True,unchanged_source_trial_baseline_slot=baseline_slot,offsets_relative_to_native_clamped_baseline=True)
+    if not release_only:evidence.update(proposal='Selected physical finger pose plus measured damping compensation and a fraction of source applied torque/stiffness. Other drives remain original. Applied torque is an estimate; no force-control or inverse-dynamics certificate.',source_stiffness=kp.tolist(),source_damping=kd.tolist(),maximum_original_effective_motor_minus_physical_rad=float(abs(np.clip(base,lower,upper)-physical).max()))
     (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence),indent=2))
     print('MEASURED_CONTACT_COMMAND_BANK',a.clip,selected,transfer,len(profiles),flush=True)
 
