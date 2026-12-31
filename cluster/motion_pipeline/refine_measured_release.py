@@ -112,6 +112,7 @@ def main(problem_type=FixedMotorReleaseProblem):
     outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir();new=copy.deepcopy(manifest)
     evidence=dict(method=problem_type.__doc__ or __doc__,source_candidate_report_sha256=digest(a.candidate/'report.json'),source_raw_report_sha256=digest(a.probe/'report.json'),source_case_sha256=digest(trace),task_audit_sha256=digest(a.audit),tracking_scenario=spec,maximum_measured_release_scenario_displacement_m=scenario_error,independent_object_reference_unchanged=True,first_edit_frame=first_edit,acquisition_prefix_root_and_legs_bitwise_fixed=True,all_finger_commands_fixed=not editable_fingers,arm_deviation_bound_rad=.18,waist_deviation_bound_rad=.04,maximum_joint_change_rad=float(abs(result[:,7:36]-Q[:,7:36]).max()),fresh_native_required=True)
     evidence.update(supported_handoff_input=handoff_evidence,observed_source_maximum_object_error_m=observed_scenario_error,source_failed_future_excluded=bool(handoff_evidence))
+    if hasattr(problem,'withdrawal_proposal'):evidence['contact_normal_withdrawal_proposal']=problem.withdrawal_proposal
     for v in new['clips']:
         dest=outrefs/v['reference']
         if v['clip']!=a.clip:dest.symlink_to((refs/v['reference']).resolve());continue
