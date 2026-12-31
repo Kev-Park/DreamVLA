@@ -69,6 +69,10 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     loaded_seed_pool=bool(planner is not None and planner.pools is not None and any(any(t.get('loaded_contact_hypothesis') for t in pool) for pool in planner.pools))
     if loaded_seed_pool:rounds=13
     if motor_mode:rounds=8
+    proposal_validation=bool(document.get('grasp_proposal_validation_only',False))
+    if proposal_validation:
+        assert loaded_seed_pool and not motor_mode
+        rounds=1
     fixed_hypothesis=bool(document.get('grasp_validate_templates_only',False))
     incumbent_only=bool(document.get('grasp_validate_incumbent_only',False) or fixed_hypothesis)
     if incumbent_only:
@@ -100,6 +104,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         report.update(search_algorithm='Exact synthetic loaded-seed controls first, eight force-direction patterns, then four bounded cross-entropy rounds.',synthetic_loaded_seeds_tested_without_extra_closure=True)
     if motor_mode:
         report.update(search_algorithm='Eight bounded rounds over fourteen offline motor-reference offsets, retaining exact measured-grip body and physical initialization.',search_variables=[n+'_motor_offset' for n in FINGER_NAMES],search_limits_rad=dict(lower=low.tolist(),upper=high.tolist()),offline_motor_reference_search=True,policy_actions_changed=False)
+    if proposal_validation:report.update(search_algorithm='One exact loaded-proposal bank replay; no additional digit controls or adaptive search.',loaded_proposal_validation_only=True)
     report['hold_preload']=dict(duration_s=preload,method='Physical support while fingers acquire the object; support then withdraws. Object is initialized once per trial.')
     save()
     for iteration in range(rounds):
