@@ -36,17 +36,24 @@ def main():
     seconds=max(plan(held_object,names,side,proposal['observed_acquisition_path'])[2]['minimum_duration_s'] for side in c['active_hands'])
     moving=np.flatnonzero(np.linalg.norm(O[:,:3]-np.median(O[:min(15,len(O)),:3],axis=0),axis=1)>.008)
     assert len(moving) and moving[0]>10
-    index=int(moving[0])-1;anchor=float(t[index]);model.pose(Q[index],O[index],names,collisions=False)
-    points=np.concatenate([model.vertices(g) for g in model.object_geoms]);bottom=float(points[:,2].min())
-    support='world floor' if -.001<=bottom<=.003 else None
-    if not support:
-        for g,k in enumerate(model.kinds):
-            if k!='room' or not model.enabled(g):continue
-            try:v=model.vertices(g)
-            except ValueError:continue
-            within=np.all(points[:,:2].max(0)>=v[:,:2].min(0)) and np.all(points[:,:2].min(0)<=v[:,:2].max(0))
-            if within and abs(bottom-v[:,2].max())<=.003:support=model.m.geom(g).name;break
+    motion_frame=int(moving[0]);support=None
+    # The 8-mm motion threshold is not a support threshold. Select the last
+    # actually supported reference pose before motion, rather than freezing
+    # a prop that has already risen a few millimeters off its support.
+    for index in range(motion_frame-1,10,-1):
+        model.pose(Q[index],O[index],names,collisions=False)
+        points=np.concatenate([model.vertices(g) for g in model.object_geoms]);bottom=float(points[:,2].min())
+        support='world floor' if -.001<=bottom<=.003 else None
+        if not support:
+            for g,k in enumerate(model.kinds):
+                if k!='room' or not model.enabled(g):continue
+                try:v=model.vertices(g)
+                except ValueError:continue
+                within=np.all(points[:,:2].max(0)>=v[:,:2].min(0)) and np.all(points[:,:2].min(0)<=v[:,:2].max(0))
+                if within and abs(bottom-v[:,2].max())<=.003:support=model.m.geom(g).name;break
+        if support:break
     assert support,'The proposed dwell is not geometrically supported; do not add a floating pause'
+    anchor=float(t[index])
     hold=np.ceil((seconds+.1)*30)/30;clock,source=warped_clock(t,anchor,hold)
     with np.load(a.references/c['reference']) as z:old={k:z[k].copy() for k in z.files}
     arrays={}
