@@ -24,7 +24,9 @@ def build(model,Q,objects,names,proposal_path,worker):
     indices=np.array(spec['variable_coordinates']);np.testing.assert_array_equal(indices,np.r_[0,1,2,np.arange(7,36)])
     assert spec['after_residual_norm']<.5,'A failed sampled stance is not a useful full-motion initializer'
     assert spec['sampled_body_collision_maximum_m']<=.001,'A known-pairs-only stance cannot initialize the full motion'
-    delta=np.array(spec['initial_root_translation_world_m']);assert abs(delta[:2]).max()<=.12 and delta[2]==0.
+    delta=np.array(spec['initial_root_translation_world_m'])
+    bound=float(spec['bound_per_axis_m']);assert 0.<bound<=.25
+    assert abs(delta[:2]).max()<=bound and delta[2]==0.
     original=Q.copy();model.pose(Q[0],objects[0],names,collisions=False)
     supports={}
     for bodyname,offset in spec['support_displacement_world_m'].items():

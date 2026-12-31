@@ -60,6 +60,7 @@ def main():
     seed=np.r_[np.zeros(shared),state[np.ix_(selected,P.indices)].ravel()]
     lower=np.r_[np.full(shared,-.12),P.low[selected].ravel()]
     upper=np.r_[np.full(shared,.12),P.high[selected].ravel()]
+    lower[:2]=-.25;upper[:2]=.25
     root_basis=model.R.T[:,:2]
 
     def residual(v,jac=False):
@@ -179,7 +180,7 @@ def main():
                   source_worker_report_sha256=digest(a.worker/'report.json'),
                   clip=c['clip'],sample_frames=selected,initial_root_translation_world_m=[*fit.x[:2],0.],
                   support_displacement_world_m={model.m.body(body).name:[*fit.x[2+2*j:4+2*j],0.] for j,body in enumerate(feet)},
-                  bound_per_axis_m=.12,optimizer_status=int(fit.status),evaluations=fit.nfev,
+                  bound_per_axis_m=.25,support_bound_per_axis_m=.12,optimizer_status=int(fit.status),evaluations=fit.nfev,
                   diagnostic_pelvis_envelope_m=.20,
                   basin_attempts=attempts,
                   initialization_proposal_sha256=digest(a.seed_proposal) if a.seed_proposal else None,
