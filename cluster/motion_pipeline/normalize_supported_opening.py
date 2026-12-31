@@ -98,6 +98,9 @@ def main():
         for key in ['native_tracking_clearance','grasp_motion_targets','grasp_posture_lock','materialized_contact_preload']:
             if key in v:v.setdefault('superseded_opening_specs',[]).append(dict(field=key,evidence=v.pop(key)))
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(outrefs.resolve());b.pop('full_pickup_validation',None)
+    for row in cases:
+        paired=refs if row['label']=='parent' else outrefs
+        row.update(reference_dir=str(paired.resolve()),reference_manifest_sha256=digest(paired/'manifest.json'))
     b['pickup_probe']=dict(profiles=[dict(label='supported_opening_zero_repeat'+str(i),parameters=[0.]*8,ramp=False,playback_rate=1.) for i in range(32)])
     (a.output/'bundle.json').write_text(json.dumps(b,indent=2));(states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,policy_evaluated=False),indent=2))
     (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence,clips=[dict(clip=a.clip,metrics=metrics)]),indent=2))

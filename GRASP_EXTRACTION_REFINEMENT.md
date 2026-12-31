@@ -985,6 +985,17 @@ object-relative wrist poses. If held and source opening grips coincide, the
 export must reproduce the source opening unchanged. A later body-clearance
 initializer must use that exported release rather than blend it again.
 
+An acquisition recording can also contain a long closed settling dwell. Its
+literal time reversal delays opening while a source wrist already withdraws.
+For a supported release, synthesize bounded physical opening to the existing
+verified aperture, promptly remove the measured loaded motor offset, and add
+the unchanged native damping/stiffness velocity compensation. Finish opening
+at a safe native rate and hold the aperture through the remaining withdrawal;
+keep the annotated clock and all body/scene/object samples. Preserve inactive
+hands and all acquisition/transport commands. Check the opening sweep and
+continuity, then remeasure the complete free-object task. This is a hypothesis
+about hand motion, never permission to attach or reposition the object.
+
 Native joint-rate bounds alone do not guarantee a gentle correction onset.
 A permitted small joint change over one reference interval can still disturb
 a loaded grasp. If a local repair introduces such a transient, construct a

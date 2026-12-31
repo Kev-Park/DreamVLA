@@ -190,6 +190,7 @@ def main(problem_type=MeasuredTaskProblem):
     evidence=dict(method=problem_type.__doc__ or __doc__,source_case_sha256=digest(trace),source_task_audit_sha256=digest(a.audit),load_bodies=load_bodies,tracking_scenario=spec,root_legs_scene_object_unchanged=True,all_motor_references_unchanged=not editable_fingers,acquisition_prefix_fixed_until_frame=problem.edit_first_frame,maximum_body_joint_change_rad=float(abs(result[:,7:36]-Q[:,7:36]).max()),fresh_native_required=True)
     evidence['input_carry_evidence']=input_evidence
     evidence['first_known_controlled_contact_fault_s']=unsafe_time
+    if prefix_only:evidence.update(last_editable_frame=problem.edit_last_frame,candidate_suffix_bitwise_preserved_from_frame=anchor)
     evidence['measured_contact_prediction_targets']=dict(loaded_hand_object_maximum_deflection_m=.0015,nominal_clearance_m=.00025,final_native_hand_limit_m=.003,independent_qualification_limits_unchanged=True,scope='Allow bounded force-bearing contact in the measured error scenario only. Nominal geometry constraints retain positive clearance; no measured scenario certifies fresh dynamics.')
     for v in new['clips']:
         dst=refsout/v['reference']
@@ -220,6 +221,9 @@ def main(problem_type=MeasuredTaskProblem):
     for label,V in [('parent',Q),('candidate',result)]:
         f=states/(a.clip+'_'+label+'.npz');np.savez(f,time=t,qpos=V,object_pose_wxyz=O,joint_names=np.array(names));metrics[label]=audit(model,t,V,O,names,True);cases.append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=f.name,data_sha256=digest(f),kinematic_calibration=c['kinematic_calibration'],termination=['Measured contact-window hypothesis; native certification pending']))
     (refsout/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(refsout.resolve())
+    for row in cases:
+        paired=refs if row['label']=='parent' else refsout
+        row.update(reference_dir=str(paired.resolve()),reference_manifest_sha256=digest(paired/'manifest.json'))
     if inverse_actuation:b['pickup_probe']=dict(profiles=[dict(label='inverse_drive_zero_repeat'+str(i),parameters=[0.]*8,ramp=False,playback_rate=1.) for i in range(32)])
     (a.output/'bundle.json').write_text(json.dumps(b,indent=2));(states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,policy_evaluated=False),indent=2));(a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence,history=history,clips=[dict(clip=a.clip,metrics=metrics)]),indent=2))
 
