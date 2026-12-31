@@ -654,3 +654,44 @@ step because the telemetry reused the acquisition timing variable; the indices
 were renamed and the jobs relaunched as native_v2. Their failed receipts and
 all parent references remain intact. Four earlier individual witnesses are
 preserved; all-six qualification and new tracker training remain incomplete.
+
+
+## Later contact diagnostics: no new crate qualification
+
+Four zero-residual bottle witnesses remain accepted individually. Crate task
+trials still fail the dense mechanical audit. No all-six bundle or tracker
+training exists. The user approved physical finger poses as the hand reward
+reference, retaining hand/object weights 1/2 and the existing motor observation,
+action and drive law. Commit 3b6322da implements this; two focused tests passed.
+
+The bounded loaded-wrist projection retained the source task in both selected
+crate trials but failed: Clip05 case0 had 18.87mm hand/object and 2.05mm unwanted
+depth; Clip06 case31 had 10.69mm and 0.941mm, respectively. Their actual native
+traces, parent/candidate three-panel videos, contact/release sheets and authored
+visual assessments are local under pickup_loaded_wrist{05,06}_actual_review_20261230.
+
+Isolated tests considered opposed thumb/rim contacts, frictional contact-wrench
+allocation, deeper single-finger hooks, palm support and external side clamps.
+None qualified a full motion. Static force balance and a clear initial pose did
+not reliably predict dynamic retention. Broad palm insertion is obstructed by
+real lattice posts: roughly 26mm slots cannot accommodate the roughly 88mm palm.
+The posts are side-wall lattice elements, not just corner posts. Native finger
+limits, masses, gains, friction and object geometry were preserved.
+
+A diagnostic comparison of production settings against 32/8 solver iterations
+at 5ms and 2ms steps did not rescue the selected exact grip. All repetitions
+lost the object. This does not establish convergence for all motions and does
+not justify changing production physics. ContactSensor net/filtered force
+channels contain normal forces only, not tangential friction; reports now say so.
+
+An isolated wrist-registration defect was corrected: plans must now match wrist
+targets within 100 micrometers and 1 milliradian. A bounded root translation is
+considered only after arm-only fitting fails. Such fixture placements are
+explicitly not grounded full-body references. Precisely registered external
+side clamps still lost both crates, including a 0--2.4mm inward preload bank.
+
+A fixed-root/locked-body diagnostic is now testing whether repeated body-state
+resets prevent normal grasp forces from accumulating. This is a hypothesis,
+not a confirmed cause. It changes only the isolated static fixture and is
+explicitly barred from grip-seed registration and training qualification.
+Production replay and training settings remain unchanged.

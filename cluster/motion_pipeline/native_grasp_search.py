@@ -173,7 +173,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             episode_body=episode_joints[:,:29]
             episode_root=torch.as_tensor(planned[:,:7],device=device,dtype=fixed_root.dtype);episode_root[:,:3]+=env.scene.env_origins
         env.reset();robot.write_root_pose_to_sim(episode_root)
-        if report.get('prescribed_body_constraint_diagnostic'):
+        if report.get('prescribed_body_constraint_diagnostic',{}).get('lock_body_joint_limits'):
             limits=torch.stack([episode_body-1.e-6,episode_body+1.e-6],dim=-1)
             robot.write_joint_position_limit_to_sim(limits,joint_ids=body,warn_limit_violation=False)
             report['prescribed_body_constraint_diagnostic']['joint_limit_halfwidth_rad']=1.e-6
@@ -226,7 +226,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     frames[-1].update(native_link_position=(links[:,:,:3]-env.scene.env_origins[:,None,:]).cpu().numpy(),native_link_quaternion_wxyz=links[:,:,[6,3,4,5]].cpu().numpy())
             if step==int(round(duration/dt)):break
             robot.write_root_pose_to_sim(roots[step] if robust or document.get('grasp_transport_load') else episode_root);robot.write_root_velocity_to_sim(velocities[step] if robust or document.get('grasp_transport_load') else torch.zeros((n,6),device=device))
-            robot.write_joint_state_to_sim(episode_body,torch.zeros_like(episode_body),joint_ids=body)
+            if report.get('prescribed_body_constraint_diagnostic',{}).get('reset_body_every_step',True):
+                robot.write_joint_state_to_sim(episode_body,torch.zeros_like(episode_body),joint_ids=body)
             robot.set_joint_position_target(episode_body,joint_ids=body);robot.set_joint_position_target(targets,joint_ids=fingers)
             env.scene.write_data_to_sim()
             env.sim.physics_sim_view.update_articulations_kinematic()
