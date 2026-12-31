@@ -21,15 +21,37 @@ def main():
     b=json.loads(a.assets.read_text());refs=Path(b['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());c=next(c for c in manifest['clips'] if c['clip']==name)
     model=RegisteredModel(refs,c);clock,parent,O,names=model.load()
     with np.load(a.worker/'states'/(name+'_candidate.npz')) as z:
-        np.testing.assert_array_equal(clock,z['time']);np.testing.assert_array_equal(O,z['object_pose_wxyz']);Q=z['qpos'].copy()
+        old_clock=z['time'].copy();old_object=z['object_pose_wxyz'].copy();Q=z['qpos'].copy()
+    old_frames=len(Q);extension=None
+    assert len(clock)>=old_frames
+    np.testing.assert_array_equal(clock[:old_frames],old_clock);np.testing.assert_array_equal(O[:old_frames],old_object)
+    if len(clock)>old_frames:
+        extra=len(clock)-old_frames;annotation=c['supported_release_tail_extension']
+        assert annotation['original_frames']==old_frames and annotation['extra_frames']==extra
+        assert extra<=60
+        np.testing.assert_array_equal(O[old_frames:],np.repeat(old_object[-1:],extra,axis=0))
+        Q=np.concatenate([Q,np.repeat(Q[-1:],extra,axis=0)])
+        extension=dict(extra_frames=extra,source_worker_frames=old_frames,stationary_supported_ending_only=True)
     reach=prior.get('rigid_grasp_restoration',{}).get('maximum_wrist_position_error_m',0.)
     obstruction=prior['clips'][0]['metrics']['candidate']['collision_240hz']['maximum_depth_m']
     assert reach>.0005 or obstruction>.001,'A body escalation needs an attributed preceding failure'
-    # Preserve physical target metadata from the already restored worker.
+    # Current attributed targets can revise a supported ending or grip after
+    # the documented arm-only failure. Do not silently restore stale targets
+    # from that worker and thereby undo the revision.
     wc=json.loads((a.worker/'references/manifest.json').read_text())['clips'][0]
     c=copy.deepcopy(c)
-    for key in ['grasp_motion_targets','grasp_posture_lock','local_repair_dofs','rigid_grasp_restoration']:
-        if key in wc:c[key]=wc[key]
+    np.testing.assert_equal(c['capture_inputs'],wc['capture_inputs'])
+    if not c.get('grasp_motion_targets'):
+        for key in ['grasp_motion_targets','grasp_posture_lock','rigid_grasp_restoration']:
+            if key in wc:c[key]=wc[key]
+    physical_restoration=None
+    if c.get('grasp_motion_targets'):
+        spec=c['grasp_motion_targets'];assert digest(spec['path'])==spec['sha256']
+        with np.load(spec['path']) as z:
+            np.testing.assert_array_equal(clock,z['time']);physical=z['finger_physical_target'].copy()
+        assert physical.shape==Q[:,36:].shape
+        physical_restoration=dict(target_sha256=spec['sha256'],maximum_finger_change_rad=float(abs(physical-Q[:,36:]).max()),native_qualification_inherited=False)
+        Q[:,36:]=physical
     model=RegisteredModel(refs,c);a.output.mkdir(parents=True,exist_ok=False);states=a.output/'states';outrefs=a.output/'references';states.mkdir();outrefs.mkdir()
     problem=SupportedCarryProblem(model,Q,O,names,1,None,a.output,Q.copy())
     if a.resume_state:
@@ -52,6 +74,7 @@ def main():
     for label,V in [('parent',Q),('candidate',result)]:
         metrics[label]=audit(model,clock,V,O,names,True);file=states/(name+'_'+label+'.npz');np.savez(file,time=clock,qpos=V,object_pose_wxyz=O,joint_names=np.array(names));cases.append(dict(clip=name,label=label,motion=int(name[-2:]),data=file.name,data_sha256=digest(file),kinematic_calibration=c['kinematic_calibration'],termination=['Supported grasp fit only; not physical pickup']))
     new=copy.deepcopy(manifest);evidence=dict(method=__doc__,source_worker_report=str((a.worker/'report.json').resolve()),source_worker_report_sha256=digest(a.worker/'report.json'),arm_only_maximum_wrist_error_m=reach,arm_only_maximum_collision_depth_m=obstruction,initial_root_bitwise_fixed=True,scene_object_clock_and_physical_fingers_fixed=True,maximum_root_trajectory_change_m=float(np.linalg.norm(result[:,:3]-Q[:,:3],axis=1).max()),release_hand_body_contacts_deferred_to_hand_editable_windows=True,endpoint_seed=seed_report,training_gate_passed=False)
+    evidence.update(supported_ending_extension=extension,physical_target_restoration=physical_restoration,current_grasp_targets_sha256=c.get('grasp_motion_targets',{}).get('sha256'))
     for v in new['clips']:
         target=outrefs/v['reference']
         if v['clip']!=name:target.symlink_to((refs/v['reference']).resolve());continue

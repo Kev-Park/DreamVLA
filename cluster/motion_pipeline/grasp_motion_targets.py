@@ -130,7 +130,24 @@ def main():
     extension=None;original_frames=len(Q)
     if release:
         minimum_steps=int(np.ceil(1.875*change/2.3*30))
-        departure=max(departure,opening_start+minimum_steps);returned=max(returned,departure+6)
+        departure=max(departure,opening_start+minimum_steps)
+        # A longer native-speed finger opening must not compress an entire
+        # table-to-neutral arm return into the old six-frame minimum. Bound
+        # the quintic return's peak Cartesian/angular/joint speeds as well.
+        withdrawal=[];dep=min(departure,len(Q)-1);finish=min(returned,len(Q)-1)
+        object_basis=Rotation.from_quat(objects[dep,[4,5,6,3]]).as_matrix()
+        for side,(pgrip,Bgrip) in relative.items():
+            model.pose(neutral[finish],objects[finish],names,collisions=False)
+            body=model.m.body(side+'_wrist_yaw_link').id
+            position=model.R@model.d.xpos[body]+model.t;basis=model.R@model.d.xmat[body].reshape(3,3)
+            travel=float(np.linalg.norm(position-(objects[dep,:3]+object_basis@pgrip)))
+            angle=float(Rotation.from_matrix(basis@(object_basis@Bgrip).T).magnitude())
+            cols=[7+j for j,n in enumerate(names) if n.startswith(side+'_') and any(k in n for k in ['shoulder','elbow','wrist'])]
+            joint_change=float(abs(neutral[finish,cols]-Q[dep,cols]).max())
+            seconds=max(1.875*travel/.8,1.875*angle/4.,1.875*joint_change/6.,.2)
+            withdrawal.append(dict(side=side,wrist_travel_m=travel,wrist_rotation_rad=angle,source_arm_change_rad=joint_change,minimum_duration_s=seconds))
+        withdrawal_steps=int(np.ceil(max(v['minimum_duration_s'] for v in withdrawal)*30))
+        returned=max(returned,departure+withdrawal_steps)
         if returned>=len(Q):
             extra=returned+1-len(Q)
             if extra>60:raise ValueError('Actuator-feasible supported release needs more than two seconds of extra time; revise the grasp hypothesis')
@@ -141,6 +158,7 @@ def main():
             Q,objects,rawworld,neutral=[pad(v) for v in [Q,objects,rawworld,neutral]]
         end=departure;release['finger_opening_interval_frames']=[opening_start,departure];release['neutral_return_frame']=returned
         release['g1_timing_adaptation']=dict(source_annotation=source_timing,maximum_opening_joint_change_rad=change,opening_velocity_bound_rad_s=2.3,minimum_opening_duration_s=minimum_steps/30,opened_hand_target='Swept-clear aperture; full neutral straightening is not needed before withdrawal',reason='Finish actuator-feasible opening before beginning withdrawal; preserve the observed withdrawal arc')
+        release['g1_timing_adaptation']['withdrawal_rate_bound']=dict(per_hand=withdrawal,minimum_return_frames=withdrawal_steps,cartesian_speed_bound_m_s=.8,angular_speed_bound_rad_s=4.,joint_speed_bound_rad_s=6.,scope='Necessary timing lower bound for the proposed smooth return, not a swept or dynamic feasibility certificate')
     duration=max(.35,1.875*change/2.3);arrival=max(1,start-int(np.ceil(duration*30)));duration=clock[start]-clock[arrival]
     alpha=smooth(clock/max(clock[arrival],1e-6));targets={};arrays={};guess=Q.copy()
     for side,(pgrip,Bgrip) in relative.items():
