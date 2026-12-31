@@ -103,13 +103,17 @@ def main(acquisition_only=False):
             row,col=np.unravel_index(selected.argmax(),selected.shape);assert selected[row,col]>.003
             offending=raw['robot_contact_filter_bodies'][col];side,digit=offending.split('_hand_');digit=digit.split('_')[0]
             fingers=[j for j,n in enumerate(data['finger_joint_names']) if str(n).startswith(side+'_hand_'+digit+'_')]
+            # Preserve successful thumb/opposing-finger acquisition paths.
+            # A linear whole-hand closure can sweep an unrelated digit through
+            # a rim even when only one measured chain needs slower loading.
+            active=np.array(fingers,dtype=int)
             clock=data['time'];same=(abs(motor[:,fingers]-motor[0,fingers]).max(1)<.02)&(clock<stamps[row])&(clock>=anchor-4.)
             assert same.any();opening=int(np.flatnonzero(same)[-1])
             lift=np.flatnonzero((clock>clock[opening])&(data['object_pose_wxyz'][:,2]-np.median(data['object_pose_wxyz'][:15,2])>.01))
             assert len(lift);end=min(anchor-.2,float(clock[lift[0]])-.2)
             departure=int(np.flatnonzero(clock<=end+1e-9)[-1]);assert clock[departure]-clock[opening]>=1.
         desired,commands,compensation,timing=closure_channels(clock,physical,motor,active,opening,departure,gain)
-        timing.update(first_measured_fault_s=float(stamps[row]),offending_body=offending,source_case_sha256=digest(trace),safe_grasp_anchor_s=anchor,first_reference_lift_s=float(clock[lift[0]]))
+        timing.update(worst_measured_acquisition_contact_s=float(stamps[row]),offending_body=offending,source_case_sha256=digest(trace),safe_grasp_anchor_s=anchor,first_reference_lift_s=float(clock[lift[0]]),other_digit_commands_bitwise_preserved=True)
     else:
         release=c['contact_release_evidence'];assert release['observed_supported_release'] and release['source_video_review']
         opening,departure=release['finger_opening_interval_frames']
