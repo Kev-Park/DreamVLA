@@ -113,6 +113,8 @@ try:
    clip=int(assignment[i]);slot=int(np.flatnonzero(groups[clip]==i)[0]);profile=settings['profiles'][slot];timing=profile.get('per_clip_timing',{}).get(manifest['clips'][clip]['clip'],profile)
    values=profile.get('per_clip',{}).get(manifest['clips'][clip]['clip'],profile.get('parameters',[0.]*8))
    assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),closure_time_offset_s=timing.get('closure_time_offset_s',timing.get('time_offset_s',0.)),closure_ramp_duration_s=timing.get('closure_ramp_duration_s',timing.get('ramp_duration_s',.65)),diagnostic_body_feedback_gain=profile.get('diagnostic_body_feedback_gain',0.),diagnostic_collision_projection_margin_m=profile.get('per_clip_collision_projection_margin_m',{}).get(manifest['clips'][clip]['clip'],profile.get('diagnostic_collision_projection_margin_m',0.)),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.),finger_reference_advance_frames=timing.get('finger_reference_advance_frames',0),playback_rate=timing.get('playback_rate',profile.get('playback_rate',1.))))
+  for eid,profile in enumerate(profiles):
+   profile['diagnostic_finger_contact_projection']=eid in settings.get('finger_contact_projection_env_ids',[])
   finger_bank=None
   if any(p.get('finger_reference_variants') for p in settings['profiles']):
    assert (rounds==1 or schedule) and preload_bias is None
@@ -169,6 +171,13 @@ try:
    from pickup_body_feedback import BodyFeedback
    body_feedback=BodyFeedback(env,robot,manifest,doc,profiles,assignment,body_names,body)
    r['diagnostic_body_feedback']=dict(method='Offline bounded object-correlated arm corrections; never a fixed-reference feasibility witness. Materialize commands and replay without feedback.',maximum_joint_offset_rad=.18,maximum_feedback_position_error_m=.05,maximum_feedback_rotation_error_rad=.2,training_control_unchanged=True)
+  finger_feedback=None
+  if settings.get('finger_contact_projection_env_ids'):
+   assert rounds==1 and finger_bank is None and body_feedback is None and not body_constraint
+   assert all(v['parameters']==[0.]*8 and v['playback_rate']==1. and not v['diagnostic_preload_scale'] and not v['velocity_lead_s'] and not v['finger_reference_advance_frames'] for v in profiles)
+   from pickup_finger_feedback import FingerFeedback
+   finger_feedback=FingerFeedback(env,robot,manifest,doc,profiles,assignment,names,fingers,all_contact_parts)
+   r['diagnostic_finger_feedback']=dict(method=FingerFeedback.__module__,scope='Offline motor-reference synthesis only; freeze and replay without feedback before qualification',depth_target_m=.0015,maximum_motor_offset_rad=.12,maximum_offset_rate_rad_s=.6,production_policy_and_actuation_unchanged=True)
   r.update(joint_names=names,contact_filter_bodies=parts,robot_contact_filter_bodies=all_contact_parts,reference_manifest_sha256=sha(Path(doc['reference_dir'])/'manifest.json'),
            finger_target_limits_rad=dict(names=list(FINGER_NAMES),lower=lower[0].cpu().tolist(),upper=upper[0].cpu().tolist()),
            physics_dt_s=dt,finger_gains={k:getattr(robot.data,k)[:,fingers].cpu().tolist() for k in ['joint_stiffness','joint_damping','joint_effort_limits']},
@@ -219,6 +228,7 @@ try:
    separation=torch.ones(len(contact_counts),device=env.device,dtype=target.dtype)
    separation.scatter_reduce_(0,rows,contact_separation.reshape(-1)[flat],reduce='amin',include_self=True)
    separation=sensor._view_rows(separation,len(all_contact_parts)).reshape(nenv,len(all_contact_parts))
+   if finger_feedback:target=torch.maximum(lower,torch.minimum(upper,finger_feedback.target(target,state,clock,separation,dt)))
    tensors=dict(reference_time=clock,
      native_link_position=native_links[:,:,:3]-env.scene.env_origins[:,None,:],
      native_link_quaternion_wxyz=native_links[:,:,[6,3,4,5]],
@@ -304,6 +314,7 @@ try:
      row['close_to_reference_during_lift_fraction']>=.8 and row['both_required_hands_contact_fraction_during_lift']>=.8)
    r['cases'].append(row);save();print('PICKUP_CASE',json.dumps(row),flush=True)
  if body_feedback is not None and hasattr(body_feedback,'statistics'):r['diagnostic_body_feedback']['projection_statistics']=body_feedback.statistics
+ if finger_feedback is not None:r['diagnostic_finger_feedback']['statistics']=finger_feedback.statistics
  r.update(complete=True,finished=time.time());save()
 except BaseException:
  r['error']=traceback.format_exc();save();print(r['error'],flush=True);raise
