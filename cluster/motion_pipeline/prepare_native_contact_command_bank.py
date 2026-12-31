@@ -76,6 +76,12 @@ def main(release_only=False):
     recipes.extend((amount,mode,lead) for lead in ([0.,.2] if release_only else [0.,.4]) for mode in ['both','first','second'] for amount in ([.01,.03,.06,.12,.24] if release_only else [.005,.015,.03,.06,.12]))
     release_start=c['contact_release_evidence']['finger_opening_interval_frames'][0]/30 if release_only else None
     assert len(recipes)==31
+    # Keep the 32-profile/192-scene layout, including an identical baseline in
+    # the source trial's original slot. Layout-dependent contact numerics must
+    # not be confused with a command-refinement effect.
+    baseline_slot=int(case['env_id'])//len(manifest['clips'])
+    assert 0<=baseline_slot<32
+    recipes.insert(baseline_slot,recipes[0])
     limits=raw['finger_target_limits_rad'];lower=np.array(limits['lower']);upper=np.array(limits['upper'])
     for i,(amount,mode,lead) in enumerate(recipes):
         onset=release_start-lead if release_only else max(transfer,correction_start-lead)
@@ -94,7 +100,7 @@ def main(release_only=False):
     bundle['pickup_probe']=dict(profiles=profiles,search_rounds=1)
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
     evidence=dict(method=__doc__,release_only=release_only,command_joint_names=[names[j] for j in columns],release_onset_s=release_start,preserves_all_commands_before_s=(release_start-.2) if release_only else None,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),selected_chains=selected,chain_ranking_scope='Complete acquisition, carry, placement and release SDK separation',chain_peak_native_depth_m={k:float(v.max()) for k,v in chains.items()},load_transfer_s=transfer,variants=records,body_scene_object_and_clock_unchanged=True,requires_materialization_and_zero_residual_replay=True)
-    evidence.update(first_selected_chain_native_limit_violation_s=first_unsafe,post_acquisition_correction_start_s=correction_start,all_unchanged_motor_entries_preserved_bitwise=True)
+    evidence.update(first_selected_chain_native_limit_violation_s=first_unsafe,post_acquisition_correction_start_s=correction_start,all_unchanged_motor_entries_preserved_bitwise=True,unchanged_source_trial_baseline_slot=baseline_slot)
     (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence),indent=2))
     print('MEASURED_CONTACT_COMMAND_BANK',a.clip,selected,transfer,len(profiles),flush=True)
 
