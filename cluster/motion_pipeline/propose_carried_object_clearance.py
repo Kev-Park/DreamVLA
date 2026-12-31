@@ -48,7 +48,13 @@ def main():
     radius=.5*np.linalg.norm(extent)
     angles=(Rotation.from_quat(O[-1,[4,5,6,3]]).inv()*Rotation.from_quat(O[:,[4,5,6,3]])).magnitude()
     remaining=np.sqrt(np.linalg.norm(O[:,:3]-O[-1,:3],axis=1)**2+(radius*angles)**2)
-    u=np.clip(remaining/.03,0.,1.);margin=base_margin*u**3*(10+u*(-15+6*u));margin[:anchor+1]=0.
+    u=np.clip(remaining/.03,0.,1.);fade=u**3*(10+u*(-15+6*u))
+    # Preserve the source resting contact (31 micrometers in the measured
+    # input) within a 0.1-mm numerical support tolerance. The unsupported
+    # carried path retains the full positive tracking-error buffer. Native
+    # hand/non-hand qualification limits are unchanged.
+    support_tolerance=.0001
+    margin=base_margin*fade-support_tolerance*(1-fade);margin[:anchor+1]=0.
     fixed=(np.arange(n)<=anchor)|(remaining<1e-7)
     lower=np.full((n,3),-.03);upper=np.full((n,3),.03);lower[fixed]=0.;upper[fixed]=0.
     I=sp.eye(size,format='csc');D=sp.kron(sp.diags([-np.ones(n-1),np.ones(n-1)],[0,1],shape=(n-1,n)),sp.eye(3),format='csc')
@@ -89,7 +95,7 @@ def main():
         if after['maximum_clearance_violation_m']<2e-5:break
     result=O.copy();result[:,:3]+=delta;np.testing.assert_array_equal(result[fixed],O[fixed]);np.testing.assert_array_equal(result[:,3:],O[:,3:])
     a.output.mkdir(parents=True,exist_ok=False);file=a.output/'object_path.npz';np.savez(file,time=clock,object_pose_wxyz=result,original_object_pose_wxyz=O,position_correction_world_m=delta)
-    report=dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,clip=a.clip,source_reference_sha256=c['reference_sha256'],source_native_sha256=case['data_sha256'],source_audit_sha256=digest(a.audit),object_path_sha256=digest(file),anchor_frame=anchor,maximum_position_change_m=float(np.linalg.norm(delta,axis=1).max()),maximum_correction_speed_m_s=float(abs(np.diff(delta,axis=0)*30).max()),clearance_margin_m=base_margin,position_bound_per_axis_m=.03,source_orientation_prefix_endpoint_and_scene_unchanged=True,before=before,after=after,history=history,requires_retargeted_grasp_and_fresh_native_replay=True)
+    report=dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,clip=a.clip,source_reference_sha256=c['reference_sha256'],source_native_sha256=case['data_sha256'],source_audit_sha256=digest(a.audit),object_path_sha256=digest(file),anchor_frame=anchor,maximum_position_change_m=float(np.linalg.norm(delta,axis=1).max()),maximum_correction_speed_m_s=float(abs(np.diff(delta,axis=0)*30).max()),clearance_margin_m=base_margin,supported_contact_query_tolerance_m=support_tolerance,native_qualification_limits_unchanged=True,position_bound_per_axis_m=.03,source_orientation_prefix_endpoint_and_scene_unchanged=True,before=before,after=after,history=history,requires_retargeted_grasp_and_fresh_native_replay=True)
     (a.output/'report.json').write_text(json.dumps(report,indent=2));print('OBJECT_PATH_PROPOSAL',a.clip,report['maximum_position_change_m'],flush=True)
 
 
