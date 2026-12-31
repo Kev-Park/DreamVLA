@@ -137,6 +137,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         report['motor_search_initialization']=dict(donor_offsets_rad=motor_anchors.tolist(),method='Retain clear physical-pose center and explicitly test attributed donor absolute commands, their midpoint and nearby proposals. Native target clamping and physics unchanged; no donor qualification inherited.')
     if proposal_validation:report.update(search_algorithm='One exact loaded-proposal bank replay; no additional digit controls or adaptive search.',loaded_proposal_validation_only=True)
     if exact_profiles:report.update(search_algorithm='One checksum-bound, data-defined reference proposal bank; no adaptive search.',exact_reference_profile_bank=True)
+    if acquisition_spec:report.update(search_algorithm='Eight checksum-bound open-hand approach/closure recipes; one round, no adaptive search',baseline_definition='First open-hand recipe, not the retained closed-hand donor; no acquisition result inherited',donor_root_and_body_not_a_task_trajectory=True)
     report['hold_preload']=dict(duration_s=preload,method='Physical support while fingers acquire the object; support then withdraws. Object is initialized once per trial.')
     save()
     for iteration in range(rounds):
@@ -278,7 +279,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     minimum=object_sensor._view_rows(minimum,len(report['object_contact_filter_bodies'])).reshape(n,len(report['object_contact_filter_bodies']))
                     frames[-1].update(body_target=requested_body.cpu().numpy(),finger_command_reference=requested_targets.cpu().numpy(),finger_target_applied=last_targets.cpu().numpy(),native_contact_min_separation=minimum.cpu().numpy())
             if step==int(round(duration/dt)):break
-            robot.write_root_pose_to_sim(roots[step] if robust or document.get('grasp_transport_load') else episode_root);robot.write_root_velocity_to_sim(velocities[step] if robust or document.get('grasp_transport_load') else torch.zeros((n,6),device=device))
+            current_root,current_root_velocity=(acquisition.sample_root(step*dt) if acquisition is not None else (roots[step],velocities[step]) if robust or document.get('grasp_transport_load') else (episode_root,torch.zeros((n,6),device=device)))
+            robot.write_root_pose_to_sim(current_root);robot.write_root_velocity_to_sim(current_root_velocity)
             if report.get('prescribed_body_constraint_diagnostic',{}).get('reset_body_every_step',True):
                 robot.write_joint_state_to_sim(requested_body,requested_velocity,joint_ids=body)
             robot.set_joint_position_target(requested_body,joint_ids=body);robot.set_joint_position_target(requested_targets,joint_ids=fingers)

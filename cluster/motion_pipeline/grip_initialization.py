@@ -53,7 +53,7 @@ def fit_contact_scale(model,pose,obj,names,deltas,rotations=None):
     model.pose(pose,obj,names,collisions=False);errors=[]
     for side,(p,B) in goals.items():
         body=model.m.body(side+'_wrist_yaw_link').id;errors.append(dict(side=side,position_m=float(np.linalg.norm(model.R@model.d.xpos[body]+model.t-p)),orientation_rad=float(Rotation.from_matrix(B.T@model.R@model.d.xmat[body].reshape(3,3)).magnitude())))
-    assert max(v['position_m'] for v in errors)<1.e-4 and max(v['orientation_rad'] for v in errors)<1.e-3
+    assert max(v['position_m'] for v in errors)<1.e-4 and max(v['orientation_rad'] for v in errors)<1.e-3,errors
     return pose,errors
 
 

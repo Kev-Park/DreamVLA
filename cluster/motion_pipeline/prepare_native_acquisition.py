@@ -49,7 +49,24 @@ def main():
         aperture,delta,evidence=pregrasp(model,held,obj,names,side)
         cols=np.array([j for j,n in enumerate(names[29:]) if n.startswith(side+'_')])
         opened[cols]=aperture[cols];deltas[side]=delta;presets[side]=evidence
-    beginning,ik=fit_contact_scale(model,held.copy(),obj,names,deltas)
+    root_escalation=None
+    try:beginning,ik=fit_contact_scale(model,held.copy(),obj,names,deltas)
+    except AssertionError as error:
+        # This is an isolated wrist-pair experiment, not a supported G1 pose.
+        # A common vertical approach avoids inventing an arm solution outside
+        # its range. Transfer only its later hand/object evidence to the task.
+        attempts=[];found=False
+        for distance in [.03,.045,.06,.09,.12,.18,.24]:
+            probe=held.copy();probe[:3]+=np.array([0.,0.,distance]);candidate=physical.copy();checks={}
+            for side in clip['active_hands']:
+                aperture,check=open_preshape(model,probe,obj,names,side,direction=np.array([0.,0.,1.]))
+                cols=np.array([j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]);candidate[cols]=aperture[cols];checks[side]=check
+            attempts.append(dict(common_upward_translation_m=distance,hand_checks=checks))
+            if all(v['feasible'] for v in checks.values()):
+                beginning=probe;opened=candidate;presets={side:dict(selected=checks[side],common_upward_translation_m=distance) for side in checks}
+                root_escalation=dict(method='Isolated common wrist-pair vertical approach after arm-only IK failure; not a task root/foot correction',arm_only_failure=str(error),initial_world_translation_m=[0.,0.,distance],attempts=attempts,donor_root_and_body_must_not_be_transferred=True)
+                ik=[];found=True;break
+        if not found:raise ValueError('No clear open wrist-pair initial pose: '+str(attempts))
     beginning[36:]=opened;model.pose(beginning,obj,names)
     initial_gaps={s:model.gaps(np.unique(np.concatenate(list(model.hands[s].values())))) for s in clip['active_hands']}
     assert all(v['gap_m']>.001 for v in initial_gaps.values()),'Arm IK destroyed the clear initial aperture'
@@ -73,6 +90,8 @@ def main():
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2))
     elapsed=np.arange(301)/200.;approach=smooth((elapsed-.1)/.9)
     body=(1-approach[:,None])*beginning[None,7:36]+approach[:,None]*held[None,7:36]
+    roots=np.tile(held[:7],(len(elapsed),1));roots[:,:3]=(1-approach[:,None])*beginning[None,:3]+approach[:,None]*held[None,:3]
+    root_velocity=np.c_[np.gradient(roots[:,:3],elapsed,axis=0),np.zeros((len(elapsed),3))]
     recipes=[(v,v) for v in [0.,.2,.4,.6,.8,1.]]+[(.3,.8),(.8,.3)]
     commands=[]
     for left,right in recipes:
@@ -84,7 +103,7 @@ def main():
         commands.append(values)
     bank=a.output/'acquisition.npz'
     np.savez(bank,time=elapsed,body_joint_positions=body,body_joint_velocities=np.gradient(body,elapsed,axis=0),
-        finger_command_positions=np.array(commands),physical_initial_qpos=beginning,root_pose_wxyz=held[:7],object_pose_wxyz=obj,joint_names=np.array(names))
+        finger_command_positions=np.array(commands),physical_initial_qpos=beginning,root_pose_wxyz=roots,root_velocity_world=root_velocity,object_pose_wxyz=obj,joint_names=np.array(names))
     for key in list(bundle):
         if key.startswith('grasp_'):bundle.pop(key)
     bundle.pop('full_pickup_validation',None)
@@ -95,7 +114,7 @@ def main():
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
     report=dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,clip=clip['clip'],
         source_native_report_sha256=digest(native),source_grip_sha256=digest(a.grip),source_assets_sha256=digest(assets),
-        acquisition_sha256=digest(bank),initial_open_preshape=presets,initial_hand_gaps=initial_gaps,initial_arm_ik=ik,
+        acquisition_sha256=digest(bank),isolated_root_escalation=root_escalation,initial_open_preshape=presets,initial_hand_gaps=initial_gaps,initial_arm_ik=ik,
         closure_start_seconds=recipes,approach_interval_seconds=[.1,1.],closure_end_seconds=1.3,support_removed_seconds=1.5,
         fingers_prescribed_only_at_initialization=True,requires_complete_scene_free_object_pickup=True)
     (a.output/'report.json').write_text(json.dumps(report,indent=2));print('NATIVE_ACQUISITION_READY',clip['clip'],flush=True)
