@@ -106,7 +106,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         assert planner is None and not motor_mode and not robust and not document.get('grasp_transport_load')
         assert not report.get('prescribed_body_constraint_diagnostic') and not report.get('numerical_convergence_diagnostic')
         rounds=1
-        report['native_acquisition_fixture']=dict(spec=acquisition_spec,physical_fingers_initialized_open=True,physical_fingers_prescribed_after_initialization=False,full_pickup_validated=False,temporary_support_seconds=preload,requires_full_scene_free_object_replay=True)
+        report['native_acquisition_fixture']=dict(spec=acquisition_spec,physical_fingers_initialized_open=acquisition_spec.get('initialization','open')=='open',physical_fingers_prescribed_after_initialization=False,full_pickup_validated=False,temporary_support_seconds=preload,requires_full_scene_free_object_replay=True)
         report['raw_states_rate_hz']=1/dt;report['native_link_names']=list(robot.body_names)
         report['native_acquisition_contact_scope']='SDK hand/object minimum separation at 200 Hz for the complete approach/closure/hold; normal forces and dense calibrated geometry are separate evidence'
     best=[None]*6;baseline=[None]*6
@@ -352,7 +352,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             extra={k:np.stack([f[k][eid] for f in frames]) for k in ['native_link_position','native_link_quaternion_wxyz']} if incumbent_only or acquisition is not None or report.get('prescribed_body_constraint_diagnostic') else {}
             if acquisition is not None:extra.update({k:np.stack([f[k][eid] for f in frames]) for k in ['body_target','finger_command_reference','finger_target_applied','native_contact_min_separation']})
             extra.update({k:np.stack([f[k][eid] for f in frames]) for k in ['object_velocity','object_total_contact_force','object_hand_contact_force']})
-            np.savez(path,time=times,qpos=qposes[:,eid],object_pose_wxyz=poses[:,eid],expected_object_pose_wxyz=expected[:,eid],finger_torque=torques[:,eid],finger_target=targets[eid].cpu().numpy(),joint_names=np.array(names),**extra)
+            endpoint=acquisition.base_targets[eid] if acquisition is not None else targets[eid]
+            np.savez(path,time=times,qpos=qposes[:,eid],object_pose_wxyz=poses[:,eid],expected_object_pose_wxyz=expected[:,eid],finger_torque=torques[:,eid],finger_target=endpoint.cpu().numpy(),joint_names=np.array(names),**extra)
             return dict(data=path.name,data_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
         if geometry:score+=np.array([0. if g.get('isolated_hand_geometry_valid',g['valid']) else 1000.+g.get('isolated_hand_penetration_m',g['initial_penetration_m'])*1000 for g in geometry])
         for clip,ids in enumerate(groups):
