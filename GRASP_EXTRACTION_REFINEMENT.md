@@ -759,6 +759,15 @@ interval metadata to the general whole-clip solver does not restrict that
 solver. A failed or incorrectly scoped diagnostic must never supply a promoted
 reference.
 
+An observed unloaded return to standing must also match the source semantics.
+If wrist-frame IK selects a backward torso/forward-arm null-space branch after
+complete hand departure, initialize a smooth waist/arm return toward the
+reviewed initial standing joint pose. Keep the complete loaded prefix, root,
+legs, physical/motor fingers, object, scene and source clock fixed. Then polish
+only the intervening window against full scene geometry, with the neutral
+endpoint and prefix locked. This is an unqualified trajectory proposal until
+the paired visual, collision/continuity and native pickup gates all pass.
+
 Select diagnostic motor chains from the entire measured task, including
 placement and opening. Ranking only unsupported carry can omit the actual
 worst release finger. Keep the fixed acquisition prefix, native actuator
