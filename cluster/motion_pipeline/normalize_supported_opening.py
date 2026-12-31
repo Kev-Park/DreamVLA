@@ -20,9 +20,13 @@ def integral(u):return u**6-3*u**5+2.5*u**4
 
 def opening_channels(clock,physical,motor,active,opening,departure,gain,rate_limit=2.6):
     desired=physical.copy();commands=motor.copy()
-    duration=clock[departure]-clock[opening];delta=physical[departure,active]-physical[opening,active]
-    assert duration>0 and abs(delta).max()/duration<rate_limit
-    ramp=min(.2,duration/4,max(1/300,duration-abs(delta).max()/rate_limit))
+    available=clock[departure]-clock[opening];delta=physical[departure,active]-physical[opening,active]
+    assert available>0 and abs(delta).max()/available<rate_limit
+    # Finish opening at the native-safe rate, then hold the verified aperture
+    # through the rest of withdrawal. Spreading opening across a long annotated
+    # window can leave the hand hooked while the wrist already moves away.
+    duration=min(available,float(np.ceil((abs(delta).max()/rate_limit+.15)*30)/30))
+    ramp=min(.15,duration/4,max(1/300,duration-abs(delta).max()/rate_limit))
     x=np.clip(clock[opening:departure+1]-clock[opening],0.,duration)
     area=np.empty(len(x));speed=np.empty(len(x));a=x<ramp;b=(x>=ramp)&(x<=duration-ramp);c=x>duration-ramp
     u=x[a]/ramp;area[a]=ramp*integral(u);speed[a]=smooth(u)
@@ -39,7 +43,7 @@ def opening_channels(clock,physical,motor,active,opening,departure,gain,rate_lim
     for i in [opening,departure]:desired[i]=physical[i];commands[i]=motor[i]
     compensation=np.zeros_like(motor)
     compensation[np.ix_(np.arange(opening,departure+1),active)]=gain[active]*velocity
-    return desired,commands,compensation,dict(duration_s=float(duration),velocity_ramp_s=float(ramp),maximum_physical_opening_speed_rad_s=float(abs(velocity).max()),loaded_offset_removal_s=.15)
+    return desired,commands,compensation,dict(duration_s=float(duration),annotated_window_s=float(available),opening_complete_frame=int(opening+round(duration*30)),velocity_ramp_s=float(ramp),maximum_physical_opening_speed_rad_s=float(abs(velocity).max()),loaded_offset_removal_s=.15,open_aperture_held_until_departure=True)
 
 
 def main():
