@@ -106,6 +106,9 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             (diagnostic_output/'rigid_translation_diagnostic.json').write_text(json.dumps(dict(accepted=False,training_gate_passed=False,attempts=rigid_attempts,geometry_clear=rigid is not None),indent=2))
         if rigid is not None:
             result,evidence=rigid
+            from .native_hand_bounds import planning_bounds
+            command_bounds=planning_bounds(model,names[29:])
+            assert (native_command>=command_bounds[:,0]-1e-6).all() and (native_command<=command_bounds[:,1]+1e-6).all()
             return result,native_command,evidence
     selected=[j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in digits) and any(k in n for k in ['shoulder','elbow','wrist','_hand_'])]
     cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);lo=np.maximum(model.m.jnt_range[joints,0],pose[cols]-.25);hi=np.minimum(model.m.jnt_range[joints,1],pose[cols]+.25);prior=pose[cols].copy()
@@ -303,7 +306,7 @@ def main():
         state=a.output/(name+'.npz');np.savez(state,qpos=pose[None],object_pose_wxyz=O[:1],finger_target=command,joint_names=np.array(names))
         doc=dict(schema='geometric_grip_initialization_v1',clip=name,qualified=False,state_file=str(state.resolve()),state_sha256=digest(state),required_contact_digits=patch_refit['retained_attributed_contact_digits'],source_attributed_contact_digits=digits,
             source_native_report=str(report_file.resolve()),source_native_report_sha256=digest(report_file),source_native_state=str(file.resolve()),source_native_state_sha256=digest(file),source_frame=int(i),source_time_s=float(data['time'][i]),
-            selection_score=score,source_retention_fraction=case['retained_fraction'],geometry_scale_transfer=dict(object_axis_size_ratio=scale.tolist(),hand_displacement_world_m={s:v.tolist() for s,v in deltas.items()},arm_ik=ik,fingers_preserved=patch_refit is None,contact_patch_refit=patch_refit),scope='Observed unsupported pose only, not an equilibrium/retention certificate. Object-geometry-center and contact-size transfer; new body fitting and ordinary full-motion native qualification required.')
+            selection_score=score,source_retention_fraction=case['retained_fraction'],geometry_scale_transfer=dict(object_axis_size_ratio=scale.tolist(),hand_displacement_world_m={s:v.tolist() for s,v in deltas.items()},arm_ik=ik,fingers_preserved=bool(np.array_equal(pose[36:],q[36:])),contact_patch_refit=patch_refit),scope='Observed unsupported pose only, not an equilibrium/retention certificate. Object-geometry-center and contact-size transfer; new body fitting and ordinary full-motion native qualification required.')
         out=a.output/(name+'.json');out.write_text(json.dumps(doc,indent=2));read(out,names,name);results.append(doc)
     template_bundle=None
     source_bundle=json.loads(assets.read_text())
