@@ -86,9 +86,13 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             for b,p,B in wrists.values():
                 rows.extend(1000*(model.d.xpos[b]-p));rows.extend(10*Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec())
         return np.r_[rows,retention*(v-prior)]
-    if preserve_native_commands:value=np.clip(prior,lo,hi);evaluations=0
-    else:
-        fit=least_squares(residual,np.clip(prior,lo+1.e-9,hi-1.e-9),bounds=(lo,hi),max_nfev=100,diff_step=1.e-4);value=fit.x.copy();evaluations=fit.nfev
+    # Restore a useful contact/clearance seed before the hard projection. A
+    # loaded measured pose starts infeasible by its native contact deflection;
+    # asking SLSQP to restore all patch and wrist constraints from it directly
+    # can stall. Identity proposals retain the strong wrist penalty above and
+    # still keep the recorded absolute motor command bitwise unchanged.
+    fit=least_squares(residual,np.clip(prior,lo+1.e-9,hi-1.e-9),bounds=(lo,hi),max_nfev=100,diff_step=1.e-4)
+    soft_seed=fit.x.copy();value=soft_seed.copy();evaluations=fit.nfev
     # A soft patch fit can leave a few tenths of a millimeter of intersection,
     # or introduce unused-thumb self contact. Such endpoints cannot seed a
     # collision-free acquisition path. Project onto explicit clearance and
@@ -103,7 +107,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             if hit.dist<.001 and all(int(model.m.geom_bodyid[g]) in hand_bodies for g in [hit.geom1,hit.geom2]):self_pairs.add((int(hit.geom1),int(hit.geom2)))
     for outer in range(4):
         translation_limit,rotation_limit=(.002,.01) if outer<2 else (.005,.05)
-        if preserve_native_commands and outer==2:value=np.clip(prior,lo,hi)
+        if preserve_native_commands and outer==2:value=soft_seed.copy()
         discover(value);pairs=sorted(self_pairs)
         def constraints(v):
             q=pose.copy();q[cols]=v;model.pose(q,obj,names,collisions=False);rows=[]
