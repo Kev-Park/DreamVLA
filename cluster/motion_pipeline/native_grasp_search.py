@@ -244,6 +244,15 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         angle=2*np.arccos(np.clip(abs((poses[:,:,3:]*expected[:,:,3:]).sum(-1)),0.,1.))
         drop=np.maximum(0.,(expected[free,:,2]-poses[free,:,2]).max(0))
         score=error[free].mean(0)+2*drop+(.1 if robust else .03)*angle[free].mean(0)
+        normal=np.linalg.norm(np.stack([f['object_hand_contact_force'] for f in frames]),axis=-1)
+        contact_fraction=np.ones(n)
+        for clip,ids in enumerate(groups):
+            contact=np.ones((int(free.sum()),len(ids)),dtype=bool)
+            for side in env.motion_lib.manifest['clips'][clip]['active_hands']:
+                parts=[j for j,name in enumerate(report['object_contact_filter_bodies']) if name.startswith(side+'_')]
+                contact &= normal[free][:,ids][:,:,parts].sum(-1)>.1
+            contact_fraction[ids]=contact.mean(0)
+        score+=.1*(1-contact_fraction)
         # Retention alone can reward a grip that tunnels through a thin rail.
         # Screen sampled settled native poses against the calibrated hand/object
         # geometry. Final full-motion validation remains much denser and retains
@@ -271,7 +280,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             for eid in ids:
                 row=dict(clip=env.motion_lib.manifest['clips'][clip]['clip'],round=iteration,env_id=int(eid),parameters=profiles[eid].tolist(),parameter_units=['rad']*14 if motor_mode else ['rad']*8+(['m']*3+['rad'] if planner else [])+(['index'] if planner is not None and planner.pools is not None else []),cost=float(score[eid]),
                     maximum_object_drop_m=float(drop[eid]),mean_object_error_m=float(error[free,eid].mean()),maximum_object_error_m=float(error[free,eid].max()),mean_orientation_error_rad=float(angle[free,eid].mean()),
-                    peak_finger_torque_Nm=float(abs(torques[:,eid]).max()),
+                    peak_finger_torque_Nm=float(abs(torques[:,eid]).max()),required_hand_contact_fraction=float(contact_fraction[eid]),required_hand_contact_screen_passed=bool(contact_fraction[eid]>=.98),
                     maximum_sampled_loaded_hand_penetration_m=float(hand_depth[eid]),maximum_sampled_hand_self_penetration_m=float(self_depth[eid]),hand_geometry_screen_passed=bool(hand_depth[eid]<=.003 and self_depth[eid]<=.001),hand_geometry_screen_scope='Ten native pose samples including disturbance when enabled; not a continuous contact or full-motion certificate',
                     retained_fraction=float(((error[free,eid]<(.01 if robust else .015))&(angle[free,eid]<(.08 if robust else .25))).mean()))
                 report['search_history'].append(row)
