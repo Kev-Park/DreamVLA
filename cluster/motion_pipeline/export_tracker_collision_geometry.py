@@ -13,6 +13,7 @@ try:
     from vla_sonic.robot_29dof import apply_29dof_waist_override
     from native_collision_export import export_native_hand_hulls
     cfg=parse_env_cfg('Isaac-Motion-Tracking-Reconstruction-v0',device=a.device,num_envs=48);cfg.seed=0
+    if a.native_contact_record:cfg.sim.enable_scene_query_support=True
     apply_sonic_physics_overrides(cfg);apply_hand_gain_override(cfg);apply_29dof_waist_override(cfg)
     a.output.mkdir(parents=True,exist_ok=False);env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped;env.reset()
     result=export_native_hand_hulls(env,a.output)
@@ -29,6 +30,9 @@ try:
         rp=torch.tensor(q[:7],device=env.device,dtype=torch.float32)[None];rp[:,:3]+=origin;op=torch.tensor(data['object_pose_wxyz'][frame],device=env.device,dtype=torch.float32)[None];op[:,:3]+=origin
         robot.write_root_pose_to_sim(rp,env_ids=ids);robot.write_root_velocity_to_sim(torch.zeros((1,6),device=env.device),env_ids=ids);pos=torch.tensor(q[7:],device=env.device,dtype=torch.float32)[None];robot.write_joint_state_to_sim(pos,torch.zeros_like(pos),joint_ids=joint_ids,env_ids=ids);obj.write_root_pose_to_sim(op,env_ids=ids);obj.write_root_velocity_to_sim(torch.zeros((1,6),device=env.device),env_ids=ids)
         env.sim.physics_sim_view.update_articulations_kinematic();env.sim.forward();env.scene.update(dt=env.physics_dt)
+        joint_error=float(abs(robot.root_physx_view.get_dof_positions()[eid,joint_ids]-pos[0]).max())
+        link_index=robot.body_names.index(part);link_position=robot.root_physx_view.get_link_transforms()[eid,link_index,:3].cpu().numpy()-origin.cpu().numpy();link_error=float(np.linalg.norm(link_position-data['native_link_position'][frame,link_index]))
+        assert joint_error<1e-5 and link_error<1e-4,('Frozen native state mismatch',joint_error,link_error)
         point=data['native_contact_point_world'][frame,column]+origin.cpu().numpy();normal=data['native_contact_normal_world'][frame,column];normal/=np.linalg.norm(normal);rays=[]
         for sign in [1.,-1.]:
             hits=[]
@@ -39,7 +43,7 @@ try:
             rays.append(dict(direction_sign=sign,hits=hits))
         hand=next((h for h in rays[0]['hits'] if h['body'].endswith('/'+part)),None);object_path=obj.root_physx_view.prim_paths[eid];object_hit=next((h for h in rays[1]['hits'] if h['body']==object_path),None)
         gap=float(normal@(np.array(hand['position_world'])-object_hit['position_world'])) if hand and object_hit else None
-        proof=dict(complete=True,training_gate_passed=False,scope='Frozen recorded state, independent native ray queries; no physics step and no trajectory qualification',source_state_sha256=case['data_sha256'],frame=int(frame),source_time_s=float(data['time'][frame]),part=part,recorded_sdk_separation_m=float(data['native_contact_min_separation'][frame,column]),native_ray_surface_gap_m=gap,rays=rays)
+        proof=dict(complete=True,training_gate_passed=False,scope='Frozen recorded state, independent native ray queries; no physics step and no trajectory qualification',source_state_sha256=case['data_sha256'],frame=int(frame),source_time_s=float(data['time'][frame]),part=part,frozen_joint_error_rad=joint_error,frozen_link_error_m=link_error,recorded_sdk_separation_m=float(data['native_contact_min_separation'][frame,column]),native_ray_surface_gap_m=gap,rays=rays)
         (a.output/'frozen_native_contact_query.json').write_text(json.dumps(proof,indent=2));print('FROZEN_NATIVE_QUERY',proof['recorded_sdk_separation_m'],gap,flush=True)
 finally:
     if env is not None:env.close()
