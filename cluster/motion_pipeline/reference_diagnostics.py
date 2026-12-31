@@ -111,7 +111,7 @@ class RegisteredModel:
         if self.native_hand_proxy_source:
             proxy=self.native_hand_proxy_source;assert digest(proxy['path'])==proxy['sha256'];doc=json.loads(Path(proxy['path']).read_text())
             assert digest(doc['native_robot'])==doc['native_robot_sha256']
-            native=json.loads(Path(clip['kinematic_calibration']['path']).read_text())['robot_usd'];assert Path(native).resolve()==Path(doc['native_robot']).resolve()
+            native=json.loads(Path(clip['kinematic_calibration']['path']).read_text())['robot_usd'];assert digest(native)==doc['native_robot_sha256'],'Native collision asset bytes differ from the calibrated robot'
             if not clip.get('planning_joint_adjacency'):spec=mj.MjSpec.from_file(str(self.scene))
             self.m=native_hand_proxy(spec,self.m,doc)
         self.calibration_changes=calibrate_model(self.m,clip['kinematic_calibration']) if clip.get('kinematic_calibration') else []
