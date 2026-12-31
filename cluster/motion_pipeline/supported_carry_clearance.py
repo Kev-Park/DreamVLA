@@ -1,10 +1,11 @@
 """Clear a carried object's body obstruction without changing acquisition.
 
 After an attributed native acquisition, allow bounded pelvis translation and
-body-joint windows while keeping feet planted and the source wrist trajectories
-fixed in world space. Preserve every finger motor command and the original
-scene/object track. Measured fingers and a held nearby object-error scenario
-guide clearance only; neither is a new object reference or success claim.
+body-joint windows while keeping feet planted and the loaded source wrist
+trajectories fixed in world space. Free-space wrists remain pose priors.
+Preserve every finger motor command and the original scene/object track.
+Measured fingers and an attributed nearby object-error scenario guide clearance
+only; neither is a new object reference or success claim.
 """
 import argparse,copy,json,time
 from pathlib import Path
@@ -61,8 +62,8 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
             return ConstrainedPickupProblem.pair_controllable(self,a,b,i,u)
         bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in (a,b)]
         def hand(n):return any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in self.model.clip['active_hands'])
-        # This stage preserves the wrists and physical digit geometry at every
-        # time, including withdrawal. It can move a hip away from a held hand,
+        # During loaded contact this stage preserves wrists and physical digit
+        # geometry. It can move a hip away from a held hand,
         # but cannot repair hand/object or hand/hand intersections. Keep those
         # in independent audits and route them to the subsequent hand window.
         if ('demo_object' in bodies and any(hand(b) for b in bodies)) or all(hand(b) for b in bodies):return False
@@ -206,7 +207,9 @@ def main():
     assert np.linalg.norm(error,axis=1).max()<.05,'Do not use a remote/dropped object as a clearance scenario'
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
     scenario=a.output/'nearby_object_scenario.npz';np.savez(scenario,time=clock,finger_error=np.zeros_like(physical),finger_names=np.array(names[29:]),object_position_error_world=error,object_rotation_error_wxyz=Rotation.from_rotvec(delta).as_quat()[:,[3,0,1,2]])
-    spec=dict(path=str(scenario.resolve()),sha256=digest(scenario),source_reference_sha256=c['reference_sha256'],source_data=str(file.resolve()),source_data_sha256=digest(file),source_report_sha256=digest(raw_report),object_guard_until_s=0.,object_guard_after_s=1e9,method='Measured nearby acquisition prefix; last safe error held through transport and faded during release. Never a changed object reference.')
+    scenario_method=('Full nearby task-passing revalidation error trace, faded during release.' if fresh_revalidation else
+                     'Measured nearby acquisition prefix; last safe error held through transport and faded during release.')
+    spec=dict(path=str(scenario.resolve()),sha256=digest(scenario),source_reference_sha256=c['reference_sha256'],source_data=str(file.resolve()),source_data_sha256=digest(file),source_report_sha256=digest(raw_report),object_guard_until_s=0.,object_guard_after_s=1e9,method=scenario_method+' Never a changed object reference.')
     problem=SupportedCarryProblem(model,Q,O,names,first,spec,a.output,commanded);initial,initial_report=problem.restore_supported_targets(Q.copy());np.savez(a.output/'supported_target_seed.npz',time=clock,qpos=initial,object_pose_wxyz=O,joint_names=np.array(names));print('SUPPORTED_TARGETS_RESTORED',initial_report,flush=True)
     problem.add_dense(initial);problem.add_collisions(initial);history=[dict(supported_target_restoration=initial_report)];result=problem.refine_windows(initial.copy(),history)
     np.testing.assert_array_equal(result[:first],source[:first]);np.testing.assert_array_equal(result[:,3:7],source[:,3:7]);np.testing.assert_array_equal(result[:,36:],physical)
