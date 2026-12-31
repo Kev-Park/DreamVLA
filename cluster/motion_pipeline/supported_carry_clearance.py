@@ -158,14 +158,24 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for field in ['assets','probe','output']:p.add_argument('--'+field,type=Path,required=True)
-    p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
+    p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True)
+    p.add_argument('--audit',type=Path,help='Task-passing audit required for a fresh revalidation trace distinct from the original grasp initializer')
+    a=p.parse_args()
     bundle=json.loads(a.assets.read_text());refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());c=next(v for v in manifest['clips'] if v['clip']==a.clip)
     evidence=c.get('retained_native_grasp');anchor=evidence['anchor_time_s'] if evidence else None
     if evidence:assert evidence['acquisition_prefix_bitwise_preserved']
     raw_report=a.probe/'report.json';raw=json.loads(raw_report.read_text());assert raw['complete'] and not raw['policy_evaluated']
     case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data];file=a.probe/a.case_data;assert digest(file)==case['data_sha256']
-    if evidence:assert digest(file)==evidence['source_data_sha256']
-    else:assert case['close_to_reference_during_lift_fraction']>=.8 and case['final_object_error_m']<.05,'Only a complete nearby carry may supply a full tracking scenario'
+    fresh_revalidation=None
+    if evidence and digest(file)==evidence['source_data_sha256']:pass
+    else:
+        assert case['close_to_reference_during_lift_fraction']>=.8 and case['final_object_error_m']<.05,'Only a complete nearby carry may supply a full tracking scenario'
+        if evidence:
+            assert a.audit is not None,'A fresh carry needs its own task audit, not the original initializer identity'
+            checked=json.loads(a.audit.read_text());assert checked['complete'] and checked['task_motion_screen_passed']
+            assert checked['raw_data_sha256']==digest(file) and checked['raw_report_sha256']==digest(raw_report)
+            assert case['reference_sha256']==c['reference_sha256']
+            fresh_revalidation=dict(audit_sha256=digest(a.audit),raw_data_sha256=digest(file),original_grasp_initializer_sha256=evidence['source_data_sha256'])
     assert case['profile']['playback_rate']==1. and case['profile']['parameters'][6:]==[0.,0.]
     model=RegisteredModel(refs,c);clock,Q,O,names=model.load()
     native_assets=Path(raw['assets_path']);assert digest(native_assets)==raw['assets_sha256'];original_refs=Path(json.loads(native_assets.read_text())['reference_dir']);original_clip=next(v for v in json.loads((original_refs/'manifest.json').read_text())['clips'] if v['clip']==a.clip)
@@ -187,7 +197,7 @@ def main():
     if evidence:physical[later]=(1-blend[later,None])*held+blend[later,None]*measured[later]
     Q[:,36:]=physical;source=Q.copy()
     # Use only the nearby acquisition prefix, never the later dropped object.
-    sample_time=np.minimum(clock,anchor) if evidence else clock;position=np.stack([np.interp(sample_time,t,actual[:,j]) for j in range(3)],-1)
+    sample_time=np.minimum(clock,anchor) if evidence and fresh_revalidation is None else clock;position=np.stack([np.interp(sample_time,t,actual[:,j]) for j in range(3)],-1)
     actual_rotation=Slerp(t,Rotation.from_quat(actual[:,[4,5,6,3]]))(sample_time)
     reference_position=np.stack([np.interp(sample_time,clock,O[:,j]) for j in range(3)],-1)
     reference_rotation=Slerp(clock,Rotation.from_quat(O[:,[4,5,6,3]]))(sample_time)
@@ -206,6 +216,8 @@ def main():
     with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
     data.update(root_pose_wxyz=result[:,:7],body_joint_positions=result[:,7:36],finger_physical_joint_positions=physical,finger_joint_positions=motor)
     new=copy.deepcopy(manifest);revision=dict(method=__doc__,source_assets_sha256=digest(a.assets),source_case_sha256=digest(file),source_original_motor_reference=str(original_file.resolve()),source_original_motor_reference_sha256=digest(original_file),safe_anchor_time_s=anchor,first_edit_frame=first,root_displacement_bounds_m=[[-.08,-.08,-.06],[.08,.08,.04]],maximum_root_displacement_m=float(np.linalg.norm(result[:,:3]-source[:,:3],axis=1).max()),scene_and_object_fixed=True,original_native_motor_commands_bitwise_preserved=True,hand_profile=case['profile'],clearance_scenario=spec,training_gate_passed=False)
+    revision['fresh_revalidation']=fresh_revalidation
+    revision['error_scenario_scope']='Full nearby task-passing revalidation trace' if fresh_revalidation else 'Last safe acquired error held beyond the observed prefix'
     for v in new['clips']:
         target=outrefs/v['reference']
         if v['clip']!=a.clip:target.symlink_to((refs/v['reference']).resolve());continue
