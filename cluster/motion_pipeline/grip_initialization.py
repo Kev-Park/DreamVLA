@@ -98,12 +98,20 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias):
                     if digit in digits[side]:rows.append(.003-gap)
             rows.extend(mj.mj_geomDistance(model.m,model.d,a,b,.1,None)-.0001 for a,b in pairs)
             return 100*np.array(rows)
-        result=minimize(lambda v:.5*float(residual(v)@residual(v)),value,method='SLSQP',bounds=list(zip(lo,hi)),
+        def objective(v):
+            r=residual(v);return .5*float(r@r)
+        result=minimize(objective,value,method='SLSQP',bounds=list(zip(lo,hi)),
                         constraints=[dict(type='ineq',fun=constraints)],options=dict(maxiter=100,ftol=1.e-10,eps=1.e-6))
         value=result.x;minimum=float(constraints(value).min());before=len(self_pairs);discover(value)
-        projection.append(dict(iterations=result.nit,converged=bool(result.success),minimum_constraint_m=minimum/100,new_self_pairs=len(self_pairs)-before))
-        if minimum>=-1.e-8 and len(self_pairs)==before:break
-    if minimum<-1.e-8 or len(self_pairs)!=before:raise ValueError('No clear contact-preserving grasp endpoint within attributed bounds: '+str(projection))
+        hand_gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
+        self_gap=min([1.]+[float(mj.mj_geomDistance(model.m,model.d,a,b,.1,None)) for a,b in self_pairs])
+        clear=bool(np.isfinite(value).all() and np.isfinite(minimum) and min(g for v in hand_gaps.values() for g in v.values())>=.00005
+                   and all(hand_gaps[s][d]<=.003 for s in digits for d in digits[s]) and self_gap>=.00005)
+        projection.append(dict(iterations=result.nit,converged=bool(result.success),minimum_optimization_constraint_m=minimum/100,new_self_pairs=len(self_pairs)-before,
+            exact_geometry_screen=dict(minimum_object_gap_m=min(g for v in hand_gaps.values() for g in v.values()),minimum_self_gap_m=self_gap,required_contact_maximum_gap_m=max(hand_gaps[s][d] for s in digits for d in digits[s]),passed=clear),
+            optimization_clearance_target_m=.00015,positive_clearance_acceptance_m=.00005,native_qualification_inherited=False))
+        if clear and len(self_pairs)==before:break
+    if not clear or len(self_pairs)!=before:raise ValueError('No clear contact-preserving grasp endpoint within attributed bounds: '+str(projection))
     out=pose.copy();out[cols]=value;command=out[36:]+bias
     assert (command>=commands[:,0]-1.e-6).all() and (command<=commands[:,1]+1.e-6).all()
     model.pose(out,obj,names);gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
