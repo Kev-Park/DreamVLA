@@ -49,10 +49,20 @@ def main():
     angles=(Rotation.from_quat(O[-1,[4,5,6,3]]).inv()*Rotation.from_quat(O[:,[4,5,6,3]])).magnitude()
     position_remaining=np.linalg.norm(O[:,:3]-O[-1,:3],axis=1)
     remaining=np.sqrt(position_remaining**2+(radius*angles)**2)
-    # Once the object reaches its placement position, intentional support is
-    # allowed while its source orientation settles. Keeping a hover margin
-    # until the last yaw sample creates an artificial one-frame drop demand.
-    u=np.clip(position_remaining/.03,0.,1.);fade=u**3*(10+u*(-15+6*u))
+    # Distinguish unsupported transport from intentional sustained support.
+    # Placement can include a short supported slide/rotation before the final
+    # pose, so final-pose distance alone is an incorrect hover constraint.
+    mask_file=a.audit.parent/'support_contact_masks.npz'
+    with np.load(mask_file) as z:stamps=z['time'].copy();support=z['reference_support'].copy()
+    with np.load(a.probe/case['data']) as z:
+        np.testing.assert_array_equal(stamps,z['time']);height=z['reference_object'][:,2]-z['reference_object'][0,2]
+    supported=support&(stamps>clock[anchor])&(height>.5*float(height.max()))
+    width=max(1,int(round(.2/np.median(np.diff(stamps)))))
+    runs=np.flatnonzero(np.convolve(supported.astype(int),np.ones(width,dtype=int),'valid')==width)
+    handoff=float(stamps[runs[0]]) if len(runs) else None
+    fade=np.ones(n)
+    if handoff is not None:
+        u=np.clip((clock-(handoff-.5))/.5,0.,1.);fade=1-u**3*(10+u*(-15+6*u))
     # Preserve the source resting contact (31 micrometers in the measured
     # input) within a 0.1-mm numerical support tolerance. The unsupported
     # carried path retains the full positive tracking-error buffer. Native
@@ -107,6 +117,7 @@ def main():
     result=O.copy();result[:,:3]+=delta;np.testing.assert_array_equal(result[fixed],O[fixed]);np.testing.assert_array_equal(result[:,3:],O[:,3:])
     a.output.mkdir(parents=True,exist_ok=False);file=a.output/'object_path.npz';np.savez(file,time=clock,object_pose_wxyz=result,original_object_pose_wxyz=O,position_correction_world_m=delta)
     report=dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,clip=a.clip,source_reference_sha256=c['reference_sha256'],source_native_sha256=case['data_sha256'],source_audit_sha256=digest(a.audit),object_path_sha256=digest(file),anchor_frame=anchor,maximum_position_change_m=float(np.linalg.norm(delta,axis=1).max()),maximum_correction_speed_m_s=float(abs(np.diff(delta,axis=0)*30).max()),clearance_margin_m=base_margin,supported_contact_query_tolerance_m=support_tolerance,native_qualification_limits_unchanged=True,position_bound_per_axis_m=.03,source_orientation_prefix_endpoint_and_scene_unchanged=True,before=before,after=after,history=history,requires_retargeted_grasp_and_fresh_native_replay=True)
+    report.update(reference_sustained_support_start_s=handoff,support_mask_sha256=digest(mask_file),support_transition_duration_s=.5)
     (a.output/'report.json').write_text(json.dumps(report,indent=2));print('OBJECT_PATH_PROPOSAL',a.clip,report['maximum_position_change_m'],flush=True)
 
 
