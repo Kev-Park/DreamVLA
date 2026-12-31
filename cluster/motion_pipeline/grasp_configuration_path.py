@@ -26,10 +26,18 @@ def connect(start,goal,valid,low,high,scale,seed=301230,budget=1800):
     def extend(tree,target):
         points,parents=tree;A=np.array(points)
         near=int(np.argmin(np.sum(((A-target)/scale)**2,axis=1)));delta=target-A[near]
-        distance=np.linalg.norm(delta/scale);next_=A[near]+delta*min(1.,.35/max(distance,1.e-12))
-        if not edge(A[near],next_):return None,False
-        points.append(next_);parents.append(near)
-        return len(points)-1,distance<=.35
+        distance=np.linalg.norm(delta/scale)
+        if distance<1.e-12:return near,True
+        base=min(1.,.35/distance)
+        # Loaded contact can admit a small safe move while every 0.35-scale
+        # straight extension leaves its narrow basin. Shorten the proposed
+        # edge, never its collision checks or the accepted clearance limits.
+        for fraction in [1.,.5,.25,.125,.0625,.03125,.015625,.0078125]:
+            progress=base*fraction;next_=A[near]+delta*progress
+            if edge(A[near],next_):
+                points.append(next_);parents.append(near)
+                return len(points)-1,progress>=1.-1.e-12
+        return None,False
     def chain(tree,index):
         points,parents=tree;out=[]
         while index>=0:out.append(points[index]);index=parents[index]
