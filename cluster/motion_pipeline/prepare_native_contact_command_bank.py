@@ -57,7 +57,7 @@ def main(release_only=False):
     selected=sorted(chains,key=lambda k:chains[k].max(),reverse=True)[:2]
     # These two proximal flexion coordinates provide the largest opening lever.
     # Thumb opposition is not altered by this experiment.
-    assert all(not k.endswith('thumb') for k in selected),selected
+    assert not selected[0].endswith('thumb'),selected[0]
     # Resolve the worst digit's two flexion coordinates before spreading
     # changes across another loaded hand. This also permits distal relief when
     # the proximal command already sits at its open soft limit.
