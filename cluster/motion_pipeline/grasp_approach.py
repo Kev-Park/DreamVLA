@@ -41,7 +41,7 @@ def open_preshape(model,held,object_pose,names,side,direction=None,open_joint_bo
                     if n@(model.d.geom_xpos[gb]-model.d.geom_xpos[ga])<0:n=-n
                     P,A=np.zeros((2,3,model.m.nv));U,V=np.zeros((2,3,model.m.nv));mj.mj_jac(model.m,model.d,P,A,points[:3],int(model.m.geom_bodyid[ga]));mj.mj_jac(model.m,model.d,U,V,points[3:],int(model.m.geom_bodyid[gb]));gradient=100*n@(U[:,dofs]-P[:,dofs])
                 jac.append(gradient)
-            return np.r_[rows,.015*(v-prior)] if not jacobian else np.vstack([jac,np.eye(len(v))*.015])
+            return np.r_[rows,.015*(v-prior)] if not jacobian else np.vstack([np.asarray(jac).reshape(-1,len(v)),np.eye(len(v))*.015])
         fit=least_squares(value,np.clip(q[cols],lo+1e-9,hi-1e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=70,ftol=1e-9,xtol=1e-9,gtol=1e-9);q[cols]=fit.x
     gap=[]
     for delta in np.linspace(0,.16,33):
