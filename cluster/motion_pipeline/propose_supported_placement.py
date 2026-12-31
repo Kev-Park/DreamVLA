@@ -99,8 +99,27 @@ def main():
             return np.vstack(rows)
         rows.append(.1*v[:shared]);return np.concatenate(rows)
 
-    fit=least_squares(residual,np.clip(seed,lower,upper),jac=lambda v:residual(v,True),
-                      bounds=(lower,upper),max_nfev=200,ftol=1e-9,xtol=1e-9,gtol=1e-9)
+    # Starting inside a concave carried object can trap a local posture solve.
+    # Try a small, deterministic set of coherent stance basins rather than
+    # asking the same local window to escape its initial contact topology.
+    model.pose(state[severe[0]],objects[severe[0]],names)
+    hits=[contact for contact in model.d.contact
+          if P.pair_controllable(int(contact.geom1),int(contact.geom2),severe[0])]
+    worst=min(hits,key=lambda contact:contact.dist)
+    _,g=P.gap_gradient(int(worst.geom1),int(worst.geom2))
+    direction=g[:2]/max(1e-10,np.linalg.norm(g[:2]))
+    across=np.array([-direction[1],direction[0]])
+    starts=[np.zeros(2),.1*direction,.1*across,-.1*across]
+    fits=[];attempts=[]
+    for offset in starts:
+        guess=seed.copy();guess[:2]=offset
+        attempt=least_squares(residual,np.clip(guess,lower,upper),jac=lambda v:residual(v,True),
+                              bounds=(lower,upper),max_nfev=200,ftol=1e-9,xtol=1e-9,gtol=1e-9)
+        score=float(np.linalg.norm(residual(attempt.x)));fits.append((score,attempt))
+        attempts.append(dict(initial_offset_world_xy_m=offset.tolist(),residual_norm=score,
+                             status=int(attempt.status),evaluations=attempt.nfev))
+        print('STANCE_BASIN',offset.tolist(),score,flush=True)
+    _,fit=min(fits,key=lambda item:item[0])
     # Attribute remaining residuals before deciding whether a stance is useful.
     sample_checks=[]
     for slot,i in enumerate(selected):
@@ -124,6 +143,7 @@ def main():
                   support_displacement_world_m={model.m.body(body).name:[*fit.x[2+2*j:4+2*j],0.] for j,body in enumerate(feet)},
                   bound_per_axis_m=.12,optimizer_status=int(fit.status),evaluations=fit.nfev,
                   diagnostic_pelvis_envelope_m=.20,
+                  basin_attempts=attempts,
                   before_residual_norm=float(np.linalg.norm(residual(seed))),
                   after_residual_norm=float(np.linalg.norm(residual(fit.x))),
                   sample_residual_maximum=float(abs(residual(fit.x)).max()),
