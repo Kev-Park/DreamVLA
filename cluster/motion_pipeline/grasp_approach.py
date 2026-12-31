@@ -6,7 +6,7 @@ from scipy.spatial.transform import Rotation
 from scipy.ndimage import maximum_filter1d,gaussian_filter1d
 
 
-def open_preshape(model,held,object_pose,names,side,direction=None):
+def open_preshape(model,held,object_pose,names,side,direction=None,open_joint_bounds=None):
     q=held.copy();model.pose(q,object_pose,names,collisions=False);wrist=model.m.body(side+'_wrist_yaw_link').id
     p=model.R@model.d.xpos[wrist]+model.t;center=model.R@model.d.xipos[model.obj]+model.t;out=p-center if direction is None else np.asarray(direction,dtype=float).copy();assert np.isfinite(out).all() and np.linalg.norm(out)>1.e-8;out/=np.linalg.norm(out)
     selected=[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')];cols=36+np.array(selected);joints=np.array([model.m.joint(names[29+j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints]
@@ -14,6 +14,9 @@ def open_preshape(model,held,object_pose,names,side,direction=None):
     if model.clip.get('native_hand_target_limits'):
         from .native_hand_bounds import planning_bounds
         lo,hi=planning_bounds(model,[names[29+j] for j in selected]).T
+    if open_joint_bounds is not None:
+        limits=np.asarray(open_joint_bounds);assert limits.shape==(len(selected),2)
+        lo=np.maximum(lo,limits[:,0]);hi=np.minimum(hi,limits[:,1]);assert (lo<hi).all()
     distances=np.linspace(0,.16,9)
     for outer in range(3):
         model.pose(q,object_pose,names)

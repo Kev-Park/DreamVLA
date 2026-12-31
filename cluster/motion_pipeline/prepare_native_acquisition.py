@@ -32,15 +32,25 @@ def pregrasp(model,held,obj,names,side):
     model.pose(held,obj,names,collisions=False)
     b=model.m.body(side+'_wrist_yaw_link').id
     outward=model.R@(model.d.xpos[b]-model.d.xipos[model.obj]);outward/=np.linalg.norm(outward)
+    # A nearest-to-loaded preshape can remain deeply curled. Establish an
+    # extended-finger branch explicitly before reusing any loaded aperture.
+    from .native_hand_bounds import planning_bounds
+    selected=[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]
+    seed=held.copy();bounds=planning_bounds(model,[names[29+j] for j in selected]).copy()
+    for k,j in enumerate(selected):
+        if names[29+j].endswith('thumb_0_joint'):
+            center=held[36+j];bounds[k]=[max(bounds[k,0],center-.04),min(bounds[k,1],center+.04)]
+        else:
+            seed[36+j]=np.clip(0.,*bounds[k]);bounds[k]=[max(bounds[k,0],-.25),min(bounds[k,1],.25)]
     attempts=[]
     for kind,direction,distances in [
         ('radial',outward,[0.,.003,.006,.009,.012,.015]),
         ('above_diagonal',(outward+np.array([0.,0.,1.]))/np.linalg.norm(outward+np.array([0.,0.,1.])),[.015,.03,.045,.06]),
         ('above',np.array([0.,0.,1.]),[.015,.03,.045,.06,.09,.12])]:
         for distance in distances:
-            q=held.astype(float).copy();delta=distance*direction;q[:3]+=delta
-            aperture,evidence=open_preshape(model,q,obj,names,side,direction=direction)
-            attempts.append(dict(kind=kind,offset_world_m=delta.tolist(),**evidence))
+            q=seed.astype(float).copy();delta=distance*direction;q[:3]+=delta
+            aperture,evidence=open_preshape(model,q,obj,names,side,direction=direction,open_joint_bounds=bounds)
+            attempts.append(dict(kind=kind,preshape='Extended fingers, retained thumb opposition; flexion limited to 0.25 rad',offset_world_m=delta.tolist(),**evidence))
             if evidence['feasible']:return aperture,delta,dict(selected=attempts[-1],attempts=attempts)
     raise ValueError('No clear initial open preshape: '+side)
 
@@ -144,15 +154,23 @@ def main():
             body[i]=q[7:36]
     roots=np.tile(held[:7],(len(elapsed),1));roots[:,:3]=(1-approach[:,None])*beginning[None,:3]+approach[:,None]*held[None,:3]
     root_velocity=np.c_[np.gradient(roots[:,:3],elapsed,axis=0),np.zeros((len(elapsed),3))]
-    recipes=[(v,v) for v in [0.,.2,.4,.6,.8,1.]]+[(.3,.8),(.8,.3)]
+    recipes=[(start,start,fraction) for start in [.2,.8] for fraction in [0.,.25,.5,.75]]
+    from .native_hand_bounds import planning_bounds
+    motor_limits=planning_bounds(model,names[29:]);recipe_evidence=[]
     commands=[]
-    for left,right in recipes:
+    for left,right,fraction in recipes:
+        endpoint=motor.copy()
+        for j,name in enumerate(names[29:]):
+            if any(name.startswith(side+'_hand_') for side in clip['active_hands']) and any(d in name for d in ['index','middle']):
+                closing=motor_limits[j,0 if name.startswith('left_') else 1]
+                endpoint[j]=(1-fraction)*endpoint[j]+fraction*closing
         values=np.tile(opened,(len(elapsed),1))
         for side,start in [('left',left),('right',right)]:
             if side not in clip['active_hands']:continue
             cols=np.array([j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]);u=smooth((elapsed-start)/(1.3-start))
-            values[:,cols]=(1-u[:,None])*opened[cols]+u[:,None]*motor[cols]
+            values[:,cols]=(1-u[:,None])*opened[cols]+u[:,None]*endpoint[cols]
         commands.append(values)
+        recipe_evidence.append(dict(closure_start_s=[left,right],additional_closing_fraction=fraction,absolute_motor_endpoint_rad=endpoint.tolist()))
     bank=a.output/'acquisition.npz'
     np.savez(bank,time=elapsed,body_joint_positions=body,body_joint_velocities=np.gradient(body,elapsed,axis=0),
         finger_command_positions=np.array(commands),physical_initial_qpos=beginning,root_pose_wxyz=roots,root_velocity_world=root_velocity,object_pose_wxyz=obj,joint_names=np.array(names))
@@ -168,7 +186,7 @@ def main():
         source_native_report_sha256=digest(native),source_grip_sha256=digest(a.grip),source_assets_sha256=digest(assets),
         acquisition_sha256=digest(bank),isolated_elevation=isolated_elevation,isolated_root_escalation=root_escalation,independent_wrist_approach=approach_fit,initial_open_preshape=presets,initial_hand_gaps=initial_gaps,initial_arm_ik=ik,
         cartesian_path_fit=dict(native_hz=200,maximum_position_error_m=max([v['position_m'] for v in path_errors]+[0.]),maximum_orientation_error_rad=max([v['orientation_rad'] for v in path_errors]+[0.]),maximum_body_step_rad=float(abs(np.diff(body,axis=0)).max()),maximum_body_velocity_rad_s=float(abs(np.gradient(body,elapsed,axis=0)).max()),root_fixed=root_escalation is None,not_a_whole_body_support_certificate=True),
-        closure_start_seconds=recipes,approach_interval_seconds=[.1,1.],closure_end_seconds=1.3,support_removed_seconds=1.5,
+        command_recipes=recipe_evidence,approach_interval_seconds=[.1,1.],closure_end_seconds=1.3,support_removed_seconds=1.5,
         fingers_prescribed_only_at_initialization=True,requires_complete_scene_free_object_pickup=True)
     (a.output/'report.json').write_text(json.dumps(report,indent=2));print('NATIVE_ACQUISITION_READY',clip['clip'],flush=True)
 
