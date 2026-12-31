@@ -23,6 +23,19 @@ def smooth(u):
     u=np.clip(u,0.,1.);return u*u*u*(10+u*(-15+6*u))
 
 
+def held_finger_channels(clock,physical,motor,measured,active,anchor,opening,departure):
+    """Keep compensated drives separate from measured physical grip targets."""
+    desired=physical.copy();commands=motor.copy()
+    duration=max(.2,1.875*float(abs(measured[active]-physical[anchor,active]).max())/2.5)
+    for i in range(anchor+1,departure+1):
+        load=smooth((clock[i]-clock[anchor])/duration)
+        release=smooth((clock[i]-clock[opening])/max(clock[departure]-clock[opening],1e-9))
+        held=(1-load)*physical[anchor,active]+load*measured[active]
+        desired[i,active]=(1-release)*held+release*physical[i,active]
+        commands[i,active]=(1-release)*motor[anchor,active]+release*motor[i,active]
+    return desired,commands,duration
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for field in ['probe','output']:p.add_argument('--'+field,type=Path,required=True)
@@ -36,6 +49,7 @@ def main():
     bundle=json.loads(asset_file.read_text());refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text())
     clip,=[c for c in manifest['clips'] if c['clip']==a.clip];assert clip['reference_sha256']==case['reference_sha256']
     model=RegisteredModel(refs,clip);clock,Q,O,names=model.load();anchor=int(np.argmin(abs(clock-a.anchor_time)));assert abs(clock[anchor]-a.anchor_time)<1e-7
+    with np.load(refs/clip['reference']) as z:source_motor=z['finger_joint_positions'].copy()
     with np.load(file) as z:
         k=int(np.argmin(abs(z['time']-a.anchor_time)));assert abs(z['time'][k]-a.anchor_time)<1e-6
         actual=z['qpos'][k].copy();actual_obj=z['object_pose_wxyz'][k].copy()
@@ -53,6 +67,8 @@ def main():
     depth=max([0.]+[h['depth_m'] for h in model.collisions() if h['category']=='object_robot' and any('_hand_' in b or 'wrist' in b for b in h['bodies'])]);assert depth<=.003,'Choose a genuinely clear native contact frame'
     opening,depart=clip.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(Q)-1,len(Q)-1])
     assert anchor<opening<=depart<len(Q)
+    active=np.array([j for j,n in enumerate(names[29:]) if any(n.startswith(s+'_') for s in clip['active_hands'])])
+    physical,motor,physical_transition=held_finger_channels(clock,Q[:,36:],source_motor,actual[36:],active,anchor,opening,depart)
     model.pose(Q[anchor],O[anchor],names,collisions=False);axes=Rotation.from_quat(O[:,[4,5,6,3]]).as_matrix();relative={}
     for side in clip['active_hands']:
         body=model.m.body(side+'_wrist_yaw_link').id
@@ -84,8 +100,7 @@ def main():
             result[i,columns]=fit.x;value(fit.x)
             for body,(position,rotation) in goals.items():
                 maximum_position=max(maximum_position,float(np.linalg.norm(model.d.xpos[body]-position)));maximum_angle=max(maximum_angle,float(Rotation.from_matrix(rotation@model.d.xmat[body].reshape(3,3).T).magnitude()))
-            active=np.array([j for j,n in enumerate(names[29:]) if any(n.startswith(s+'_') for s in relative)])
-            result[i,36+active]=(1-release)*Q[anchor,36+active]+release*Q[i,36+active]
+            result[i,36:]=physical[i]
         return result,maximum_position,maximum_angle,columns
     result,maximum_position,maximum_angle,columns=solve_chain()
     arm_only_error=maximum_position;waist_escalation=False
@@ -97,12 +112,14 @@ def main():
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir();new=copy.deepcopy(manifest);paired=dict(complete=True,cases=[],policy_evaluated=False);metrics={}
     for label,values in [('parent',Q),('candidate',result)]:
         metrics[label]=audit(model,clock,values,O,names,True);f=states/(a.clip+'_'+label+'.npz');np.savez(f,time=clock,qpos=values,object_pose_wxyz=O,joint_names=np.array(names));paired['cases'].append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=f.name,data_sha256=digest(f),frames=len(clock),duration_s=float(clock[-1]),termination=['Kinematic shared-grasp hypothesis; independent object animation; not pickup'],kinematic_calibration=clip['kinematic_calibration']))
-    evidence=dict(source_data=str(file.resolve()),source_data_sha256=digest(file),anchor_time_s=a.anchor_time,anchor_frame=anchor,native_post_step_body_deflection=body_deflection,native_anchor_hand_overlap_m=depth,native_anchor_hand_forces_N=contact,native_anchor_supported=supported,source_wrist_relation_to_reference_object=relative,arm_only_wrist_error_m=arm_only_error,waist_escalation=waist_escalation,maximum_wrist_IK_error_m=maximum_position,maximum_wrist_IK_error_rad=maximum_angle,acquisition_prefix_bitwise_preserved=True,scope=__doc__)
+    evidence=dict(source_data=str(file.resolve()),source_data_sha256=digest(file),anchor_time_s=a.anchor_time,anchor_frame=anchor,native_post_step_body_deflection=body_deflection,native_anchor_hand_overlap_m=depth,native_anchor_hand_forces_N=contact,native_anchor_supported=supported,source_wrist_relation_to_reference_object=relative,arm_only_wrist_error_m=arm_only_error,waist_escalation=waist_escalation,maximum_wrist_IK_error_m=maximum_position,maximum_wrist_IK_error_rad=maximum_angle,acquisition_prefix_bitwise_preserved=True,physical_finger_target_transition_s=physical_transition,compensated_motor_targets_held_separately=True,scope=__doc__)
     for c in new['clips']:
         dest=outrefs/c['reference']
         if c['clip']!=a.clip:dest.symlink_to((refs/c['reference']).resolve());continue
         with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
-        data.update(body_joint_positions=result[:,7:36],finger_joint_positions=result[:,36:]);np.savez(dest,**data);c['reference_sha256']=digest(dest);c['retained_native_grasp']=evidence
+        data.update(body_joint_positions=result[:,7:36],finger_joint_positions=motor,finger_physical_joint_positions=result[:,36:])
+        np.testing.assert_array_equal(motor[:anchor+1],source_motor[:anchor+1])
+        np.savez(dest,**data);c['reference_sha256']=digest(dest);c['retained_native_grasp']=evidence
         c['motion_revision_interval_frames']=[anchor+1,len(Q)-1]
         c['local_repair_dofs']=sorted(set(c.get('local_repair_dofs',[]))|{names[j-7] for j in columns})
         for key in ['native_tracking_clearance','grasp_posture_lock','grasp_motion_targets']:
