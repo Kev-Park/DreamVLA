@@ -101,6 +101,14 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         assert planner is not None and planner.pools is not None
         assert fixed_hypothesis or all(planner.pools[i][0].get('measured_native_incumbent') for i in selected)
         rounds=1
+    acquisition_spec=document.get('grasp_acquisition_trajectory')
+    if acquisition_spec:
+        assert planner is None and not motor_mode and not robust and not document.get('grasp_transport_load')
+        assert not report.get('prescribed_body_constraint_diagnostic') and not report.get('numerical_convergence_diagnostic')
+        rounds=1
+        report['native_acquisition_fixture']=dict(spec=acquisition_spec,physical_fingers_initialized_open=True,physical_fingers_prescribed_after_initialization=False,full_pickup_validated=False,temporary_support_seconds=preload,requires_full_scene_free_object_replay=True)
+        report['raw_states_rate_hz']=1/dt;report['native_link_names']=list(robot.body_names)
+        report['native_acquisition_contact_scope']='SDK hand/object minimum separation at 200 Hz for the complete approach/closure/hold; normal forces and dense calibrated geometry are separate evidence'
     best=[None]*6;baseline=[None]*6
     report.update(search_algorithm='Seeded cross-entropy search: 8 candidates per clip in parallel, 8 bounded rounds; incumbent retained.',
        search_seed=291229,search_environments=n,search_history=[],cases=[],
@@ -135,7 +143,9 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         profiles=np.zeros((n,len(low)))
         for clip,ids in enumerate(groups):
             samples=np.clip(rng.normal(means[clip],std[clip],size=(8,len(low))),low,high)
-            if exact_profiles:
+            if acquisition_spec:
+                samples=np.zeros((8,len(low)))
+            elif exact_profiles:
                 samples=np.asarray(exact_profiles[env.motion_lib.manifest['clips'][clip]['clip']],dtype=float)
                 assert samples.shape==(8,len(low)) and np.isfinite(samples).all() and (samples>=low).all() and (samples<=high).all()
             elif motor_mode:
@@ -198,6 +208,11 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             episode_joints=torch.as_tensor(planned[:,7:],device=device,dtype=fixed_joints.dtype)
             episode_body=episode_joints[:,:29]
             episode_root=torch.as_tensor(planned[:,:7],device=device,dtype=fixed_root.dtype);episode_root[:,:3]+=env.scene.env_origins
+        acquisition=None
+        if acquisition_spec:
+            from native_grip_acquisition import AcquisitionTrajectory
+            acquisition=AcquisitionTrajectory(acquisition_spec,env,groups,episode_root,episode_joints,targets,names)
+            episode_root=acquisition.initial_root;episode_joints=acquisition.initial_joints;episode_body=episode_joints[:,:29]
         env.reset();robot.write_root_pose_to_sim(episode_root)
         if report.get('prescribed_body_constraint_diagnostic',{}).get('lock_body_joint_limits'):
             limits=torch.stack([episode_body-1.e-6,episode_body+1.e-6],dim=-1)
@@ -205,7 +220,9 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             report['prescribed_body_constraint_diagnostic']['joint_limit_halfwidth_rad']=1.e-6
         robot.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
         robot.write_joint_state_to_sim(episode_joints,torch.zeros_like(episode_joints),joint_ids=allidx)
-        robot.set_joint_position_target(targets,joint_ids=fingers)
+        initial_targets=acquisition.sample(0.)[2] if acquisition is not None else targets
+        robot.set_joint_position_target(initial_targets,joint_ids=fingers)
+        last_targets=initial_targets.clone()
         obj.write_root_pose_to_sim(object_initial);obj.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
         support=env.scene['grip_support'];support.write_root_pose_to_sim(support_pose)
         support.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
@@ -240,21 +257,32 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             stamp=step*dt-preload
             if stamp>=-dt/2 and not withdrawn:
                 away=support_pose.clone();away[:,2]-=2.;support.write_root_pose_to_sim(away);withdrawn=True
-            if step%(1 if incumbent_only or report.get('prescribed_body_constraint_diagnostic') else 4)==0:
+            requested_body,requested_velocity,requested_targets=(acquisition.sample(step*dt) if acquisition is not None else (episode_body,torch.zeros_like(episode_body),targets))
+            requested_targets=torch.maximum(lower,torch.minimum(upper,requested_targets))
+            if step%(1 if incumbent_only or acquisition is not None or report.get('prescribed_body_constraint_diagnostic') else 4)==0:
                 frames.append(dict(time=stamp,
                     qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1).cpu().numpy(),
                     object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),
                     finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy(),expected_object=(expected_motion[step] if robust else initial['object_poses'].cpu().numpy())))
                 object_sensor=env.scene['grasp_object_contacts']
                 frames[-1].update(object_velocity=obj.data.root_state_w[:,7:].cpu().numpy(),object_total_contact_force=object_sensor.data.net_forces_w.squeeze(1).cpu().numpy(),object_hand_contact_force=object_sensor.data.force_matrix_w.squeeze(1).cpu().numpy())
-                if incumbent_only or report.get('prescribed_body_constraint_diagnostic'):
+                if incumbent_only or acquisition is not None or report.get('prescribed_body_constraint_diagnostic'):
                     links=robot.root_physx_view.get_link_transforms()
                     frames[-1].update(native_link_position=(links[:,:,:3]-env.scene.env_origins[:,None,:]).cpu().numpy(),native_link_quaternion_wxyz=links[:,:,[6,3,4,5]].cpu().numpy())
+                if acquisition is not None:
+                    _,_,_,separations,counts,starts=object_sensor.contact_physx_view.get_contact_data(dt=dt)
+                    counts=counts.reshape(-1);starts=starts.reshape(-1);rows=torch.repeat_interleave(torch.arange(len(counts),device=device),counts)
+                    flat=starts[rows]+torch.arange(len(rows),device=device)-(counts.cumsum(0)-counts).repeat_interleave(counts)
+                    minimum=torch.ones(len(counts),device=device,dtype=targets.dtype)
+                    minimum.scatter_reduce_(0,rows,separations.reshape(-1)[flat],reduce='amin',include_self=True)
+                    minimum=object_sensor._view_rows(minimum,len(report['object_contact_filter_bodies'])).reshape(n,len(report['object_contact_filter_bodies']))
+                    frames[-1].update(body_target=requested_body.cpu().numpy(),finger_command_reference=requested_targets.cpu().numpy(),finger_target_applied=last_targets.cpu().numpy(),native_contact_min_separation=minimum.cpu().numpy())
             if step==int(round(duration/dt)):break
             robot.write_root_pose_to_sim(roots[step] if robust or document.get('grasp_transport_load') else episode_root);robot.write_root_velocity_to_sim(velocities[step] if robust or document.get('grasp_transport_load') else torch.zeros((n,6),device=device))
             if report.get('prescribed_body_constraint_diagnostic',{}).get('reset_body_every_step',True):
-                robot.write_joint_state_to_sim(episode_body,torch.zeros_like(episode_body),joint_ids=body)
-            robot.set_joint_position_target(episode_body,joint_ids=body);robot.set_joint_position_target(targets,joint_ids=fingers)
+                robot.write_joint_state_to_sim(requested_body,requested_velocity,joint_ids=body)
+            robot.set_joint_position_target(requested_body,joint_ids=body);robot.set_joint_position_target(requested_targets,joint_ids=fingers)
+            last_targets=requested_targets.clone()
             env.scene.write_data_to_sim()
             env.sim.physics_sim_view.update_articulations_kinematic()
             report['articulation_kinematics_flushed_before_step']=True
@@ -292,10 +320,25 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     hits=[h['depth_m'] for h in model.collisions() if h['category']=='object_robot' and any('_hand_' in b or b.endswith('_wrist_yaw_link') for b in h['bodies'])]
                     hand_depth[eid]=max(hand_depth[eid],max(hits,default=0.))
                     self_depth[eid]=max(self_depth[eid],max([h['depth_m'] for h in model.collisions() if h['category']=='robot_robot' and any('_hand_' in b for b in h['bodies'])],default=0.))
+        sdk_depth=np.zeros(n)
+        if acquisition is not None:
+            sdk_depth=np.maximum(0.,-np.stack([f['native_contact_min_separation'] for f in frames])).max(axis=(0,2))
+            # Check the complete acquired path at the native 200 Hz, not just
+            # settled hold samples. Donor room/body clearance remains separate.
+            for clip in selected:
+                model=collision_models[clip]
+                for eid in groups[clip]:
+                    for frame in range(len(times)):
+                        model.pose(qposes[frame,eid],poses[frame,eid],names)
+                        for hit in model.collisions():
+                            if hit['category']=='object_robot' and any('_hand_' in b or b.endswith('_wrist_yaw_link') for b in hit['bodies']):hand_depth[eid]=max(hand_depth[eid],hit['depth_m'])
+                            if hit['category']=='robot_robot' and all('_hand_' in b or b.endswith('_wrist_yaw_link') for b in hit['bodies']):self_depth[eid]=max(self_depth[eid],hit['depth_m'])
+            score+=100*np.maximum(sdk_depth-.003,0.)
         score+=100*np.maximum(hand_depth-.003,0.)
         score+=100*np.maximum(self_depth-.001,0.)
         def store(path,eid):
-            extra={k:np.stack([f[k][eid] for f in frames]) for k in ['native_link_position','native_link_quaternion_wxyz']} if incumbent_only or report.get('prescribed_body_constraint_diagnostic') else {}
+            extra={k:np.stack([f[k][eid] for f in frames]) for k in ['native_link_position','native_link_quaternion_wxyz']} if incumbent_only or acquisition is not None or report.get('prescribed_body_constraint_diagnostic') else {}
+            if acquisition is not None:extra.update({k:np.stack([f[k][eid] for f in frames]) for k in ['body_target','finger_command_reference','finger_target_applied','native_contact_min_separation']})
             extra.update({k:np.stack([f[k][eid] for f in frames]) for k in ['object_velocity','object_total_contact_force','object_hand_contact_force']})
             np.savez(path,time=times,qpos=qposes[:,eid],object_pose_wxyz=poses[:,eid],expected_object_pose_wxyz=expected[:,eid],finger_torque=torques[:,eid],finger_target=targets[eid].cpu().numpy(),joint_names=np.array(names),**extra)
             return dict(data=path.name,data_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
@@ -309,8 +352,12 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                     peak_finger_torque_Nm=float(abs(torques[:,eid]).max()),required_hand_contact_fraction=float(contact_fraction[eid]),required_hand_contact_screen_passed=bool(contact_fraction[eid]>=.98),
                     maximum_sampled_loaded_hand_penetration_m=float(hand_depth[eid]),maximum_sampled_hand_self_penetration_m=float(self_depth[eid]),hand_geometry_screen_passed=bool(hand_depth[eid]<=.003 and self_depth[eid]<=.001),hand_geometry_screen_scope='Ten native pose samples including disturbance when enabled; not a continuous contact or full-motion certificate',
                     retained_fraction=float(((error[free,eid]<(.01 if robust else .015))&(angle[free,eid]<(.08 if robust else .25))).mean()))
+                if acquisition is not None:row.update(native_acquisition_initialized_open=True,maximum_native_hand_object_penetration_m=float(sdk_depth[eid]),native_acquisition_hand_screen_passed=bool(sdk_depth[eid]<=.003 and hand_depth[eid]<=.003 and self_depth[eid]<=.001),acquisition_controls_source=acquisition.spec,full_pickup_validated=False)
                 report['search_history'].append(row)
                 if geometry:row['geometry']=geometry[eid]
+                if acquisition is not None and clip in selected:
+                    path=output/f"{row['clip']}_acquisition_env{eid}.npz"
+                    report.setdefault('acquisition_cases',[]).append(dict(row,**store(path,eid)))
                 if iteration==0 and clip in selected and geometry and geometry[eid].get('synthetic_loaded_contact_hypothesis'):
                     path=output/f"{row['clip']}_hypothesis_r0_env{eid}.npz"
                     report.setdefault('archived_hypotheses',[]).append(dict(row,**store(path,eid)))

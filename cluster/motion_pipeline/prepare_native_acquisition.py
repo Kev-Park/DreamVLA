@@ -1,0 +1,104 @@
+"""Prepare an isolated, open-hand acquisition experiment from an attributed grip.
+
+The held pose is a target hypothesis, never a retention/acquisition certificate.
+Initialize open physical fingers once, move prescribed arms toward the grip and
+let native finger actuation/contact form a new grasp. A temporary support is
+removed after acquisition. Final full-scene pickup qualification stays separate.
+"""
+import argparse,copy,json
+from pathlib import Path
+import numpy as np
+from .reference_diagnostics import RegisteredModel,digest
+from .grip_initialization import read,fit_contact_scale
+from .grasp_approach import open_preshape
+
+
+def smooth(x):
+    x=np.clip(x,0.,1.);return x*x*x*(10+x*(-15+6*x))
+
+
+def pregrasp(model,held,obj,names,side):
+    model.pose(held,obj,names,collisions=False)
+    b=model.m.body(side+'_wrist_yaw_link').id
+    outward=model.R@(model.d.xpos[b]-model.d.xipos[model.obj]);outward/=np.linalg.norm(outward)
+    attempts=[]
+    for kind,direction,distances in [
+        ('radial',outward,[0.,.003,.006,.009,.012,.015]),
+        ('above_diagonal',(outward+np.array([0.,0.,1.]))/np.linalg.norm(outward+np.array([0.,0.,1.])),[.015,.03,.045,.06]),
+        ('above',np.array([0.,0.,1.]),[.015,.03,.045,.06,.09,.12])]:
+        for distance in distances:
+            q=held.astype(float).copy();delta=distance*direction;q[:3]+=delta
+            aperture,evidence=open_preshape(model,q,obj,names,side,direction=direction)
+            attempts.append(dict(kind=kind,offset_world_m=delta.tolist(),**evidence))
+            if evidence['feasible']:return aperture,delta,dict(selected=attempts[-1],attempts=attempts)
+    raise ValueError('No clear initial open preshape: '+side)
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--grip',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
+    a=p.parse_args();packet=json.loads(a.grip.read_text())
+    native=Path(packet['source_native_report']);assert digest(native)==packet['source_native_report_sha256']
+    original=json.loads(native.read_text());assert original['complete'] and not original.get('prescribed_body_constraint_diagnostic')
+    assets=Path(original['assets_path']);assert digest(assets)==original['assets_sha256']
+    bundle=json.loads(assets.read_text());refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text())
+    clip=next(c for c in manifest['clips'] if c['clip']==packet['clip']);model=RegisteredModel(refs,clip)
+    _,_,_,names=model.load();doc,_,held,obj,physical,motor=read(a.grip,names,clip['clip'])
+    held=held.astype(float);opened=physical.copy();deltas={};presets={}
+    for side in clip['active_hands']:
+        aperture,delta,evidence=pregrasp(model,held,obj,names,side)
+        cols=np.array([j for j,n in enumerate(names[29:]) if n.startswith(side+'_')])
+        opened[cols]=aperture[cols];deltas[side]=delta;presets[side]=evidence
+    beginning,ik=fit_contact_scale(model,held.copy(),obj,names,deltas)
+    beginning[36:]=opened;model.pose(beginning,obj,names)
+    initial_gaps={s:model.gaps(np.unique(np.concatenate(list(model.hands[s].values())))) for s in clip['active_hands']}
+    assert all(v['gap_m']>.001 for v in initial_gaps.values()),'Arm IK destroyed the clear initial aperture'
+    self_contacts=[h for h in model.collisions() if h['category']=='robot_robot' and all(any(b.startswith(s+'_hand_') or b in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in clip['active_hands']) for b in h['bodies'])]
+    assert max([h['depth_m'] for h in self_contacts]+[0.])<=1.e-6
+    a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';outrefs.mkdir()
+    new=copy.deepcopy(manifest)
+    for c in new['clips']:
+        source=refs/c['reference'];dest=outrefs/c['reference']
+        if c['clip']!=clip['clip']:dest.symlink_to(source.resolve());continue
+        with np.load(source) as z:data={k:z[k].copy() for k in z.files}
+        count=len(data['time'])
+        data.update(root_pose_wxyz=np.tile(held[:7],(count,1)),body_joint_positions=np.tile(held[7:36],(count,1)),
+            finger_joint_positions=np.tile(motor,(count,1)),finger_physical_joint_positions=np.tile(physical,(count,1)),object_pose_wxyz=np.tile(obj,(count,1)))
+        if 'finger_velocity_feedforward_rad' in data:data['finger_velocity_feedforward_rad']=np.zeros_like(data['finger_velocity_feedforward_rad'])
+        if c.get('finger_motor_reference'):c['superseded_static_motor_metadata']=c.pop('finger_motor_reference')
+        c['native_grip_command_packet']=dict(path=str(a.grip.resolve()),sha256=digest(a.grip),absolute_commands_measured=True)
+        np.savez(dest,**data);c['reference_sha256']=digest(dest)
+        c['static_acquisition_hypothesis']=dict(source_grip_sha256=digest(a.grip),not_a_task_motion=True)
+    new.update(status='Isolated open-hand acquisition fixture, not a task trajectory',training_started=False)
+    (outrefs/'manifest.json').write_text(json.dumps(new,indent=2))
+    elapsed=np.arange(301)/200.;approach=smooth((elapsed-.1)/.9)
+    body=(1-approach[:,None])*beginning[None,7:36]+approach[:,None]*held[None,7:36]
+    recipes=[(v,v) for v in [0.,.2,.4,.6,.8,1.]]+[(.3,.8),(.8,.3)]
+    commands=[]
+    for left,right in recipes:
+        values=np.tile(opened,(len(elapsed),1))
+        for side,start in [('left',left),('right',right)]:
+            if side not in clip['active_hands']:continue
+            cols=np.array([j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]);u=smooth((elapsed-start)/(1.3-start))
+            values[:,cols]=(1-u[:,None])*opened[cols]+u[:,None]*motor[cols]
+        commands.append(values)
+    bank=a.output/'acquisition.npz'
+    np.savez(bank,time=elapsed,body_joint_positions=body,body_joint_velocities=np.gradient(body,elapsed,axis=0),
+        finger_command_positions=np.array(commands),physical_initial_qpos=beginning,root_pose_wxyz=held[:7],object_pose_wxyz=obj,joint_names=np.array(names))
+    for key in list(bundle):
+        if key.startswith('grasp_'):bundle.pop(key)
+    bundle.pop('full_pickup_validation',None)
+    bundle['isolated_fixture_not_eligible_for_training']=True
+    bundle.update(reference_dir=str(outrefs.resolve()),grasp_acquisition_settle_seconds=1.5,
+        grasp_acquisition_trajectory=dict(clip=clip['clip'],path=str(bank.resolve()),sha256=digest(bank)),
+        static_fixture_provenance=dict(screen_clip=clip['clip'],method=__doc__,source_native_report_sha256=digest(native),source_grip_sha256=digest(a.grip)))
+    (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
+    report=dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,clip=clip['clip'],
+        source_native_report_sha256=digest(native),source_grip_sha256=digest(a.grip),source_assets_sha256=digest(assets),
+        acquisition_sha256=digest(bank),initial_open_preshape=presets,initial_hand_gaps=initial_gaps,initial_arm_ik=ik,
+        closure_start_seconds=recipes,approach_interval_seconds=[.1,1.],closure_end_seconds=1.3,support_removed_seconds=1.5,
+        fingers_prescribed_only_at_initialization=True,requires_complete_scene_free_object_pickup=True)
+    (a.output/'report.json').write_text(json.dumps(report,indent=2));print('NATIVE_ACQUISITION_READY',clip['clip'],flush=True)
+
+
+if __name__=='__main__':main()

@@ -72,7 +72,12 @@ try:
  from isaaclab.sensors import ContactSensorCfg
  object_parts=[f'{s}_hand_{d}_{j}_link' for s in ['left','right'] for d,n in [('thumb',3),('index',2),('middle',2)] for j in range(n)]+[s+'_wrist_yaw_link' for s in ['left','right']]
  cfg.scene.object.spawn.activate_contact_sensors=True
+ acquisition_requested=bool(diagnostic_document.get('grasp_acquisition_trajectory'))
  cfg.scene.grasp_object_contacts=ContactSensorCfg(prim_path='{ENV_REGEX_NS}/Object',update_period=0.,history_length=1,filter_prim_paths_expr=['{ENV_REGEX_NS}/Robot/'+name for name in object_parts])
+ if acquisition_requested:
+  assert a.protocol=='hold' and a.search and not prescribed_body and not numerical
+  cfg.scene.grasp_object_contacts.track_contact_points=True;cfg.scene.grasp_object_contacts.max_contact_data_count_per_prim=512
+  r['gravity']=list(cfg.sim.gravity)
  r['object_contact_filter_bodies']=object_parts
  r['object_contact_force_semantics']='SDK net/filtered NORMAL contact forces only; tangential friction is excluded. Root velocity is recorded for independent total-force estimates.'
  if a.protocol=='hold':
