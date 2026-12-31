@@ -71,9 +71,34 @@ def closed_control(source,output):
     print('CLOSED_ACQUISITION_CONTROL_READY',spec['clip'],flush=True)
 
 
+def normal_relief(data,record,report,bundle):
+    """Temporary contact-normal wrist displacement; the settled grip is fixed."""
+    with np.load(record) as z:
+        depth=np.maximum(0.,-z['native_contact_min_separation']);frame,column=np.unravel_index(depth.argmax(),depth.shape)
+        part=report['object_contact_filter_bodies'][column];side=part.split('_')[0];q=z['qpos'][frame].copy();obj=z['object_pose_wxyz'][frame].copy();peak=float(z['time'][frame])+float(bundle['grasp_acquisition_settle_seconds'])
+    refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());clip=next(c for c in manifest['clips'] if c['clip']==bundle['grasp_acquisition_trajectory']['clip']);model=RegisteredModel(refs,clip);names=data['joint_names'].tolist()
+    model.pose(q,obj,names,collisions=False);geoms=[g for group in model.hands[side].values() for g in group if model.m.body(model.m.geom_bodyid[g]).name==part]
+    assert geoms and .15<peak<1.35
+    witness=model.gaps(np.unique(geoms));assert witness['witness_world'] is not None and abs(witness['gap_m'])>1e-8
+    points=np.array(witness['witness_world']);direction=(points[0]-points[1])/witness['gap_m'];direction/=np.linalg.norm(direction)
+    held=np.r_[data['root_pose_wxyz'][-1],data['body_joint_positions'][-1],data['physical_initial_qpos'][36:]];obj=data['object_pose_wxyz'];t=data['time'];start=max(.1,peak-.25);end=min(1.5,peak+.3)
+    weight=smooth((t-start)/(peak-start))*(1-smooth((t-peak)/(end-peak)))
+    path=[];errors=[];warm=held.copy();waist=None
+    # Keep both wrist targets explicit when allowing a proximal waist solution.
+    for u in weight:
+        deltas={s:(.004*u*direction if s==side else np.zeros(3)) for s in clip['active_hands']}
+        try:pose,error=fit_contact_scale(model,held,obj,names,deltas,waist_bound_rad=waist,initial_guess=warm)
+        except AssertionError:
+            waist=.18;pose,error=fit_contact_scale(model,held,obj,names,deltas,waist_bound_rad=waist,initial_guess=warm)
+        path.append(pose[7:36]);errors.extend(error);warm=pose
+    body=np.array(path);data['body_joint_positions']=body;data['body_joint_velocities']=np.gradient(body,t,axis=0)
+    np.testing.assert_allclose(body[[0,-1]],np.tile(held[7:36],(2,1)),atol=1e-9)
+    return dict(method=normal_relief.__doc__,source_part=part,source_frame=int(frame),source_native_depth_m=float(depth[frame,column]),source_geometry_witness=witness,direction_world=direction.tolist(),maximum_translation_m=.004,window_s=[start,peak,end],waist_axis_bound_rad=waist,maximum_wrist_error_m=max(v['position_m'] for v in errors),maximum_body_step_rad=float(abs(np.diff(body,axis=0)).max()),root_unchanged=True,object_not_prescribed=True,settled_grip_unchanged=True)
+
+
 def refine_closure(source,case_data,output,mode='order'):
     """Separate proximal insertion from distal wrapping, keeping the loaded drive."""
-    assert mode in ['order','preload','contact-opening','timing','wrist-relief'];preload=mode=='preload';opening=mode=='contact-opening';timing=mode in ['timing','wrist-relief']
+    assert mode in ['order','preload','contact-opening','timing','wrist-relief','normal-relief'];preload=mode=='preload';opening=mode=='contact-opening';timing=mode in ['timing','wrist-relief','normal-relief']
     report=json.loads(source.read_text());assert report['complete'] and report['search_complete']
     case=next(c for c in report['acquisition_cases'] if c['data']==case_data)
     record=source.parent/case_data;assert digest(record)==case['data_sha256']
@@ -124,6 +149,7 @@ def refine_closure(source,case_data,output,mode='order'):
             u=smooth((time-interval[0])/(interval[1]-interval[0]));value[:,j]=(1-u)*initial[j]+u*goal[j]
         commands.append(value)
     data['finger_command_positions']=np.array(commands)
+    relief=normal_relief(data,record,report,bundle) if mode=='normal-relief' else None
     if mode=='wrist-relief':
         # Isolated hand-pair translation only, never a task root correction.
         # Lift during seating rather than pressing curled fingers into a prop
@@ -134,7 +160,7 @@ def refine_closure(source,case_data,output,mode='order'):
     output.mkdir(parents=True,exist_ok=False);path=output/'acquisition.npz';np.savez(path,**data)
     bundle['grasp_acquisition_trajectory']=dict(clip=spec['clip'],path=str(path.resolve()),sha256=digest(path))
     (output/'bundle.json').write_text(json.dumps(bundle,indent=2))
-    (output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,mode=mode,method='Bounded motor-minus-measured-physical posture proposal; not force control' if preload else 'Open the measured worst-contact finger coordinate toward its clear initial preshape; preserve every other endpoint drive' if opening else 'Whole-hand closure timing with fixed endpoint; isolated wrist pair rises 3 mm during seating' if mode=='wrist-relief' else 'Whole-hand closure timing with fixed endpoint' if timing else refine_closure.__doc__,source_native_report_sha256=digest(source),source_state_sha256=digest(record),source_assets_sha256=digest(assets),absolute_endpoint_from_last_applied_command=not(preload or opening),body_root_object_and_initial_physical_pose_unchanged=mode!='wrist-relief',isolated_wrist_pair_translation_m=[0.,0.,.003] if mode=='wrist-relief' else None,task_body_and_root_not_transferable=True,object_not_prescribed=True,closure_intervals_s=[((.8,1.3),(.8,1.3))]*8 if preload or opening else recipes,preload_caps_rad=caps if preload else None,observed_loaded_state=observed if preload else None,opened_joint=opening_joint if opening else None,opening_fractions=fractions if opening else None),indent=2))
+    (output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,mode=mode,method='Bounded motor-minus-measured-physical posture proposal; not force control' if preload else 'Open the measured worst-contact finger coordinate toward its clear initial preshape; preserve every other endpoint drive' if opening else normal_relief.__doc__ if relief else 'Whole-hand closure timing with fixed endpoint; isolated wrist pair rises 3 mm during seating' if mode=='wrist-relief' else 'Whole-hand closure timing with fixed endpoint' if timing else refine_closure.__doc__,source_native_report_sha256=digest(source),source_state_sha256=digest(record),source_assets_sha256=digest(assets),absolute_endpoint_from_last_applied_command=not(preload or opening),body_root_object_and_initial_physical_pose_unchanged=mode not in ['wrist-relief','normal-relief'],contact_normal_relief=relief,isolated_wrist_pair_translation_m=[0.,0.,.003] if mode=='wrist-relief' else None,task_body_and_root_not_transferable=True,object_not_prescribed=True,closure_intervals_s=[((.8,1.3),(.8,1.3))]*8 if preload or opening else recipes,preload_caps_rad=caps if preload else None,observed_loaded_state=observed if preload else None,opened_joint=opening_joint if opening else None,opening_fractions=fractions if opening else None),indent=2))
     print('SEQUENTIAL_CLOSURE_READY',spec['clip'],flush=True)
 
 
@@ -142,7 +168,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     g=p.add_mutually_exclusive_group(required=True);g.add_argument('--grip',type=Path);g.add_argument('--closed-control-of',type=Path);g.add_argument('--refine-closure-of',type=Path,help='Completed native acquisition report')
     p.add_argument('--case-data',help='Exact native acquisition trace for closure refinement')
-    p.add_argument('--refinement',choices=['order','preload','contact-opening','timing','wrist-relief'],default='order',help='Diagnostic proposal family; no physics or task qualification changes')
+    p.add_argument('--refinement',choices=['order','preload','contact-opening','timing','wrist-relief','normal-relief'],default='order',help='Diagnostic proposal family; no physics or task qualification changes')
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args()
     if a.closed_control_of:return closed_control(a.closed_control_of,a.output)
