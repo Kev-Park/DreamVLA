@@ -73,6 +73,10 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     if proposal_validation:
         assert loaded_seed_pool and not motor_mode
         rounds=1
+    exact_profiles=document.get('grasp_exact_profiles')
+    if exact_profiles:
+        assert not motor_mode and planner is not None
+        rounds=1
     fixed_hypothesis=bool(document.get('grasp_validate_templates_only',False))
     incumbent_only=bool(document.get('grasp_validate_incumbent_only',False) or fixed_hypothesis)
     if incumbent_only:
@@ -105,13 +109,17 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     if motor_mode:
         report.update(search_algorithm='Eight bounded rounds over fourteen offline motor-reference offsets, retaining exact measured-grip body and physical initialization.',search_variables=[n+'_motor_offset' for n in FINGER_NAMES],search_limits_rad=dict(lower=low.tolist(),upper=high.tolist()),offline_motor_reference_search=True,policy_actions_changed=False)
     if proposal_validation:report.update(search_algorithm='One exact loaded-proposal bank replay; no additional digit controls or adaptive search.',loaded_proposal_validation_only=True)
+    if exact_profiles:report.update(search_algorithm='One checksum-bound, data-defined reference proposal bank; no adaptive search.',exact_reference_profile_bank=True)
     report['hold_preload']=dict(duration_s=preload,method='Physical support while fingers acquire the object; support then withdraws. Object is initialized once per trial.')
     save()
     for iteration in range(rounds):
         profiles=np.zeros((n,len(low)))
         for clip,ids in enumerate(groups):
             samples=np.clip(rng.normal(means[clip],std[clip],size=(8,len(low))),low,high)
-            if motor_mode:
+            if exact_profiles:
+                samples=np.asarray(exact_profiles[env.motion_lib.manifest['clips'][clip]['clip']],dtype=float)
+                assert samples.shape==(8,len(low)) and np.isfinite(samples).all() and (samples>=low).all() and (samples<=high).all()
+            elif motor_mode:
                 samples[0]=0. if best[clip] is None else best[clip]['parameters']
                 samples[1]=means[clip]
             elif incumbent_only:
