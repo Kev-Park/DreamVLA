@@ -34,6 +34,8 @@ def main():
     with np.load(a.checkpoint) as z:
         np.testing.assert_array_equal(clock, z['time'])
         state = z['qpos'].copy()
+    checkpoint_hash = digest(a.checkpoint)
+    assert checkpoint_hash == receipt['state_sha256'], 'Checkpoint changed during read; retry'
     original = osqp.OSQP
     settings = [
         ('current', {}),
@@ -51,13 +53,15 @@ def main():
         osqp.OSQP = ConfiguredSolver
         problem = SupportedCarryProblem(model, parent, objects, names, 1,
                                         None, a.output.parent, parent.copy())
+        problem.add_dense(state)
+        problem.add_collisions(state)
         result = project(problem, state.copy(), a.center, 8)
         results.append(dict(label=label, settings=overrides, result=result))
         print('WINDOW_SOLVER', label, result['before'], result['after'],
               result['accepted'], flush=True)
     osqp.OSQP = original
     a.output.write_text(json.dumps(dict(
-        complete=True, checkpoint_sha256=digest(a.checkpoint),
+        complete=True, checkpoint_sha256=checkpoint_hash,
         center=a.center, results=results, references_exported=False,
         physical_constraints_unchanged=True, training_gate_passed=False), indent=2))
 
