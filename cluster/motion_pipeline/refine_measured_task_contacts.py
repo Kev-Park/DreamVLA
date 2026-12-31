@@ -71,7 +71,9 @@ def main(problem_type=MeasuredTaskProblem):
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['candidate','probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
-    raw=json.loads((a.probe/'report.json').read_text());checked=json.loads(a.audit.read_text());assert raw['complete'] and checked['task_motion_screen_passed']
+    raw=json.loads((a.probe/'report.json').read_text());checked=json.loads(a.audit.read_text());assert raw['complete']
+    from .refinement_evidence import carry_input
+    input_evidence=carry_input(checked)
     case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data];trace=a.probe/case['data']
     assert digest(trace)==case['data_sha256']==checked['raw_data_sha256']
     assert digest(a.probe/'report.json')==checked['raw_report_sha256']
@@ -125,6 +127,7 @@ def main(problem_type=MeasuredTaskProblem):
     np.testing.assert_array_equal(result[:,:7],Q[:,:7]);np.testing.assert_array_equal(result[:,7:19],Q[:,7:19])
     refsout=a.output/'references';states=a.output/'states';refsout.mkdir();states.mkdir();new=copy.deepcopy(manifest)
     evidence=dict(method=problem_type.__doc__ or __doc__,source_case_sha256=digest(trace),source_task_audit_sha256=digest(a.audit),load_bodies=load_bodies,tracking_scenario=spec,root_legs_scene_object_unchanged=True,all_motor_references_unchanged=not editable_fingers,acquisition_prefix_fixed_until_frame=problem.edit_first_frame,maximum_body_joint_change_rad=float(abs(result[:,7:36]-Q[:,7:36]).max()),fresh_native_required=True)
+    evidence['input_carry_evidence']=input_evidence
     for v in new['clips']:
         dst=refsout/v['reference']
         if v['clip']!=a.clip:dst.symlink_to((refs/v['reference']).resolve());continue

@@ -16,6 +16,9 @@ from .native_hand_bounds import planning_bounds
 class LoadedFingerProblem(MeasuredTaskProblem):
     __doc__=__doc__
     editable_fingers=True
+    # Re-measure contact dynamics after a bounded local prediction rather than
+    # repeatedly extrapolating the same recorded error through many repairs.
+    window_pass_limit=3
 
     def __init__(self,*args):
         super().__init__(*args)
