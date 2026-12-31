@@ -35,9 +35,11 @@ def opening_channels(clock,physical,motor,active,opening,departure,gain,rate_lim
     progress=area/(duration-ramp);velocity=speed[:,None]*delta/(duration-ramp)
     assert abs(velocity).max()<=rate_limit+1e-8
     values=physical[opening,active]+progress[:,None]*delta
+    fully_open=x>=duration;values[fully_open]=physical[departure,active];velocity[fully_open]=0.
     first_bias=motor[opening,active]-physical[opening,active];last_bias=motor[departure,active]-physical[departure,active]
     bias=last_bias+(1-smooth(x/.15))[:,None]*(first_bias-last_bias)
     drive=values+gain[active]*velocity+bias
+    drive[fully_open]=motor[departure,active]
     desired[np.ix_(np.arange(opening,departure+1),active)]=values
     commands[np.ix_(np.arange(opening,departure+1),active)]=drive
     for i in [opening,departure]:desired[i]=physical[i];commands[i]=motor[i]
