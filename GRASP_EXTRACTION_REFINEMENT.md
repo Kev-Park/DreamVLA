@@ -1304,3 +1304,18 @@ to the same prescribed velocities to investigate within-step braking. It must
 retain all native gains, finger drives, scene collisions and free-object physics,
 and disclose the difference. Its receipt is explicitly ineligible for the
 existing training gate; it does not silently change the qualification protocol.
+
+When testing pace, distinguish slowing only loaded transport from slowing the
+complete approach and closing interval. Resample body, physical fingers and the
+independent object path together, remap all contact/release annotations, and
+retain the explicit source-video clock. The first half-pace tests retaining
+literal motor paths failed both crates and are preserved as negative controls.
+
+A separate retiming proposal adjusts position motor targets for changed damping
+at the new desired physical velocity. Estimate that velocity from the current
+physical channel, not an auxiliary feedforward cache that may predate later
+pose edits. The correction preserves the linear PD model's nominal load torque
+without changing gains or control interfaces. Check that algebra independently,
+report command-speed changes, then validate the actual implicit dynamics,
+saturation, contact, continuity and source fidelity. Nominal load preservation
+is a proposal model, not a measured force or grasp certificate.
