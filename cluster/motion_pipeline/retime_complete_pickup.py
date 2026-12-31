@@ -1,8 +1,9 @@
 """Slow a complete existing pickup path, including supported acquisition.
 
 Unlike post-acquisition transport retiming, this tests closing impacts as well.
-Resample the same body, physical fingers, literal motor setpoints, independent
-object path and explicit video clock. No controller or physics change. Native
+Resample the same body, physical fingers, independent object path and video
+clock. Adjust motor targets for changed damping at the new desired speed while
+retaining their nominal load torque. No controller or physics change. Native
 replay and paired dense/visual evidence are required; no acceptance is inherited.
 """
 import argparse,copy,json
@@ -11,6 +12,19 @@ import numpy as np
 from .reference_diagnostics import RegisteredModel,digest
 from .retime_after_acquisition import resample
 from .stance_lock import audit
+
+
+def preserve_nominal_drive_load(arrays,old,source,rate,gain):
+    """Preserve kp*(motor-physical)-kd*velocity along the retimed path.
+
+Use the actual physical channel's derivative. A historical cached feedforward
+array can predate later pose edits and is not an independent torque estimate.
+Native implicit dynamics, saturation and contact still require validation.
+"""
+    velocity=np.gradient(old['finger_physical_joint_positions'],old['time'],axis=0)
+    ff=np.column_stack([np.interp(source,old['time'],velocity[:,j]*gain[j]) for j in range(14)])
+    motor=arrays['finger_joint_positions']+(rate-1)*ff
+    return motor,rate*ff
 
 
 def main():
@@ -28,8 +42,11 @@ def main():
     clock=np.arange(int(np.ceil(old['time'][-1]/a.rate*30))+1)/30
     source=np.minimum(clock*a.rate,old['time'][-1]);arrays=resample(old,clock,source,0.)
     np.testing.assert_array_equal(arrays['body_joint_positions'][::int(1/a.rate)][:len(old['time'])],old['body_joint_positions']) if a.rate==.5 else None
+    gain=np.asarray(c['finger_motor_reference']['velocity_feedforward']['kd_over_kp_seconds']);assert gain.shape==(14,) and (gain>0).all()
+    arrays['finger_joint_positions'],arrays['finger_velocity_feedforward_rad']=preserve_nominal_drive_load(arrays,old,source,a.rate,gain)
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir();new=copy.deepcopy(manifest)
-    evidence=dict(method=__doc__,source_assets_sha256=digest(a.assets),source_reference_sha256=digest(source_file),rate=a.rate,old_duration_s=float(old['time'][-1]),duration_s=float(clock[-1]),literal_motor_path_retained=True,damping_compensation_not_recomputed=True,source_video_clock_explicit=True,physics_controller_and_spatial_paths_unchanged=True,qualification_inherited=False)
+    evidence=dict(method=__doc__,source_assets_sha256=digest(a.assets),source_reference_sha256=digest(source_file),rate=a.rate,old_duration_s=float(old['time'][-1]),duration_s=float(clock[-1]),nominal_implicit_drive_load_torque_preserved=True,damping_compensation_recomputed_from_physical_channel=True,source_video_clock_explicit=True,physics_controller_and_spatial_paths_unchanged=True,qualification_inherited=False,
+        source_motor_maximum_speed_rad_s=float(abs(np.gradient(old['finger_joint_positions'],old['time'],axis=0)).max()),candidate_motor_maximum_speed_rad_s=float(abs(np.gradient(arrays['finger_joint_positions'],clock,axis=0)).max()))
     frame=lambda i:int(round(i/a.rate))
     for v in new['clips']:
         dst=outrefs/v['reference']
