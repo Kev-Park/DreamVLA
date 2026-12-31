@@ -19,6 +19,9 @@ parser.add_argument("--native-contact-record",type=Path)
 parser.add_argument("--assets",type=Path,default=Path.home()/"kevin/eval_videos/residual_tracker6_20261227/scenes_analytic_boxes/bundle.json")
 parser.add_argument("--num-envs",type=int,default=768)
 args=parser.parse_args()
+if args.mode!='render':
+    from cluster.motion_pipeline.assemble_reference_context import validate_six_scene_references
+    validate_six_scene_references(json.loads(args.assets.expanduser().read_text()))
 pickup_validation=None
 if args.mode in ("pilot", "train"):
     from cluster.motion_pipeline.pickup_training_gate import validate
