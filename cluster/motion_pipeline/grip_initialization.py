@@ -55,7 +55,7 @@ def fit_contact_scale(model,pose,obj,names,deltas):
     return pose,errors
 
 
-def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_native_commands=False,absolute_native_command=None,diagnostic_output=None):
+def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_native_commands=False,absolute_native_command=None,diagnostic_output=None,projection_checkpoint=None):
     """Reuse geometric patch/normal fitting and preserve motor-minus-pose preload."""
     from scipy.optimize import least_squares
     from scipy.spatial.transform import Rotation
@@ -102,16 +102,29 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
     from scipy.optimize import minimize
     import mujoco as mj
     hand_bodies={int(model.m.geom_bodyid[g]) for side in digits for group in model.hands[side].values() for g in group}
-    self_pairs=set();projection=[]
+    self_pairs=set();projection=[];first_outer=0;resume_evidence=None
+    if projection_checkpoint is not None:
+        checkpoint=Path(projection_checkpoint);receipt=json.loads(checkpoint.with_suffix('.json').read_text())
+        assert preserve_native_commands and receipt['checkpoint_sha256']==digest(checkpoint)
+        with np.load(checkpoint) as z:
+            np.testing.assert_array_equal(z['source_qpos'][0],pose)
+            np.testing.assert_array_equal(z['object_pose_wxyz'][0],obj)
+            np.testing.assert_array_equal(z['joint_names'],names)
+            np.testing.assert_array_equal(z['selected_columns'],cols)
+            np.testing.assert_array_equal(z['finger_target'],native_command)
+            value=z['qpos'][0,cols].copy()
+        projection=list(receipt['projection_history']);first_outer=len(projection)-1
+        assert 0<=first_outer<6
+        resume_evidence=dict(path=str(checkpoint.resolve()),sha256=digest(checkpoint),source_arrays_bitwise_verified=True,qualification_inherited=False)
     def discover(v):
         q=pose.copy();q[cols]=v;model.pose(q,obj,names)
         for hit in model.d.contact:
             if hit.dist<.001 and all(int(model.m.geom_bodyid[g]) in hand_bodies for g in [hit.geom1,hit.geom2]):self_pairs.add((int(hit.geom1),int(hit.geom2)))
-    for outer in range(6 if preserve_native_commands else 4):
+    for outer in range(first_outer,6 if preserve_native_commands else 4):
         translation_limit,rotation_limit=(.002,.01) if outer<2 else (.005,.05) if outer<4 else (.02,.25)
         if preserve_native_commands and outer>=2:
             for k,(lower,upper) in physical_finger_bounds.items():lo[k],hi[k]=lower,upper
-        if preserve_native_commands and outer in (2,4):value=soft_seed.copy()
+        if preserve_native_commands and outer in (2,4) and not (projection_checkpoint is not None and outer==first_outer):value=soft_seed.copy()
         discover(value);pairs=sorted(self_pairs)
         def constraints(v):
             q=pose.copy();q[cols]=v;model.pose(q,obj,names,collisions=False);rows=[]
@@ -154,6 +167,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             exact_geometry_screen=dict(minimum_object_gap_m=min(g for v in hand_gaps.values() for g in v.values()),minimum_self_gap_m=self_gap,required_contact_maximum_gap_m=max(hand_gaps[s][d] for s in digits for d in digits[s]),contact_rule='Retain every attributed loaded pad; native validation still required',passed=clear),
             optimization_clearance_target_m=.00015,positive_clearance_acceptance_m=.00005,native_qualification_inherited=False,
             identity_wrist_limits=dict(translation_m=translation_limit,rotation_rad=rotation_limit) if preserve_native_commands else None))
+        if resume_evidence:projection[-1]['initialization_checkpoint']=resume_evidence
         projection[-1]['physical_finger_full_native_range']=bool(preserve_native_commands and outer>=2)
         if diagnostic_output is not None:
             checkpoint=pose.copy();checkpoint[cols]=value
@@ -182,6 +196,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for key in ['native-search','references','output']:p.add_argument('--'+key,type=Path,required=True)
     p.add_argument('--case-data',required=True);p.add_argument('--clip',required=True)
+    p.add_argument('--projection-checkpoint',type=Path,help='Resume an unaccepted projection only after bitwise verification of its source pose, object, joint order and native commands')
     p.add_argument('--target-clips',nargs='+',required=True);a=p.parse_args()
     report_file=a.native_search/'report.json';r=json.loads(report_file.read_text())
     assert r['complete'] and r['search_complete'] and r['protocol']=='hold'
@@ -234,7 +249,7 @@ def main():
         guides,guide_audit=extract(model,data,i,names,parts,digits,source_bounds,target_bounds)
         assert all(any(g['side']==s and g['digit']==d for g in guides) for s,ds in digits.items() for d in ds),'Missing force-attributed patch for object-size transfer'
         identity=bool(np.allclose(scale,1.,atol=1.e-6,rtol=0.))
-        pose,command,patch_refit=refit_contact_patches(m,pose,O[0],names,guides,digits,data['finger_target']-q[36:],preserve_native_commands=identity,absolute_native_command=data['finger_target'],diagnostic_output=a.output);patch_refit['source_guides']=guides;patch_refit['guide_audit']=guide_audit
+        pose,command,patch_refit=refit_contact_patches(m,pose,O[0],names,guides,digits,data['finger_target']-q[36:],preserve_native_commands=identity,absolute_native_command=data['finger_target'],diagnostic_output=a.output,projection_checkpoint=a.projection_checkpoint);patch_refit['source_guides']=guides;patch_refit['guide_audit']=guide_audit
         state=a.output/(name+'.npz');np.savez(state,qpos=pose[None],object_pose_wxyz=O[:1],finger_target=command,joint_names=np.array(names))
         doc=dict(schema='geometric_grip_initialization_v1',clip=name,qualified=False,state_file=str(state.resolve()),state_sha256=digest(state),required_contact_digits=patch_refit['retained_attributed_contact_digits'],source_attributed_contact_digits=digits,
             source_native_report=str(report_file.resolve()),source_native_report_sha256=digest(report_file),source_native_state=str(file.resolve()),source_native_state_sha256=digest(file),source_frame=int(i),source_time_s=float(data['time'][i]),
