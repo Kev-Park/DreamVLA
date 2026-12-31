@@ -808,6 +808,17 @@ acquisition fixture remains only a hypothesis generator. Preserve its complete
 approach, not just the final physical pose, and independently reacquire in the
 full scene with the freely simulated object before using it as a pickup witness.
 
+Preserve independent wrist paths during an insertion. Joint interpolation or a
+common descent of both hands can sweep a finger through a rim even when the
+initial open pose and final held pose are individually clear. First solve the
+arm-only wrist targets; if that fails, an isolated proposal may add a documented,
+bounded waist adjustment while retaining the strict wrist error checks. Fit the
+Cartesian path at native time steps, report joint continuity, and keep the root
+fixed when possible. Donor waist/root changes are not task-body corrections.
+Measure both the complete acquisition and the loaded hold; a stable final hold
+does not excuse earlier penetration. Keep negative preload timestamps in raw
+data and explicitly rebase the complete interval only in review copies.
+
 Bound exterior/upward proposal travel using the actual hand geometry, rather
 than assuming a fixed small Cartesian box fits every embodiment. Keep lower
 bounds and later full-scene checks so a route cannot quietly pass under a floor-

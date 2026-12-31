@@ -45,10 +45,29 @@ def pregrasp(model,held,obj,names,side):
     raise ValueError('No clear initial open preshape: '+side)
 
 
+def closed_control(source,output):
+    """Match the acquisition fixture exactly, changing only initial acquisition."""
+    bundle=json.loads(source.read_text());spec=bundle['grasp_acquisition_trajectory'];bank=Path(spec['path']);assert digest(bank)==spec['sha256']
+    refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());clip=next(c for c in manifest['clips'] if c['clip']==spec['clip'])
+    reference=refs/clip['reference'];assert digest(reference)==clip['reference_sha256']
+    with np.load(bank) as z:data={k:z[k].copy() for k in z.files}
+    with np.load(reference) as z:physical=z['finger_physical_joint_positions'][0].copy()
+    count=len(data['time']);root=data['root_pose_wxyz'][-1].copy();body=data['body_joint_positions'][-1].copy();motor=data['finger_command_positions'][0,-1].copy()
+    data.update(root_pose_wxyz=np.tile(root,(count,1)),root_velocity_world=np.zeros((count,6)),body_joint_positions=np.tile(body,(count,1)),body_joint_velocities=np.zeros((count,29)),physical_initial_qpos=np.r_[root,body,physical],finger_command_positions=np.tile(motor,(8,count,1)))
+    output.mkdir(parents=True,exist_ok=False);path=output/'acquisition.npz';np.savez(path,**data)
+    bundle['grasp_acquisition_trajectory']=dict(clip=spec['clip'],path=str(path.resolve()),sha256=digest(path),initialization='closed_retention_control')
+    (output/'bundle.json').write_text(json.dumps(bundle,indent=2))
+    (output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,method='Closed initialization retention control; not an acquisition witness',source_assets_sha256=digest(source),source_bank_sha256=digest(bank),same_native_fixture=True,only_approach_and_initial_fingers_changed=True),indent=2))
+    print('CLOSED_ACQUISITION_CONTROL_READY',spec['clip'],flush=True)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--grip',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
-    a=p.parse_args();packet=json.loads(a.grip.read_text())
+    g=p.add_mutually_exclusive_group(required=True);g.add_argument('--grip',type=Path);g.add_argument('--closed-control-of',type=Path)
+    p.add_argument('--output',type=Path,required=True)
+    a=p.parse_args()
+    if a.closed_control_of:return closed_control(a.closed_control_of,a.output)
+    packet=json.loads(a.grip.read_text())
     native=Path(packet['source_native_report']);assert digest(native)==packet['source_native_report_sha256']
     original=json.loads(native.read_text());assert original['complete'] and not original.get('prescribed_body_constraint_diagnostic')
     assets=Path(original['assets_path']);assert digest(assets)==original['assets_sha256']
