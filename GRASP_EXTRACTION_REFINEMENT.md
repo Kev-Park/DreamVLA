@@ -1075,3 +1075,15 @@ a lower penetration number alone cannot promote the candidate. Compare the
 parent and candidate with their own manifest-bound reference overlays. The
 same observed grasp is not proof that independently synthesized acquisition
 and release edits compose safely.
+
+When reusing a native grasp, compute the measured wrist frame relative to the
+measured object at the same instant. Pairing measured fingers with a wrist
+frame relative to the independent reference object silently includes the
+object's tracking error in the assumed grip. Preserve the exact reference
+anchor, then blend the local wrist relation and physical fingers toward the
+observed relation at bounded correction speeds. Transport that relation along
+the independent object trajectory; do not move the object to its measurement.
+Attribute the reference and observed relations separately, and keep the same
+blend in later support-window constraints. Recheck the entire correction for
+contact continuity, geometry and actual loaded pickup; a safe anchor alone is
+not a complete-motion certificate.

@@ -95,6 +95,10 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
             if self.grasp and stamp>self.anchor_time and not already_released:
                 obj=(1-u)*self.objects[i]+u*self.objects[min(i+1,len(self.seed)-1)];basis=self.objrot(stamp).as_matrix();release=smooth((stamp-self.opening/30)/max((self.departure-self.opening)/30,1/30))
                 for side,r in self.grasp['source_wrist_relation_to_reference_object'].items():
+                    observed=self.grasp.get('observed_physical_wrist_object_relation')
+                    if observed:
+                        from .retain_acquired_grasp import blend_grasp_relation
+                        r=blend_grasp_relation(r,observed[side],smooth((stamp-self.anchor_time)/self.grasp['grasp_relation_transition_s']))
                     b=self.m.body(side+'_wrist_yaw_link').id;p,B=targets[b]
                     desired=self.model.R.T@(obj[:3]+basis@np.array(r['position_object'])-self.model.t);want=self.model.R.T@basis@np.array(r['rotation_object'])
                     targets[b]=((1-release)*desired+release*p,Rotation.from_rotvec(release*Rotation.from_matrix(B@want.T).as_rotvec()).as_matrix()@want)
