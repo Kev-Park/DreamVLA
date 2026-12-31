@@ -20,6 +20,12 @@ from .stance_lock import audit
 
 class MeasuredTaskProblem(PolishProblem):
     window_pass_limit=3
+
+    def scenario_contact_margin(self,a,b):
+        bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in (a,b)]
+        hand=any(any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in self.model.clip['active_hands']) for n in bodies)
+        if hand and 'object' in [self.model.kinds[a],self.model.kinds[b]]:return -.0015
+        return super().scenario_contact_margin(a,b)
     def __init__(self,*args):
         super().__init__(*args)
         values=self.seed[:,self.indices]
@@ -129,6 +135,7 @@ def main(problem_type=MeasuredTaskProblem):
     refsout=a.output/'references';states=a.output/'states';refsout.mkdir();states.mkdir();new=copy.deepcopy(manifest)
     evidence=dict(method=problem_type.__doc__ or __doc__,source_case_sha256=digest(trace),source_task_audit_sha256=digest(a.audit),load_bodies=load_bodies,tracking_scenario=spec,root_legs_scene_object_unchanged=True,all_motor_references_unchanged=not editable_fingers,acquisition_prefix_fixed_until_frame=problem.edit_first_frame,maximum_body_joint_change_rad=float(abs(result[:,7:36]-Q[:,7:36]).max()),fresh_native_required=True)
     evidence['input_carry_evidence']=input_evidence
+    evidence['measured_contact_prediction_targets']=dict(loaded_hand_object_maximum_deflection_m=.0015,nominal_clearance_m=.00025,final_native_hand_limit_m=.003,independent_qualification_limits_unchanged=True,scope='Allow bounded force-bearing contact in the measured error scenario only. Nominal geometry constraints retain positive clearance; no measured scenario certifies fresh dynamics.')
     for v in new['clips']:
         dst=refsout/v['reference']
         if v['clip']!=a.clip:dst.symlink_to((refs/v['reference']).resolve());continue

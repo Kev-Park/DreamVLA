@@ -28,6 +28,9 @@ class ConstrainedPickupProblem(ContactProblem):
         bodies=[int(self.m.geom_bodyid[g]) for g in [a,b]]
         return any(self.model.belongs(bodies[0],int(self.m.jnt_bodyid[j]))!=self.model.belongs(bodies[1],int(self.m.jnt_bodyid[j])) for j in self.joints)
 
+    def scenario_contact_margin(self,a,b):
+        return .00025
+
     def time_editable(self,i,u=0.):
         first=getattr(self,'edit_first_frame',0);last=getattr(self,'edit_last_frame',len(self.seed)-1)
         return (first<=i<=last and u<1.) or (u>0. and first<=i+1<=last)
@@ -75,7 +78,7 @@ class ConstrainedPickupProblem(ContactProblem):
                         if first<=i<last:row[(i-first)*self.k:(i-first+1)*self.k]+=(1-u)*grad
                         if u and first<=i+1<last:row[(i+1-first)*self.k:(i+2-first)*self.k]+=u*grad
                         rows.append(100*row)
-                    else:values.append(100*(gap-.00025))
+                    else:values.append(100*(gap-self.scenario_contact_margin(a,b)))
                 self.tracking_clearance.restore(previous)
             if not u:
                 # A clear hand that never establishes opposing digit contacts
@@ -109,6 +112,7 @@ class ConstrainedPickupProblem(ContactProblem):
                 for c in self.d.contact:
                     a,b=int(c.geom1),int(c.geom2)
                     if c.dist>=-1e-6 or 'robot' not in [self.model.kinds[a],self.model.kinds[b]]:continue
+                    if scenario and c.dist>=self.scenario_contact_margin(a,b):continue
                     if scenario and not self.tracking_clearance.eligible(a,b,i,u):continue
                     self.pairs.add((a,b));worst=max(worst,float(-c.dist));bad[i]=max(bad.get(i,0.),float(-c.dist))
                     if self.time_editable(i,u) and self.pair_controllable(a,b,i,u):
