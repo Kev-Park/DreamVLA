@@ -6,7 +6,8 @@ rigid object frame and retain the existing finger motor-reference posture.
 Unlike snapping wrists to a measured displaced object, this is world-continuous
 at acquisition. Blend to the source withdrawal over its opening interval.
 Arm IK is attempted first; a measured reach failure permits strongly
-regularized waist IK. Root, feet, legs, object and clock stay fixed. Native
+regularized waist IK. Root, feet, legs and clock stay fixed. The object stays
+fixed unless a separately attributed clearance proposal is provided. Native
 safe-anchor evidence is not a complete pickup certificate.
 """
 import argparse, copy, json
@@ -41,6 +42,7 @@ def main():
     for field in ['probe','output']:p.add_argument('--'+field,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True)
     p.add_argument('--anchor-time',type=float,required=True)
+    p.add_argument('--object-path-proposal',type=Path,help='Independent bounded clearance proposal, preserving the acquired prefix and final object pose')
     a=p.parse_args();raw=json.loads((a.probe/'report.json').read_text());assert raw['complete']
     case,=[c for c in raw['cases'] if c['clip']==a.clip and c['data']==a.case_data]
     file=a.probe/a.case_data;assert digest(file)==case['data_sha256']
@@ -49,6 +51,18 @@ def main():
     bundle=json.loads(asset_file.read_text());refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text())
     clip,=[c for c in manifest['clips'] if c['clip']==a.clip];assert clip['reference_sha256']==case['reference_sha256']
     model=RegisteredModel(refs,clip);clock,Q,O,names=model.load();anchor=int(np.argmin(abs(clock-a.anchor_time)));assert abs(clock[anchor]-a.anchor_time)<1e-7
+    original_objects=O.copy();object_path_evidence=None
+    if a.object_path_proposal:
+        object_path_evidence=json.loads((a.object_path_proposal/'report.json').read_text())
+        path=a.object_path_proposal/'object_path.npz'
+        assert object_path_evidence['complete'] and object_path_evidence['clip']==a.clip
+        assert object_path_evidence['source_reference_sha256']==clip['reference_sha256']
+        assert object_path_evidence['source_native_sha256']==case['data_sha256']
+        assert digest(path)==object_path_evidence['object_path_sha256']
+        assert object_path_evidence['after']['maximum_clearance_violation_m']<2e-5
+        with np.load(path) as z:
+            np.testing.assert_array_equal(clock,z['time']);np.testing.assert_array_equal(original_objects,z['original_object_pose_wxyz']);O=z['object_pose_wxyz'].copy()
+        np.testing.assert_array_equal(O[:anchor+1],original_objects[:anchor+1]);np.testing.assert_array_equal(O[-1],original_objects[-1]);np.testing.assert_array_equal(O[:,3:],original_objects[:,3:])
     with np.load(refs/clip['reference']) as z:source_motor=z['finger_joint_positions'].copy()
     with np.load(file) as z:
         k=int(np.argmin(abs(z['time']-a.anchor_time)));assert abs(z['time'][k]-a.anchor_time)<1e-6
@@ -115,14 +129,17 @@ def main():
     untouched=np.array([j for j in range(36) if j not in columns]);np.testing.assert_array_equal(result[:,untouched],Q[:,untouched]);np.testing.assert_array_equal(result[:anchor+1],Q[:anchor+1]);np.testing.assert_array_equal(result[depart+1:],Q[depart+1:])
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir();new=copy.deepcopy(manifest);paired=dict(complete=True,cases=[],policy_evaluated=False);metrics={}
     for label,values in [('parent',Q),('candidate',result)]:
-        metrics[label]=audit(model,clock,values,O,names,True);f=states/(a.clip+'_'+label+'.npz');np.savez(f,time=clock,qpos=values,object_pose_wxyz=O,joint_names=np.array(names));paired['cases'].append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=f.name,data_sha256=digest(f),frames=len(clock),duration_s=float(clock[-1]),termination=['Kinematic shared-grasp hypothesis; independent object animation; not pickup'],kinematic_calibration=clip['kinematic_calibration']))
+        objects=original_objects if label=='parent' else O
+        metrics[label]=audit(model,clock,values,objects,names,True);f=states/(a.clip+'_'+label+'.npz');np.savez(f,time=clock,qpos=values,object_pose_wxyz=objects,joint_names=np.array(names));paired['cases'].append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=f.name,data_sha256=digest(f),frames=len(clock),duration_s=float(clock[-1]),termination=['Kinematic shared-grasp hypothesis; independent object animation; not pickup'],kinematic_calibration=clip['kinematic_calibration']))
     evidence=dict(source_data=str(file.resolve()),source_data_sha256=digest(file),anchor_time_s=a.anchor_time,anchor_frame=anchor,native_post_step_body_deflection=body_deflection,native_anchor_hand_overlap_m=depth,native_anchor_hand_forces_N=contact,native_anchor_supported=supported,source_wrist_relation_to_reference_object=relative,arm_only_wrist_error_m=arm_only_error,waist_escalation=waist_escalation,maximum_wrist_IK_error_m=maximum_position,maximum_wrist_IK_error_rad=maximum_angle,acquisition_prefix_bitwise_preserved=True,physical_finger_target_transition_s=physical_transition,compensated_motor_targets_held_separately=True,scope=__doc__)
     evidence['native_anchor_sdk_hand_depth_m']=native_hand_depth
+    evidence['object_path_clearance_proposal']=object_path_evidence
     for c in new['clips']:
         dest=outrefs/c['reference']
         if c['clip']!=a.clip:dest.symlink_to((refs/c['reference']).resolve());continue
         with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
-        data.update(body_joint_positions=result[:,7:36],finger_joint_positions=motor,finger_physical_joint_positions=result[:,36:])
+        data.update(body_joint_positions=result[:,7:36],finger_joint_positions=motor,finger_physical_joint_positions=result[:,36:],object_pose_wxyz=O)
+        if object_path_evidence:data['object_pose_wxyz_extracted_prior']=original_objects
         np.testing.assert_array_equal(motor[:anchor+1],source_motor[:anchor+1])
         np.savez(dest,**data);c['reference_sha256']=digest(dest);c['retained_native_grasp']=evidence
         c['motion_revision_interval_frames']=[anchor+1,len(Q)-1]
