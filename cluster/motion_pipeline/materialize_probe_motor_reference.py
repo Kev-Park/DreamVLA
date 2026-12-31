@@ -32,7 +32,9 @@ def main():
     t=data['time'];base=data['finger_joint_positions'];original_base=base.copy();bank=case.get('finger_reference_variant')
     if bank:
         assert raw.get('unmaterialized_finger_reference_variants')
-        assert raw['unmaterialized_finger_reference_variants'][case['env_id']]==bank
+        registrations=raw.get('unmaterialized_finger_reference_variants_by_iteration')
+        registered=registrations[case['search_iteration']] if registrations is not None else raw['unmaterialized_finger_reference_variants']
+        assert registered[case['env_id']]==bank
         file=Path(bank['path']);assert digest(file)==bank['sha256']
         with np.load(file) as z:
             np.testing.assert_array_equal(z['time'],t);np.testing.assert_array_equal(z['finger_joint_names'],data['finger_joint_names']);base=z['finger_joint_positions'].copy()

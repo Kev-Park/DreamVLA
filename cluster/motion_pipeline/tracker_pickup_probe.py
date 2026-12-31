@@ -89,10 +89,20 @@ try:
   r.update(diagnostic_preload_evidence=evidence,production_control_changed=False,
    diagnostic_preload_limitation='Independent joint target bias from a static native hypothesis; not necessarily representable by the six policy closure axes. Not installed in training and requires review before any production action-law change.')
  rounds=int(settings.get('search_rounds',1));assert 1<=rounds<=6
+ schedule=settings.get('profile_schedule')
+ if schedule:
+  assert len(schedule)==rounds and all(len(p)==count for p in schedule)
+ recorded=settings.get('record_env_ids',list(range(nenv)))
+ assert recorded and len(set(recorded))==len(recorded) and all(type(v) is int and 0<=v<nenv for v in recorded)
+ r['recorded_environment_selection']=[dict(env_id=i,clip=manifest['clips'][int(assignment[i])]['clip'],profile_slot=int(np.flatnonzero(groups[int(assignment[i])]==i)[0])) for i in recorded]
+ if settings.get('matched_slot_source'):
+  match=settings['matched_slot_source'];assert len(recorded)==1 and r['recorded_environment_selection'][0]=={k:match[k] for k in ['env_id','clip','profile_slot']}
+  r['matched_slot_source']=match
  r.update(search_rounds=rounds,search_seed=int(settings.get('search_seed',301230)),trials_reset_between_replays=True,search_method='Bounded complete-replay control search; incumbent retained; no geometry or policy changes',
           search_contact_cost=dict(hand_limit_m=.003,nonhand_limit_m=.001,hand_excess_weight=20.,nonhand_excess_weight=40.,missing_sdk_telemetry='Historical task-only cost; cannot qualify training',trained_policy_reward_changed=False))
  for iteration in range(rounds):
-  if iteration:
+  if schedule:settings['profiles']=schedule[iteration]
+  elif iteration:
    from pickup_control_search import proposals
    settings['profiles']=proposals(r['cases'],manifest,iteration,count,r['search_seed'])
   env.reset();env.sim.forward();env.scene.update(dt=env.physics_dt)
@@ -104,11 +114,13 @@ try:
    assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),closure_time_offset_s=timing.get('closure_time_offset_s',timing.get('time_offset_s',0.)),closure_ramp_duration_s=timing.get('closure_ramp_duration_s',timing.get('ramp_duration_s',.65)),diagnostic_body_feedback_gain=profile.get('diagnostic_body_feedback_gain',0.),diagnostic_collision_projection_margin_m=profile.get('per_clip_collision_projection_margin_m',{}).get(manifest['clips'][clip]['clip'],profile.get('diagnostic_collision_projection_margin_m',0.)),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.),finger_reference_advance_frames=timing.get('finger_reference_advance_frames',0),playback_rate=timing.get('playback_rate',profile.get('playback_rate',1.))))
   finger_bank=None
   if any(p.get('finger_reference_variants') for p in settings['profiles']):
-   assert rounds==1 and preload_bias is None
+   assert (rounds==1 or schedule) and preload_bias is None
    assert all(p['playback_rate']==1. and p['velocity_lead_s']==0. and p['finger_reference_advance_frames']==0 and p['diagnostic_body_feedback_gain']==0. and p['diagnostic_collision_projection_margin_m']==0. and p['diagnostic_preload_scale']==0. for p in profiles)
    from finger_reference_bank import FingerReferenceBank
    finger_bank=FingerReferenceBank(env,settings['profiles'],assignment,groups,list(FINGER_NAMES))
    r['unmaterialized_finger_reference_variants']=finger_bank.specs
+  if schedule:
+   r.setdefault('unmaterialized_finger_reference_variants_by_iteration',[]).append(finger_bank.specs if finger_bank else [None]*nenv)
   offset=torch.tensor([v['parameters'][:6] for v in profiles],device=env.device)
   opposition=torch.tensor([v['parameters'][6:] for v in profiles],device=env.device)
   ramp=torch.tensor([v['ramp'] for v in profiles],device=env.device)
@@ -249,6 +261,7 @@ try:
   if finger_bank:r['finger_bank_identical_reference_max_error_rad']=finger_bank.maximum_baseline_error_rad
   r['native_contact_separation_scope']='Minimum SDK contact separation per robot-body filter, in meters; +1 sentinel denotes no contact. Collision-stage data and post-step geometry are distinct diagnostics.'
   for eid,profile in enumerate(profiles):
+   if eid not in recorded:continue
    c=manifest['clips'][int(assignment[eid])];keep=np.array([v['time']<=c['last_timestamp_s']/profile['playback_rate']+2. for v in frames])
    data={key:np.stack([v[key][eid] for v in frames])[keep] for key in frames[0] if key!='time'}
    data['time']=np.array([v['time'] for v in frames])[keep];data['joint_names']=np.array(names)
