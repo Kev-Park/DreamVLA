@@ -127,14 +127,24 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             r=residual(v);return .5*float(r@r)
         result=minimize(objective,value,method='SLSQP',bounds=list(zip(lo,hi)),
                         constraints=[dict(type='ineq',fun=constraints)],options=dict(maxiter=100,ftol=1.e-10,eps=1.e-6))
-        value=result.x;minimum=float(constraints(value).min());before=len(self_pairs);discover(value)
+        value=result.x;restoration=None
+        if preserve_native_commands and constraints(value).min()<0.:
+            # Restore inequality feasibility separately from the pose-fitting
+            # objective. A stalled SQP status is not evidence of infeasibility;
+            # the same independent exact-geometry screen remains authoritative.
+            repair=least_squares(lambda v:np.r_[1000*np.minimum(0.,constraints(v)),.001*(v-prior)],
+                                 np.clip(value,lo+1.e-9,hi-1.e-9),bounds=(lo,hi),max_nfev=150,
+                                 diff_step=1.e-4,ftol=1.e-11,xtol=1.e-11,gtol=1.e-11)
+            if constraints(repair.x).min()>constraints(value).min():value=repair.x.copy()
+            restoration=dict(evaluations=repair.nfev,converged=bool(repair.success),minimum_constraint=float(constraints(value).min()),qualification_inherited=False)
+        minimum=float(constraints(value).min());before=len(self_pairs);discover(value)
         hand_gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
         self_gap=min([1.]+[float(mj.mj_geomDistance(model.m,model.d,a,b,.1,None)) for a,b in self_pairs])
         clear=bool(np.isfinite(value).all() and np.isfinite(minimum) and min(g for v in hand_gaps.values() for g in v.values())>=.00005
                    and all(hand_gaps[s][d]<=.003 for s in digits for d in digits[s]) and self_gap>=.00005)
         if preserve_native_commands:
             clear=clear and all(np.linalg.norm(model.d.xpos[b]-p)<=translation_limit+1.e-8 and np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec())<=rotation_limit+1.e-8 for b,p,B in wrists.values())
-        projection.append(dict(iterations=result.nit,converged=bool(result.success),minimum_optimization_constraint_m=minimum/100,new_self_pairs=len(self_pairs)-before,
+        projection.append(dict(iterations=result.nit,converged=bool(result.success),feasibility_restoration=restoration,minimum_optimization_constraint_m=minimum/100,new_self_pairs=len(self_pairs)-before,
             exact_geometry_screen=dict(minimum_object_gap_m=min(g for v in hand_gaps.values() for g in v.values()),minimum_self_gap_m=self_gap,required_contact_maximum_gap_m=max(hand_gaps[s][d] for s in digits for d in digits[s]),passed=clear),
             optimization_clearance_target_m=.00015,positive_clearance_acceptance_m=.00005,native_qualification_inherited=False,
             identity_wrist_limits=dict(translation_m=translation_limit,rotation_rad=rotation_limit) if preserve_native_commands else None))
