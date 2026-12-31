@@ -243,7 +243,12 @@ def plan(model,held,obj,names,side,opened,offset):
     except ValueError as error:
         failed_fixed=str(error);finger_start=6
         start=np.r_[start[:3],np.zeros(3),start[3:]];goal=np.r_[goal[:3],np.zeros(3),goal[3:]]
-        lo=np.r_[lo[:3],np.full(3,-.6),lo[3:]];hi=np.r_[hi[:3],np.full(3,.6),hi[3:]]
+        # The cheap 6/9 cm box is not an embodiment-independent reach bound.
+        # Give a long hand room to pass above/outside a rim in the fallback.
+        # Keep the downward bound: this is not a route under a supported prop.
+        span=max(.09,1.1*hand_radius)
+        lo=np.r_[np.minimum(lo[:2],-span),lo[2],np.full(3,-.6),lo[3:]]
+        hi=np.r_[np.maximum(hi[:3],span),np.full(3,.6),hi[3:]]
         scale=np.r_[np.full(3,.06),np.full(3,.4),np.full(len(cols),.6)]
         path,escape=contact_escape(start,goal,valid,clearance,lo,hi,scale) if envelope else (None,None)
         if path is None:
@@ -277,7 +282,7 @@ def plan(model,held,obj,names,side,opened,offset):
     change=np.diff(dense,axis=0)*1000
     seconds=max(float(abs(change[:,finger_start:]).max())/2.3,float(np.linalg.norm(change[:,:3],axis=1).max())/.4,.35)
     if finger_start==6:seconds=max(seconds,float(np.linalg.norm(change[:,3:6],axis=1).max())/3.)
-    evidence.update(finger_start_column=finger_start,sampling_scale=scale.tolist(),wrist_rotation_enabled=finger_start==6,fixed_orientation_failure=failed_fixed,wrist_rotation_coordinates='World-axis rotvec about measured wrist, transported in object frame; endpoints unchanged',maximum_wrist_rotation_component_rad=.6 if finger_start==6 else 0.,diagnostic_root_transform_only=True)
+    evidence.update(finger_start_column=finger_start,sampling_scale=scale.tolist(),wrist_rotation_enabled=finger_start==6,fixed_orientation_failure=failed_fixed,wrist_rotation_coordinates='World-axis rotvec about measured wrist, transported in object frame; endpoints unchanged',maximum_wrist_rotation_component_rad=.6 if finger_start==6 else 0.,diagnostic_root_transform_only=True,hand_geometry_radius_m=hand_radius,fallback_translation_extent_derived_from_hand_geometry=True)
     evidence.update(side=side,waypoints=path.tolist(),finger_columns=cols.tolist(),bounds_lower=lo.tolist(),bounds_upper=hi.tolist(),minimum_duration_s=seconds,physical_geometry_only=True,minimum_hand_object_gap_m=.00005,body_ik_and_native_replay_required=True,interpolation='Piecewise quintic with zero velocity and acceleration at checked waypoints')
     if contact_reference:evidence.update(method='Contact-aware '+evidence['method'],minimum_hand_object_gap_m=-envelope,minimum_gap_away_from_compressed_source_faces_m=0.,measured_source_face_contact_envelope_m=envelope,source_contact_face_normal_minimum_dot=.8,source_contact_geom_pairs=[[model.m.geom(a).name,model.m.geom(b).name] for a,b in source_faces],opposite_face_or_new_rail_contact_rejected=True,native_physics_and_final_gates_unchanged=True)
     return path,cols,evidence
