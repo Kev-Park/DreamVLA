@@ -22,6 +22,8 @@ def main():
     for key in ('assets', 'worker', 'checkpoint', 'output'):
         p.add_argument('--' + key, type=Path, required=True)
     p.add_argument('--center', type=int, required=True)
+    p.add_argument('--derivatives-only', action='store_true',
+                   help='Check signed-distance derivatives without running QPs')
     a = p.parse_args()
     receipt = json.loads(a.checkpoint.with_suffix('.json').read_text())
     c = copy.deepcopy(receipt['reference_metadata'])
@@ -71,6 +73,8 @@ def main():
         ('scaled_rho10', dict(rho=10., scaling=50, adaptive_rho_interval=25,
                               scaled_termination=True, max_iter=50000)),
     ]
+    if a.derivatives_only:
+        settings = []
     results = []
     for label, overrides in settings:
         class ConfiguredSolver(original):
