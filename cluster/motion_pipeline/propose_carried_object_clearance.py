@@ -36,11 +36,20 @@ def main():
     for k in ['probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
     raw=json.loads((a.probe/'report.json').read_text());checked=json.loads(a.audit.read_text())
-    assert raw['complete'] and checked['task_motion_screen_passed']
+    assert raw['complete'] and checked['complete']
     case,=[c for c in raw['cases'] if c['clip']==a.clip and c['data']==a.case_data]
     assert digest(a.probe/case['data'])==case['data_sha256']==checked['raw_data_sha256']
+    assert digest(a.probe/'report.json')==checked['raw_report_sha256']
+    handoff_input=None
+    if not checked['task_motion_screen_passed']:
+        from .refinement_evidence import supported_handoff_input
+        with np.load(a.audit.parent/'support_contact_masks.npz') as z:masks={k:z[k].copy() for k in z.files}
+        with np.load(a.probe/case['data']) as z:
+            np.testing.assert_array_equal(z['time'],masks['time'])
+            handoff_input=supported_handoff_input(checked,z['time'],z['object_pose_wxyz'],z['reference_object'],masks)
     bundle=json.loads(Path(raw['assets_path']).read_text());refs=Path(bundle['reference_dir'])
     c=next(c for c in json.loads((refs/'manifest.json').read_text())['clips'] if c['clip']==a.clip)
+    assert digest(refs/c['reference'])==c['reference_sha256']==case['reference_sha256']
     model=RegisteredModel(refs,c);clock,Q,O,names=model.load();n=len(clock);size=3*n
     anchor=c['retained_native_grasp']['anchor_frame']
     base_margin=min(.02,float(checked['metrics']['carry_max_object_error_m'])+.002)
@@ -118,6 +127,7 @@ def main():
     a.output.mkdir(parents=True,exist_ok=False);file=a.output/'object_path.npz';np.savez(file,time=clock,object_pose_wxyz=result,original_object_pose_wxyz=O,position_correction_world_m=delta)
     report=dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,clip=a.clip,source_reference_sha256=c['reference_sha256'],source_native_sha256=case['data_sha256'],source_audit_sha256=digest(a.audit),object_path_sha256=digest(file),anchor_frame=anchor,maximum_position_change_m=float(np.linalg.norm(delta,axis=1).max()),maximum_correction_speed_m_s=float(abs(np.diff(delta,axis=0)*30).max()),clearance_margin_m=base_margin,supported_contact_query_tolerance_m=support_tolerance,native_qualification_limits_unchanged=True,position_bound_per_axis_m=.03,source_orientation_prefix_endpoint_and_scene_unchanged=True,before=before,after=after,history=history,requires_retargeted_grasp_and_fresh_native_replay=True)
     report.update(reference_sustained_support_start_s=handoff,support_mask_sha256=digest(mask_file),support_transition_duration_s=.5)
+    report['input_supported_handoff']=handoff_input
     (a.output/'report.json').write_text(json.dumps(report,indent=2));print('OBJECT_PATH_PROPOSAL',a.clip,report['maximum_position_change_m'],flush=True)
 
 
