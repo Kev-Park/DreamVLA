@@ -89,7 +89,8 @@ try:
   r.update(diagnostic_preload_evidence=evidence,production_control_changed=False,
    diagnostic_preload_limitation='Independent joint target bias from a static native hypothesis; not necessarily representable by the six policy closure axes. Not installed in training and requires review before any production action-law change.')
  rounds=int(settings.get('search_rounds',1));assert 1<=rounds<=6
- r.update(search_rounds=rounds,search_seed=int(settings.get('search_seed',301230)),trials_reset_between_replays=True,search_method='Bounded complete-replay control search; incumbent retained; no geometry or policy changes')
+ r.update(search_rounds=rounds,search_seed=int(settings.get('search_seed',301230)),trials_reset_between_replays=True,search_method='Bounded complete-replay control search; incumbent retained; no geometry or policy changes',
+          search_contact_cost=dict(hand_limit_m=.003,nonhand_limit_m=.001,hand_excess_weight=20.,nonhand_excess_weight=40.,missing_sdk_telemetry='Historical task-only cost; cannot qualify training',trained_policy_reward_changed=False))
  for iteration in range(rounds):
   if iteration:
    from pickup_control_search import proposals

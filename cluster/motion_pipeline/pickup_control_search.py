@@ -14,9 +14,16 @@ def cost(case):
     error=case['mean_error_during_lift_m']
     if error is None:error=case['final_object_error_m']
     ratio=case['maximum_object_lift_m']/max(case['reference_lift_m'],.005)
+    # Complete carries with deep contact must not become search elites merely
+    # because their object track is accurate. These are the existing native
+    # diagnostic limits, not a reward or a substitute for the dense audit.
+    # Older traces without SDK separations retain their historical task cost;
+    # missing telemetry must still fail the independent qualification gate.
+    contact_cost=(20.*max(0.,case.get('maximum_native_hand_object_penetration_m',0.)-.003)
+                  +40.*max(0.,case.get('maximum_native_nonhand_object_penetration_m',0.)-.001))
     return (error+.5*case['final_object_error_m']+.5*max(0.,.9-ratio)
             +.3*max(0.,.9-case['close_to_reference_during_lift_fraction'])
-            +.1*max(0.,.8-case['both_required_hands_contact_fraction_during_lift']))
+            +.1*max(0.,.8-case['both_required_hands_contact_fraction_during_lift'])+contact_cost)
 
 
 def proposals(cases, manifest, iteration, count, seed):

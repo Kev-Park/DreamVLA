@@ -1,7 +1,7 @@
 """Materialize a smooth settling dwell in an already fitted grasp trajectory.
 
-Use the attributed grasp-frame annotation and screened motor-reference export.
-Track the fitted physical approach before applying the tested contact preload
+Use the attributed grasp-frame annotation and motor-reference proposal.
+Track the fitted physical approach before applying its attributed contact preload
 during the supported dwell. Bake that exact preload into the existing 14 motor
 references; the qualification replay uses zero six-axis residual corrections.
 Retain the body poses, independent object path and task ordering. Slow smoothly
@@ -16,6 +16,22 @@ from scipy.spatial.transform import Rotation, Slerp
 from .reference_diagnostics import digest
 
 
+def gain_report(static_file, plan):
+    """Follow a geometric packet to its measured gains, never a certificate."""
+    if plan.get('grip_source_kind')!='unqualified_geometric_initialization':
+        return static_file.parent/'report.json'
+    packet=static_file.with_suffix('.json')
+    assert digest(packet)==plan['grip_initialization_sha256']
+    doc=json.loads(packet.read_text())
+    assert doc['schema']=='geometric_grip_initialization_v1' and doc['qualified'] is False
+    assert doc['state_sha256']==digest(static_file)
+    report=Path(doc['source_native_report'])
+    assert digest(report)==doc['source_native_report_sha256']
+    source=json.loads(report.read_text())
+    assert source['complete'] and not source.get('prescribed_body_constraint_diagnostic')
+    return report
+
+
 def integral_smooth(u):
     return 2.5*u**4-3*u**5+u**6
 
@@ -27,7 +43,7 @@ def main():
     p.add_argument('--motion-rate',type=float,default=1.,help='Materialized motion pace; all poses and the source-video clock remain attributed')
     a=p.parse_args();assert .3<=a.settle_seconds<=2. and .25<=a.motion_rate<=1.
     bundle=json.loads(a.assets.read_text());refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text());clip,=[c for c in manifest['clips'] if c['clip']==a.clip]
-    assert clip.get('finger_motor_reference'),'Retiming requires an attributed screened motor-reference export'
+    assert clip.get('finger_motor_reference'),'Retiming requires an attributed motor-reference export'
     spec=clip['grasp_motion_targets'];metadata=Path(spec['metadata']);plan=json.loads(metadata.read_text());assert digest(spec['path'])==spec['sha256']
     source=refs/clip['reference'];assert digest(source)==clip['reference_sha256']
     with np.load(source) as z:old={k:z[k].copy() for k in z.files}
@@ -65,7 +81,7 @@ def main():
         np.testing.assert_array_equal(z['joint_names'][-14:],arrays['finger_joint_names'])
     assert static_command.shape==(14,)
     preload=static_command-static_physical
-    static_report=static_file.parent/'report.json';native_report=json.loads(static_report.read_text())
+    static_report=gain_report(static_file,plan);native_report=json.loads(static_report.read_text())
     np.testing.assert_array_equal(native_report['joint_names'][-14:],arrays['finger_joint_names'])
     gains=native_report['finger_dof_properties'];kp=np.array(gains['joint_stiffness']);kd=np.array(gains['joint_damping'])
     assert kp.shape==kd.shape and kp.shape[1]==14 and (kp>0).all()
@@ -128,6 +144,8 @@ def main():
         c['contact_settling_retiming']=dict(method=__doc__,source_reference=str(source.resolve()),source_reference_sha256=digest(source),source_grasp_metadata_sha256=digest(metadata),source_grasp_frame=plan['grasp_frame'],uniform_motion_rate=a.motion_rate,settle_seconds=hold,stop_transition_seconds=2*shoulder,resume_transition_seconds=2*shoulder,new_pause_interval_seconds=[stop,restart],source_contact_interval=clip['contact_interval'],source_release_annotations=original_release,source_video_clock_field='source_video_time_s',new_reference_clock_field='time',requires_native_replay=True)
         c['previous_motor_reference_export']=c['finger_motor_reference']
         c['finger_motor_reference']=dict(method=__doc__,source_static_data=str(static_file.resolve()),source_static_data_sha256=digest(static_file),command_minus_settled_physical_rad=preload.tolist(),preload_starts_at_motion_time_s=stop+.2*hold,preload_full_by_motion_time_s=restart-.1*hold,physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',six_axis_controls_baked_into_motor_reference=True,qualification_actor_residual=[0.]*6,requires_fresh_native_full_motion_test=True)
+        c['finger_motor_reference']['source_grip_kind']=plan.get('grip_source_kind','native_grasp_measurement')
+        c['finger_motor_reference']['qualification_inherited']=False
         c['finger_motor_reference']['velocity_feedforward']=dict(source_gain_report=str(static_report.resolve()),source_gain_report_sha256=digest(static_report),kd_over_kp_seconds=(kd[0]/kp[0]).tolist(),maximum_command_correction_rad=float(abs(feedforward).max()),method='Existing zero-velocity-target PD drive: add damping/stiffness times desired physical joint velocity to its position reference. No gain or control-law change; native clamp and effort/velocity limits remain authoritative.')
         c['finger_motor_reference']['loaded_offset_schedule']=dict(method='Schedule the measured loaded motor/physical offset with reference lift-off; do not apply an object-weight offset during the unloaded acquisition dwell. Hysteresis retains load compensation through transport; observed release removes it. Fresh native validation required.',initial_support_height_m=float(np.median(arrays['object_pose_wxyz'][:min(15,len(clock)),2])),lift_ramp_m=[.0005,.005],release_offset_removal_seconds=float(min(.15,(hi-lo)/3)) if clip.get('contact_release_evidence') else None,offset_fraction_field='finger_loaded_motor_offset_fraction',first_full_offset_time_s=float(clock[np.flatnonzero(loaded_strength==1.)[0]]),unloaded_dwell_motor_offset_zero=bool((loaded_strength[(clock>=stop)&(clock<=restart)]==0.).all()),physics_gains_and_control_law_unchanged=True)
         c['finger_motor_reference']['screened_posture_reconciliation']=dict(maximum_physical_posture_change_rad=float(abs(arrays['finger_physical_joint_positions']-fitted_physical).max()),steady_motor_command_matches_screened_static=True,steady_samples_checked=len(steady),method='Blend from fitted physical posture to its measured native settled grasp during preload. Steady virtual position targets equal the screened motor commands, rather than an untested preload rebase onto a changed finger posture.')

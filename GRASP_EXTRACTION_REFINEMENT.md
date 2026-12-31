@@ -598,3 +598,22 @@ experiments are diagnostic-only; preserve their imperfect constraint errors.
 The tested static clamps retained objects under joint constraints but complete
 motions still failed acquisition/carry. These results do not justify replacing
 the original gate or changing production dynamics. Training remains blocked.
+
+Rank complete-motion control proposals using pickup fidelity and the recorded
+native contact-depth violations together. Object tracking alone can reward
+intersecting grasps. This ranking is an offline search heuristic; neither its
+score nor a shallow contact sensor reading replaces dense geometry, support,
+continuity and synchronized visual checks. Bind the objective and telemetry
+availability in each replay report. Older replays without explicit pre-step
+articulation-kinematic synchronization are historical diagnostics, not current
+qualification witnesses; command materialization requires a fresh synchronized
+replay even when its algebra matches the old trace.
+
+For supported acquisition, keep the desired physical pose separate from the
+measured loaded motor offset. Insert a smooth, source-clock-attributed settling
+dwell and add the existing damping/stiffness velocity compensation. Apply a
+loaded offset at lift-off rather than during unloaded insertion. An unqualified
+geometric grip may follow its checksum-bound native report for actuator gains;
+that provenance does not grant it retention or pickup approval. Reducing excessive
+per-digit preload can produce a new contact hypothesis, but normal-force telemetry
+does not measure tangential friction or certify a grasp.
