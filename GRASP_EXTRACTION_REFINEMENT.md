@@ -902,3 +902,25 @@ preserving the original command history through the clear prefix and applying
 small, attributed physical-pose corrections to that command proposal. Recompute
 only explicitly required timing compensation, keep command clamps unchanged,
 and reject any candidate that loses the pickup in a fresh native replay.
+
+When a supported body fit stalls, first check that free-space endpoint wrist
+priors agree with its frozen endpoint poses. Keep loaded grasp targets intact.
+Check signed-distance Jacobians against finite differences at the actual
+offending geometry before blaming contact gradients or increasing iterations.
+A different QP scaling can improve numerical progress without resolving a
+physically incompatible initial stance.
+
+Treat stance selection and trajectory projection as separate stages. After
+documented arm/body obstruction, propose a bounded coherent initial placement
+and support footprint, with flat planted-foot targets and the independent
+scene/object/grasp trajectories fixed. Test several obstacle-directed initial
+guesses and an alternative supported leg-posture initialization: repeated
+linearized corrections inside one contact topology can remain trapped even
+when another posture is feasible. Sampled whole-body feasibility is only an
+initializer. Restore both endpoint support poses, interpolate attributed body
+samples, restore dense wrist/support targets with native joint/rate bounds,
+then run full swept collision and continuity audits. Record the complete root
+and support displacement, physical fingers, source clock, parameter bounds and
+proposal hashes. Require synchronized parent/candidate visual comparison and a
+fresh freely simulated-object pickup replay before promotion. Never inherit
+acceptance from a sampled stance solve or an expanded diagnostic pelvis box.

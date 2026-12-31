@@ -108,6 +108,9 @@ def main():
     new=copy.deepcopy(manifest);evidence=dict(method=__doc__,source_worker_report=str((a.worker/'report.json').resolve()),source_worker_report_sha256=digest(a.worker/'report.json'),arm_only_maximum_wrist_error_m=reach,arm_only_maximum_collision_depth_m=obstruction,initial_root_bitwise_fixed=True,scene_object_clock_and_physical_fingers_fixed=True,maximum_root_trajectory_change_m=float(np.linalg.norm(result[:,:3]-Q[:,:3],axis=1).max()),release_hand_body_contacts_deferred_to_hand_editable_windows=True,endpoint_seed=seed_report,training_gate_passed=False)
     evidence.update(supported_ending_extension=extension,physical_target_restoration=physical_restoration,current_grasp_targets_sha256=c.get('grasp_motion_targets',{}).get('sha256'),fixed_endpoint_prior_alignment=endpoint_alignment)
     evidence['supported_stance_seed']=stance_evidence
+    evidence['initial_root_delta_from_comparison_parent_world_m']=(result[0,:3]-comparison_parent[0,:3]).tolist()
+    evidence['maximum_root_delta_from_comparison_parent_m']=float(np.linalg.norm(result[:,:3]-comparison_parent[:,:3],axis=1).max())
+    evidence['initial_root_bitwise_fixed_scope']='Fixed relative to the attributed initializer during window projection; any preceding stance/placement change is reported separately.'
     for v in new['clips']:
         target=outrefs/v['reference']
         if v['clip']!=name:target.symlink_to((refs/v['reference']).resolve());continue
