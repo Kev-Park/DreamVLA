@@ -18,7 +18,7 @@ from .prepare_native_contact_command_bank import smooth, bounded_local_offset
 from .reference_diagnostics import digest
 
 
-def main():
+def main(fine=False):
     p = argparse.ArgumentParser(description=__doc__)
     for key in ['probe', 'audit', 'output']:
         p.add_argument('--' + key, type=Path, required=True)
@@ -73,8 +73,10 @@ def main():
     limits = raw['finger_target_limits_rad']
     np.testing.assert_array_equal(names, limits['names'])
     lower, upper = np.array(limits['lower']), np.array(limits['upper'])
-    grid = [(x, y) for x in [-.12, -.06, 0., .06, .12] for y in [-.12, -.06, 0., .06, .12]]
-    grid.extend([(-.025, 0.), (.025, 0.), (0., -.025), (0., .025), (-.025, .025), (.025, -.025)])
+    levels = [-.01, -.005, 0., .005, .01] if fine else [-.12, -.06, 0., .06, .12]
+    step = .0025 if fine else .025
+    grid = [(x, y) for x in levels for y in levels]
+    grid.extend([(-step, 0.), (step, 0.), (0., -step), (0., step), (-step, step), (step, -step)])
     baseline_slot = int(case['env_id']) // len(manifest['clips'])
     grid.insert(baseline_slot, (0., 0.))
     assert len(grid) == 32
@@ -111,6 +113,8 @@ def main():
                     selected_digit=selected, selected_joint_names=[names[j] for j in columns],
                     first_unsafe_s=float(first), last_unsafe_s=float(last), onset_s=onset, end_s=end,
                     baseline_original_slot=baseline_slot, variants=records,
+                    diagnostic_resolution='fine' if fine else 'coarse',
+                    coordinate_levels_rad=levels, isolated_step_rad=step,
                     body_object_clock_physical_finger_prior_and_native_actuation_unchanged=True,
                     requires_materialization_and_fresh_zero_residual_replay=True,
                     generator_sha256=digest(Path(__file__)),
