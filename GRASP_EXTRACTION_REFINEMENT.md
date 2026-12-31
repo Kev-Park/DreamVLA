@@ -1289,13 +1289,13 @@ Use fresh processes on the same physical GPU and attributed actor slot; retain
 all other scene contexts and measure unchanged-prefix comparability. The gate
 explicitly rejects feedback-enabled probe receipts.
 
-The first full-task contact-driven experiment failed both crates. Its unchanged
-physical and object prefixes matched the source exactly up to intervention.
-Local clearance relief lost bilateral load-bearing contact and increased later
-penetration; it is a rejected diagnostic, not a recommended final controller.
-Improving instantaneous clearance without enforcing coupled retention is
-insufficient. Preserve the negative result and avoid treating the resulting
-near-object motion as a successful grasp.
+The first full-task contact-driven experiment failed the mechanical gate for
+both crates. Its unchanged physical and object prefixes matched the source
+exactly up to intervention. Clip05 lost its crate; clip06 completed unsupported
+carry and placement but increased penetration. An earlier interpretation of its
+low height-based contact fraction was incorrect because that interval included
+supported release. Preserve the negative result and the corrected task evidence.
+Neither proximity alone nor a local clearance improvement qualifies a grasp.
 
 Keep validation-servo diagnostics separate from motion refinement. The ordinary
 prescribed-body witness writes body velocity into state, but its implicit drives
@@ -1319,3 +1319,33 @@ without changing gains or control interfaces. Check that algebra independently,
 report command-speed changes, then validate the actual implicit dynamics,
 saturation, contact, continuity and source fidelity. Nominal load preservation
 is a proposal model, not a measured force or grasp certificate.
+
+### Separate unsupported carry from supported placement and release
+
+An object can remain far above its starting floor after it has been placed on
+a table. A height threshold is therefore not an appropriate contact-required
+interval. Keep historical height-based metrics explicitly labelled as such;
+do not infer failed bilateral carry merely from their low contact fraction.
+
+Use the independent reference's floor/table support geometry to identify
+unsupported transport. Measure actual hand contact and actual unsupported load
+using native object contacts in that interval, then check the intended supported
+or held endpoint and observed-pose terminal stability. The corrected quick
+screen and proposal ranking use these existing full-audit task criteria. They
+do not change collision thresholds, physics, policy inputs/actions or rewards.
+New quick summaries retain the old height-screen value for attribution. Re-screen
+old traces into separate hash-bound receipts instead of rewriting their reports.
+The new summary was numerically identical to both independently completed full
+task audits used for parity validation. Dense collision and visual checks are
+still independently required.
+
+For a closing impact, test timing along the existing coordinated digit curve
+before replacing its shape with new joint coordinates. A bounded monotone C2
+local clock can advance or delay just the offending digit's motor path, keeping
+all other digits, body, object and global source clock unchanged. Return to the
+original command schedule before the retained-grasp anchor. The current small
+bank tests half-frame through four-frame advances/delays with one-to-two-second
+shoulders, preserving its source control in the original actor slot. These are
+offline actuator-timing proposals, not changes to a policy's action law. Assess
+the whole closing/return interval and all later contacts; freeze useful commands
+and validate a fresh full task before promotion.
