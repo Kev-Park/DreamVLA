@@ -16,6 +16,21 @@ from scipy.spatial.transform import Rotation
 from .reference_diagnostics import RegisteredModel,digest
 
 
+def geom_bounds(model,data,ids):
+    rotation=data.geom_xmat[ids].reshape(-1,3,3)
+    center=np.einsum('nij,nj->ni',rotation,model.geom_aabb[ids,:3])+data.geom_xpos[ids]
+    half=np.einsum('nij,nj->ni',abs(rotation),model.geom_aabb[ids,3:])
+    return center-half,center+half
+
+
+def broad_phase_pairs(model,data,objects,room,room_bounds=None):
+    room_low,room_high=room_bounds if room_bounds is not None else geom_bounds(model,data,room)
+    object_low,object_high=geom_bounds(model,data,objects)
+    separation=np.maximum(np.maximum(room_low[None]-object_high[:,None],object_low[:,None]-room_high[None]),0.)
+    planes=model.geom_type[room]==mj.mjtGeom.mjGEOM_PLANE
+    return np.argwhere((np.linalg.norm(separation,axis=-1)<.06)|planes[None])
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
@@ -42,13 +57,7 @@ def main():
     linear=sp.vstack([I,D,D2],format='csc');lo=np.r_[lower.ravel(),np.full(3*(n-1),-.1/30),np.full(3*(n-2),-.75/900)];hi=np.r_[upper.ravel(),np.full(3*(n-1),.1/30),np.full(3*(n-2),.75/900)]
     room=np.array([g for g,k in enumerate(model.kinds) if k=='room' and model.enabled(g)])
     objects=np.array(model.object_geoms);assert len(room) and len(objects)
-    def bounds(ids):
-        rotation=model.d.geom_xmat[ids].reshape(-1,3,3)
-        center=np.einsum('nij,nj->ni',rotation,model.m.geom_aabb[ids,:3])+model.d.geom_xpos[ids]
-        half=np.einsum('nij,nj->ni',abs(rotation),model.m.geom_aabb[ids,3:])
-        return center-half,center+half
-    model.pose(Q[0],O[0],names,collisions=False);room_low,room_high=bounds(room)
-    planes=model.m.geom_type[room]==mj.mjtGeom.mjGEOM_PLANE
+    model.pose(Q[0],O[0],names,collisions=False);room_bounds=geom_bounds(model.m,model.d,room)
     def query(delta,jac=False):
         rows=[];values=[];worst=0.;smallest=1.;pairs=0
         for i in range(anchor+1,n):
@@ -57,10 +66,7 @@ def main():
             # its static/static contacts with the room, even with a margin.
             # Use conservative AABB broad phase plus explicit signed-distance
             # queries, rather than mistaking an empty contact list for clearance.
-            object_low,object_high=bounds(objects)
-            separation=np.maximum(np.maximum(room_low[None]-object_high[:,None],object_low[:,None]-room_high[None]),0.)
-            nearby=(np.linalg.norm(separation,axis=-1)<.06)|planes[None]
-            for aidx,bidx in np.argwhere(nearby):
+            for aidx,bidx in broad_phase_pairs(model.m,model.d,objects,room,room_bounds):
                 ga,gb=int(objects[aidx]),int(room[bidx]);points=np.zeros(6);gap=mj.mj_geomDistance(model.m,model.d,ga,gb,1.,points)
                 if gap>.06:continue
                 smallest=min(smallest,float(gap));worst=max(worst,float(margin[i]-gap));pairs+=1
