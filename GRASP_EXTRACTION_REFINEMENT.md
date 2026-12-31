@@ -1219,3 +1219,21 @@ zero-translation solution remains preferable when it supplies the required
 conditioning. Record the hierarchy level, coordinate bounds, displacement and
 immutable channels in the candidate's provenance, and validate every exported
 candidate with a fresh complete native replay and paired visual comparisons.
+
+### Attribute the first contact fault and validate the return
+
+Inspect the earliest violating digit and its first temporal contact cluster,
+as well as the largest later error. A later maximum can distract from a failed
+acquisition. Keep a repaired short interval separate from a qualified full
+pickup: report all subsequent faults, contact continuity and object transport.
+Use fresh matched-slot controls to distinguish a correction from a different
+initial grasp, and disclose when the physical GPU or prefix differs.
+
+A short wrist-clearance pulse can remove one intersection but reintroduce it
+when the hand returns during ongoing finger closure. If this occurs, reject the
+pulse rather than counting its short safe window as progress toward acceptance.
+Propose the smallest nearby clear patch before contact and retain it until a
+measured whole-hand-clear return point. A source trace supplies a hypothesis for
+that return, not a certificate for the changed grasp. Keep independent object
+evidence, scene, native physics and finger commands fixed while testing the
+spatial change; repeat the complete physical and visual checks afterward.

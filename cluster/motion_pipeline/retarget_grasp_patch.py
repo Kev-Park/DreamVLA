@@ -21,8 +21,9 @@ from .stance_lock import audit
 
 
 def main(mode='reacquisition'):
-    assert mode in ('reacquisition','carry_relief','contact_pivot','contact_pivot_acquisition','contact_event')
+    assert mode in ('reacquisition','carry_relief','contact_pivot','contact_pivot_acquisition','contact_event','earliest_patch')
     event_mode=mode=='contact_event'
+    first_patch=event_mode or mode=='earliest_patch'
     pivot_mode=mode.startswith('contact_pivot')
     preserve_acquisition=mode in ('carry_relief','contact_pivot')
     p=argparse.ArgumentParser(description=__doc__)
@@ -51,7 +52,7 @@ def main(mode='reacquisition'):
     if preserve_acquisition:before_release &= carry
     ranked=np.where(before_release[:,None]&hand[None],depth,0.);frame,column=np.unravel_index(ranked.argmax(),ranked.shape)
     event_first=event_last=None
-    if event_mode:
+    if first_patch:
         from .prepare_measured_flexion_offsets import earliest_fault
         chain_depth={}
         for j,name in enumerate(body_names):
@@ -78,7 +79,8 @@ def main(mode='reacquisition'):
     # clearance improvement, rather than a new wholly separated grasp patch.
     # The SDK/geometry difference is a forecast only, never a certificate.
     desired_gap=original_gap+max(0.,float(ranked[frame,column])-.0025) if mode!='reacquisition' else .0001
-    grid=np.arange(-.004,.0041,.001) if mode=='carry_relief' or event_mode else np.arange(-.03,.0301,.005)
+    if mode=='earliest_patch':desired_gap=max(.0001,desired_gap)
+    grid=np.arange(-.004,.0041,.001) if mode=='carry_relief' or first_patch else np.arange(-.03,.0301,.005)
     samples=[];feasible=[]
     if pivot_mode:
         from .contact_pivot_patch import forward_points,inverse_object_query
@@ -113,7 +115,7 @@ def main(mode='reacquisition'):
       for y in grid:
        for z in grid:
         shift=np.array([x,y,z]);norm=float(np.linalg.norm(shift))
-        if norm>(.004 if mode=='carry_relief' or event_mode else .04):continue
+        if norm>(.004 if mode=='carry_relief' or first_patch else .04):continue
         # Translating only the query object oppositely is exactly equivalent
         # for hand/object distances. No candidate object is moved or saved.
         query=obj.copy();query[:3]-=basis@shift;model.pose(q,query,names,collisions=False)
@@ -215,6 +217,12 @@ def main(mode='reacquisition'):
                         first_contact_event_s=[event_first,event_last],return_gate='Short event-local return hypothesis; no clearance certificate inherited',
                         source_contact_selection_scope='Earliest violating digit, deepest witness within its first temporal cluster',
                         motor_finger_object_and_clock_unchanged=True)
+    if mode=='earliest_patch':
+        evidence.update(method='Acquire a nearby clear patch selected from the earliest native digit fault. Retain the patch until measured whole-hand clearance in the source trace; never return into ongoing closure. All motor references and independent object evidence stay fixed, with full new native validation required.',
+                        first_contact_event_s=[event_first,event_last],
+                        source_contact_selection_scope='Earliest violating digit and first temporal cluster',
+                        minimum_measured_patch_gap_m=.0001,maximum_patch_displacement_m=.004,
+                        source_clear_return_is_a_proposal_not_a_new_native_certificate=True)
     if pivot_mode:
         evidence['method']='Object-relative hand rotation about a measured contact pivot with at most 2 mm normal relief. Fingers/drives and independent object remain fixed. The measured contact is an initializer, not an attachment or a force certificate.'
         evidence['source_contact_selection_scope']='Deepest unsupported-carry digit SDK contact; preserve acquired approach' if preserve_acquisition else 'Deepest pre-release digit SDK contact including acquisition; establish the revised hand patch before contact'
