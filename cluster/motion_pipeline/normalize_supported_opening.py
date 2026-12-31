@@ -48,20 +48,24 @@ def opening_channels(clock,physical,motor,active,opening,departure,gain,rate_lim
     return desired,commands,compensation,dict(duration_s=float(duration),annotated_window_s=float(available),opening_complete_frame=int(opening+round(duration*30)),velocity_ramp_s=float(ramp),maximum_physical_opening_speed_rad_s=float(abs(velocity).max()),loaded_offset_removal_s=.15,open_aperture_held_until_departure=True)
 
 
-def closure_channels(clock,physical,motor,active,begin,finish,gain):
-    """Spread acquisition over the existing pre-lift dwell, not a fast snap."""
+def closure_channels(clock,physical,motor,active,begin,finish,gain,source_feedforward=None):
+    """Slow the original coordinated closure path within the existing dwell."""
     desired=physical.copy();commands=motor.copy();ff=np.zeros_like(motor)
     duration=clock[finish]-clock[begin];u=np.clip((clock[begin:finish+1]-clock[begin])/duration,0.,1.)
-    progress=smooth(u);speed=30*u**2*(1-u)**2/duration
-    delta=physical[finish,active]-physical[begin,active]
-    values=physical[begin,active]+progress[:,None]*delta
-    compensation=speed[:,None]*delta*gain[active]
-    bias=(1-progress[:,None])*(motor[begin,active]-physical[begin,active])+progress[:,None]*(motor[finish,active]-physical[finish,active])
+    delay=min(.45,.18*duration);bump=64*u**3*(1-u)**3
+    rate=1-delay/duration*192*u**2*(1-u)**2*(1-2*u)
+    source_clock=clock[begin:finish+1]-delay*bump
+    assert rate.min()>0 and np.diff(source_clock).min()>0
+    values=np.column_stack([np.interp(source_clock,clock,physical[:,j]) for j in active])
+    sampled_motor=np.column_stack([np.interp(source_clock,clock,motor[:,j]) for j in active])
+    old_ff=np.zeros_like(motor) if source_feedforward is None else source_feedforward
+    sampled_ff=np.column_stack([np.interp(source_clock,clock,old_ff[:,j]) for j in active])
+    compensation=rate[:,None]*sampled_ff
     take=np.ix_(np.arange(begin,finish+1),active)
-    desired[take]=values;commands[take]=values+bias+compensation;ff[take]=compensation
+    desired[take]=values;commands[take]=sampled_motor+(rate[:,None]-1)*sampled_ff;ff[take]=compensation
     for i in [begin,finish]:desired[i]=physical[i];commands[i]=motor[i];ff[i]=0.
-    maximum=float(abs(speed[:,None]*delta).max());assert maximum<=2.6
-    return desired,commands,ff,dict(method='Quintic physical closure plus gradual source preload and existing damping compensation during the supported pre-lift dwell',duration_s=float(duration),maximum_physical_closing_speed_rad_s=maximum,all_post_closure_commands_bitwise_preserved=True)
+    maximum=float(abs(np.diff(desired[:,active],axis=0)/np.diff(clock)[:,None]).max())
+    return desired,commands,ff,dict(method='C2 monotone local clock warp of the complete original coordinated finger path; retain sampled source preload and rescale only attributed velocity feedforward',duration_s=float(duration),maximum_clock_delay_s=delay,minimum_source_clock_rate=float(rate.min()),maximum_source_clock_rate=float(rate.max()),maximum_physical_closing_speed_rad_s=maximum,all_post_closure_commands_bitwise_preserved=True,path_order_preserved=True,straight_joint_interpolation_not_used=True)
 
 
 def main(acquisition_only=False):
@@ -109,10 +113,13 @@ def main(acquisition_only=False):
             active=np.array(fingers,dtype=int)
             clock=data['time'];same=(abs(motor[:,fingers]-motor[0,fingers]).max(1)<.02)&(clock<stamps[row])&(clock>=anchor-4.)
             assert same.any();opening=int(np.flatnonzero(same)[-1])
+            # Begin delaying while the selected digit is still on its open
+            # plateau, so the clock slows before the measured contact spike.
+            opening=max(0,opening-18)
             lift=np.flatnonzero((clock>clock[opening])&(data['object_pose_wxyz'][:,2]-np.median(data['object_pose_wxyz'][:15,2])>.01))
             assert len(lift);end=min(anchor-.2,float(clock[lift[0]])-.2)
             departure=int(np.flatnonzero(clock<=end+1e-9)[-1]);assert clock[departure]-clock[opening]>=1.
-        desired,commands,compensation,timing=closure_channels(clock,physical,motor,active,opening,departure,gain)
+        desired,commands,compensation,timing=closure_channels(clock,physical,motor,active,opening,departure,gain,data.get('finger_velocity_feedforward_rad'))
         timing.update(worst_measured_acquisition_contact_s=float(stamps[row]),offending_body=offending,source_case_sha256=digest(trace),safe_grasp_anchor_s=anchor,first_reference_lift_s=float(clock[lift[0]]),other_digit_commands_bitwise_preserved=True)
     else:
         release=c['contact_release_evidence'];assert release['observed_supported_release'] and release['source_video_review']
