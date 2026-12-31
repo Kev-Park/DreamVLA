@@ -55,6 +55,32 @@ def fit_contact_scale(model,pose,obj,names,deltas):
     return pose,errors
 
 
+def refit_contact_patches(model,pose,obj,names,guides,digits,bias):
+    """Reuse geometric patch/normal fitting and preserve motor-minus-pose preload."""
+    from scipy.optimize import least_squares
+    from scipy.spatial.transform import Rotation
+    from .native_hand_bounds import planning_bounds
+    selected=[j for j,n in enumerate(names) if any(n.startswith(s+'_') for s in digits) and any(k in n for k in ['shoulder','elbow','wrist','_hand_'])]
+    cols=7+np.array(selected);joints=np.array([model.m.joint(names[j]).id for j in selected]);lo=np.maximum(model.m.jnt_range[joints,0],pose[cols]-.25);hi=np.minimum(model.m.jnt_range[joints,1],pose[cols]+.25);prior=pose[cols].copy()
+    commands=planning_bounds(model,names[29:])
+    for k,j in enumerate(selected):
+        if j>=29:lo[k]=max(lo[k],commands[j-29,0]-bias[j-29]);hi[k]=min(hi[k],commands[j-29,1]-bias[j-29])
+    assert (hi>lo).all();O=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix();retention=np.array([.15 if '_hand_' in names[j] else .4 for j in selected])
+    def residual(v):
+        q=pose.copy();q[cols]=v;model.pose(q,obj,names,collisions=False);rows=[]
+        for side in digits:
+            for digit in ['thumb','index','middle','palm']:rows.append(300*min(0.,model.gaps(model.hands[side][digit])['gap_m']-.0001))
+        for g in guides:
+            b=model.m.body(g['body']).id;B=model.R@model.d.xmat[b].reshape(3,3);point=model.R@model.d.xpos[b]+model.t+B@np.array(g['hand_point_body']);normal=O@np.array(g['normal_object']);want=obj[:3]+O@np.array(g['object_point'])-.0002*normal;W=2*np.eye(3)+100*np.outer(normal,normal)
+            rows.extend(W@(point-want));rows.extend(2*(B@np.array(g['normal_body'])-normal))
+        return np.r_[rows,retention*(v-prior)]
+    fit=least_squares(residual,np.clip(prior,lo+1.e-9,hi-1.e-9),bounds=(lo,hi),max_nfev=100)
+    out=pose.copy();out[cols]=fit.x;command=out[36:]+bias
+    assert (command>=commands[:,0]-1.e-6).all() and (command<=commands[:,1]+1.e-6).all()
+    model.pose(out,obj,names);gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
+    return out,command,dict(evaluations=fit.nfev,maximum_joint_change_rad=float(abs(fit.x-prior).max()),object_digit_gaps_m=gaps,source_preload_preserved=True,qualified=False)
+
+
 def main():
     """Extract one attributed unsupported native pose as a NEW hypothesis."""
     import argparse
@@ -109,10 +135,17 @@ def main():
         pose=q.copy();pose[:3]=anchor+C.apply(q[:3]-source_anchor);pose[3:7]=(C*Rotation.from_quat(q[[4,5,6,3]])).as_quat()[[3,0,1,2]]
         deltas={side:Rt.apply((scale-1.)*point) for side,point in source_contacts.items()}
         pose,ik=fit_contact_scale(m,pose,O[0],names,deltas);np.testing.assert_array_equal(pose[36:],q[36:])
-        state=a.output/(name+'.npz');np.savez(state,qpos=pose[None],object_pose_wxyz=O[:1],finger_target=data['finger_target'],joint_names=np.array(names))
+        command=data['finger_target'].copy();patch_refit=None
+        if max(abs(scale-1.))>1.e-6:
+            from .measured_grasp_patches import extract
+            data['object_robot_force']=data['object_hand_contact_force']
+            guides,guide_audit=extract(model,data,i,names,parts,digits,source_bounds,target_bounds)
+            assert all(any(g['side']==s and g['digit']==d for g in guides) for s,ds in digits.items() for d in ds),'Missing force-attributed patch for object-size transfer'
+            pose,command,patch_refit=refit_contact_patches(m,pose,O[0],names,guides,digits,data['finger_target']-q[36:]);patch_refit['source_guides']=guides;patch_refit['guide_audit']=guide_audit
+        state=a.output/(name+'.npz');np.savez(state,qpos=pose[None],object_pose_wxyz=O[:1],finger_target=command,joint_names=np.array(names))
         doc=dict(schema='geometric_grip_initialization_v1',clip=name,qualified=False,state_file=str(state.resolve()),state_sha256=digest(state),required_contact_digits=digits,
             source_native_report=str(report_file.resolve()),source_native_report_sha256=digest(report_file),source_native_state=str(file.resolve()),source_native_state_sha256=digest(file),source_frame=int(i),source_time_s=float(data['time'][i]),
-            selection_score=score,source_retention_fraction=case['retained_fraction'],geometry_scale_transfer=dict(object_axis_size_ratio=scale.tolist(),hand_displacement_world_m={s:v.tolist() for s,v in deltas.items()},arm_ik=ik,fingers_preserved=True),scope='Observed unsupported pose only, not an equilibrium/retention certificate. Object-geometry-center and contact-size transfer; new body fitting and ordinary full-motion native qualification required.')
+            selection_score=score,source_retention_fraction=case['retained_fraction'],geometry_scale_transfer=dict(object_axis_size_ratio=scale.tolist(),hand_displacement_world_m={s:v.tolist() for s,v in deltas.items()},arm_ik=ik,fingers_preserved=patch_refit is None,contact_patch_refit=patch_refit),scope='Observed unsupported pose only, not an equilibrium/retention certificate. Object-geometry-center and contact-size transfer; new body fitting and ordinary full-motion native qualification required.')
         out=a.output/(name+'.json');out.write_text(json.dumps(doc,indent=2));read(out,names,name);results.append(doc)
     template_bundle=None
     source_bundle=json.loads(assets.read_text())
