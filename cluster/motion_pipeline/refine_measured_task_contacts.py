@@ -19,6 +19,7 @@ from .stance_lock import audit
 
 
 class MeasuredTaskProblem(PolishProblem):
+    window_pass_limit=3
     def __init__(self,*args):
         super().__init__(*args)
         values=self.seed[:,self.indices]
@@ -27,7 +28,7 @@ class MeasuredTaskProblem(PolishProblem):
         self.low[:,self.fingers]=values[:,self.fingers]-2e-9
         self.high[:,self.fingers]=values[:,self.fingers]+2e-9
         self.contact_templates=[];self.features={};self.plan_guess=None
-        self.edit_first_frame=self.model.clip['contact_interval'][0]+1
+        self.edit_first_frame=self.model.clip.get('measured_acquired_frame',self.model.clip['contact_interval'][0]+1)
         self.edit_last_frame=len(self.seed)-1
         self.release=self.model.clip.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(self.seed)])[0]
         self.pad_hold_first=self.model.clip.get('measured_pad_hold_first_frame',self.edit_first_frame)
@@ -105,7 +106,7 @@ def main(problem_type=MeasuredTaskProblem):
     spec=dict(path=str(scenario.resolve()),sha256=digest(scenario),source_reference_sha256=digest(pf),source_data=str(trace.resolve()),source_data_sha256=digest(trace),source_report_sha256=digest(a.probe/'report.json'),object_guard_until_s=0.,object_guard_after_s=0.)
     meta=copy.deepcopy(c);meta.update(reference_sha256=digest(pf),native_tracking_clearance=spec,measured_task_contacts=dict(load_bodies=load_bodies));meta.pop('finger_motor_reference',None);meta.pop('grasp_posture_lock',None);meta.pop('grasp_motion_targets',None)
     editable_fingers=getattr(problem_type,'editable_fingers',False)
-    if editable_fingers:
+    if editable_fingers or not inverse_actuation:
         acquired=np.flatnonzero((actual[:,2]-np.median(actual[:15,2])>.08)&(np.linalg.norm(actual[:,:3]-O[:,:3],axis=1)<.05))
         assert len(acquired)
         meta['measured_acquired_frame']=int(np.ceil((t[acquired[0]]+.1)*30))

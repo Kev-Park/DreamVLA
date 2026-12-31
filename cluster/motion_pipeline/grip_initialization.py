@@ -79,7 +79,10 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
         q=pose.copy();q[cols]=v;model.pose(q,obj,names,collisions=False);rows=[]
         for side in digits:
             for digit in ['thumb','index','middle','palm']:rows.append(300*min(0.,model.gaps(model.hands[side][digit])['gap_m']-.0001))
-        for g in guides:
+        # Identical geometry already has an attributed native contact pattern.
+        # Re-fitting averaged patch normals here can fight pose retention;
+        # proximity/clearance constraints suffice for its minimal projection.
+        for g in ([] if preserve_native_commands else guides):
             b=model.m.body(g['body']).id;B=model.R@model.d.xmat[b].reshape(3,3);point=model.R@model.d.xpos[b]+model.t+B@np.array(g['hand_point_body']);normal=O@np.array(g['normal_object']);want=obj[:3]+O@np.array(g['object_point'])-.0002*normal;W=2*np.eye(3)+100*np.outer(normal,normal)
             rows.extend(W@(point-want));rows.extend(2*(B@np.array(g['normal_body'])-normal))
         if preserve_native_commands:
