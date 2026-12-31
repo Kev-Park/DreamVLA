@@ -55,7 +55,7 @@ def fit_contact_scale(model,pose,obj,names,deltas):
     return pose,errors
 
 
-def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_native_commands=False,absolute_native_command=None):
+def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_native_commands=False,absolute_native_command=None,diagnostic_output=None):
     """Reuse geometric patch/normal fitting and preserve motor-minus-pose preload."""
     from scipy.optimize import least_squares
     from scipy.spatial.transform import Rotation
@@ -148,6 +148,10 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             exact_geometry_screen=dict(minimum_object_gap_m=min(g for v in hand_gaps.values() for g in v.values()),minimum_self_gap_m=self_gap,required_contact_maximum_gap_m=max(hand_gaps[s][d] for s in digits for d in digits[s]),passed=clear),
             optimization_clearance_target_m=.00015,positive_clearance_acceptance_m=.00005,native_qualification_inherited=False,
             identity_wrist_limits=dict(translation_m=translation_limit,rotation_rad=rotation_limit) if preserve_native_commands else None))
+        if diagnostic_output is not None:
+            checkpoint=pose.copy();checkpoint[cols]=value
+            np.savez(diagnostic_output/'projection_checkpoint.npz',qpos=checkpoint[None],source_qpos=pose[None],object_pose_wxyz=np.asarray(obj)[None],joint_names=np.array(names),finger_target=native_command,selected_columns=cols,low=lo,high=hi)
+            (diagnostic_output/'projection_checkpoint.json').write_text(json.dumps(dict(optimizer_complete=False,accepted=False,training_gate_passed=False,source_motor_preserved=preserve_native_commands,projection_history=projection,object_digit_gaps_m=hand_gaps,checkpoint_sha256=digest(diagnostic_output/'projection_checkpoint.npz')),indent=2))
         if clear and len(self_pairs)==before:break
     if not clear or len(self_pairs)!=before:raise ValueError('No clear contact-preserving grasp endpoint within attributed bounds: '+str(projection))
     out=pose.copy();out[cols]=value;command=native_command.copy() if preserve_native_commands else out[36:]+bias
@@ -222,7 +226,7 @@ def main():
         guides,guide_audit=extract(model,data,i,names,parts,digits,source_bounds,target_bounds)
         assert all(any(g['side']==s and g['digit']==d for g in guides) for s,ds in digits.items() for d in ds),'Missing force-attributed patch for object-size transfer'
         identity=bool(np.allclose(scale,1.,atol=1.e-6,rtol=0.))
-        pose,command,patch_refit=refit_contact_patches(m,pose,O[0],names,guides,digits,data['finger_target']-q[36:],preserve_native_commands=identity,absolute_native_command=data['finger_target']);patch_refit['source_guides']=guides;patch_refit['guide_audit']=guide_audit
+        pose,command,patch_refit=refit_contact_patches(m,pose,O[0],names,guides,digits,data['finger_target']-q[36:],preserve_native_commands=identity,absolute_native_command=data['finger_target'],diagnostic_output=a.output);patch_refit['source_guides']=guides;patch_refit['guide_audit']=guide_audit
         state=a.output/(name+'.npz');np.savez(state,qpos=pose[None],object_pose_wxyz=O[:1],finger_target=command,joint_names=np.array(names))
         doc=dict(schema='geometric_grip_initialization_v1',clip=name,qualified=False,state_file=str(state.resolve()),state_sha256=digest(state),required_contact_digits=digits,
             source_native_report=str(report_file.resolve()),source_native_report_sha256=digest(report_file),source_native_state=str(file.resolve()),source_native_state_sha256=digest(file),source_frame=int(i),source_time_s=float(data['time'][i]),
