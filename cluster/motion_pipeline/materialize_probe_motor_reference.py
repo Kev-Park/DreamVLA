@@ -29,7 +29,15 @@ def main():
     if raw.get('diagnostic_preload_evidence'):
         evidence,=[v for v in raw['diagnostic_preload_evidence'] if v['clip']==a.clip];native=Path(evidence['file']);assert digest(native)==evidence['sha256'];bias=np.array(evidence['command_minus_physical_rad'])
     with np.load(f) as z:data={k:z[k].copy() for k in z.files}
-    t=data['time'];base=data['finger_joint_positions'];start=c['contact_interval'][0]/30+profile['time_offset_s'];duration=profile['ramp_duration_s'];scale=profile.get('diagnostic_preload_scale',0.)
+    t=data['time'];base=data['finger_joint_positions'];original_base=base.copy();bank=case.get('finger_reference_variant')
+    if bank:
+        assert raw.get('unmaterialized_finger_reference_variants')
+        assert raw['unmaterialized_finger_reference_variants'][case['env_id']]==bank
+        file=Path(bank['path']);assert digest(file)==bank['sha256']
+        with np.load(file) as z:
+            np.testing.assert_array_equal(z['time'],t);np.testing.assert_array_equal(z['finger_joint_names'],data['finger_joint_names']);base=z['finger_joint_positions'].copy()
+        assert base.shape==original_base.shape and np.isfinite(base).all()
+    start=c['contact_interval'][0]/30+profile['time_offset_s'];duration=profile['ramp_duration_s'];scale=profile.get('diagnostic_preload_scale',0.)
     basis=np.zeros((6,14))
     for i,group in enumerate([(1,2),(3,4),(5,6),(8,9),(10,11),(12,13)]):basis[i,list(group)]=(1. if i%3==0 else -1.)*(1. if i<3 else -1.)
     limits=raw['finger_target_limits_rad'];np.testing.assert_array_equal(limits['names'],data['finger_joint_names']);lower=np.array(limits['lower']);upper=np.array(limits['upper'])
@@ -52,11 +60,11 @@ def main():
         requested=reference(z['time'],True);target_error=float(abs(np.clip(requested,lower,upper)-z['finger_target']).max());assert target_error<3e-5,('Native target reconstruction mismatch',target_error)
         materialized=reference(t,True);sampled=np.stack([np.interp(z['time'],t,materialized[:,j]) for j in range(14)],-1);interpolation_error=float(abs(sampled-requested).max())
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';outrefs.mkdir();new=copy.deepcopy(manifest)
-    record=dict(method=__doc__,source_probe_report_sha256=digest(rp),source_case_data_sha256=digest(trace),source_reference_sha256=digest(f),source_static_grip_sha256=digest(native) if native else None,profile=profile,six_axis_closure_controls_baked=controls[:6].tolist(),maximum_native_reference_reconstruction_error_rad=error,maximum_native_target_reconstruction_error_rad=target_error,materialized_interpolation_difference_rad=interpolation_error,physical_finger_body_object_clock_and_scene_unchanged=True,diagnostic_shortcut_removed=True,requires_fresh_native_replay=True)
+    record=dict(method=__doc__,source_probe_report_sha256=digest(rp),source_case_data_sha256=digest(trace),source_reference_sha256=digest(f),source_static_grip_sha256=digest(native) if native else None,source_finger_reference_bank=bank,profile=profile,six_axis_closure_controls_baked=controls[:6].tolist(),maximum_native_reference_reconstruction_error_rad=error,maximum_native_target_reconstruction_error_rad=target_error,materialized_interpolation_difference_rad=interpolation_error,physical_finger_body_object_clock_and_scene_unchanged=True,diagnostic_shortcut_removed=True,requires_fresh_native_replay=True)
     for v in new['clips']:
         target=outrefs/v['reference']
         if v['clip']!=a.clip:target.symlink_to((refs/v['reference']).resolve());continue
-        data.setdefault('finger_physical_joint_positions',base.copy())
+        data.setdefault('finger_physical_joint_positions',original_base.copy())
         data['finger_joint_positions']=materialized;np.savez(target,**data);v.update(reference_sha256=digest(target),materialized_contact_preload=record)
         v.setdefault('finger_motor_reference',dict(method='Motor references materialized from an attributed native closure proposal',physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions'))['materialized_contact_preload']=record
     (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(outrefs.resolve());b['pickup_probe']=dict(profiles=[dict(label='materialized_contact_preload_repeat'+str(i),parameters=[0.]*8,ramp=False,playback_rate=1.) for i in range(8)])
