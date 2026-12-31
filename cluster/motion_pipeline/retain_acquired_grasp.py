@@ -63,6 +63,10 @@ def main():
         contact={s:float(force[[j for j,b in enumerate(raw['robot_contact_filter_bodies']) if b.startswith(s+'_hand_')]].sum()) for s in clip['active_hands']}
         assert all(v>.1 for v in contact.values())
         supported=bool(z['object_environment_contact_force'][k,2]>.1*clip['mass_kg']*9.81)
+        hand_columns=np.array([any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in clip['active_hands']) for n in raw['robot_contact_filter_bodies']])
+        native_depth=np.maximum(0.,-z['native_contact_min_separation'][k])
+        native_hand_depth=float(native_depth[hand_columns].max(initial=0.))
+        assert native_hand_depth<=.003,'The retained acquisition anchor must also pass the unchanged SDK contact limit'
     model.pose(actual,actual_obj,names)
     depth=max([0.]+[h['depth_m'] for h in model.collisions() if h['category']=='object_robot' and any('_hand_' in b or 'wrist' in b for b in h['bodies'])]);assert depth<=.003,'Choose a genuinely clear native contact frame'
     opening,depart=clip.get('contact_release_evidence',{}).get('finger_opening_interval_frames',[len(Q)-1,len(Q)-1])
@@ -113,6 +117,7 @@ def main():
     for label,values in [('parent',Q),('candidate',result)]:
         metrics[label]=audit(model,clock,values,O,names,True);f=states/(a.clip+'_'+label+'.npz');np.savez(f,time=clock,qpos=values,object_pose_wxyz=O,joint_names=np.array(names));paired['cases'].append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=f.name,data_sha256=digest(f),frames=len(clock),duration_s=float(clock[-1]),termination=['Kinematic shared-grasp hypothesis; independent object animation; not pickup'],kinematic_calibration=clip['kinematic_calibration']))
     evidence=dict(source_data=str(file.resolve()),source_data_sha256=digest(file),anchor_time_s=a.anchor_time,anchor_frame=anchor,native_post_step_body_deflection=body_deflection,native_anchor_hand_overlap_m=depth,native_anchor_hand_forces_N=contact,native_anchor_supported=supported,source_wrist_relation_to_reference_object=relative,arm_only_wrist_error_m=arm_only_error,waist_escalation=waist_escalation,maximum_wrist_IK_error_m=maximum_position,maximum_wrist_IK_error_rad=maximum_angle,acquisition_prefix_bitwise_preserved=True,physical_finger_target_transition_s=physical_transition,compensated_motor_targets_held_separately=True,scope=__doc__)
+    evidence['native_anchor_sdk_hand_depth_m']=native_hand_depth
     for c in new['clips']:
         dest=outrefs/c['reference']
         if c['clip']!=a.clip:dest.symlink_to((refs/c['reference']).resolve());continue
