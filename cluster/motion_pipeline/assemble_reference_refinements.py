@@ -67,7 +67,20 @@ def main():
             for key in ['time','object_pose_wxyz','joint_names']:np.testing.assert_array_equal(x[key],y[key])
             np.testing.assert_array_equal(x['qpos'][:,3:7],y['qpos'][:,3:7])
             displacement=y['qpos'][:,:3]-x['qpos'][:,:3]
-            if np.max(abs(displacement))>1e-10:
+            # A checked local support polish has a different scope from a
+            # rigid arm-reach placement. Recognize that exact solver contract,
+            # verify its bounds against the paired parent, and still require
+            # the complete attributed joint lineage below. Never interpret an
+            # arbitrary nonrigid root trajectory as a constant placement.
+            from .polish_supported_constraints import SupportedPolishProblem
+            supported=changed and wr.get('method')==SupportedPolishProblem.description and wr.get('finger_motor_reference_preserved') is True
+            if supported:
+                np.testing.assert_array_equal(x['qpos'][0],y['qpos'][0])
+                assert abs(displacement).max()<=.005001
+                legs=[7+j for j,n in enumerate(x['joint_names']) if any(k in str(n) for k in ['hip_','knee_','ankle_'])]
+                assert abs(y['qpos'][:,legs]-x['qpos'][:,legs]).max()<=.120001
+                selected['bounded_support_assembly']=dict(source_report_sha256=digest(worker/'report.json'),parent_state_sha256=digest(parent),maximum_axis_root_change_m=float(abs(displacement).max()),maximum_leg_joint_change_rad=float(abs(y['qpos'][:,legs]-x['qpos'][:,legs]).max()),initial_pose_bitwise_fixed=True,scene_object_clock_fixed=True,native_validation_required=True)
+            if np.max(abs(displacement))>1e-10 and not supported:
                 history=selected.get('root_placement_history') or [wr['coherent_root_placement']]
                 assert any(v['accepted'] and v['scene_and_object_fixed'] and (v['arm_only_evidence']['arm_only_maximum_depth_m']>=.005 or v['arm_only_evidence']['arm_only_maximum_sampled_wrist_error_m']>=.015 or v.get('fixed_body_blockers')) for v in history)
                 delta=np.array(selected['root_initial_displacement_world_m'])-np.array(c.get('root_initial_displacement_world_m',[0.,0.,0.]))
@@ -80,7 +93,7 @@ def main():
                 allowed,lineage=ancestral_repair_scope(worker,parent,name)
                 selected['refinement_dof_history']=lineage
                 selected['local_repair_dofs']=sorted(allowed)
-            assert not any(any(k in n for k in ['hip_','knee_','ankle_']) for n in allowed)
+            if not supported:assert not any(any(k in n for k in ['hip_','knee_','ankle_']) for n in allowed)
             if changed and not allowed:allowed={str(n) for n in x['joint_names'] if any(k in str(n) for k in ['shoulder','elbow','wrist','_hand_'])}
             immobile=[7+j for j,n in enumerate(x['joint_names']) if str(n) not in allowed]
             np.testing.assert_array_equal(x['qpos'][:,immobile],y['qpos'][:,immobile])
