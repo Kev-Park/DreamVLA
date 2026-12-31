@@ -1,7 +1,7 @@
 """Separate geometric body corrections from uncertain motor inverse estimates.
 
-The candidate body/root/object/scene are fixed. Test four convex motor-reference
-mixtures, eight repeats each, through the existing reference-bank diagnostic.
+The candidate body/root/object/scene are fixed. Prepare coarse and small-step
+convex motor-reference mixtures through the existing reference-bank diagnostic.
 No gain, limit, policy action or physics change. Materialization and a new
 zero-residual replay remain mandatory before any qualification.
 """
@@ -26,8 +26,9 @@ def main():
     with np.load(old_refs/old['reference']) as z:
         np.testing.assert_array_equal(clock,z['time']);np.testing.assert_array_equal(names,z['finger_joint_names']);base=z['finger_joint_positions'].copy()
     a.output.mkdir(parents=True,exist_ok=False);bank=a.output/'motor_references';bank.mkdir()
+    weights=[0.,.125,.25,.5,.75,.875,1.]
     variants=[]
-    for weight in [0.,.25,.5,1.]:
+    for weight in weights:
         # Attribute exact endpoints to their source files. Besides avoiding
         # redundant data, this lets matched controls recognize the true source
         # reference rather than a newly serialized numerical near-copy.
@@ -40,10 +41,11 @@ def main():
     profiles=[]
     for i in range(32):
         v=copy.deepcopy(source[i]);assert v['parameters']==[0.]*8 and not v.get('ramp',False)
-        v.update(label='motor_mix_'+str([0.,.25,.5,1.][i%4])+'_repeat'+str(i//4),finger_reference_variants={a.clip:variants[i%4]});profiles.append(v)
+        index=i%len(weights)
+        v.update(label='motor_mix_'+str(weights[index])+'_repeat'+str(i//len(weights)),finger_reference_variants={a.clip:variants[index]});profiles.append(v)
     b['pickup_probe']=dict(profiles=profiles,search_rounds=1)
     (a.output/'bundle.json').write_text(json.dumps(b,indent=2));(a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,
-        clip=a.clip,candidate_sha256=digest(a.candidate/'bundle.json'),baseline_sha256=digest(a.baseline/'bundle.json'),motor_variants=variants,
+        clip=a.clip,candidate_sha256=digest(a.candidate/'bundle.json'),baseline_sha256=digest(a.baseline/'bundle.json'),motor_variants=variants,interpolation_weights=weights,
         body_scene_object_clock_and_control_law_unchanged=True,requires_materialization_and_fresh_native_replay=True),indent=2))
     print('MOTOR_INTERPOLATION_BANK',a.clip,32,flush=True)
 
