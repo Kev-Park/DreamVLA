@@ -1,0 +1,142 @@
+"""Move a trapped grasp to a nearby clear object-relative contact patch.
+
+Search small rigid-hand translations using an attributed loaded native pose.
+Require clearance of the entire hand and proximity of the measured loaded
+digits. Fit that displacement before first contact, retain it during carry,
+and return only after the source hand clears the object. Keep the scene,
+independent object track, fingers, motor law, support and video clock fixed.
+Geometry sampling is not a grasp certificate: full native pickup and the
+parent/candidate visual/collision/continuity checks remain mandatory.
+"""
+import argparse,copy,json
+from pathlib import Path
+import numpy as np
+import mujoco as mj
+from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
+from .reference_diagnostics import RegisteredModel,digest
+from .repair_reference_support import wrists
+from .retain_acquired_grasp import smooth
+from .stance_lock import audit
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for k in ['candidate','probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
+    p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
+    raw=json.loads((a.probe/'report.json').read_text());checked=json.loads(a.audit.read_text())
+    assert raw['complete'] and checked['complete'] and checked['task_motion_screen_passed']
+    assert digest(a.probe/'report.json')==checked['raw_report_sha256']
+    case,=[v for v in raw['cases'] if v['clip']==a.clip and v['data']==a.case_data]
+    trace=a.probe/case['data'];assert digest(trace)==case['data_sha256']==checked['raw_data_sha256']
+    b=json.loads((a.candidate/'bundle.json').read_text());refs=Path(b['reference_dir'])
+    manifest=json.loads((refs/'manifest.json').read_text());c=next(v for v in manifest['clips'] if v['clip']==a.clip)
+    assert c['reference_sha256']==case['reference_sha256']==digest(refs/c['reference'])
+    with np.load(refs/c['reference']) as z:data={k:z[k].copy() for k in z.files}
+    model=RegisteredModel(refs,c);clock,Q,O,names=model.load();body_names=raw['robot_contact_filter_bodies']
+    with np.load(a.audit.parent/'support_contact_masks.npz') as z:
+        stamps=z['time'].copy();carry=z['unsupported_carry']&~z['actual_support']&z['required_hand_contact']
+    with np.load(trace) as z:
+        np.testing.assert_array_equal(stamps,z['time']);observed_q=z['qpos'].copy();observed_o=z['object_pose_wxyz'].copy()
+        depth=np.maximum(0.,-z['native_contact_min_separation']);forces=np.linalg.norm(z['object_robot_force'],axis=-1)
+    hand=np.array([any(n.startswith(s+'_hand_') for s in c['active_hands']) for n in body_names])
+    ranked=np.where(carry[:,None]&hand[None],depth,0.);frame,column=np.unravel_index(ranked.argmax(),ranked.shape)
+    assert ranked[frame,column]>.003;side=body_names[column].split('_hand_')[0]
+    q,obj=observed_q[frame],observed_o[frame];basis=Rotation.from_quat(obj[[4,5,6,3]]).as_matrix()
+    loaded={}
+    window=slice(max(0,frame-10),min(len(stamps),frame+11))
+    for digit in ['thumb','index','middle']:
+        ids=[j for j,n in enumerate(body_names) if n.startswith(side+'_hand_'+digit+'_')]
+        loaded[digit]=float(np.median(forces[window,ids].sum(-1)))
+    required=[d for d,f in loaded.items() if f>max(.1,.1*max(loaded.values()))];assert required
+    geoms=np.unique(np.concatenate(list(model.hands[side].values())))
+    samples=[];feasible=[]
+    for x in np.arange(-.03,.0301,.005):
+      for y in np.arange(-.03,.0301,.005):
+       for z in np.arange(-.03,.0301,.005):
+        shift=np.array([x,y,z]);norm=float(np.linalg.norm(shift))
+        if norm>.04:continue
+        # Translating only the query object oppositely is exactly equivalent
+        # for hand/object distances. No candidate object is moved or saved.
+        query=obj.copy();query[:3]-=basis@shift;model.pose(q,query,names,collisions=False)
+        gap=model.gaps(geoms,distance_limit=1.)['gap_m']
+        digit_gaps={d:model.gaps(model.hands[side][d],distance_limit=1.)['gap_m'] for d in required}
+        row=dict(shift_object_axes_m=shift.tolist(),norm_m=norm,minimum_hand_gap_m=gap,required_digit_gaps_m=digit_gaps)
+        samples.append(row)
+        if gap>=.0001 and all(v<=.003 for v in digit_gaps.values()):feasible.append(row)
+    assert feasible,'No nearby clear patch retains measured digit contact; a different grasp topology is required'
+    selected=min(feasible,key=lambda v:(v['norm_m'],-v['minimum_hand_gap_m']))
+    shift=np.array(selected['shift_object_axes_m'])
+    touch=forces[:,[j for j,n in enumerate(body_names) if n.startswith(side+'_hand_')]].sum(-1)>.1
+    width=max(1,int(round(.05/np.median(np.diff(stamps)))))
+    runs=np.flatnonzero(np.convolve(touch.astype(int),np.ones(width,dtype=int),'valid')==width);assert len(runs)
+    first_contact=float(stamps[runs[0]]);full=max(.1,first_contact-.1);begin=max(0.,full-.8)
+    opening=c['contact_release_evidence']['finger_opening_interval_frames'][0]
+    neutral=min(len(clock)-1,c['contact_release_evidence']['neutral_return_frame'])
+    clear=None
+    for i in range(opening+1,neutral):
+        model.pose(Q[i],O[i],names,collisions=False)
+        if model.gaps(geoms,distance_limit=1.)['gap_m']>selected['norm_m']+.015:
+            clear=i;break
+    assert clear is not None,'No source hand-clear return point'
+    end=min(clock[neutral],clock[clear]+.5);assert end>clock[clear]
+    weight=smooth((clock-begin)/(full-begin))*(1-smooth((clock-clock[clear])/(end-clock[clear])))
+    targets=wrists(model,Q,O,names);axes=Rotation.from_quat(O[:,[4,5,6,3]]).as_matrix()
+    for i,(position,rotation) in enumerate(targets[side]):targets[side][i]=(position+model.R.T@(axes[i]@shift)*weight[i],rotation)
+    editable=np.flatnonzero(weight>0);assert len(editable)
+
+    def fit(expanded=False):
+        columns=np.array([7+j for j,n in enumerate(names[:29]) if
+            ((n.startswith(side+'_') or expanded and any(n.startswith(s+'_') for s in c['active_hands'])) and any(v in n for v in ['shoulder','elbow','wrist'])) or (expanded and n.startswith('waist_'))])
+        joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints]
+        joint_bounds=model.m.jnt_range[joints];widths=np.array([.04 if names[j-7].startswith('waist_') else .3 for j in columns])
+        regularization=np.array([2. if names[j-7].startswith('waist_') else .02 for j in columns])
+        result=Q.copy();max_position=max_angle=0.
+        for i in editable:
+            prior=Q[i,columns];lo=np.maximum(joint_bounds[:,0]+1e-8,prior-widths);hi=np.minimum(joint_bounds[:,1]-1e-8,prior+widths)
+            lo=np.maximum(lo,result[i-1,columns]-7.2/30);hi=np.minimum(hi,result[i-1,columns]+7.2/30);assert (lo<hi).all()
+            def value(v,jacobian=False):
+                pose=Q[i].copy();pose[columns]=v;model.pose(pose,O[i],names,collisions=False);rows=[]
+                for s in (c['active_hands'] if expanded else [side]):
+                    body=model.m.body(s+'_wrist_yaw_link').id;position,rotation=targets[s][i]
+                    if jacobian:
+                        P,A=np.zeros((2,3,model.m.nv));mj.mj_jacBody(model.m,model.d,P,A,body)
+                        rows.extend([1000*P[:,dofs],-100*A[:,dofs]])
+                    else:rows.extend([1000*(model.d.xpos[body]-position),100*Rotation.from_matrix(rotation@model.d.xmat[body].reshape(3,3).T).as_rotvec()])
+                rows.append(np.diag(regularization) if jacobian else regularization*(v-prior))
+                return np.vstack(rows) if jacobian else np.concatenate(rows)
+            solved=least_squares(value,np.clip(prior,lo+1e-10,hi-1e-10),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=70,ftol=1e-11,xtol=1e-11,gtol=1e-11)
+            result[i,columns]=solved.x;value(solved.x)
+            for s in (c['active_hands'] if expanded else [side]):
+                body=model.m.body(s+'_wrist_yaw_link').id;position,rotation=targets[s][i]
+                max_position=max(max_position,float(np.linalg.norm(model.d.xpos[body]-position)))
+                max_angle=max(max_angle,float(Rotation.from_matrix(rotation@model.d.xmat[body].reshape(3,3).T).magnitude()))
+        return result,max_position,max_angle
+    result,position_error,angle_error=fit();arm_only_error=position_error;expanded=False
+    if position_error>.001:
+        alternate,e,aerr=fit(True)
+        if e<position_error:result,position_error,angle_error,expanded=alternate,e,aerr,True
+    np.testing.assert_array_equal(result[:,:19],Q[:,:19]);np.testing.assert_array_equal(result[:,36:],Q[:,36:])
+    np.testing.assert_array_equal(result[weight==0],Q[weight==0])
+    a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
+    evidence=dict(method=__doc__,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),source_reference_sha256=c['reference_sha256'],side=side,measured_source_time_s=float(stamps[frame]),measured_source_sdk_depth_m=float(ranked[frame,column]),required_digits=required,measured_digit_loads_N=loaded,geometry_only_search=True,search_samples=len(samples),feasible_samples=len(feasible),selected=selected,other_feasible=sorted(feasible,key=lambda v:v['norm_m'])[:20],query_object_translation_is_not_a_candidate_object_change=True,offset_rise_interval_s=[begin,full],first_measured_contact_s=first_contact,return_interval_s=[float(clock[clear]),float(end)],maximum_wrist_target_error_m=position_error,maximum_wrist_target_angle_error_rad=angle_error,arm_only_wrist_error_m=arm_only_error,waist_escalation=expanded,root_legs_fingers_motor_object_scene_and_video_clock_unchanged=True,fresh_native_required=True)
+    new=copy.deepcopy(manifest)
+    for v in new['clips']:
+        path=outrefs/v['reference']
+        if v['clip']!=a.clip:path.symlink_to((refs/v['reference']).resolve());continue
+        data['body_joint_positions']=result[:,7:36];np.savez(path,**data)
+        v.update(reference_sha256=digest(path),grasp_patch_retarget=evidence)
+        if 'native_tracking_clearance' in v:v['superseded_patch_tracking_scenario']=v.pop('native_tracking_clearance')
+    (outrefs/'manifest.json').write_text(json.dumps(new,indent=2));b['reference_dir']=str(outrefs.resolve());b.pop('full_pickup_validation',None)
+    b['pickup_probe']=dict(profiles=[dict(label='patch_shift_zero_repeat'+str(i),parameters=[0.]*8,ramp=False,playback_rate=1.) for i in range(32)])
+    (a.output/'bundle.json').write_text(json.dumps(b,indent=2));metrics={};cases=[]
+    for label,values in [('parent',Q),('candidate',result)]:
+        path=states/(a.clip+'_'+label+'.npz');np.savez(path,time=clock,qpos=values,object_pose_wxyz=O,joint_names=np.array(names))
+        metrics[label]=audit(model,clock,values,O,names,True);paired=refs if label=='parent' else outrefs
+        cases.append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=path.name,data_sha256=digest(path),reference_dir=str(paired.resolve()),reference_manifest_sha256=digest(paired/'manifest.json'),kinematic_calibration=c['kinematic_calibration'],termination=['Unqualified contact-patch retarget; no policy']))
+    (states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,policy_evaluated=False),indent=2))
+    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence,kinematic_target_screen_passed=position_error<.001 and angle_error<.01,clips=[dict(clip=a.clip,metrics=metrics)]),indent=2))
+    print('GRASP_PATCH_RETARGET',a.clip,side,selected,'IK',position_error,flush=True)
+
+
+if __name__=='__main__':main()
