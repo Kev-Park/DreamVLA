@@ -25,7 +25,8 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     low=np.r_[np.full(6,-.24),np.full(2,-.45)];high=np.r_[np.full(6,.24),np.full(2,.45)]
     means=np.tile(np.r_[np.full(6,.13),0.,0.],(6,1));std=np.tile(np.r_[np.full(6,.10),.24,.24],(6,1))
     document=json.loads(Path(os.environ['HS_RECONSTRUCTION_ASSETS']).read_text());settings=document.get('grasp_search_geometry');proposals=document.get('grasp_control_proposals')
-    robust=document.get('grasp_search_robustness')
+    robust=document.get('grasp_search_robustness');motor_mode=bool(document.get('grasp_motor_reference_search'))
+    if motor_mode:proposals=None
     if proposals:
         assert [c['clip'] for c in proposals]==[c['clip'] for c in env.motion_lib.manifest['clips']]
         means=np.array([c['parameters'] for c in proposals],dtype=float);assert means.shape==(6,8)
@@ -59,10 +60,15 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         std=np.tile(np.r_[np.full(6,.065),.12,.12,.018,.012,.018,.35],(6,1))
         if planner.pools is not None:
             low=np.r_[low,-.49];high=np.r_[high,7.49];means=np.c_[means,np.full(6,3.5)];means[:,6:8]=0.;std=np.c_[std,np.full(6,2.5)]
+    if motor_mode:
+        assert planner is not None and planner.pools is not None
+        geometry_dimensions=len(low)
+        low=np.full(14,-.15);high=np.full(14,.15);means=np.zeros((6,14));std=np.full((6,14),.025)
     preload=float(document.get('grasp_acquisition_settle_seconds',.7 if planner is not None and planner.pools is not None else .3));assert .2<=preload<=1.5
     rounds=12 if planner is not None and planner.pools is not None else 8
     loaded_seed_pool=bool(planner is not None and planner.pools is not None and any(any(t.get('loaded_contact_hypothesis') for t in pool) for pool in planner.pools))
     if loaded_seed_pool:rounds=13
+    if motor_mode:rounds=8
     incumbent_only=bool(document.get('grasp_validate_incumbent_only',False))
     if incumbent_only:
         assert planner is not None and planner.pools is not None
@@ -90,13 +96,18 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         report.update(search_algorithm='Eight exact measured-incumbent repetitions per selected clip; no search.',incumbent_validation_only=True,raw_states_rate_hz=1/dt,native_link_names=list(robot.body_names))
     elif loaded_seed_pool:
         report.update(search_algorithm='Exact synthetic loaded-seed controls first, eight force-direction patterns, then four bounded cross-entropy rounds.',synthetic_loaded_seeds_tested_without_extra_closure=True)
+    if motor_mode:
+        report.update(search_algorithm='Eight bounded rounds over fourteen offline motor-reference offsets, retaining exact measured-grip body and physical initialization.',search_variables=[n+'_motor_offset' for n in FINGER_NAMES],search_limits_rad=dict(lower=low.tolist(),upper=high.tolist()),offline_motor_reference_search=True,policy_actions_changed=False)
     report['hold_preload']=dict(duration_s=preload,method='Physical support while fingers acquire the object; support then withdraws. Object is initialized once per trial.')
     save()
     for iteration in range(rounds):
         profiles=np.zeros((n,len(low)))
         for clip,ids in enumerate(groups):
             samples=np.clip(rng.normal(means[clip],std[clip],size=(8,len(low))),low,high)
-            if incumbent_only:
+            if motor_mode:
+                samples[0]=0. if best[clip] is None else best[clip]['parameters']
+                samples[1]=means[clip]
+            elif incumbent_only:
                 samples=np.zeros((8,len(low)))
             elif planner is not None and planner.pools is not None and iteration<(9 if loaded_seed_pool else 8):
                 samples=np.zeros((8,len(low)))
@@ -120,22 +131,29 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                 samples[0]=best[clip]['parameters'];samples[1]=means[clip]
             active=env.motion_lib.manifest['clips'][clip]['active_hands']
             if proposals and not robust:samples[:,6:8]=0. # Robust proposals are later baked into fourteen references and retested with six-axis controls only.
-            for side,cols,opposition in [('left',slice(0,3),6),('right',slice(3,6),7)]:
-                if side not in active:samples[:,cols]=0.;samples[:,opposition]=0.
+            if motor_mode:
+                for j,name in enumerate(FINGER_NAMES):
+                    if not any(name.startswith(s+'_') for s in active):samples[:,j]=0.
+            else:
+                for side,cols,opposition in [('left',slice(0,3),6),('right',slice(3,6),7)]:
+                    if side not in active:samples[:,cols]=0.;samples[:,opposition]=0.
             profiles[ids]=samples
         controls=torch.as_tensor(profiles,dtype=torch.float32,device=device)
-        reference=initial['finger_pos'].clone() if planner is None else torch.as_tensor(planner.command_references(profiles),device=device,dtype=initial['finger_pos'].dtype)
+        geometry_profiles=np.zeros((n,geometry_dimensions)) if motor_mode else profiles
+        reference=initial['finger_pos'].clone() if planner is None else torch.as_tensor(planner.command_references(geometry_profiles),device=device,dtype=initial['finger_pos'].dtype)
         if planner is None and document.get('grasp_motor_reference_overrides'):
             for clip,ids in enumerate(groups):
                 name=env.motion_lib.manifest['clips'][clip]['clip'];value=document['grasp_motor_reference_overrides'].get(name)
                 if value is not None:
                     assert len(value)==14;reference[torch.as_tensor(ids,device=device)]=torch.as_tensor(value,device=device,dtype=reference.dtype)
-        reference[:,0]+=controls[:,6];reference[:,7]+=controls[:,7]
-        commands=torch.atanh(torch.clamp(controls[:,:6]/.25,-.999,.999))
+        if motor_mode:reference+=controls;commands=torch.zeros((n,6),device=device)
+        else:
+            reference[:,0]+=controls[:,6];reference[:,7]+=controls[:,7]
+            commands=torch.atanh(torch.clamp(controls[:,:6]/.25,-.999,.999))
         targets=closure_residual_targets(reference,commands,lower,upper)
         geometry=None;episode_joints=fixed_joints;episode_body=initial['dof_pos']
         if planner:
-            planned,geometry=planner.plan(profiles)
+            planned,geometry=planner.plan(geometry_profiles)
             episode_joints=torch.as_tensor(planned[:,7:],device=device,dtype=fixed_joints.dtype)
             episode_body=episode_joints[:,:29]
         env.reset();robot.write_root_pose_to_sim(fixed_root)
@@ -216,9 +234,9 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         if geometry:score+=np.array([0. if g.get('isolated_hand_geometry_valid',g['valid']) else 1000.+g.get('isolated_hand_penetration_m',g['initial_penetration_m'])*1000 for g in geometry])
         for clip,ids in enumerate(groups):
             ordered=ids[np.argsort(score[ids])];elite=profiles[ordered[:3]]
-            means[clip]=.4*means[clip]+.6*elite.mean(0);std[clip]=np.maximum(.02,.6*std[clip]+.4*elite.std(0))
+            means[clip]=.4*means[clip]+.6*elite.mean(0);std[clip]=np.maximum(.002 if motor_mode else .02,.6*std[clip]+.4*elite.std(0))
             for eid in ids:
-                row=dict(clip=env.motion_lib.manifest['clips'][clip]['clip'],round=iteration,env_id=int(eid),parameters=profiles[eid].tolist(),parameter_units=['rad']*8+(['m']*3+['rad'] if planner else [])+(['index'] if planner is not None and planner.pools is not None else []),cost=float(score[eid]),
+                row=dict(clip=env.motion_lib.manifest['clips'][clip]['clip'],round=iteration,env_id=int(eid),parameters=profiles[eid].tolist(),parameter_units=['rad']*14 if motor_mode else ['rad']*8+(['m']*3+['rad'] if planner else [])+(['index'] if planner is not None and planner.pools is not None else []),cost=float(score[eid]),
                     maximum_object_drop_m=float(drop[eid]),mean_object_error_m=float(error[free,eid].mean()),maximum_object_error_m=float(error[free,eid].max()),mean_orientation_error_rad=float(angle[free,eid].mean()),
                     peak_finger_torque_Nm=float(abs(torques[:,eid]).max()),
                     maximum_sampled_loaded_hand_penetration_m=float(hand_depth[eid]),maximum_sampled_hand_self_penetration_m=float(self_depth[eid]),hand_geometry_screen_passed=bool(hand_depth[eid]<=.003 and (not robust or self_depth[eid]<=.001)),hand_geometry_screen_scope='Ten native pose samples including disturbance when enabled; not a continuous contact or full-motion certificate',
@@ -239,7 +257,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
                         if bestpath!=path:bestpath.write_bytes(path.read_bytes())
                         best[clip]=dict(entry,data=bestpath.name,data_sha256=hashlib.sha256(bestpath.read_bytes()).hexdigest())
             print('NATIVE_SEARCH',iteration,clip+1,'best_drop_mm',round(best[clip]['maximum_object_drop_m']*1000,3),'retained',best[clip]['retained_fraction'],flush=True)
-            if planner is not None and planner.pools is not None and planner.pools[clip][0].get('measured_native_incumbent') and best[clip]['retained_fraction']>=.95 and best[clip]['hand_geometry_screen_passed']:
+            if not motor_mode and planner is not None and planner.pools is not None and planner.pools[clip][0].get('measured_native_incumbent') and best[clip]['retained_fraction']>=.95 and best[clip]['hand_geometry_screen_passed']:
                 means[clip]=np.array(best[clip]['parameters']);std[clip,12]=.15;std[clip,8:12]=np.minimum(std[clip,8:12],[.006,.006,.006,.1])
         report['cases']=best;report['baseline_cases']=baseline;save()
         screen=document.get('static_fixture_provenance',{}).get('screen_clip')
