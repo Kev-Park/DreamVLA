@@ -70,8 +70,17 @@ def main(release_only=False):
         weight=smooth((t-onset)/(.18 if release_only else .25))*(1-smooth((t-neutral)/.35))
         active=[0,1] if mode=='both' else [0 if mode=='first' else 1]
         for j in active:values[:,columns[j]]+=signs[j]*amount*weight
-        values=np.clip(values,lower,upper)
-        if release_only:np.testing.assert_array_equal(values[t<=onset],base[t<=onset])
+        if release_only:
+            # The existing reference contains feed-forward values outside the
+            # drive's runtime clamp. Preserve those unchanged commands exactly;
+            # bound only a changed active joint while its local offset is on.
+            take=weight>0
+            for j in active:
+                col=columns[j];values[take,col]=np.clip(values[take,col],lower[col],upper[col])
+            np.testing.assert_array_equal(values[t<=onset],base[t<=onset])
+            untouched=[j for j in range(14) if j not in [columns[k] for k in active]]
+            np.testing.assert_array_equal(values[:,untouched],base[:,untouched])
+        else:values=np.clip(values,lower,upper)
         if i==0:path=(refs/c['reference']).resolve()
         else:
             path=bank/f'variant{i}.npz';np.savez(path,time=t,finger_joint_positions=values,finger_joint_names=np.array(names))
