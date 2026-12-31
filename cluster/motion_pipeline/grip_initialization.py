@@ -9,6 +9,22 @@ import numpy as np
 from .reference_diagnostics import digest
 
 
+def motor_export_physical_source(data,clip,target_sha256):
+    """Use a freshly fitted physical channel, never an older motor waveform."""
+    physical=data.get('finger_physical_joint_positions')
+    if physical is None:return data['finger_joint_positions'].copy(),None
+    fit=clip.get('supported_grasp_fit')
+    if fit:
+        assert fit['current_grasp_targets_sha256']==target_sha256
+        assert not clip.get('finger_motor_reference'),'An attributed current motor export may not be applied twice'
+        return physical.copy(),dict(source='Attributed supported fit physical channel',
+            source_targets_sha256=target_sha256,
+            superseded_historical_motor_maximum_difference_rad=float(abs(data['finger_joint_positions']-physical).max()),
+            historical_motor_not_added_to_new_proposal=True)
+    np.testing.assert_array_equal(data['finger_joint_positions'],physical)
+    return physical.copy(),None
+
+
 def read(path, names, clip):
     path=Path(path);doc=json.loads(path.read_text())
     assert doc['schema']=='geometric_grip_initialization_v1' and doc['clip']==clip

@@ -41,9 +41,11 @@ for v in new['clips']:
  target=refs/v['reference']
  if v['clip']!=a.clip:target.symlink_to((src/v['reference']).resolve());continue
  with np.load(src/v['reference']) as z:data={k:z[k].copy() for k in z.files}
+ physical_source=None
  if a.geometric_grip and 'finger_physical_joint_positions' in data:
-  assert not v.get('finger_motor_reference') or v.get('repair_parent_sha256'),'An unchanged motor export may not be baked twice'
-  np.testing.assert_array_equal(data['finger_joint_positions'],data['finger_physical_joint_positions'])
+  from .grip_initialization import motor_export_physical_source
+  desired,physical_source=motor_export_physical_source(data,v,plan_spec['sha256'])
+  data['finger_joint_positions']=desired.copy()
  else:assert 'finger_physical_joint_positions' not in data,'Motor-reference conversion may not be applied twice'
  t=data['time'];begin=meta['wrist_arrival_frame']/30;duration=meta['closure_duration_s'];strength=smooth((t-begin)/duration)
  release=v.get('contact_release_evidence')
@@ -65,6 +67,9 @@ for v in new['clips']:
  np.testing.assert_array_equal(data['finger_joint_positions'][:,~mask],desired[:,~mask]);np.savez(target,**data)
  evidence=dict(method=__doc__,source_physical_reference_sha256=v['reference_sha256'],source_physical_manifest_sha256=digest(src/'manifest.json'),source_search_report_sha256=None if a.geometric_grip else digest(source_report),source_geometric_initialization_sha256=digest(source_report) if a.geometric_grip else None,source_static_data_sha256=digest(file),source_fixture_reference_sha256=digest(fixture_file) if fixture_file else None,reference_minus_settled_finger_rad=bias.tolist(),physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',screened_fourteen_motor_commands_baked=not bool(a.geometric_grip),unqualified_geometric_motor_proposal_baked=bool(a.geometric_grip),six_axis_residual_not_baked=[0.]*6,controller_law_unchanged=True,requires_fresh_native_full_motion_test=True)
  if observed:evidence.update(observed_acquisition_motor_export=observed,source_full_acquisition_screen_failed=raw['source_full_acquisition_screen_failed'],source_dense_targets_sha256=digest(plan_spec['path']))
+ if physical_source:
+  evidence['physical_export_source']=physical_source
+  if 'materialized_contact_preload' in v:v['superseded_materialized_contact_preload']=v.pop('materialized_contact_preload')
  v.update(reference_sha256=digest(target),finger_motor_reference=evidence)
  if 'native_tracking_clearance' in v:v.setdefault('superseded_tracking_scenarios',[]).append(v.pop('native_tracking_clearance'))
 (refs/'manifest.json').write_text(json.dumps(new,indent=2));assets['reference_dir']=str(refs.resolve());profiles=[]
