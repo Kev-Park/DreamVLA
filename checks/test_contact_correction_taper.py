@@ -4,9 +4,10 @@ from cluster.motion_pipeline.taper_contact_correction import envelope
 
 def test_taper_preserves_prefix_and_avoids_incoming_interpolation_kick():
     clock=np.arange(451)/30
-    weight=envelope(clock,7.633333333333333,.5)
-    np.testing.assert_array_equal(weight[clock<=7.633333333333333],0.)
-    np.testing.assert_array_equal(weight[clock>=8.133333333333333],1.)
+    onset=clock[229]
+    weight=envelope(clock,onset,.5)
+    np.testing.assert_array_equal(weight[clock<=onset],0.)
+    np.testing.assert_array_equal(weight[clock>=onset+.5],1.)
     correction=.12*weight
     velocity=np.gradient(correction,clock)
     acceleration=np.gradient(velocity,clock)
