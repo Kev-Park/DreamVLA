@@ -79,12 +79,10 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
         q=pose.copy();q[cols]=v;model.pose(q,obj,names,collisions=False);rows=[]
         for side in digits:
             for digit in ['thumb','index','middle','palm']:rows.append(300*min(0.,model.gaps(model.hands[side][digit])['gap_m']-.0001))
-        # Identical geometry already has an attributed native contact pattern.
-        # Re-fitting averaged patch normals here can fight pose retention;
-        # proximity/clearance constraints suffice for its minimal projection.
-        for g in ([] if preserve_native_commands else guides):
+        for g in guides:
             b=model.m.body(g['body']).id;B=model.R@model.d.xmat[b].reshape(3,3);point=model.R@model.d.xpos[b]+model.t+B@np.array(g['hand_point_body']);normal=O@np.array(g['normal_object']);want=obj[:3]+O@np.array(g['object_point'])-.0002*normal;W=2*np.eye(3)+100*np.outer(normal,normal)
-            rows.extend(W@(point-want));rows.extend(2*(B@np.array(g['normal_body'])-normal))
+            if preserve_native_commands:rows.extend(.5*(B@np.array(g['normal_body'])-normal))
+            else:rows.extend(W@(point-want));rows.extend(2*(B@np.array(g['normal_body'])-normal))
         if preserve_native_commands:
             for b,p,B in wrists.values():
                 rows.extend(1000*(model.d.xpos[b]-p));rows.extend(10*Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec())
@@ -119,13 +117,7 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
                 for digit in ['thumb','index','middle','palm']:
                     gap=model.gaps(model.hands[side][digit])['gap_m'];rows.append(gap-.00015)
                     if digit in digits[side]:observed.append(gap)
-                # Two hands can retain an opposed grip using a subset of
-                # their measured pads. Requiring every incidental load contact
-                # to stay near a rail can trap another finger in that rail.
-                # This is proposal topology only; native forces/retention and
-                # full-motion qualification remain independent requirements.
-                if len(digits)==2:rows.append(.003-min(observed))
-                else:rows.extend(.003-gap for gap in observed)
+                rows.extend(.003-gap for gap in observed)
             rows.extend(mj.mj_geomDistance(model.m,model.d,a,b,.1,None)-.0001 for a,b in pairs)
             if preserve_native_commands:
                 for b,p,B in wrists.values():
@@ -149,11 +141,11 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
         hand_gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
         self_gap=min([1.]+[float(mj.mj_geomDistance(model.m,model.d,a,b,.1,None)) for a,b in self_pairs])
         clear=bool(np.isfinite(value).all() and np.isfinite(minimum) and min(g for v in hand_gaps.values() for g in v.values())>=.00005
-                   and all((min(hand_gaps[s][d] for d in digits[s]) if len(digits)==2 else max(hand_gaps[s][d] for d in digits[s]))<=.003 for s in digits) and self_gap>=.00005)
+                   and all(hand_gaps[s][d]<=.003 for s in digits for d in digits[s]) and self_gap>=.00005)
         if preserve_native_commands:
             clear=clear and all(np.linalg.norm(model.d.xpos[b]-p)<=translation_limit+1.e-8 and np.linalg.norm(Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec())<=rotation_limit+1.e-8 for b,p,B in wrists.values())
         projection.append(dict(iterations=result.nit,converged=bool(result.success),feasibility_restoration=restoration,minimum_optimization_constraint_m=minimum/100,new_self_pairs=len(self_pairs)-before,
-            exact_geometry_screen=dict(minimum_object_gap_m=min(g for v in hand_gaps.values() for g in v.values()),minimum_self_gap_m=self_gap,required_contact_maximum_gap_m=max((min(hand_gaps[s][d] for d in digits[s]) if len(digits)==2 else max(hand_gaps[s][d] for d in digits[s])) for s in digits),contact_rule='At least one attributed pad on each opposed hand; all attributed pads for a single hand',passed=clear),
+            exact_geometry_screen=dict(minimum_object_gap_m=min(g for v in hand_gaps.values() for g in v.values()),minimum_self_gap_m=self_gap,required_contact_maximum_gap_m=max(hand_gaps[s][d] for s in digits for d in digits[s]),contact_rule='Retain every attributed loaded pad; native validation still required',passed=clear),
             optimization_clearance_target_m=.00015,positive_clearance_acceptance_m=.00005,native_qualification_inherited=False,
             identity_wrist_limits=dict(translation_m=translation_limit,rotation_rad=rotation_limit) if preserve_native_commands else None))
         if diagnostic_output is not None:

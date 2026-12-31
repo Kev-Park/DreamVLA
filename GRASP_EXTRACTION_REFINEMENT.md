@@ -690,13 +690,16 @@ unwanted-collision or visual gates. A safe measured contact need not be removed
 merely because it is a contact. Protect the observed acquired prefix and motor
 commands when testing an arm-only correction, then remeasure native dynamics.
 
-Do not force every incidental observed pad to remain in contact. For two-handed
-proposals, allow a subset of attributed pads with at least one near-contact pad
-on each opposed hand, while clearing every enabled collider. Record both the
-observed and retained pad sets. This is a grasp-topology proposal, not a wrench
-closure or retention certificate. Single-hand proposals retain their original
-multi-pad proximity requirements. Actual bilateral forces and full free-object
-acquisition/transport/release remain necessary independent checks.
+Preserve the attributed load-bearing pad set by default, with source normal
+alignment as a soft prior and clearance of every enabled collider. A tested
+two-hand subset cleared geometry but failed native retention; proximity on one
+pad per hand did not establish a useful load-bearing topology. Alternative pad
+subsets remain unqualified hypotheses requiring new force/contact evidence.
+Record observed and retained sets explicitly. Neither a contact set nor a
+static force approximation is a native retention certificate; the current
+conservative point-contact approximation also rejects a known retained donor.
+Actual bilateral forces and full free-object acquisition/transport/release
+remain necessary independent checks.
 
 Persist failed projection checkpoints with an explicit unaccepted status and
 checksums. Diagnose the remaining geometry, bounds and contact topology from
