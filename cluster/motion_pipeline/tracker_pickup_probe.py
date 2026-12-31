@@ -95,6 +95,9 @@ try:
   assert len(schedule)==rounds and all(len(p)==count for p in schedule)
  recorded=settings.get('record_env_ids',list(range(nenv)))
  assert recorded and len(set(recorded))==len(recorded) and all(type(v) is int and 0<=v<nenv for v in recorded)
+ pre_ids=settings.get('pre_step_native_link_env_ids',[])
+ assert len(set(pre_ids))==len(pre_ids) and all(i in recorded for i in pre_ids)
+ if pre_ids:r['pre_step_native_link_telemetry']=dict(environment_ids=pre_ids,scope='Read-only link-pose capture after prescribed body writes/FK flush and before the next physics step; no controls or physics modified',alignment='pre-step arrays at time[i] precede SDK/post-step records at time[i+1]. Last array repeats the terminal post-step pose and has no following step.')
  r['recorded_environment_selection']=[dict(env_id=i,clip=manifest['clips'][int(assignment[i])]['clip'],profile_slot=int(np.flatnonzero(groups[int(assignment[i])]==i)[0])) for i in recorded]
  if settings.get('matched_slot_source'):
   match=settings['matched_slot_source'];assert len(recorded)==1 and r['recorded_environment_selection'][0]=={k:match[k] for k in ['env_id','clip','profile_slot']}
@@ -161,6 +164,7 @@ try:
    env.sim.forward();env.scene.update(dt=env.physics_dt)
    if advance_frames.any():r['unmaterialized_reference_variant']=dict(kind='Advance active-hand reference joints by an integer number of source frames; body/object clock unchanged',requires_materialized_reference_collision_audit_and_native_replay=True,production_action_law_changed=False)
   sensor=env.scene['pickup_object_contacts'];dt=env.physics_dt;frames=[]
+  pre_history={eid:[] for eid in pre_ids}
   body_feedback=None
   if any(v['diagnostic_collision_projection_margin_m'] for v in profiles):
    assert rounds==1 and not any(v['diagnostic_body_feedback_gain'] for v in profiles)
@@ -254,7 +258,9 @@ try:
     if step==0:np.testing.assert_array_equal(snapshot[key],value.cpu().numpy())
    if step==0:r['raw_snapshot_transport']='One combined GPU-to-CPU copy per physics step; first snapshot bitwise checked against individual fields';save()
    frames.append(dict(time=stamp,**snapshot))
-   if step==maximum:break
+   if step==maximum:
+    for eid in pre_ids:pre_history[eid].append(np.c_[snapshot['native_link_position'][eid],snapshot['native_link_quaternion_wxyz'][eid]])
+    break
    if body_constraint:
     # The measured deviations remain explicit: joint limits are solver
     # constraints, not an assumption of mathematically exact kinematics.
@@ -275,6 +281,10 @@ try:
    # Directly written articulation coordinates must reach link/shape FK before
    # collision solving. This advances no time and writes no object/finger pose.
    env.sim.physics_sim_view.update_articulations_kinematic()
+   if pre_ids:
+    pre_links=robot.root_physx_view.get_link_transforms()[pre_ids]
+    pre_values=torch.cat([pre_links[:,:,:3]-env.scene.env_origins[pre_ids,None,:],pre_links[:,:,[6,3,4,5]]],dim=-1).cpu().numpy()
+    for j,eid in enumerate(pre_ids):pre_history[eid].append(pre_values[j].copy())
    env.sim.step(render=False);env.scene.update(dt=dt)
    if step%400==0:print('PICKUP_PROGRESS',step,maximum,flush=True)
   r['articulation_kinematics_flushed_before_step']=True
@@ -285,6 +295,10 @@ try:
    c=manifest['clips'][int(assignment[eid])];keep=np.array([v['time']<=c['last_timestamp_s']/profile['playback_rate']+2. for v in frames])
    data={key:np.stack([v[key][eid] for v in frames])[keep] for key in frames[0] if key!='time'}
    data['time']=np.array([v['time'] for v in frames])[keep];data['joint_names']=np.array(names)
+   if eid in pre_history:
+    assert len(pre_history[eid])==len(frames)
+    native_pre=np.stack(pre_history[eid])[keep]
+    data.update(pre_step_native_link_position=native_pre[:,:,:3],pre_step_native_link_quaternion_wxyz=native_pre[:,:,3:])
    path=a.output/f"{c['clip']}_profile{int(np.flatnonzero(groups[int(assignment[eid])]==eid)[0])}_iteration{iteration}.npz";np.savez(path,**data)
    actual=data['object_pose_wxyz'];expected=data['reference_object'];delta=actual[:,:3]-expected[:,:3]
    reference_lift=expected[:,2]-expected[0,2];liftmask=reference_lift>max(.01,.25*float(reference_lift.max()))

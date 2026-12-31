@@ -28,9 +28,10 @@ def main(mode='finger'):
     clips=[c['clip'] for c in manifest['clips']];assert len(clips)==6
     eid=case['env_id'];slot=eid//6
     assert clips[eid%6]==a.clip
-    assert mode in ['finger','body_velocity']
+    assert mode in ['finger','body_velocity','pre_step']
     settings.update(record_env_ids=[eid],matched_slot_source=dict(env_id=eid,clip=a.clip,profile_slot=slot,source_report_sha256=digest(report),source_case_sha256=case['data_sha256']))
-    settings['finger_contact_projection_env_ids' if mode=='finger' else 'body_velocity_target_env_ids']=[eid]
+    key={'finger':'finger_contact_projection_env_ids','body_velocity':'body_velocity_target_env_ids','pre_step':'pre_step_native_link_env_ids'}[mode]
+    settings[key]=[eid]
     b.pop('full_pickup_validation',None)
     a.output.mkdir(parents=True,exist_ok=False)
     (a.output/'bundle.json').write_text(json.dumps(b,indent=2))
