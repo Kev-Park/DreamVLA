@@ -976,6 +976,15 @@ rate-bounded transition, without replacing those motor commands. Require both
 the unchanged SDK contact limit and post-step geometric evidence at the anchor,
 and require a new complete native replay for the resulting trajectory.
 
+Preserve an existing opening waveform exactly once. Transfer its source
+opening/withdrawal residual while fading the difference between the held grip
+and the source grip at opening. Blending from the held grip toward each
+already-blended source sample would square opening progress and delay release.
+Apply the same rule to physical digits, compensated motor targets and
+object-relative wrist poses. If held and source opening grips coincide, the
+export must reproduce the source opening unchanged. A later body-clearance
+initializer must use that exported release rather than blend it again.
+
 Native joint-rate bounds alone do not guarantee a gentle correction onset.
 A permitted small joint change over one reference interval can still disturb
 a loaded grasp. If a local repair introduces such a transient, construct a

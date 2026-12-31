@@ -32,9 +32,23 @@ def held_finger_channels(clock,physical,motor,measured,active,anchor,opening,dep
         load=smooth((clock[i]-clock[anchor])/duration)
         release=smooth((clock[i]-clock[opening])/max(clock[departure]-clock[opening],1e-9))
         held=(1-load)*physical[anchor,active]+load*measured[active]
-        desired[i,active]=(1-release)*held+release*physical[i,active]
-        commands[i,active]=(1-release)*motor[anchor,active]+release*motor[i,active]
+        if i<opening:
+            desired[i,active]=held;commands[i,active]=motor[anchor,active]
+        else:
+            # The source is already an opening waveform. Transfer only the
+            # held-grasp offset; blending toward its instantaneous value again
+            # would square opening progress and delay release.
+            desired[i,active]=physical[i,active]+(1-release)*(held-physical[opening,active])
+            commands[i,active]=motor[i,active]+(1-release)*(motor[anchor,active]-motor[opening,active])
     return desired,commands,duration
+
+
+def source_release_relation(position,rotation,opening_position,opening_rotation,held,progress):
+    """Retain the source release residual once in the object's local frame."""
+    p=position+(1-progress)*(np.asarray(held['position_object'])-opening_position)
+    correction=np.asarray(held['rotation_object'])@opening_rotation.T
+    B=Rotation.from_rotvec((1-progress)*Rotation.from_matrix(correction).as_rotvec()).as_matrix()@rotation
+    return p,B
 
 
 def main():
@@ -92,6 +106,12 @@ def main():
         body=model.m.body(side+'_wrist_yaw_link').id
         position=model.R@model.d.xpos[body]+model.t;basis=model.R@model.d.xmat[body].reshape(3,3)
         relative[side]=dict(position_object=(axes[anchor].T@(position-O[anchor,:3])).tolist(),rotation_object=(axes[anchor].T@basis).tolist())
+    model.pose(Q[opening],original_objects[opening],names,collisions=False)
+    opening_axes=Rotation.from_quat(original_objects[opening,[4,5,6,3]]).as_matrix()
+    opening_relations={}
+    for side in relative:
+        b=model.m.body(side+'_wrist_yaw_link').id
+        opening_relations[side]=(opening_axes.T@(model.R@model.d.xpos[b]+model.t-original_objects[opening,:3]),opening_axes.T@model.R@model.d.xmat[b].reshape(3,3))
     def solve_chain(free_waist=False):
         columns=np.array([7+j for j,n in enumerate(names) if (any(n.startswith(s+'_') for s in relative) and any(x in n for x in ['shoulder','elbow','wrist'])) or (free_waist and n.startswith('waist_'))])
         joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints];bounds=model.m.jnt_range[joints]
@@ -103,8 +123,12 @@ def main():
             for side,r in relative.items():
                 body=model.m.body(side+'_wrist_yaw_link').id;original=model.R@model.d.xpos[body]+model.t;B=model.R@model.d.xmat[body].reshape(3,3)
                 carried=O[i,:3]+axes[i]@np.array(r['position_object']);carried_B=axes[i]@np.array(r['rotation_object'])
-                rotation=Rotation.from_rotvec(release*Rotation.from_matrix(B@carried_B.T).as_rotvec()).as_matrix()@carried_B
-                goals[body]=(model.R.T@((1-release)*carried+release*original-model.t),model.R.T@rotation)
+                if i<opening:position,rotation=carried,carried_B
+                else:
+                    local=axes[i].T@(original-original_objects[i,:3]);local_B=axes[i].T@B
+                    p,B=source_release_relation(local,local_B,*opening_relations[side],r,release)
+                    position,rotation=O[i,:3]+axes[i]@p,axes[i]@B
+                goals[body]=(model.R.T@(position-model.t),model.R.T@rotation)
             def value(v,jacobian=False):
                 pose=Q[i].copy();pose[columns]=v;model.pose(pose,O[i],names,collisions=False);rows=[]
                 for body,(position,rotation) in goals.items():
@@ -133,6 +157,7 @@ def main():
         metrics[label]=audit(model,clock,values,objects,names,True);f=states/(a.clip+'_'+label+'.npz');np.savez(f,time=clock,qpos=values,object_pose_wxyz=objects,joint_names=np.array(names));paired['cases'].append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=f.name,data_sha256=digest(f),frames=len(clock),duration_s=float(clock[-1]),termination=['Kinematic shared-grasp hypothesis; independent object animation; not pickup'],kinematic_calibration=clip['kinematic_calibration']))
     evidence=dict(source_data=str(file.resolve()),source_data_sha256=digest(file),anchor_time_s=a.anchor_time,anchor_frame=anchor,native_post_step_body_deflection=body_deflection,native_anchor_hand_overlap_m=depth,native_anchor_hand_forces_N=contact,native_anchor_supported=supported,source_wrist_relation_to_reference_object=relative,arm_only_wrist_error_m=arm_only_error,waist_escalation=waist_escalation,maximum_wrist_IK_error_m=maximum_position,maximum_wrist_IK_error_rad=maximum_angle,acquisition_prefix_bitwise_preserved=True,physical_finger_target_transition_s=physical_transition,compensated_motor_targets_held_separately=True,scope=__doc__)
     evidence['native_anchor_sdk_hand_depth_m']=native_hand_depth
+    evidence['release_transport_method']='Source opening/withdrawal residual with fading held-grasp offset; no second blending of the source waveform'
     evidence['object_path_clearance_proposal']=object_path_evidence
     for c in new['clips']:
         dest=outrefs/c['reference']

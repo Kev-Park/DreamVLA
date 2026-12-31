@@ -34,7 +34,9 @@ def broad_phase_pairs(model,data,objects,room,room_bounds=None):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
-    p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True);a=p.parse_args()
+    p.add_argument('--clip',required=True);p.add_argument('--case-data',required=True)
+    p.add_argument('--anchor-time',type=float,help='Explicit measured safe acquisition when no retained-grasp annotation exists')
+    a=p.parse_args()
     raw=json.loads((a.probe/'report.json').read_text());checked=json.loads(a.audit.read_text())
     assert raw['complete'] and checked['complete']
     case,=[c for c in raw['cases'] if c['clip']==a.clip and c['data']==a.case_data]
@@ -51,7 +53,17 @@ def main():
     c=next(c for c in json.loads((refs/'manifest.json').read_text())['clips'] if c['clip']==a.clip)
     assert digest(refs/c['reference'])==c['reference_sha256']==case['reference_sha256']
     model=RegisteredModel(refs,c);clock,Q,O,names=model.load();n=len(clock);size=3*n
-    anchor=c['retained_native_grasp']['anchor_frame']
+    if a.anchor_time is None:anchor=c['retained_native_grasp']['anchor_frame']
+    else:
+        anchor=int(np.argmin(abs(clock-a.anchor_time)));assert abs(clock[anchor]-a.anchor_time)<1e-7
+        with np.load(a.probe/case['data']) as z:
+            k=int(np.argmin(abs(z['time']-a.anchor_time)));assert abs(z['time'][k]-a.anchor_time)<1e-6
+            force=np.linalg.norm(z['object_robot_force'][k],axis=-1)
+            for side in c['active_hands']:assert force[[j for j,b in enumerate(raw['robot_contact_filter_bodies']) if b.startswith(side+'_hand_')]].sum()>.1
+            hand=np.array([any(b.startswith(s+'_hand_') or b in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in c['active_hands']) for b in raw['robot_contact_filter_bodies']])
+            depth=np.maximum(0.,-z['native_contact_min_separation'][k]);assert depth[hand].max()<=.003 and depth[~hand].max()<=.001
+            assert z['object_pose_wxyz'][k,2]-z['object_pose_wxyz'][0,2]>.01
+            assert np.linalg.norm(z['object_pose_wxyz'][k,:3]-z['reference_object'][k,:3])<.05
     base_margin=min(.02,float(checked['metrics']['carry_max_object_error_m'])+.002)
     extent=next(v['extent'] for v in bundle['clips'] if v['clip']==a.clip)
     radius=.5*np.linalg.norm(extent)

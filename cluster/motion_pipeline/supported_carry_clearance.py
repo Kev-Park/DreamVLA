@@ -91,7 +91,8 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
             if u:Problem.dense_pose(self,self.commanded,i,u)
             else:self.model.pose(self.commanded[i],self.objects[i],self.names,collisions=False)
             targets={self.m.body(s+'_wrist_yaw_link').id:(self.d.xpos[self.m.body(s+'_wrist_yaw_link').id].copy(),self.d.xmat[self.m.body(s+'_wrist_yaw_link').id].reshape(3,3).copy()) for s in self.model.clip['active_hands']}
-            if self.grasp and stamp>self.anchor_time:
+            already_released=self.grasp and self.grasp.get('release_transport_method') and stamp>=self.opening/30
+            if self.grasp and stamp>self.anchor_time and not already_released:
                 obj=(1-u)*self.objects[i]+u*self.objects[min(i+1,len(self.seed)-1)];basis=self.objrot(stamp).as_matrix();release=smooth((stamp-self.opening/30)/max((self.departure-self.opening)/30,1/30))
                 for side,r in self.grasp['source_wrist_relation_to_reference_object'].items():
                     b=self.m.body(side+'_wrist_yaw_link').id;p,B=targets[b]
