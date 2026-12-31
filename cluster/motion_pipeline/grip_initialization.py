@@ -82,8 +82,12 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias,preserve_nativ
             for digit in ['thumb','index','middle','palm']:rows.append(300*min(0.,model.gaps(model.hands[side][digit])['gap_m']-.0001))
         for g in guides:
             b=model.m.body(g['body']).id;B=model.R@model.d.xmat[b].reshape(3,3);point=model.R@model.d.xpos[b]+model.t+B@np.array(g['hand_point_body']);normal=O@np.array(g['normal_object']);want=obj[:3]+O@np.array(g['object_point'])-.0002*normal;W=2*np.eye(3)+100*np.outer(normal,normal)
-            if preserve_native_commands:rows.extend(.5*(B@np.array(g['normal_body'])-normal))
-            else:rows.extend(W@(point-want));rows.extend(2*(B@np.array(g['normal_body'])-normal))
+            # Digit proximity alone can switch to another face/rail after a
+            # large finger reshaping. Retain the attributed contact patch as a
+            # soft spatial prior for identity transfers too. Exact clearance
+            # remains hard; the proxy patch is not measured ground truth.
+            rows.extend(W@(point-want))
+            rows.extend((.5 if preserve_native_commands else 2.)*(B@np.array(g['normal_body'])-normal))
         if preserve_native_commands:
             for b,p,B in wrists.values():
                 rows.extend(1000*(model.d.xpos[b]-p));rows.extend(10*Rotation.from_matrix(model.d.xmat[b].reshape(3,3)@B.T).as_rotvec())

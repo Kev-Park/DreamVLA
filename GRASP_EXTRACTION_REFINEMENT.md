@@ -707,6 +707,13 @@ conservative point-contact approximation also rejects a known retained donor.
 Actual bilateral forces and full free-object acquisition/transport/release
 remain necessary independent checks.
 
+Retain the attributed patch location as well as its normal when reshaping a
+finger, including same-object transfers. Nearest-surface digit proximity can
+switch to a different rail face while satisfying clearance and distance checks.
+Use the force-attributed geometric witness as a soft spatial prior, since
+unrecorded native contact points are not ground truth; independently enforce
+all enabled geometry and test retention again with native dynamics.
+
 Persist failed projection checkpoints with an explicit unaccepted status and
 checksums. Diagnose the remaining geometry, bounds and contact topology from
 that state before making another proposal; optimizer termination alone neither
