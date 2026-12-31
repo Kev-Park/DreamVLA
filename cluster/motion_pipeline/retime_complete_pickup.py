@@ -9,9 +9,6 @@ replay and paired dense/visual evidence are required; no acceptance is inherited
 import argparse,copy,json
 from pathlib import Path
 import numpy as np
-from .reference_diagnostics import RegisteredModel,digest
-from .retime_after_acquisition import resample
-from .stance_lock import audit
 
 
 def preserve_nominal_drive_load(arrays,old,source,rate,gain):
@@ -28,6 +25,9 @@ Native implicit dynamics, saturation and contact still require validation.
 
 
 def main():
+    from .reference_diagnostics import RegisteredModel,digest
+    from .retime_after_acquisition import resample
+    from .stance_lock import audit
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['assets','output']:p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--rate',type=float,default=.5);a=p.parse_args()
