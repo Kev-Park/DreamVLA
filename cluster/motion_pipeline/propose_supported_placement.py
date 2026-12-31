@@ -24,6 +24,7 @@ def main():
     for key in ['assets','worker','checkpoint','output']:
         p.add_argument('--'+key,type=Path,required=True)
     p.add_argument('--seed-proposal',type=Path,help='Reconstruct and attribute a previously tested initial-stance basin')
+    p.add_argument('--witness-fit',type=Path,help='Completed failed full-motion fit supplying additional temporal collision witnesses')
     a=p.parse_args()
     receipt=json.loads(a.checkpoint.with_suffix('.json').read_text())
     c=copy.deepcopy(receipt['reference_metadata'])
@@ -48,13 +49,28 @@ def main():
         if len(selected)>=5:break
     arrival=c['grasp_motion_targets'];metadata=json.loads(Path(arrival['metadata']).read_text())
     selected=sorted(set(selected+[metadata['wrist_arrival_frame'], metadata['grasp_frame']]))
+    witness=None
+    if a.witness_fit:
+        failed=json.loads((a.witness_fit/'report.json').read_text());assert failed['complete']
+        assert failed['supported_grasp_fit']['source_worker_report_sha256']==digest(a.worker/'report.json')
+        with np.load(a.witness_fit/'states'/(c['clip']+'_candidate.npz')) as z:
+            np.testing.assert_array_equal(clock,z['time']);np.testing.assert_array_equal(objects,z['object_pose_wxyz']);extra=z['qpos'].copy()
+        P.add_collisions(extra);P.bad_intervals(extra)
+        added=[]
+        for i in sorted(P.actionable_bad,key=P.actionable_bad.get,reverse=True):
+            if all(abs(i-j)>3 for j in added):added.append(i)
+            if len(added)>=8:break
+        selected=sorted(set(selected+added));witness=dict(report_sha256=digest(a.witness_fit/'report.json'),frames=added)
     selected=[i for i in selected if 0<i<len(state)-1]
     n=len(selected);k=P.k;assert n and P.actionable_depth>.001
     # Use all discovered collision pairs at all sampled poses. New contacts
     # remain discoverable by the subsequent independent full-scene audit.
     pairs=sorted(P.pairs)
     targets=[]
-    for i in selected:targets.append({**P.anchor,**P.source_wrists(i,0.)})
+    for i in selected:
+        target=dict(P.anchor)
+        if P.requires_grasp_frame(i):target.update(P.source_wrists(i,0.))
+        targets.append(target)
     feet=sorted(P.anchor);assert len(feet)==2
     shared=6  # root XY plus one XY initial support displacement per foot
     seed=np.r_[np.zeros(shared),state[np.ix_(selected,P.indices)].ravel()]
@@ -131,6 +147,11 @@ def main():
         assert old['clip']==c['clip'] and old['source_worker_report_sha256']==digest(a.worker/'report.json')
         guess=seed.copy();guess[:2]=old['initial_root_translation_world_m'][:2]
         for j,body in enumerate(feet):guess[2+2*j:4+2*j]=old['support_displacement_world_m'][model.m.body(body).name][:2]
+        if old.get('fitted_sample_variables'):
+            previous=np.array(old['fitted_sample_variables']);frames=np.array(old['sample_frames'])
+            for slot,i in enumerate(selected):
+                if frames[0]<=i<=frames[-1]:
+                    guess[shared+slot*k:shared+(slot+1)*k]=[np.interp(i,frames,previous[:,j]) for j in range(k)]
         starts=[('attributed_stance_seed',guess)]
     fits=[];attempts=[]
     for label,guess in starts:
@@ -184,6 +205,7 @@ def main():
                   diagnostic_pelvis_envelope_m=.20,
                   basin_attempts=attempts,
                   initialization_proposal_sha256=digest(a.seed_proposal) if a.seed_proposal else None,
+                  additional_temporal_witnesses=witness,
                   fitted_sample_variables=fit.x[shared:].reshape(n,k).tolist(),
                   variable_coordinates=P.indices.tolist(),
                   joint_names=list(names),
