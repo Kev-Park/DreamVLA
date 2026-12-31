@@ -95,7 +95,10 @@ def main(release_only=False,acquisition_only=False):
     neutral=c.get('contact_release_evidence',{}).get('neutral_return_frame',len(t)+15)/30
     bad=(np.maximum.reduce([chains[key] for key in selected])>.003)&ranking_mask
     first_unsafe=float(clock[np.flatnonzero(bad)[0]]) if bad.any() else None
-    correction_start=max(transfer,(first_unsafe-.5) if first_unsafe is not None else transfer)
+    from .refinement_evidence import known_upper_body_fault_time
+    controlled_fault=known_upper_body_fault_time(first_unsafe,audit) if not acquisition_only and not release_only else first_unsafe
+    correction_start=max(transfer,(controlled_fault-.5) if controlled_fault is not None else transfer)
+    preserved_anchor=0. if acquisition_only or release_only else float(c.get('retained_native_grasp',{}).get('anchor_time_s',transfer))
     correction_end=None
     if acquisition_only:
         assert first_unsafe is not None,'No acquisition digit contact to repair'
@@ -119,7 +122,7 @@ def main(release_only=False,acquisition_only=False):
     kp,kd=kp[0],kd[0];assert (kp>0).all()
     velocity_compensation=np.gradient(physical,t,axis=0)*(kd/kp)
     for i,(amount,mode,lead) in enumerate(recipes):
-        onset=release_start-lead if release_only else max(0. if acquisition_only else transfer,correction_start-lead)
+        onset=release_start-lead if release_only else max(0. if acquisition_only else max(transfer,preserved_anchor),correction_start-lead)
         weight=smooth((t-onset)/(.18 if release_only or acquisition_only else .5))*(1-smooth((t-neutral)/.35))
         if acquisition_only:weight*=1-smooth((t-(correction_end-.2))/.2)
         active=[0,1] if mode=='both' else [0 if mode=='first' else 1]
@@ -142,6 +145,7 @@ def main(release_only=False,acquisition_only=False):
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
     evidence=dict(method=__doc__,release_only=release_only,command_joint_names=[names[j] for j in columns],release_onset_s=release_start,preserves_all_commands_before_s=(release_start-.2) if release_only else None,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),selected_chains=selected,chain_ranking_scope='Complete acquisition, carry, placement and release SDK separation',chain_peak_native_depth_m={k:float(v.max()) for k,v in chains.items()},load_transfer_s=transfer,variants=records,body_scene_object_and_clock_unchanged=True,requires_materialization_and_zero_residual_replay=True)
     evidence.update(first_selected_chain_native_limit_violation_s=first_unsafe,post_acquisition_correction_start_s=correction_start,all_unchanged_motor_entries_preserved_bitwise=True,unchanged_source_trial_baseline_slot=baseline_slot,offsets_relative_to_native_clamped_baseline=True)
+    evidence.update(first_known_upper_body_contact_fault_s=controlled_fault,source_grasp_motor_prefix_preserved_until_s=preserved_anchor)
     if not release_only:evidence.update(proposal='Selected physical finger pose plus measured damping compensation and a fraction of source applied torque/stiffness. Other drives remain original. Applied torque is an estimate; no force-control or inverse-dynamics certificate.',source_stiffness=kp.tolist(),source_damping=kd.tolist(),maximum_original_effective_motor_minus_physical_rad=float(abs(np.clip(base,lower,upper)-physical).max()))
     if acquisition_only:evidence.update(acquisition_only=True,measured_clear_grasp_anchor_s=acquisition_anchor,all_original_commands_restored_from_s=correction_end,chain_ranking_scope='Acquisition prefix only; later SDK faults are excluded from selection',scope='Transient drive reference relief before an observed loaded grasp. Full subsequent motor schedule, body, object and scene fixed. No physical qualification inherited.')
     (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence),indent=2))
