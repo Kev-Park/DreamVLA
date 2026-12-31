@@ -39,6 +39,14 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
         self.dense_grasp=None
         if model.clip.get('grasp_motion_targets'):
             spec=model.clip['grasp_motion_targets'];assert digest(spec['path'])==spec['sha256'];self.dense_grasp=dict(np.load(spec['path']))
+            metadata=json.loads(Path(spec['metadata']).read_text())
+            contact_start=metadata.get('wrist_arrival_frame',metadata['grasp_frame'])
+        else:contact_start=self.anchor_time*30 if self.anchor_time is not None else model.clip['contact_interval'][0]
+        self.grasp_constraint_interval=(float(contact_start),float(self.opening))
+
+    def requires_grasp_frame(self,i,u=0.):
+        first,last=self.grasp_constraint_interval
+        return first<=i+u<last
 
     def spatial(self,body,point=None):return Problem.spatial(self,body,point)
     def add_dense(self,Q):return Problem.add_dense(self,Q)
@@ -46,6 +54,11 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
     def contact_frames(self,i):return []
 
     def pair_controllable(self,a,b,i=None,u=0.):
+        if i is not None and not self.requires_grasp_frame(i,u):
+            # User-approved hierarchy: free-space wrists are pose priors,
+            # not immutable contacts. Arms can clear the scene/other arm while
+            # fixed physical fingers still cannot alter their own geometry.
+            return ConstrainedPickupProblem.pair_controllable(self,a,b,i,u)
         bodies=[self.m.body(self.m.geom_bodyid[g]).name for g in (a,b)]
         def hand(n):return any(n.startswith(s+'_hand_') or n in [s+'_wrist_yaw_link',s+'_rubber_hand'] for s in self.model.clip['active_hands'])
         # This stage preserves the wrists and physical digit geometry at every
@@ -90,7 +103,8 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
         rows=[];size=(last-first)*self.k
         locations=[(i,0.) for i in range(first,last)]+[(i,u) for i in range(max(0,first-1),min(last,len(Q)-1)) for u in [.25,.5,.75]]
         for i,u in locations:
-            targets={**self.anchor,**self.source_wrists(i,u)}
+            targets=dict(self.anchor)
+            if self.requires_grasp_frame(i,u):targets.update(self.source_wrists(i,u))
             if u:self.dense_pose(Q,i,u)
             else:self.model.pose(Q[i],self.objects[i],self.names,collisions=False)
             for b,(p,B) in targets.items():
