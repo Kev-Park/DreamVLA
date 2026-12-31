@@ -106,11 +106,9 @@ def main():
             times,q,objects,joint_names=z["time"],z["qpos"],z["object_pose_wxyz"],z["joint_names"].tolist()
         freeze=case.get('freeze_source_time_s')
         rate=float(case.get('source_time_scale',1.));assert .25<=rate<=1.
-        end=float(times[-1]) if freeze is not None else min(float(times[-1])*rate,source["last_timestamp_s"])
-        clock=np.arange(int(np.floor(end*30+1e-5))+1)/30
-        reference_clock=clock if freeze is None else np.full(len(clock),float(freeze))
+        from review_clock import clocks
+        clock,reference_clock,state_clock=clocks(times,rate,source['last_timestamp_s'],freeze)
         source_clock=reference_clock.copy()
-        state_clock=clock/rate
         root=pose_at(times,q[:,:7],state_clock)
         obj=pose_at(times,objects,state_clock)
         joints=np.stack([np.interp(state_clock,times,q[:,i]) for i in range(7,q.shape[1])],-1)
@@ -237,6 +235,7 @@ def main():
                     panels.append(overlay_reference(actual,reference_model,reference,R,t,position,rotation,K))
                 captions=("Source video","Replay + green G1 reference","Alternate + reference") if freeze is None else (f"Held source @ {freeze:.2f}s","Static grip fixture; prescribed body","Alternate fixture; prescribed body")
                 if case.get('review_note'):captions=(captions[0],case['review_note'],case['review_note'])
+                if freeze is None and stamp>source['last_timestamp_s']+1e-6:captions=(captions[0]+' (last frame held)',*captions[1:])
                 for panel,text in zip(panels,captions):
                     cv2.rectangle(panel,(0,0),(610,27),(0,0,0),-1)
                     timing=f'{stamp:.2f}s' if rate==1. else f'{stamp:.2f}s src/{stamp/rate:.2f}s sim'
@@ -278,6 +277,7 @@ def main():
             three_time_source_timestamps_s=[float(source_clock[i]) for i in comparison_indices],
             three_time_motion_timestamps_s=[float(clock[i]) for i in comparison_indices],
             diagnostic_reference_playback_rate=rate,display_clock='source video; measured states sampled at source time / playback rate',
+            full_recorded_end_time_s=float(times[-1]),display_end_time_s=float(clock[-1]),source_reference_end_time_s=float(source['last_timestamp_s']),complete_terminal_hold_shown=bool(state_clock[-1]>=times[-1]-1/30/rate-1e-6),
             contact_comparison_times_s=[float(clock[i]) for i in contact_indices],
             release_comparison_times_s=[float(clock[i]) for i in release_indices],
             peak_joint_speed_rad_s=float(np.abs(velocity).max()),
