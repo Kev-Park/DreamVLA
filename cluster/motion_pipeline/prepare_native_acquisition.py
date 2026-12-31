@@ -44,7 +44,19 @@ def main():
     bundle=json.loads(assets.read_text());refs=Path(bundle['reference_dir']);manifest=json.loads((refs/'manifest.json').read_text())
     clip=next(c for c in manifest['clips'] if c['clip']==packet['clip']);model=RegisteredModel(refs,clip)
     _,_,_,names=model.load();doc,_,held,obj,physical,motor=read(a.grip,names,clip['clip'])
-    held=held.astype(float);opened=physical.copy();deltas={};presets={}
+    held=held.astype(float);obj=obj.astype(float)
+    # A task-grounded packet must be elevated as a complete isolated pair.
+    # Otherwise the global fall-catch floor could masquerade as a valid hold.
+    model.pose(held,obj,names,collisions=False)
+    source_floor=min(float(model.vertices(g)[:,2].min()) for g in model.object_geoms)
+    elevation=max(0.,.5-source_floor)
+    before={s:model.gaps(np.unique(np.concatenate(list(model.hands[s].values()))))['gap_m'] for s in clip['active_hands']}
+    held[2]+=elevation;obj[2]+=elevation;model.pose(held,obj,names,collisions=False)
+    for side,value in before.items():
+        gap=model.gaps(np.unique(np.concatenate(list(model.hands[side].values()))))['gap_m']
+        np.testing.assert_allclose(gap,value,atol=1e-7,rtol=0.)
+    isolated_elevation=dict(world_z_translation_m=elevation,source_object_bottom_world_m=source_floor,target_object_bottom_world_m=source_floor+elevation,complete_pair_translated=True,hand_object_distances_preserved=True,task_reference_not_changed=True)
+    opened=physical.copy();deltas={};presets={}
     for side in clip['active_hands']:
         aperture,delta,evidence=pregrasp(model,held,obj,names,side)
         cols=np.array([j for j,n in enumerate(names[29:]) if n.startswith(side+'_')])
@@ -114,7 +126,7 @@ def main():
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
     report=dict(complete=True,accepted=False,training_gate_passed=False,method=__doc__,clip=clip['clip'],
         source_native_report_sha256=digest(native),source_grip_sha256=digest(a.grip),source_assets_sha256=digest(assets),
-        acquisition_sha256=digest(bank),isolated_root_escalation=root_escalation,initial_open_preshape=presets,initial_hand_gaps=initial_gaps,initial_arm_ik=ik,
+        acquisition_sha256=digest(bank),isolated_elevation=isolated_elevation,isolated_root_escalation=root_escalation,initial_open_preshape=presets,initial_hand_gaps=initial_gaps,initial_arm_ik=ik,
         closure_start_seconds=recipes,approach_interval_seconds=[.1,1.],closure_end_seconds=1.3,support_removed_seconds=1.5,
         fingers_prescribed_only_at_initialization=True,requires_complete_scene_free_object_pickup=True)
     (a.output/'report.json').write_text(json.dumps(report,indent=2));print('NATIVE_ACQUISITION_READY',clip['clip'],flush=True)
