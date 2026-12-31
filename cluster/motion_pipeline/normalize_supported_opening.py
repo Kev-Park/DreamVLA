@@ -37,7 +37,9 @@ def opening_channels(clock,physical,motor,active,opening,departure,gain,rate_lim
     desired[np.ix_(np.arange(opening,departure+1),active)]=values
     commands[np.ix_(np.arange(opening,departure+1),active)]=drive
     for i in [opening,departure]:desired[i]=physical[i];commands[i]=motor[i]
-    return desired,commands,dict(duration_s=float(duration),velocity_ramp_s=float(ramp),maximum_physical_opening_speed_rad_s=float(abs(velocity).max()),loaded_offset_removal_s=.15)
+    compensation=np.zeros_like(motor)
+    compensation[np.ix_(np.arange(opening,departure+1),active)]=gain[active]*velocity
+    return desired,commands,compensation,dict(duration_s=float(duration),velocity_ramp_s=float(ramp),maximum_physical_opening_speed_rad_s=float(abs(velocity).max()),loaded_offset_removal_s=.15)
 
 
 def main():
@@ -62,7 +64,7 @@ def main():
     opening,departure=release['finger_opening_interval_frames']
     active=np.array([j for j,n in enumerate(data['finger_joint_names']) if any(str(n).startswith(s+'_') for s in c['active_hands'])])
     physical=data['finger_physical_joint_positions'];motor=data['finger_joint_positions']
-    desired,commands,timing=opening_channels(data['time'],physical,motor,active,opening,departure,gain)
+    desired,commands,compensation,timing=opening_channels(data['time'],physical,motor,active,opening,departure,gain)
     np.testing.assert_array_equal(desired[:opening+1],physical[:opening+1]);np.testing.assert_array_equal(commands[:opening+1],motor[:opening+1])
     np.testing.assert_array_equal(desired[departure:],physical[departure:]);np.testing.assert_array_equal(commands[departure:],motor[departure:])
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
@@ -77,7 +79,14 @@ def main():
     for v in new['clips']:
         path=outrefs/v['reference']
         if v['clip']!=a.clip:path.symlink_to((refs/v['reference']).resolve());continue
-        data.update(finger_physical_joint_positions=desired,finger_joint_positions=commands);np.savez(path,**data)
+        feedforward=data.get('finger_velocity_feedforward_rad',np.zeros_like(commands)).copy()
+        take=np.ix_(np.arange(opening,departure+1),active);feedforward[take]=compensation[take]
+        data.update(finger_physical_joint_positions=desired,finger_joint_positions=commands,finger_velocity_feedforward_rad=feedforward)
+        if 'finger_loaded_motor_offset_fraction' in data:
+            fade=1-smooth((data['time'][opening:departure+1]-data['time'][opening])/.15)
+            field=data['finger_loaded_motor_offset_fraction']
+            field[opening:departure+1]=fade.reshape((-1,)+(1,)*(field.ndim-1))
+        np.savez(path,**data)
         v['previous_finger_motor_reference_before_supported_opening']=v.get('finger_motor_reference')
         v.update(reference_sha256=digest(path),supported_opening_normalization=evidence,finger_motor_reference=dict(method=__doc__,physical_audit_channel='finger_physical_joint_positions',controller_channel='finger_joint_positions',velocity_feedforward=dict(kd_over_kp_seconds=gain.tolist()),supported_opening=evidence))
         for key in ['native_tracking_clearance','grasp_motion_targets','grasp_posture_lock','materialized_contact_preload']:
