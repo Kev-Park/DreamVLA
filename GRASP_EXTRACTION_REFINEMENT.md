@@ -994,3 +994,11 @@ Remap contact/release annotations and invalidate old time-bound scenarios.
 Resampling is an unqualified new reference: perform synchronized comparisons,
 dense geometry/continuity checks and a fresh zero-control native replay. A
 successful slower diagnostic is not evidence for the original-speed motion.
+
+The editable contact window should follow the first measured unsafe contact,
+with a small anticipatory margin. Do not take the earlier of that boundary and
+grasp acquisition: that reopens a successful approach to unrelated nominal
+geometry repairs and can disturb the working grasp before the actual fault.
+Keep the measured clear prefix and its original motor samples fixed. Report
+immutable nominal-prefix discrepancies separately from actual native-contact
+evidence; neither is permission to omit the final full-motion audit.

@@ -122,7 +122,9 @@ def main(problem_type=MeasuredTaskProblem):
         assert len(acquired)
         meta['measured_acquired_frame']=int(np.ceil((t[acquired[0]]+.1)*30))
         meta['measured_pad_hold_first_frame']=meta['measured_acquired_frame']
-        if inverse_actuation and unsafe_time is not None:meta['measured_acquired_frame']=min(meta['measured_acquired_frame'],max(0,int(np.floor((unsafe_time-.2)*30))))
+        if inverse_actuation:
+            from .refinement_evidence import contact_repair_first_frame
+            meta['measured_acquired_frame']=contact_repair_first_frame(meta['measured_acquired_frame'],unsafe_time)
     pm=copy.deepcopy(manifest);pm['clips']=[meta];(planning/'manifest.json').write_text(json.dumps(pm,indent=2))
     model=RegisteredModel(planning,meta);problem=problem_type(model,Q,Q.copy(),O,names,wrists(model,Q,O,names));problem.output_dir=a.output
     # Exact timestamp check of the error scenario before any optimization.

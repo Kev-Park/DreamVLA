@@ -1,6 +1,12 @@
 """Input eligibility for repairing a recorded carry, never motion acceptance."""
 
 
+def contact_repair_first_frame(acquired_frame, unsafe_time_s, lead_s=.2):
+    """Keep a measured clear prefix instead of reopening acquisition globally."""
+    import math
+    return int(acquired_frame) if unsafe_time_s is None else max(0,int(math.floor((unsafe_time_s-lead_s)*30)))
+
+
 def original_zero_control_motor_history(reference,profile):
     """Retain original interpolation/clamping order, not resampled clipped drives."""
     import numpy as np
