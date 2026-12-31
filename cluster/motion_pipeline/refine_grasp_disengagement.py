@@ -9,7 +9,7 @@ comparison are mandatory; geometric convergence never approves a pickup.
 """
 import numpy as np
 from .polish_loaded_grasp import LocalLoadedGraspProblem
-from .native_hand_bounds import planning_bounds
+from .native_hand_bounds import physical_bounds
 from .refine_measured_release import main
 
 
@@ -25,7 +25,7 @@ class DisengagementProblem(LocalLoadedGraspProblem):
         self.locked_slice=np.ix_(np.arange(self.preserve_first,first),36+np.flatnonzero(self.load_bearing_fingers))
         values=self.seed[:,self.indices]
         width=np.array([.4 if j>=36 else .04 if self.names[j-7].startswith('waist_') else .18 for j in self.indices])
-        native=planning_bounds(self.model,[self.names[j-7] for j in self.indices])
+        native=physical_bounds(self.model,[self.names[j-7] for j in self.indices])
         self.low[first:]=np.maximum(native[None,:,0],values[first:]-width)
         self.high[first:]=np.minimum(native[None,:,1],values[first:]+width)
         self.wrist_weight=2.;self.orientation_weight=.2

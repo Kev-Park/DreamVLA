@@ -10,7 +10,7 @@ requires fresh free-object simulation and synchronized source-video review.
 import numpy as np
 from .refine_measured_task_contacts import MeasuredTaskProblem,main
 from .constrained_pickup_refinement import ConstrainedPickupProblem
-from .native_hand_bounds import planning_bounds
+from .native_hand_bounds import physical_bounds
 
 
 class LoadedFingerProblem(MeasuredTaskProblem):
@@ -25,7 +25,7 @@ class LoadedFingerProblem(MeasuredTaskProblem):
         self.edit_first_frame=self.model.clip['measured_acquired_frame']
         first=self.edit_first_frame;values=self.seed[:,self.indices]
         width=np.array([.4 if j>=36 else .04 if self.names[j-7].startswith('waist_') else .18 for j in self.indices])
-        native=planning_bounds(self.model,[self.names[j-7] for j in self.indices])
+        native=physical_bounds(self.model,[self.names[j-7] for j in self.indices])
         self.low[first:]=np.maximum(native[None,:,0],values[first:]-width)
         self.high[first:]=np.minimum(native[None,:,1],values[first:]+width)
 
