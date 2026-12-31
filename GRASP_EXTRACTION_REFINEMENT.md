@@ -1055,3 +1055,23 @@ geometry repairs and can disturb the working grasp before the actual fault.
 Keep the measured clear prefix and its original motor samples fixed. Report
 immutable nominal-prefix discrepancies separately from actual native-contact
 evidence; neither is permission to omit the final full-motion audit.
+
+Isolate acquisition repairs from supported-release repairs. A small arm change
+can destroy a working acquisition even when it improves the nominal clearance
+report. Revalidate that change before combining it with a new object path or
+opening schedule. If a measured acquisition fault is confined to a digit,
+first keep the entire body approach fixed and fit only that finger group in a
+bounded prefix ending at an independently verified safe loaded-grasp anchor.
+Keep the complete post-anchor physical and motor schedules exact, including
+the damping-compensation suffix. Derive damping/stiffness from the attributed
+native run rather than inferring a new controller law. Such a proposal still
+needs a complete new pickup, geometry, continuity and synchronized visual test.
+
+After actual support transfer, arm-only opening projection may keep physical
+finger targets and compensated motor commands exact while releasing the
+loaded-wrist constraint. Keep the wrist path as a soft video prior and inspect
+the resulting withdrawal for extra excursions, reversals and delayed release;
+a lower penetration number alone cannot promote the candidate. Compare the
+parent and candidate with their own manifest-bound reference overlays. The
+same observed grasp is not proof that independently synthesized acquisition
+and release edits compose safely.
