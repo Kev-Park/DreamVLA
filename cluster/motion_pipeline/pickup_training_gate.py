@@ -37,6 +37,7 @@ def validate(assets):
         assert probe['complete'] and probe['protocol']=='full_trajectory_dynamic_object_pickup_v1'
         assert probe['body_prescribed'] and not probe['policy_evaluated']
         assert not probe.get('diagnostic_body_feedback'),'Materialize offline synthesis and qualify a new fixed-reference replay first'
+        assert not probe.get('prescribed_body_constraint_diagnostic'),'Artificial body constraints cannot qualify a training reference'
         assert not probe.get('unmaterialized_finger_reference_variants'),'Bake the finger proposal and revalidate without the diagnostic bank'
         assert probe.get('articulation_kinematics_flushed_before_step'),'Revalidate after explicit prescribed-state kinematic synchronization'
         assert probe['object_pose_writes_after_initialization']==0 and not probe['artificial_support'] and not probe['disabled_colliders']

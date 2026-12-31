@@ -21,6 +21,7 @@ def main():
     p.add_argument('--clip',type=int,required=True);a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
     manifest=json.loads((a.references/'manifest.json').read_text());clip=next(c for c in manifest['clips'] if c['clip']==f'clip{a.clip:02}');model=RegisteredModel(a.references,clip);clock,Q,objects,names=model.load()
     report=json.loads((a.search/'report.json').read_text());assert report['complete'];case=next(c for c in report['cases'] if c['clip']==clip['clip'])
+    assert not report.get('prescribed_body_constraint_diagnostic'),'Artificial body-lock diagnostic is not a qualified motion seed'
     if not case.get('geometry',{}).get('valid',True):
         # A failed isolated fixture body/IK proposal is not a valid pose seed.
         # Its independently measured grip may still seed new retargeting, just

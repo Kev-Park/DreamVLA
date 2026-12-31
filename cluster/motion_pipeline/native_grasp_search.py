@@ -173,6 +173,10 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             episode_body=episode_joints[:,:29]
             episode_root=torch.as_tensor(planned[:,:7],device=device,dtype=fixed_root.dtype);episode_root[:,:3]+=env.scene.env_origins
         env.reset();robot.write_root_pose_to_sim(episode_root)
+        if report.get('prescribed_body_constraint_diagnostic'):
+            limits=torch.stack([episode_body-1.e-6,episode_body+1.e-6],dim=-1)
+            robot.write_joint_position_limit_to_sim(limits,joint_ids=body,warn_limit_violation=False)
+            report['prescribed_body_constraint_diagnostic']['joint_limit_halfwidth_rad']=1.e-6
         robot.write_root_velocity_to_sim(torch.zeros((n,6),device=device))
         robot.write_joint_state_to_sim(episode_joints,torch.zeros_like(episode_joints),joint_ids=allidx)
         robot.set_joint_position_target(targets,joint_ids=fingers)
@@ -210,14 +214,14 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             stamp=step*dt-preload
             if stamp>=-dt/2 and not withdrawn:
                 away=support_pose.clone();away[:,2]-=2.;support.write_root_pose_to_sim(away);withdrawn=True
-            if step%(1 if incumbent_only else 4)==0:
+            if step%(1 if incumbent_only or report.get('prescribed_body_constraint_diagnostic') else 4)==0:
                 frames.append(dict(time=stamp,
                     qpos=torch.cat([robot.data.root_pos_w-env.scene.env_origins,robot.data.root_quat_w,robot.data.joint_pos[:,allidx]],dim=-1).cpu().numpy(),
                     object_pose_wxyz=torch.cat([obj.data.root_pos_w-env.scene.env_origins,obj.data.root_quat_w],dim=-1).cpu().numpy(),
                     finger_torque=robot.data.applied_torque[:,fingers].cpu().numpy(),expected_object=(expected_motion[step] if robust else initial['object_poses'].cpu().numpy())))
                 object_sensor=env.scene['grasp_object_contacts']
                 frames[-1].update(object_velocity=obj.data.root_state_w[:,7:].cpu().numpy(),object_total_contact_force=object_sensor.data.net_forces_w.squeeze(1).cpu().numpy(),object_hand_contact_force=object_sensor.data.force_matrix_w.squeeze(1).cpu().numpy())
-                if incumbent_only:
+                if incumbent_only or report.get('prescribed_body_constraint_diagnostic'):
                     links=robot.root_physx_view.get_link_transforms()
                     frames[-1].update(native_link_position=(links[:,:,:3]-env.scene.env_origins[:,None,:]).cpu().numpy(),native_link_quaternion_wxyz=links[:,:,[6,3,4,5]].cpu().numpy())
             if step==int(round(duration/dt)):break
@@ -229,6 +233,11 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             report['articulation_kinematics_flushed_before_step']=True
             env.sim.step(render=False);env.scene.update(dt=dt)
         times=np.array([f['time'] for f in frames]);poses=np.stack([f['object_pose_wxyz'] for f in frames]);qposes=np.stack([f['qpos'] for f in frames]);torques=np.stack([f['finger_torque'] for f in frames])
+        if report.get('prescribed_body_constraint_diagnostic'):
+            measured=report['prescribed_body_constraint_diagnostic']
+            measured['maximum_body_joint_displacement_rad']=float(abs(qposes[:,:,7:36]-episode_body.cpu().numpy()[None]).max())
+            measured['maximum_root_translation_displacement_m']=float(np.linalg.norm(qposes[:,:,:3]-(episode_root[:,:3]-env.scene.env_origins).cpu().numpy()[None],axis=-1).max())
+            measured['root_and_body_lock_verified']=bool(measured['maximum_body_joint_displacement_rad']<1.e-4 and measured['maximum_root_translation_displacement_m']<1.e-4)
         free=times>=.2;expected=np.stack([f['expected_object'] for f in frames])
         error=np.linalg.norm(poses[:,:,:3]-expected[:,:,:3],axis=-1)
         angle=2*np.arccos(np.clip(abs((poses[:,:,3:]*expected[:,:,3:]).sum(-1)),0.,1.))
@@ -250,7 +259,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
         score+=100*np.maximum(hand_depth-.003,0.)
         if robust:score+=100*np.maximum(self_depth-.001,0.)
         def store(path,eid):
-            extra={k:np.stack([f[k][eid] for f in frames]) for k in ['native_link_position','native_link_quaternion_wxyz']} if incumbent_only else {}
+            extra={k:np.stack([f[k][eid] for f in frames]) for k in ['native_link_position','native_link_quaternion_wxyz']} if incumbent_only or report.get('prescribed_body_constraint_diagnostic') else {}
             extra.update({k:np.stack([f[k][eid] for f in frames]) for k in ['object_velocity','object_total_contact_force','object_hand_contact_force']})
             np.savez(path,time=times,qpos=qposes[:,eid],object_pose_wxyz=poses[:,eid],expected_object_pose_wxyz=expected[:,eid],finger_torque=torques[:,eid],finger_target=targets[eid].cpu().numpy(),joint_names=np.array(names),**extra)
             return dict(data=path.name,data_sha256=hashlib.sha256(path.read_bytes()).hexdigest())

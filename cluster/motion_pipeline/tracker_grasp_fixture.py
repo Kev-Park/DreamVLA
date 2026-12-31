@@ -41,7 +41,18 @@ try:
  import isaaclab.utils.math as math_utils
  cfg=parse_env_cfg('Isaac-Motion-Tracking-Reconstruction-v0',device=a.device,num_envs=nenv)
  cfg.seed=0;apply_sonic_physics_overrides(cfg);apply_hand_gain_override(cfg);apply_29dof_waist_override(cfg)
- numerical=json.loads(a.assets.read_text()).get('grasp_numerical_diagnostic')
+ diagnostic_document=json.loads(a.assets.read_text())
+ prescribed_body=diagnostic_document.get('grasp_prescribed_body_diagnostic')
+ if prescribed_body:
+  assert a.protocol=='hold' and a.search
+  assert prescribed_body=={'mode':'fixed_root_locked_body'}
+  assert not diagnostic_document.get('grasp_transport_load') and not diagnostic_document.get('grasp_search_robustness')
+  cfg.scene.robot.spawn.articulation_props.fix_root_link=True
+  r['prescribed_body_constraint_diagnostic']=dict(settings=prescribed_body,
+      method='Fixed articulation root and 29 body-joint limits within one microradian of the prescribed static pose. Fingers remain dynamic with native gains, limits and efforts; object remains free.',
+      production_and_training_settings_changed=False,full_pickup_validated=False,
+      may_seed_qualified_motion=False)
+ numerical=diagnostic_document.get('grasp_numerical_diagnostic')
  if numerical:
   assert a.protocol=='hold' and a.search
   assert set(numerical)<= {'preset','position_iterations','velocity_iterations'}
@@ -102,6 +113,7 @@ try:
   r['limitations'].append('Hold fixture disables non-hand robot colliders and room colliders before physics initialization. Global floor is a fall catch. No articulation-root pair filters are used. This is not training physics.')
  env=gym.make('Isaac-Motion-Tracking-Reconstruction-v0',cfg=cfg).unwrapped
  env.reset();robot,obj=env.scene['robot'],env.scene['object']
+ if prescribed_body:assert robot.is_fixed_base
  body_names=list(env.motion_lib.joint_names);names=body_names+list(FINGER_NAMES)
  body=torch.tensor([robot.joint_names.index(n) for n in body_names],device=env.device)
  fingers=torch.tensor([robot.joint_names.index(n) for n in FINGER_NAMES],device=env.device)

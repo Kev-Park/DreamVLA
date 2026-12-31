@@ -17,6 +17,7 @@ def main():
     for k in ['search','output']:p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--clip',required=True);p.add_argument('--case-data',help='Select an immutable archived hypothesis instead of the global score incumbent');a=p.parse_args();source=a.search/'report.json';raw=json.loads(source.read_text())
     assert raw['complete'] and raw['search_complete'] and raw.get('grasp_robustness_screen')
+    assert not raw.get('prescribed_body_constraint_diagnostic'),'Artificial body-lock diagnostic is not a qualified motion seed'
     if a.case_data:
         options=raw['cases']+raw.get('archived_hypotheses',[]);chosen=[v for v in options if v['clip']==a.clip and v['data']==a.case_data];assert chosen
         case=chosen[0];assert all(v['data_sha256']==case['data_sha256'] for v in chosen)
