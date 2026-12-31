@@ -322,8 +322,17 @@ def main():
             m=RegisteredModel(refs,c);t,V,O,n=m.load();metrics=audit(m,t,V,O,n,True)
         rows.append(dict(clip=c['clip'],metrics=dict(candidate=metrics)))
     states=a.output/'states';states.mkdir()
-    np.savez(states/(clip['clip']+'_candidate.npz'),time=clock,qpos=Q,object_pose_wxyz=objects,joint_names=np.array(names))
-    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,executable=False,training_gate_passed=False,method='Dense target export; any bounded stationary source-end extension is explicitly attributed',supported_release_tail_extension=extension,focus_clip=clip['clip'],calibration=clip['kinematic_calibration'],source_manifest_sha256=digest(a.references/'manifest.json'),clips=rows),indent=2))
+    seed=Q.copy()
+    if observed_paths:
+        # The new grasp can differ substantially from the historical finger
+        # branch. Bounds around that obsolete branch would reject initialization
+        # before the solver can even test the new physical targets. Change only
+        # the unpromoted seed, never the parent reference or its root/body.
+        seed[:,36:]=physical
+        m=RegisteredModel(refs,next(c for c in new['clips'] if c['clip']==clip['clip']))
+        next(row for row in rows if row['clip']==clip['clip'])['metrics']['candidate']=audit(m,clock,seed,objects,names,True)
+    np.savez(states/(clip['clip']+'_candidate.npz'),time=clock,qpos=seed,object_pose_wxyz=objects,joint_names=np.array(names))
+    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,executable=False,training_gate_passed=False,method='Dense target export; any bounded stationary source-end extension is explicitly attributed',unpromoted_physical_finger_seed_from_new_targets=bool(observed_paths),parent_reference_changed=False,supported_release_tail_extension=extension,focus_clip=clip['clip'],calibration=clip['kinematic_calibration'],source_manifest_sha256=digest(a.references/'manifest.json'),clips=rows),indent=2))
     source_bundle=a.references.parent/'bundle.json'
     if not source_bundle.exists():
         # Staging keeps references in candidate/references and its exact
