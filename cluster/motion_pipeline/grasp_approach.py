@@ -6,9 +6,9 @@ from scipy.spatial.transform import Rotation
 from scipy.ndimage import maximum_filter1d,gaussian_filter1d
 
 
-def open_preshape(model,held,object_pose,names,side):
+def open_preshape(model,held,object_pose,names,side,direction=None):
     q=held.copy();model.pose(q,object_pose,names,collisions=False);wrist=model.m.body(side+'_wrist_yaw_link').id
-    p=model.R@model.d.xpos[wrist]+model.t;center=model.R@model.d.xipos[model.obj]+model.t;out=p-center;out/=np.linalg.norm(out)
+    p=model.R@model.d.xpos[wrist]+model.t;center=model.R@model.d.xipos[model.obj]+model.t;out=p-center if direction is None else np.asarray(direction,dtype=float).copy();assert np.isfinite(out).all() and np.linalg.norm(out)>1.e-8;out/=np.linalg.norm(out)
     selected=[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')];cols=36+np.array(selected);joints=np.array([model.m.joint(names[29+j]).id for j in selected]);dofs=model.m.jnt_dofadr[joints]
     prior=q[cols].copy();lo,hi=model.m.jnt_range[joints].T;pairs=set();hand=np.concatenate(list(model.hands[side].values()))
     if model.clip.get('native_hand_target_limits'):
@@ -43,17 +43,17 @@ def open_preshape(model,held,object_pose,names,side):
     gap=[]
     for delta in np.linspace(0,.16,33):
         ghost=object_pose.copy();ghost[:3]-=delta*out;model.pose(q,ghost,names,collisions=False);gap.append(model.gaps(hand)['gap_m'])
-    return q[36:].copy(),dict(minimum_swept_gap_m=float(min(gap)),joint_change_rad=float(abs(q[cols]-prior).max()),query_samples=33,feasible=bool(min(gap)>.001))
+    return q[36:].copy(),dict(minimum_swept_gap_m=float(min(gap)),joint_change_rad=float(abs(q[cols]-prior).max()),query_samples=33,approach_direction_world=out.tolist(),feasible=bool(min(gap)>.001))
 
 
-def project_workspace(model,held,held_object,names,side,position,rotation,finger,objects,arrival):
+def project_workspace(model,held,held_object,names,side,position,rotation,finger,objects,arrival,direction=None):
     model.pose(held,held_object,names,collisions=False);wrist=model.m.body(side+'_wrist_yaw_link').id;origin=model.R@model.d.xpos[wrist]+model.t;basis=model.R@model.d.xmat[wrist].reshape(3,3)
     hand=np.concatenate(list(model.hands[side].values()));shift=np.zeros(len(position));directions=np.zeros_like(position)
     def gap(i,delta):
         p=position[i]+delta*directions[i];relative=rotation[i].T;ghost=np.r_[origin+basis@relative@(objects[i,:3]-p),(Rotation.from_matrix(basis@relative)*Rotation.from_quat(objects[i,[4,5,6,3]])).as_quat()[[3,0,1,2]]]
         q=held.copy();q[36:]=finger[i];model.pose(q,ghost,names,collisions=False);return model.gaps(hand)['gap_m']
     for i in range(arrival):
-        center=objects[i,:3]+Rotation.from_quat(objects[i,[4,5,6,3]]).apply(model.m.body_ipos[model.obj]);directions[i]=position[arrival]-center;directions[i]/=np.linalg.norm(directions[i])
+        center=objects[i,:3]+Rotation.from_quat(objects[i,[4,5,6,3]]).apply(model.m.body_ipos[model.obj]);directions[i]=position[arrival]-center if direction is None else direction;directions[i]/=np.linalg.norm(directions[i])
         if gap(i,0)>=.0015:continue
         safe=.20
         if gap(i,safe)<.0015:raise ValueError('No bounded collision-free pregrasp approach')
@@ -74,7 +74,7 @@ def project_workspace(model,held,held_object,names,side,position,rotation,finger
     return position+shift[:,None]*directions,dict(maximum_workspace_correction_m=float(shift.max()),corrected_frames=int((shift>1e-6).sum()),method='Conservative radial signed-distance projection of the dense retargeting prior; swept-aperture preshape. No object trajectory changes.')
 
 
-def project_release(model,held,held_object,names,side,position,rotation,finger,objects,opening,departure):
+def project_release(model,held,held_object,names,side,position,rotation,finger,objects,opening,departure,direction=None):
     """Clear the changing aperture and observed withdrawal in object space.
 
     This is a wrist target proposal, not an IK or native-physics certificate.
@@ -87,7 +87,7 @@ def project_release(model,held,held_object,names,side,position,rotation,finger,o
     origin=model.R@model.d.xpos[wrist]+model.t
     basis=model.R@model.d.xmat[wrist].reshape(3,3)
     hand=np.concatenate(list(model.hands[side].values()))
-    direction=position-objects[:,:3]
+    direction=position-objects[:,:3] if direction is None else np.broadcast_to(np.asarray(direction,dtype=float),position.shape).copy()
     direction/=np.maximum(np.linalg.norm(direction,axis=1,keepdims=True),1e-9)
     shift=np.zeros(len(position));minimum=[]
     def gap(i,delta):

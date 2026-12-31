@@ -92,19 +92,39 @@ def main():
     rest=np.median(objects[:min(15,len(objects)),:3],axis=0)
     moving=np.flatnonzero(np.linalg.norm(objects[:,:3]-rest,axis=1)>.008)
     if len(moving):start=min(start,int(moving[0]))
-    apertures={};opening_audits={};grip_offsets={};per_hand_held={}
+    apertures={};opening_audits={};grip_offsets={};per_hand_held={};approach_directions={}
     for side in clip['active_hands']:
         model.pose(held,held_object,names,collisions=False);b=model.m.body(side+'_wrist_yaw_link').id
         outward=model.R@(model.d.xpos[b]-model.d.xipos[model.obj]);outward/=np.linalg.norm(outward)
         # Find a clear open insertion pose separately from the closed grip.
         # An approach offset must not displace the load-bearing grasp throughout
         # the carry or contradict its object-relative contact-patch targets.
+        attempts=[]
         for distance in [0.,.003,.006,.009,.012,.015]:
             probe=held.copy();probe[:3]+=distance*outward
             aperture,check=open_preshape(model,probe,held_object,names,side)
+            attempts.append(dict(direction='radial',offset_m=distance,**check))
             if check['feasible']:break
+        chosen_direction=outward;preferred=None
+        if not check['feasible']:
+            # Try insertion from above for a hook that cannot enter radially.
+            # Original radial solutions and their validation remain unchanged.
+            directions=[outward+np.array([0.,0.,1.]),np.array([0.,0.,1.])]
+            directions=[v/np.linalg.norm(v) for v in directions]
+            found=None
+            for distance in [0.,.015,.03,.045,.06]:
+                for candidate_direction in directions:
+                    probe=held.copy();probe[:3]+=distance*candidate_direction
+                    aperture,check=open_preshape(model,probe,held_object,names,side,direction=candidate_direction)
+                    attempts.append(dict(direction='upward_or_diagonal',offset_m=distance,**check))
+                    if check['feasible']:
+                        found=(probe,aperture,check,distance,candidate_direction);break
+                if found:break
+            if found:
+                probe,aperture,check,distance,chosen_direction=found;preferred=chosen_direction
+        check['approach_search']=attempts
         apertures[side]=aperture;opening_audits[side]=check;per_hand_held[side]=probe
-        grip_offsets[side]=(distance*outward).tolist()
+        grip_offsets[side]=(distance*chosen_direction).tolist();approach_directions[side]=preferred
         if not check['feasible']:raise ValueError('Native grip has no swept-clear pregrasp aperture: '+str(check))
     change=max(float(abs(finger_physical[[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]-apertures[side][[j for j,n in enumerate(names[29:]) if n.startswith(side+'_')]]).max()) for side in clip['active_hands'])
     if release:
@@ -171,7 +191,7 @@ def main():
             command[:,cols]-=release_strength[:,None]*closing[:,None]*(finger_command[cols]-finger_physical[cols])
     projection={}
     for side in clip['active_hands']:
-        reachable,projection[side]=project_workspace(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,arrival)
+        reachable,projection[side]=project_workspace(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,arrival,direction=approach_directions[side])
         # This helper shifts only the OPEN approach before wrist arrival. It
         # is collision clearance, not a projection of an unreachable loaded
         # grip. Removing it lets one finger push the prop before opposition.
@@ -180,7 +200,7 @@ def main():
         arrays[side+'_position_world']=reachable
         projection[side]['application']='Open-hand approach clearance before wrist arrival only. Loaded grasp targets are bitwise unchanged; this is not an arm-reach projection.'
         if release:
-            arrays[side+'_position_world'],projection[side]['release']=project_release(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,opening_start,departure)
+            arrays[side+'_position_world'],projection[side]['release']=project_release(model,per_hand_held[side],held_object,names,side,arrays[side+'_position_world'],arrays[side+'_rotation_world'],physical,objects,opening_start,departure,direction=approach_directions[side])
     arrays.update(time=clock,finger_physical_target=physical,finger_command_proposal=command,initial_joint_guess=guess[:,7:])
     if release:
         u=smooth((clock-clock[opening_start])/max(clock[returned]-clock[opening_start],1e-9))
