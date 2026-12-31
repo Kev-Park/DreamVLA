@@ -53,7 +53,16 @@ def main():
             parent=states/(name+'_source.npz')
             np.savez(parent,time=clock,qpos=Q,object_pose_wxyz=O,joint_names=np.array(names))
             report.setdefault('materialized_parent_states',[]).append(dict(clip=name,data=str(parent),source_reference_sha256=c['reference_sha256'],physical_finger_channel_used=True))
-        before=next(v for v in oldreport['clips'] if v['clip']==name)
+        before=next((v for v in oldreport['clips'] if v['clip']==name),None)
+        if before is None:
+            # A partial supported worker retains unchanged reference symlinks
+            # for the other clips without claiming fresh metrics for them.
+            # Audit those exact physical arrays instead of inventing entries.
+            from .reference_diagnostics import RegisteredModel
+            from .stance_lock import audit
+            model=RegisteredModel(a.parent/'references',c)
+            clock,Q,O,names=model.load();metrics=audit(model,clock,Q,O,names,True)
+            before=dict(clip=name,metrics=dict(candidate=metrics),metrics_provenance='Fresh audit of unchanged partial-worker reference')
         if changed:
             wr=json.loads((worker/'report.json').read_text());assert wr['complete'] and wr['comparison_parent']=='initialization candidate'
             selected=json.loads((worker/'references/manifest.json').read_text())['clips'][0]
