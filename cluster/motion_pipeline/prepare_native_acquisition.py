@@ -89,6 +89,12 @@ def refine_closure(source,case_data,output,preload=False):
             # was never observed. Its preload is a proposal, not a force bound.
             depth=np.maximum(0.,-z['native_contact_min_separation']).max(axis=1)
             valid=(z['time']>=.5)&(depth<=.0025)
+            manifest=json.loads((Path(bundle['reference_dir'])/'manifest.json').read_text());clip=next(c for c in manifest['clips'] if c['clip']==case['clip'])
+            force=np.linalg.norm(z['object_hand_contact_force'],axis=-1)
+            for side in clip['active_hands']:
+                ids=[j for j,n in enumerate(report['object_contact_filter_bodies']) if n.startswith(side+'_')]
+                assert ids;valid&=force[:,ids].sum(axis=1)>.1
+            valid&=np.linalg.norm(z['object_pose_wxyz'][:,:3]-z['expected_object_pose_wxyz'][:,:3],axis=1)<.03
             assert valid.any(),'No loaded state below the unchanged geometry budget'
             speed=np.linalg.norm(z['object_velocity'][:,:3],axis=1)+.03*np.linalg.norm(z['object_velocity'][:,3:],axis=1)
             index=int(np.argmin(np.where(valid,speed,np.inf)));loaded=z['qpos'][index,36:].copy()
