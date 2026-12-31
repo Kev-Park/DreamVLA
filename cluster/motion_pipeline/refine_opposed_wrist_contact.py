@@ -10,7 +10,7 @@ import argparse,copy,json
 from pathlib import Path
 import numpy as np
 import mujoco as mj
-from scipy.optimize import least_squares
+from scipy.optimize import least_squares,lsq_linear
 from scipy.spatial.transform import Rotation
 from .reference_diagnostics import RegisteredModel,digest
 from .native_hand_bounds import planning_bounds
@@ -80,7 +80,7 @@ def fit(model,q,obj,names,side):
     valid=bool(abs(mg)<.002 and abs(tg)<.002 and abs(ig)<.002 and mn@tn<-.5 and inn@tn<-.5 and depth<.00075 and sd<.001 and minimum_post_gap>.001 and np.linalg.norm(p-W)<maximum_wrist_shift+.0005 and np.linalg.norm(r)<.66)
     force_terms=[]
     for digit,geom,points,n in [('middle',middle,mp,mn),('index',iggeom,ip,inn),('thumb',g,tp,tn)]:
-        ids=[j for j,name in enumerate(names[29:]) if name.startswith(side+'_hand_'+digit+'_')];dofs=np.array([model.m.jnt_dofadr[model.m.joint(names[29+j]).id] for j in ids]);P,A=np.zeros((2,3,model.m.nv));mj.mj_jac(model.m,model.d,P,A,model.R.T@(points[0]-model.t),int(model.m.geom_bodyid[geom]));gradient=-n@model.R@P[:,dofs];force_terms.append((np.array(ids),gradient,digit))
+        ids=[j for j,name in enumerate(names[29:]) if name.startswith(side+'_hand_'+digit+'_')];dofs=np.array([model.m.jnt_dofadr[model.m.joint(names[29+j]).id] for j in ids]);P,A=np.zeros((2,3,model.m.nv));mj.mj_jac(model.m,model.d,P,A,model.R.T@(points[0]-model.t),int(model.m.geom_bodyid[geom]));gradient=-n@model.R@P[:,dofs];force_terms.append((np.array(ids),gradient,digit,.5*(points[0]+points[1]),n.copy()))
     evidence=dict(valid=valid,side=side,middle_gap_m=mg,index_gap_m=ig,thumb_gap_m=tg,opposing_normal_dot=float(mn@tn),index_thumb_normal_dot=float(inn@tn),object_depth_m=depth,hand_self_depth_m=sd,wrist_shift_m=(p-W).tolist(),wrist_rotation_rad=r.tolist(),load_bearing_face_revision=load_face_revision,minimum_nonload_post_gap_m=minimum_post_gap,evaluations=sum(f.nfev for f in fits))
     return probe,force_terms,evidence
 
@@ -113,11 +113,15 @@ def main():
                 # can unfold a newly cleared grip during unloaded acquisition.
                 # Start at its actual desired posture. Add opposing pressure
                 # and the object's static weight share on the lower pad.
-                command=fitted[36:].copy()
-                for cols,gradient,digit in terms:
-                    normal_force=(force+c['mass_kg']*9.81/len(c['active_hands']))/2 if digit in ['middle','index'] else force
+                command=fitted[36:].copy();radius=max(bundle['clips'][int(c['clip'][-2:])-1]['extent'])/2
+                matrix=np.array([np.r_[n,np.cross(point-obj[:3],n)/radius] for _,_,_,point,n in terms]).T
+                rhs=np.array([0.,0.,c['mass_kg']*9.81,0.,0.,0.])
+                preferred=np.array([(force+c['mass_kg']*9.81/len(c['active_hands']))/2 if digit in ['middle','index'] else force for _,_,digit,_,_ in terms])
+                allocation=lsq_linear(np.vstack([100*matrix,.1*np.eye(len(terms))]),np.r_[100*rhs,.1*preferred],bounds=(np.full(len(terms),.5),np.full(len(terms),80.)),tol=1e-10)
+                wrench_error=matrix@allocation.x-rhs
+                for (cols,gradient,digit,point,n),normal_force in zip(terms,allocation.x):
                     command[cols]=fitted[36+cols]+np.clip(-normal_force*gradient,-3.,3.)/15.
-                limits=planning_bounds(model,names[29:]);command=np.clip(command,limits[:,0],limits[:,1]);v=copy.deepcopy(old['templates'][0]);v.pop('measured_native_incumbent',None);v.update(index=len(pool),wrist_frames=frames,reference_fingers=fitted[36:].tolist(),motor_reference=command.tolist(),loaded_contact_hypothesis=dict(method=__doc__,source_data_sha256=digest(path),fitted_contacts=evidence,proposed_normal_force_N=force,native_validated=False));pool.append(v)
+                limits=planning_bounds(model,names[29:]);command=np.clip(command,limits[:,0],limits[:,1]);v=copy.deepcopy(old['templates'][0]);v.pop('measured_native_incumbent',None);v.update(index=len(pool),wrist_frames=frames,reference_fingers=fitted[36:].tolist(),motor_reference=command.tolist(),loaded_contact_hypothesis=dict(method=__doc__,source_data_sha256=digest(path),fitted_contacts=evidence,preferred_thumb_pressure_N=force,allocated_contact_force_N=allocation.x.tolist(),unclamped_wrench_force_error_N=wrench_error[:3].tolist(),unclamped_wrench_moment_error_Nm=(wrench_error[3:]*radius).tolist(),allocation_scope='Approximate static normal-force balance about geometric object root; actuator clamping and native dynamics require fresh validation.',native_validated=False));pool.append(v)
         old.update(templates=pool,opposed_wrist_augmentation=dict(method=__doc__,source_data_sha256=digest(path),native_validated=False))
         (folder/'templates.json').write_text(json.dumps(old,indent=2));reports.append(dict(clip=c['clip'],fits=evidence,generated=len(pool)-1))
     bundle['grasp_search_geometry']['template_root']=str(out.resolve());bundle.pop('grasp_validate_incumbent_only',None)
