@@ -12,4 +12,5 @@ def test_reversed_closed_dwell_is_replaced_by_bounded_opening_without_changing_t
     assert desired[60,0]<.5 and commands[60,0]<.5
     assert desired[60,0]==physical[90,0] and proof['opening_complete_frame']<90
     assert proof['maximum_physical_opening_speed_rad_s']<=2.6
-    assert abs(compensation[60,0])>0 and compensation[30,0]==0 and abs(compensation[90,0])<1e-12
+    assert abs(compensation[36,0])>0 and compensation[30,0]==0
+    assert compensation[60,0]==0 and abs(compensation[90,0])<1e-12
