@@ -122,7 +122,9 @@ def main():
                   sample_residual_maximum=float(abs(residual(fit.x)).max()),
                   sample_checks=sample_checks,
                   references_exported=False,accepted=False,training_gate_passed=False)
-    a.output.write_text(json.dumps(evidence,indent=2));print('STANCE_PROPOSAL',evidence,flush=True)
+    a.output.write_text(json.dumps(evidence,indent=2))
+    print('STANCE_PROPOSAL',c['clip'],evidence['initial_root_translation_world_m'],
+          evidence['before_residual_norm'],evidence['after_residual_norm'],flush=True)
 
 
 if __name__=='__main__':main()
