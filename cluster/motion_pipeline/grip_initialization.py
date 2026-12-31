@@ -76,10 +76,38 @@ def refit_contact_patches(model,pose,obj,names,guides,digits,bias):
             rows.extend(W@(point-want));rows.extend(2*(B@np.array(g['normal_body'])-normal))
         return np.r_[rows,retention*(v-prior)]
     fit=least_squares(residual,np.clip(prior,lo+1.e-9,hi-1.e-9),bounds=(lo,hi),max_nfev=100,diff_step=1.e-4)
-    out=pose.copy();out[cols]=fit.x;command=out[36:]+bias
+    # A soft patch fit can leave a few tenths of a millimeter of intersection,
+    # or introduce unused-thumb self contact. Such endpoints cannot seed a
+    # collision-free acquisition path. Project onto explicit clearance and
+    # contact-proximity inequalities, retaining the same commandable bounds.
+    from scipy.optimize import minimize
+    import mujoco as mj
+    hand_bodies={int(model.m.geom_bodyid[g]) for side in digits for group in model.hands[side].values() for g in group}
+    self_pairs=set();value=fit.x.copy();projection=[]
+    def discover(v):
+        q=pose.copy();q[cols]=v;model.pose(q,obj,names)
+        for hit in model.d.contact:
+            if hit.dist<.001 and all(int(model.m.geom_bodyid[g]) in hand_bodies for g in [hit.geom1,hit.geom2]):self_pairs.add((int(hit.geom1),int(hit.geom2)))
+    for outer in range(4):
+        discover(value);pairs=sorted(self_pairs)
+        def constraints(v):
+            q=pose.copy();q[cols]=v;model.pose(q,obj,names,collisions=False);rows=[]
+            for side in digits:
+                for digit in ['thumb','index','middle','palm']:
+                    gap=model.gaps(model.hands[side][digit])['gap_m'];rows.append(gap-.00015)
+                    if digit in digits[side]:rows.append(.003-gap)
+            rows.extend(mj.mj_geomDistance(model.m,model.d,a,b,.1,None)-.0001 for a,b in pairs)
+            return 100*np.array(rows)
+        result=minimize(lambda v:.5*float(residual(v)@residual(v)),value,method='SLSQP',bounds=list(zip(lo,hi)),
+                        constraints=[dict(type='ineq',fun=constraints)],options=dict(maxiter=100,ftol=1.e-10,eps=1.e-6))
+        value=result.x;minimum=float(constraints(value).min());before=len(self_pairs);discover(value)
+        projection.append(dict(iterations=result.nit,converged=bool(result.success),minimum_constraint_m=minimum/100,new_self_pairs=len(self_pairs)-before))
+        if minimum>=-1.e-8 and len(self_pairs)==before:break
+    if minimum<-1.e-8 or len(self_pairs)!=before:raise ValueError('No clear contact-preserving grasp endpoint within attributed bounds: '+str(projection))
+    out=pose.copy();out[cols]=value;command=out[36:]+bias
     assert (command>=commands[:,0]-1.e-6).all() and (command<=commands[:,1]+1.e-6).all()
     model.pose(out,obj,names);gaps={s:{d:model.gaps(model.hands[s][d])['gap_m'] for d in ['thumb','index','middle','palm']} for s in digits}
-    return out,command,dict(evaluations=fit.nfev,maximum_joint_change_rad=float(abs(fit.x-prior).max()),object_digit_gaps_m=gaps,source_preload_preserved=True,qualified=False)
+    return out,command,dict(evaluations=fit.nfev,maximum_joint_change_rad=float(abs(value-prior).max()),object_digit_gaps_m=gaps,clearance_projection=projection,source_preload_preserved=True,qualified=False)
 
 
 def main():
