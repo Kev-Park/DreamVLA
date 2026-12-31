@@ -15,6 +15,16 @@ def smooth(x):
     x=np.clip(x,0.,1.);return x*x*x*(10+x*(-15+6*x))
 
 
+def bounded_local_offset(base,columns,signs,amount,weight,lower,upper):
+    """Clamp edited command entries only; preserve the rest of the waveform."""
+    values=base.copy()
+    if amount==0:return values
+    take=weight>0
+    for col,sign in zip(columns,signs):
+        values[take,col]=np.clip(base[take,col]+sign*amount*weight[take],lower[col],upper[col])
+    return values
+
+
 def main(release_only=False):
     p=argparse.ArgumentParser(description=__doc__)
     for k in ['probe','audit','output']:p.add_argument('--'+k,type=Path,required=True)
@@ -58,6 +68,9 @@ def main(release_only=False):
         first=next(i for i in range(len(ok)-interval) if ok[i:i+interval].all())
         transfer=float(z['time'][first])
     neutral=c.get('contact_release_evidence',{}).get('neutral_return_frame',len(t)+15)/30
+    bad=np.maximum.reduce([chains[key] for key in selected])>.003
+    first_unsafe=float(clock[np.flatnonzero(bad)[0]]) if bad.any() else None
+    correction_start=max(transfer,(first_unsafe-.5) if first_unsafe is not None else transfer)
     records=[];profiles=[];bank=a.output/'motor_references';bank.mkdir()
     recipes=[(0.,'both',0.)]
     recipes.extend((amount,mode,lead) for lead in ([0.,.2] if release_only else [0.,.4]) for mode in ['both','first','second'] for amount in ([.01,.03,.06,.12,.24] if release_only else [.005,.015,.03,.06,.12]))
@@ -65,22 +78,13 @@ def main(release_only=False):
     assert len(recipes)==31
     limits=raw['finger_target_limits_rad'];lower=np.array(limits['lower']);upper=np.array(limits['upper'])
     for i,(amount,mode,lead) in enumerate(recipes):
-        values=base.copy()
-        onset=release_start-lead if release_only else transfer-lead-.25
+        onset=release_start-lead if release_only else max(transfer,correction_start-lead)
         weight=smooth((t-onset)/(.18 if release_only else .25))*(1-smooth((t-neutral)/.35))
         active=[0,1] if mode=='both' else [0 if mode=='first' else 1]
-        for j in active:values[:,columns[j]]+=signs[j]*amount*weight
-        if release_only:
-            # The existing reference contains feed-forward values outside the
-            # drive's runtime clamp. Preserve those unchanged commands exactly;
-            # bound only a changed active joint while its local offset is on.
-            take=weight>0
-            for j in active:
-                col=columns[j];values[take,col]=np.clip(values[take,col],lower[col],upper[col])
-            np.testing.assert_array_equal(values[t<=onset],base[t<=onset])
-            untouched=[j for j in range(14) if j not in [columns[k] for k in active]]
-            np.testing.assert_array_equal(values[:,untouched],base[:,untouched])
-        else:values=np.clip(values,lower,upper)
+        values=bounded_local_offset(base,[columns[j] for j in active],signs[active],amount,weight,lower,upper)
+        np.testing.assert_array_equal(values[t<=onset],base[t<=onset])
+        untouched=[j for j in range(14) if j not in [columns[k] for k in active]]
+        np.testing.assert_array_equal(values[:,untouched],base[:,untouched])
         if i==0:path=(refs/c['reference']).resolve()
         else:
             path=bank/f'variant{i}.npz';np.savez(path,time=t,finger_joint_positions=values,finger_joint_names=np.array(names))
@@ -90,6 +94,7 @@ def main(release_only=False):
     bundle['pickup_probe']=dict(profiles=profiles,search_rounds=1)
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
     evidence=dict(method=__doc__,release_only=release_only,command_joint_names=[names[j] for j in columns],release_onset_s=release_start,preserves_all_commands_before_s=(release_start-.2) if release_only else None,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),selected_chains=selected,chain_ranking_scope='Complete acquisition, carry, placement and release SDK separation',chain_peak_native_depth_m={k:float(v.max()) for k,v in chains.items()},load_transfer_s=transfer,variants=records,body_scene_object_and_clock_unchanged=True,requires_materialization_and_zero_residual_replay=True)
+    evidence.update(first_selected_chain_native_limit_violation_s=first_unsafe,post_acquisition_correction_start_s=correction_start,all_unchanged_motor_entries_preserved_bitwise=True)
     (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence),indent=2))
     print('MEASURED_CONTACT_COMMAND_BANK',a.clip,selected,transfer,len(profiles),flush=True)
 
