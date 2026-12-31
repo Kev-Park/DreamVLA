@@ -169,6 +169,7 @@ def main(mode='reacquisition'):
     editable=np.flatnonzero(weight>0);assert len(editable)
 
     def fit(expanded=False):
+        position_scale,angle_scale=(10000.,1000.) if mode=='earliest_patch' else (1000.,100.)
         columns=np.array([7+j for j,n in enumerate(names[:29]) if
             ((n.startswith(side+'_') or expanded and any(n.startswith(s+'_') for s in c['active_hands'])) and any(v in n for v in ['shoulder','elbow','wrist'])) or (expanded and n.startswith('waist_'))])
         joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints]
@@ -184,8 +185,8 @@ def main(mode='reacquisition'):
                     body=model.m.body(s+'_wrist_yaw_link').id;position,rotation=targets[s][i]
                     if jacobian:
                         P,A=np.zeros((2,3,model.m.nv));mj.mj_jacBody(model.m,model.d,P,A,body)
-                        rows.extend([1000*P[:,dofs],-100*A[:,dofs]])
-                    else:rows.extend([1000*(model.d.xpos[body]-position),100*Rotation.from_matrix(rotation@model.d.xmat[body].reshape(3,3).T).as_rotvec()])
+                        rows.extend([position_scale*P[:,dofs],-angle_scale*A[:,dofs]])
+                    else:rows.extend([position_scale*(model.d.xpos[body]-position),angle_scale*Rotation.from_matrix(rotation@model.d.xmat[body].reshape(3,3).T).as_rotvec()])
                 rows.append(np.diag(regularization) if jacobian else regularization*(v-prior))
                 return np.vstack(rows) if jacobian else np.concatenate(rows)
             # At a source joint limit, the feasible temporal interval can be
@@ -199,9 +200,10 @@ def main(mode='reacquisition'):
                 max_angle=max(max_angle,float(Rotation.from_matrix(rotation@model.d.xmat[body].reshape(3,3).T).magnitude()))
         return result,max_position,max_angle
     result,position_error,angle_error=fit();arm_only_error=position_error;expanded=False
-    if position_error>.001:
+    position_tolerance=.0001 if mode=='earliest_patch' else .001
+    if position_error>position_tolerance or (mode=='earliest_patch' and angle_error>.001):
         alternate,e,aerr=fit(True)
-        if e<position_error:result,position_error,angle_error,expanded=alternate,e,aerr,True
+        if max(e/position_tolerance,aerr/.001)<max(position_error/position_tolerance,angle_error/.001):result,position_error,angle_error,expanded=alternate,e,aerr,True
     np.testing.assert_array_equal(result[:,:19],Q[:,:19]);np.testing.assert_array_equal(result[:,36:],Q[:,36:])
     np.testing.assert_array_equal(result[weight==0],Q[weight==0])
     a.output.mkdir(parents=True,exist_ok=False);outrefs=a.output/'references';states=a.output/'states';outrefs.mkdir();states.mkdir()
