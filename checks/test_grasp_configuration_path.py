@@ -38,7 +38,7 @@ def test_rotation_and_finger_columns_follow_object_frame():
     from cluster.motion_pipeline.grasp_configuration_path import path_fingers,path_rotations
     values=np.zeros((3,13));values[1,3:6]=[.2,-.3,.1];values[:,6:]=np.arange(7)
     source=Rotation.from_euler('zyx',[.7,.2,-.1]).as_matrix()
-    objects=Rotation.from_euler('z',[.1,.6,.9]).as_matrix();evidence={'finger_start_column':6}
+    objects=Rotation.from_euler('z',np.array([.1,.6,.9])[:,None]).as_matrix();evidence={'finger_start_column':6}
     result=path_rotations(values,evidence,objects,source)
     expected=objects[1]@source.T@Rotation.from_rotvec(values[1,3:6]).as_matrix()@source@objects[1].T
     np.testing.assert_allclose(result[1],expected,atol=1e-14)
