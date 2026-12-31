@@ -8,7 +8,7 @@ independent object track, fingers, motor law, support and video clock fixed.
 Geometry sampling is not a grasp certificate: full native pickup and the
 parent/candidate visual/collision/continuity checks remain mandatory.
 """
-import argparse,copy,json
+import argparse,copy,json,subprocess
 from pathlib import Path
 import numpy as np
 import mujoco as mj
@@ -131,6 +131,7 @@ def main():
     evidence=dict(method=__doc__,source_case_sha256=digest(trace),source_audit_sha256=digest(a.audit),source_reference_sha256=c['reference_sha256'],side=side,measured_source_time_s=float(stamps[frame]),measured_source_sdk_depth_m=float(ranked[frame,column]),required_digits=required,measured_digit_loads_N=loaded,geometry_only_search=True,search_samples=len(samples),feasible_samples=len(feasible),selected=selected,other_feasible=sorted(feasible,key=lambda v:v['norm_m'])[:20],query_object_translation_is_not_a_candidate_object_change=True,offset_rise_interval_s=[begin,full],first_measured_contact_s=first_contact,return_interval_s=[float(clock[clear]),float(end)],maximum_wrist_target_error_m=position_error,maximum_wrist_target_angle_error_rad=angle_error,arm_only_wrist_error_m=arm_only_error,waist_escalation=expanded,root_legs_fingers_motor_object_scene_and_video_clock_unchanged=True,fresh_native_required=True)
     evidence['return_gate']='Measured whole-hand clearance and native contact force below 0.1 N; reference finger poses are not taken as release truth'
     evidence['source_contact_selection_scope']='Deepest digit/object SDK contact before release, including acquisition; source full-task audit passed, but no qualification is inherited'
+    evidence.update(source_native_path=str(trace.resolve()),source_native_report_path=str((a.probe/'report.json').resolve()),source_native_report_sha256=digest(a.probe/'report.json'),source_audit_path=str(a.audit.resolve()),source_candidate_bundle_path=str((a.candidate/'bundle.json').resolve()),source_candidate_bundle_sha256=digest(a.candidate/'bundle.json'),generator_sha256=digest(Path(__file__)),generator_revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())
     new=copy.deepcopy(manifest)
     for v in new['clips']:
         path=outrefs/v['reference']

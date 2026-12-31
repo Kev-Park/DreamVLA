@@ -6,7 +6,7 @@ combinations are included: geometric clearance alone does not establish that a
 previous equilibrium command can acquire a new grasp. These are unqualified
 full-approach motor proposals, never policy changes or physical certificates.
 """
-import argparse,copy,json
+import argparse,copy,json,subprocess
 from pathlib import Path
 import numpy as np
 from .reference_diagnostics import digest
@@ -61,6 +61,7 @@ def main():
     b['pickup_probe']=dict(profiles=profiles,search_rounds=1);b.pop('full_pickup_validation',None)
     (a.output/'bundle.json').write_text(json.dumps(b,indent=2))
     evidence=dict(method=__doc__,clip=a.clip,source_patch_report_sha256=digest(a.candidate/'report.json'),source_native_sha256=digest(a.source_native),selected_joint_names=[names[j] for j in columns],onset_s=onset,full_bias_time_s=onset+.6,bias_removed_by_s=opening+.15,baseline_original_slot=baseline_slot,other_commands_body_object_scene_clock_and_native_actuation_unchanged=True,variants=variants,requires_materialization_and_fresh_zero_residual_replay=True)
+    evidence.update(source_patch_report_path=str((a.candidate/'report.json').resolve()),source_native_path=str(a.source_native.resolve()),source_native_report_sha256=digest(a.source_native.parent/'report.json'),generator_sha256=digest(Path(__file__)),generator_revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())
     (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence),indent=2))
     print('PATCH_MOTOR_BANK',a.clip,evidence['selected_joint_names'],len(profiles),flush=True)
 

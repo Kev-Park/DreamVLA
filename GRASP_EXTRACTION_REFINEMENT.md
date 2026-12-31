@@ -1087,3 +1087,58 @@ Attribute the reference and observed relations separately, and keep the same
 blend in later support-window constraints. Recheck the entire correction for
 contact continuity, geometry and actual loaded pickup; a safe anchor alone is
 not a complete-motion certificate.
+
+### Contact-patch escalation and acquisition controls
+
+Use the complete native approach as well as loaded transport when locating a
+grasp defect. A safe loaded frame does not erase a closing impact. If perturbing
+a finger in either direction merely exchanges collisions with neighboring
+object features, inspect the actual contact state and the parametric geometry.
+The local grasp patch may be wrong for the robot's finger dimensions. Do not
+spend repeated pose-window iterations preserving a trapped contact topology.
+
+Sample small rigid-hand transforms relative to the object, using a measured
+contacting hand pose and all its collision shapes. A virtual opposite object
+translation can evaluate relative distances efficiently; it is only a geometry
+query, never a change to the reconstructed object or a simulator pose write.
+Retain proximity of the measured load-bearing digits while clearing the entire
+hand. Fit the selected hand displacement before its first native contact,
+preserving hand orientation, the other hand, planted support and source motion
+as far as reachable. Escalate from the active arm to strongly regularized waist
+and compensating opposite-arm IK only after recording the arm-only failure.
+Keep finger commands, independent object trajectory and source-video clock
+exact while testing a spatial patch change. This geometry proposal has no
+force-closure or physical pickup certificate.
+
+A previous equilibrium drive can fail to acquire the displaced patch. Test
+small independent positive and negative offsets to the relevant flexion
+coordinates, including antagonistic combinations, through the existing native
+actuators. Keep other drives exact, smoothly establish the proposal before
+contact, and remove the added bias during supported release. Do not infer the
+correct drive direction from a single torque sample: implicit-drive torque,
+contact deflection and desired physical posture are different quantities.
+Materialize any useful diagnostic command sequence and repeat the complete
+task with zero diagnostic controls. Never qualify a motor bank or static hold.
+
+Preserve coordinated finger paths when adjusting acquisition timing. Straight
+interpolation between open and closed joint vectors can sweep through an
+obstacle even if both endpoints are clear. Timing adjustments must preserve
+path ordering, actuator bounds and the later loaded schedule, with complete
+continuity and native contact evidence. A lower speed alone is not a safety
+certificate; changing one digit's timing can also disturb the rest of a grasp.
+
+During release, use measured contacting geometry to propose a bounded outward
+withdrawal, then apply the ordinary arm IK and overlapping clearance windows.
+Do not blend back into an object while fingers remain physically hooked.
+Reference finger poses can differ substantially from loaded native angles;
+where available, require measured whole-hand clearance and loss of native
+contact before returning to the unmodified path. Preserve the independent
+object reference and verify actual supported placement and stability again.
+
+After an otherwise valid pickup, repair arm/torso self-contact through arm
+redundancy with the demonstrated wrist paths constrained, rather than trading
+away the grasp. The current implementation uses 0.1 mm nominal wrist-position
+and 0.001 rad orientation tolerances. Hand/object contacts immutable at that
+hierarchy level remain in the independent audit and cannot be waived. All of
+these candidates remain unpromoted until the original complete-task native,
+collision, continuity, contact and synchronized visual gates pass.
