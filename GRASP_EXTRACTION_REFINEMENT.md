@@ -347,6 +347,12 @@ object once per trial; never attach it, reposition it during transport, or add
 hidden supports. Keep physical finger states distinct from virtual PD commands.
 Record the exact command proposal and its actuator/range limits.
 
+Assemble partial optimizers into the task's registered scene context before
+allocating simulation. Verify ordered asset/reference slots and checksums; link
+unchanged context rather than copying it. Keep a startup failure distinct from
+a rollout result. A fatal setup traceback with zero cases is not a completed
+test, even when the simulator process remains alive during failed teardown.
+
 Diagnose failures from actual object motion, filtered contact forces, measured
 finger motion/torque, support and collision geometry. A bounded search over the
 existing closure controls and timing can test a hypothesis, but must be ranked
@@ -362,6 +368,33 @@ position error alone can favor a short failed hop near the initial support.
 Ranking remains a search heuristic, separate from the mechanical gate. Reusing
 controls from an older motion supplies hypotheses only; rerun every outcome on
 the exact new reference/asset hashes. Use immutable source exports during jobs.
+
+Use the actual unsupported-carry mask for carry diagnostics. A simple
+reference-height mask also includes a raised object resting on its destination
+and the terminal hold, so a failed release can dominate that aggregate even
+when the preceding unsupported carry tracks well. Reuse a support mask only
+after verifying identical clocks and independent object-reference samples.
+Keep final placement, release, contact, clearance and stability as separate
+checks; a good carry alone does not qualify the motion.
+
+Inspect drive saturation before testing small opening offsets. A large motor
+overdrive can leave a finger at its effort limit after every small adjustment.
+A diagnostic may instead propose selected joint targets from recorded physical
+poses, measured damping compensation and bounded fractions of the recorded
+torque/stiffness offset. Leave unrelated drives and the successful prefix
+bitwise unchanged. These are time-indexed motor-reference proposals with the
+same native gains and limits, not force-control commands or an exact inverse
+dynamics model. Materialize a selected proposal and revalidate it afresh.
+
+A failed release need not invalidate an independently observed carry and real
+supported handoff as synthesis input. Require a sustained unsupported two-hand
+carry, bounded tracking, adequate lift and sustained native support near the
+destination. Exclude the later dragged/dropped object from local geometry
+scenarios. Hold only the last bounded object error, fade bounded body/finger
+errors during disengagement, and label the result as a hypothetical planning
+scenario. It never supplies actual endpoint evidence. The same input can seed
+a bounded independent object/room-clearance proposal. Fresh full-motion native
+unsupported-carry, placement, collision and stability gates remain mandatory.
 
 A tested timing or thumb-opposition adjustment can be materialized into the
 fourteen reference finger joints. Preserve body/object clocks and inactive hands,
