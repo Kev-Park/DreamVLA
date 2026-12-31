@@ -41,6 +41,19 @@ try:
  import isaaclab.utils.math as math_utils
  cfg=parse_env_cfg('Isaac-Motion-Tracking-Reconstruction-v0',device=a.device,num_envs=nenv)
  cfg.seed=0;apply_sonic_physics_overrides(cfg);apply_hand_gain_override(cfg);apply_29dof_waist_override(cfg)
+ numerical=json.loads(a.assets.read_text()).get('grasp_numerical_diagnostic')
+ if numerical:
+  assert a.protocol=='hold' and a.search
+  assert set(numerical)<= {'preset','position_iterations','velocity_iterations'}
+  if numerical.get('preset'):apply_sonic_physics_overrides(cfg,preset=numerical['preset'])
+  before={}
+  for name,props in [('robot',cfg.scene.robot.spawn.articulation_props),('object',cfg.scene.object.spawn.rigid_props)]:
+   before[name]={k:getattr(props,'solver_'+k+'_iteration_count') for k in ['position','velocity']}
+   for kind in ['position','velocity']:
+    count=numerical.get(kind+'_iterations')
+    if count is not None:
+     assert 1<=count<=64;setattr(props,'solver_'+kind+'_iteration_count',count)
+  r['numerical_convergence_diagnostic']=dict(settings=numerical,original_iterations=before,physics_dt_s=cfg.sim.dt,production_and_training_settings_changed=False,full_pickup_validated=False)
  from isaaclab.sensors import ContactSensorCfg
  object_parts=[f'{s}_hand_{d}_{j}_link' for s in ['left','right'] for d,n in [('thumb',3),('index',2),('middle',2)] for j in range(n)]+[s+'_wrist_yaw_link' for s in ['left','right']]
  cfg.scene.object.spawn.activate_contact_sensors=True

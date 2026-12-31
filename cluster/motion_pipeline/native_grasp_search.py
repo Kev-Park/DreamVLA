@@ -69,10 +69,11 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
     loaded_seed_pool=bool(planner is not None and planner.pools is not None and any(any(t.get('loaded_contact_hypothesis') for t in pool) for pool in planner.pools))
     if loaded_seed_pool:rounds=13
     if motor_mode:rounds=8
-    incumbent_only=bool(document.get('grasp_validate_incumbent_only',False))
+    fixed_hypothesis=bool(document.get('grasp_validate_templates_only',False))
+    incumbent_only=bool(document.get('grasp_validate_incumbent_only',False) or fixed_hypothesis)
     if incumbent_only:
         assert planner is not None and planner.pools is not None
-        assert all(planner.pools[i][0].get('measured_native_incumbent') for i in selected)
+        assert fixed_hypothesis or all(planner.pools[i][0].get('measured_native_incumbent') for i in selected)
         rounds=1
     best=[None]*6;baseline=[None]*6
     report.update(search_algorithm='Seeded cross-entropy search: 8 candidates per clip in parallel, 8 bounded rounds; incumbent retained.',
@@ -94,6 +95,7 @@ def search(env,robot,obj,body,fingers,hold_times,support_pose,report,output):
             report['baseline_definition']='Measured native incumbent with exact motor references and zero extra controls when provided; otherwise first template with positive 0.20-rad closing commands. Isolated diagnostic, not a policy.'
     if incumbent_only:
         report.update(search_algorithm='Eight exact measured-incumbent repetitions per selected clip; no search.',incumbent_validation_only=True,raw_states_rate_hz=1/dt,native_link_names=list(robot.body_names))
+        if fixed_hypothesis:report.update(search_algorithm='Eight exact fixed-hypothesis repetitions per selected clip; no search.',incumbent_validation_only=False,fixed_hypothesis_validation_only=True)
     elif loaded_seed_pool:
         report.update(search_algorithm='Exact synthetic loaded-seed controls first, eight force-direction patterns, then four bounded cross-entropy rounds.',synthetic_loaded_seeds_tested_without_extra_closure=True)
     if motor_mode:
