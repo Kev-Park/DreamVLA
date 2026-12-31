@@ -17,6 +17,24 @@ from .coupled_support_clearance import main
 from .reference_diagnostics import digest
 
 
+def add_interpolated_wrist_intervals(problem,Q,bad,worst):
+    """Select wrist interpolation failures even without a collision event."""
+    maximum_position=maximum_angle=0.
+    for i in range(problem.preserve_first,min(problem.preserve_until,len(Q)-1)):
+        for u in [.25,.5,.75]:
+            problem.dense_pose(Q,i,u)
+            for side in problem.model.clip['active_hands']:
+                b=problem.m.body(side+'_wrist_yaw_link').id;p,B=problem.interpolated_grasp_target(side,i,u)
+                position=float(np.linalg.norm(problem.d.xpos[b]-p));angle=float(Rotation.from_matrix(B@problem.d.xmat[b].reshape(3,3).T).magnitude())
+                maximum_position=max(maximum_position,position);maximum_angle=max(maximum_angle,angle)
+                excess=max(position-.0001,.1*(angle-.001))
+                if excess>1e-6 and problem.time_editable(i,u):
+                    bad[i]=max(bad.get(i,0.),excess);problem.actionable_bad[i]=max(problem.actionable_bad.get(i,0.),excess)
+                    problem.actionable_depth=max(problem.actionable_depth,excess);problem.critical_locations.add((i,u))
+    problem.interpolated_grasp_tracking=dict(maximum_position_error_m=maximum_position,maximum_orientation_error_rad=maximum_angle,scope='Quarter-frame wrist/object-relative preservation; no change to independent collision or physics gates')
+    return bad,worst
+
+
 class CartesianBodyProblem(RobustPolishProblem):
     description = __doc__
 
@@ -210,22 +228,10 @@ class CartesianBodyProblem(RobustPolishProblem):
         return self.model.R.T@(center+obj@((1-u)*rel0+u*rel1)-self.model.t),self.model.R.T@obj@A
 
     def bad_intervals(self,Q):
-        bad,worst=super().bad_intervals(Q);maximum_position=maximum_angle=0.
+        bad,worst=super().bad_intervals(Q)
         # Accurate video-frame IK does not imply accurate joint interpolation.
         # A fixed loaded grasp must remain object-relative between frames too.
-        for i in range(self.preserve_first,min(self.preserve_until,len(Q)-1)):
-            for u in [.25,.5,.75]:
-                self.dense_pose(Q,i,u)
-                for side in self.model.clip['active_hands']:
-                    b=self.m.body(side+'_wrist_yaw_link').id;p,B=self.interpolated_grasp_target(side,i,u)
-                    position=float(np.linalg.norm(self.d.xpos[b]-p));angle=float(Rotation.from_matrix(B@self.d.xmat[b].reshape(3,3).T).magnitude())
-                    maximum_position=max(maximum_position,position);maximum_angle=max(maximum_angle,angle)
-                    excess=max(position-.0001,.1*(angle-.001))
-                    if excess>1e-6 and self.time_editable(i,u):
-                        bad[i]=max(bad.get(i,0.),excess);self.actionable_bad[i]=max(self.actionable_bad.get(i,0.),excess)
-                        self.actionable_depth=max(self.actionable_depth,excess);self.critical_locations.add((i,u))
-        self.interpolated_grasp_tracking=dict(maximum_position_error_m=maximum_position,maximum_orientation_error_rad=maximum_angle,scope='Quarter-frame wrist/object-relative preservation; no change to independent collision or physics gates')
-        return bad,worst
+        return add_interpolated_wrist_intervals(self,Q,bad,worst)
 
     def hard_task_rows(self,Q,first,last,jacobian=False):
         rows=[];size=(last-first)*self.k
