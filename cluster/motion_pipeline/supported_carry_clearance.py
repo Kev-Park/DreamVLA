@@ -116,7 +116,11 @@ class SupportedCarryProblem(ConstrainedPickupProblem):
                     else:out.extend([1000*(self.d.xpos[b]-p),100*Rotation.from_matrix(B@self.d.xmat[b].reshape(3,3).T).as_rotvec()])
                 weight=np.r_[np.full(3,.1),np.full(29,.01)]
                 out.append(np.diag(weight) if jac else weight*(v-prior));return np.vstack(out) if jac else np.concatenate(out)
-            fit=least_squares(value,np.clip(prior,lo+1e-9,hi-1e-9),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=100,ftol=1e-10,xtol=1e-10,gtol=1e-10)
+            # The exact final supported pose can leave less than 2e-9 of
+            # feasible width. A fixed inward epsilon then reverses the clip
+            # bounds and creates an out-of-bounds seed. SciPy accepts endpoints
+            # and performs its own strictly-feasible interior adjustment.
+            fit=least_squares(value,np.clip(prior,lo,hi),jac=lambda v:value(v,True),bounds=(lo,hi),max_nfev=100,ftol=1e-10,xtol=1e-10,gtol=1e-10)
             Q[i,self.indices]=fit.x;value(fit.x)
             for b,(p,B) in targets.items():
                 maximum_position=max(maximum_position,float(np.linalg.norm(self.d.xpos[b]-p)));maximum_angle=max(maximum_angle,float(Rotation.from_matrix(B@self.d.xmat[b].reshape(3,3).T).magnitude()))

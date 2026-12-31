@@ -28,8 +28,6 @@ def cost(case):
 
 def proposals(cases, manifest, iteration, count, seed):
     rng=np.random.default_rng(seed+iteration)
-    low=np.r_[np.full(6,-.24),-.45,-.45,-.25,.2,0.]
-    high=np.r_[np.full(6,.24),.45,.45,.5,.65,.15]
     profiles=[dict(label=f'adaptive_{iteration}_{j}',per_clip={},per_clip_timing={}) for j in range(count)]
     for clip in manifest['clips']:
         ranked=sorted([c for c in cases if c['clip']==clip['clip']],key=cost)
@@ -39,15 +37,22 @@ def proposals(cases, manifest, iteration, count, seed):
         elite=[c for c in ranked if cost(c)<=cost(ranked[0])+.05][:3]
         def vector(c):
             p=c['profile']
-            return np.r_[p['parameters'],p.get('time_offset_s',0.),p.get('ramp_duration_s',.65),p.get('velocity_lead_s',0.)]
+            return np.r_[p['parameters'],p.get('time_offset_s',0.),p.get('ramp_duration_s',.65),p.get('velocity_lead_s',0.),
+                         p.get('closure_time_offset_s',p.get('time_offset_s',0.)),p.get('closure_ramp_duration_s',p.get('ramp_duration_s',.65))]
         values=np.array([vector(c) for c in elite]);mean=values.mean(0)
-        spread=np.maximum(values.std(0),np.r_[np.full(6,.035),.055,.055,.08,.06,.04])
-        samples=np.clip(rng.normal(mean,spread,(count,11)),low,high)
-        samples[0]=np.clip(vector(ranked[0]),low,high)
+        spread=np.maximum(values.std(0),np.r_[np.full(6,.035),.055,.055,.08,.06,.04,.08,.06])
+        # Acquisition/opposition timing and later load-stage closure timing are
+        # distinct. Collapsing them reapplies a successful load correction while
+        # the hand is still acquiring the object, even for the alleged incumbent.
+        low=np.r_[np.full(6,-.24),-.45,-.45,-.25,.2,0.,-.5,.15]
+        high=np.r_[np.full(6,.24),.45,.45,.5,.65,.15,max(float(clip.get('last_timestamp_s',0.)),float(values[:,11].max())+.5),2.]
+        samples=np.clip(rng.normal(mean,spread,(count,13)),low,high)
+        samples[0]=vector(ranked[0])
         # The incumbent retains its exact ramp behavior, including zero commands.
         for j,v in enumerate(samples):
             for side,cols,opposition in [('left',slice(0,3),6),('right',slice(3,6),7)]:
                 if side not in clip['active_hands']:v[cols]=0.;v[opposition]=0.
             profiles[j]['per_clip'][clip['clip']]=v[:8].tolist()
-            profiles[j]['per_clip_timing'][clip['clip']]=dict(time_offset_s=float(v[8]),ramp_duration_s=float(v[9]),velocity_lead_s=float(v[10]),ramp=ranked[0]['profile'].get('ramp',False) if j==0 else True)
+            profiles[j]['per_clip_timing'][clip['clip']]=dict(time_offset_s=float(v[8]),ramp_duration_s=float(v[9]),velocity_lead_s=float(v[10]),
+                closure_time_offset_s=float(v[11]),closure_ramp_duration_s=float(v[12]),ramp=ranked[0]['profile'].get('ramp',False) if j==0 else True)
     return profiles

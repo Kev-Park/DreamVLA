@@ -1,5 +1,5 @@
 """Contact-aware reconstruction ranking must retain complete safe carries."""
-from cluster.motion_pipeline.pickup_control_search import cost
+from cluster.motion_pipeline.pickup_control_search import cost,proposals
 
 
 def test_complete_safe_carry_beats_intersecting_carry_and_dropped_object():
@@ -17,6 +17,21 @@ def test_complete_safe_carry_beats_intersecting_carry_and_dropped_object():
     assert cost(clear)<cost(deep)<cost(dropped)
     assert cost(clear)==cost(base)
     assert cost(dict(clear,maximum_native_nonhand_object_penetration_m=.004))>cost(clear)
+
+
+def test_incumbent_retains_separate_loaded_closure_timing():
+    profile=dict(parameters=[0.,.005,0.,0.,0.,0.,0.,0.],ramp=True,
+                 time_offset_s=0.,ramp_duration_s=.3,velocity_lead_s=0.,
+                 closure_time_offset_s=2.428333333333333,closure_ramp_duration_s=.35)
+    case=dict(clip='clip06',profile=profile,mean_error_during_lift_m=.008,
+              final_object_error_m=.039,maximum_object_lift_m=.716,
+              reference_lift_m=.717,close_to_reference_during_lift_fraction=1.,
+              both_required_hands_contact_fraction_during_lift=.996)
+    manifest=dict(clips=[dict(clip='clip06',active_hands=['left','right'],last_timestamp_s=10.)])
+    result=proposals([case],manifest,1,8,301230)
+    assert result[0]['per_clip']['clip06']==profile['parameters']
+    assert result[0]['per_clip_timing']['clip06']=={k:v for k,v in profile.items() if k!='parameters'}
+    assert all(abs(v['per_clip_timing']['clip06']['closure_time_offset_s']-2.428333333333333)<.5 for v in result)
 
 
 def test_unqualified_grip_gains_follow_checksums_without_inheriting_approval(tmp_path):

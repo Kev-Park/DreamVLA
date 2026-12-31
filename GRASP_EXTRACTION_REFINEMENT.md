@@ -617,3 +617,10 @@ geometric grip may follow its checksum-bound native report for actuator gains;
 that provenance does not grant it retention or pickup approval. Reducing excessive
 per-digit preload can produce a new contact hypothesis, but normal-force telemetry
 does not measure tangential friction or certify a grasp.
+
+When refining replay controls, preserve separate acquisition and loaded-closure
+ramp times. The incumbent must retain its exact command parameters and all of
+those timings. Applying its loaded correction during initial acquisition is a
+different experiment, even when the digit amplitudes are identical. Seed and
+continuation receipts must remain attributable; reconstructing commands alone
+does not guarantee repeated contact outcomes.
