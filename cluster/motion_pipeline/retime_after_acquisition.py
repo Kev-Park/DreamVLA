@@ -101,7 +101,20 @@ def main():
     bundle.pop('full_pickup_validation',None)
     bundle['pickup_probe']=dict(profiles=[dict(label='retimed_zero_repeat'+str(i),parameters=[0.]*8,ramp=False,playback_rate=1.) for i in range(32)])
     (a.output/'bundle.json').write_text(json.dumps(bundle,indent=2))
-    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence),indent=2))
+    # Persist the same paired visual/collision evidence as spatial proposals.
+    # Parent and candidate keep separate clocks and exact reference manifests.
+    from .reference_diagnostics import RegisteredModel
+    from .stance_lock import audit as motion_audit
+    states=a.output/'states';states.mkdir();cases=[];metrics={}
+    for label,folder in [('parent',refs),('candidate',outrefs)]:
+        spec=next(v for v in json.loads((folder/'manifest.json').read_text())['clips'] if v['clip']==a.clip)
+        model=RegisteredModel(folder,spec);times,poses,objects,names=model.load()
+        path=states/(a.clip+'_'+label+'.npz')
+        np.savez(path,time=times,qpos=poses,object_pose_wxyz=objects,joint_names=np.array(names))
+        metrics[label]=motion_audit(model,times,poses,objects,names,True)
+        cases.append(dict(clip=a.clip,label=label,motion=int(a.clip[-2:]),data=path.name,data_sha256=digest(path),reference_dir=str(folder.resolve()),reference_manifest_sha256=digest(folder/'manifest.json'),kinematic_calibration=spec['kinematic_calibration'],termination=['Unqualified source-clock-preserving transport retiming; no policy']))
+    (states/'report.json').write_text(json.dumps(dict(complete=True,cases=cases,policy_evaluated=False),indent=2))
+    (a.output/'report.json').write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,evidence=evidence,clips=[dict(clip=a.clip,metrics=metrics)]),indent=2))
     print('POST_ACQUISITION_RETIMED',a.clip,evidence,flush=True)
 
 
