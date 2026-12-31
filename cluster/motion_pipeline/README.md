@@ -5,6 +5,10 @@ For the reviewed December 2026 G1 clips, start with the
 It records the original scene and motion inputs, selected trials, paired
 exports, integrity checks and remaining work before physics tracking.
 
+The [physical grasp extraction/refinement method](GRASP_EXTRACTION_REFINEMENT.md)
+records the current task-agnostic approach, separate physical/motor channels,
+independent native pickup prerequisite and known crate limitations.
+
 ## Residual tracker preparation
 
 The [six-motion tracker proposal](TRACKER_TRAINING_PROPOSAL.md) records the
