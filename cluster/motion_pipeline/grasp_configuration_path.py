@@ -161,12 +161,16 @@ def plan(model,held,obj,names,side,opened,offset):
         finger_start=len(v)-len(cols)
         q=wrist_pose(held,origin,v[:3],v[3:6] if finger_start==6 else np.zeros(3));q[36+cols]=v[finger_start:]
         model.pose(q,obj,names)
+    rejections={}
+    def reject(reason):
+        rejections[reason]=rejections.get(reason,0)+1
+        return False
     def valid(v):
         pose(v)
         gap=model.gaps(hand)['gap_m']
-        if not envelope and gap<.00005:return False
+        if not envelope and gap<.00005:return reject('positive clearance')
         if envelope and gap<0:
-            if gap < -envelope:return False
+            if gap < -envelope:return reject('measured load envelope')
             # Contact may slide during closure, but it must stay on an
             # observed source face. Reject another rail or the opposite side
             # of a thin wall instead of allowing a contact-envelope shortcut.
@@ -175,10 +179,11 @@ def plan(model,held,obj,names,side,opened,offset):
                 if a in object_set and b in hand_set:a,b=b,a
                 if a not in hand_set or b not in object_set or c.dist>=0:continue
                 normal=np.array(c.frame[:3])*(1 if int(c.geom1)==a else -1)
-                if (a,b) not in source_faces or max(normal@n for n in source_faces[a,b])<.8:return False
+                if (a,b) not in source_faces:return reject('new compressed geometry pair')
+                if max(normal@n for n in source_faces[a,b])<.8:return reject('opposite compressed face')
         # Native model exclusions remain authoritative for adjacent links.
         for contact in model.d.contact:
-            if contact.dist<-.000001 and all(int(model.m.geom_bodyid[g]) in bodies for g in [contact.geom1,contact.geom2]):return False
+            if contact.dist<-.000001 and all(int(model.m.geom_bodyid[g]) in bodies for g in [contact.geom1,contact.geom2]):return reject('hand self contact')
         return True
     def clearance(v):
         pose(v)
@@ -197,6 +202,16 @@ def plan(model,held,obj,names,side,opened,offset):
         scale=np.r_[np.full(3,.06),np.full(3,.4),np.full(len(cols),.6)]
         path,escape=contact_escape(start,goal,valid,clearance,lo,hi,scale) if envelope else (None,None)
         if path is None:
+            import json
+            probes=[]
+            for size in [1.e-5,.001,.01]:
+                before=rejections.copy();clear=[]
+                for j in range(len(goal)):
+                    for sign in [-1.,1.]:
+                        v=goal.copy();v[j]+=sign*scale[j]*size
+                        if np.all(v>=lo) and np.all(v<=hi) and valid(v):clear.append([j,int(sign)])
+                probes.append(dict(normalized_step=size,clear_coordinate_directions=clear,rejections={k:v-before.get(k,0) for k,v in rejections.items()}))
+            print('ACQUISITION_ENDPOINT_DIAGNOSTIC',json.dumps(dict(side=side,escape=escape,goal_coordinate_probes=probes)),flush=True)
             path,evidence=connect(start,goal,valid,lo,hi,scale,seed=301231)
             evidence['failed_contact_escape']=escape
         else:evidence=escape
