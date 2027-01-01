@@ -8,7 +8,7 @@ review, not from absolute task time or proximity alone.
 import mujoco as mj
 import numpy as np
 from scipy import sparse as sp
-from scipy.sparse.linalg import spsolve
+import osqp
 from scipy.spatial.transform import Rotation
 
 from .refit_contact_transition import intervals, arm
@@ -39,6 +39,28 @@ def project(q,lo,hi,rate):
     for i in range(1,len(y)):
         y[i]=np.clip(y[i],np.maximum(lo[i],y[i-1]-rate),np.minimum(hi[i],y[i-1]+rate))
     return y
+
+
+def bound_step(H,rhs,D,lo,hi,x,rate,scale):
+    """Enforce the entire rate polytope in the linearized step.
+
+    Independent clipping of saturated increments can invalidate the support
+    Jacobian even when the projected motion itself respects the rate limit.
+    Solve in comparable translation and angle units for numerical stability.
+    """
+    s=scale.diagonal().reshape(x.shape)
+    inv=sp.diags(1./scale.diagonal())
+    speed=np.diff(x,axis=0)
+    A=sp.vstack([sp.eye(x.size),D],format="csc")
+    L=np.r_[(lo*s).ravel(),((-rate-speed)*s[1:]).ravel()]
+    U=np.r_[(hi*s).ravel(),((rate-speed)*s[1:]).ravel()]
+    qp=osqp.OSQP()
+    qp.setup(P=sp.triu(inv@H@inv,format="csc"), q=-inv@rhs, A=A, l=L, u=U,
+             eps_abs=1.e-5,eps_rel=1.e-5,max_iter=550,polishing=True,verbose=False)
+    result=qp.solve()
+    if result.info.status_val not in (1,2,7) or result.info.prim_res>.002:
+        raise RuntimeError((result.info.status,result.info.prim_res,result.info.dual_res))
+    return (inv@result.x).reshape(x.shape)
 
 
 class ContactWindow:
@@ -162,41 +184,22 @@ class ContactWindow:
         hist=[]
         D=self.diffs[0]
         boundary=self.window==0
-        for it in range(24):
+        for it in range(32):
             q[:,self.idx]=x
-            high=min(1.,.16+.1*it)
+            high=min(1.,.24+.12*it,max(.035,(32-it)/12.))
             w=.035+(.96-.035)*self.hold
             coeff=np.stack([np.ones(self.n),np.ones(self.n),w,w],axis=1)[:,:,None]
             H,rhs,pe,oe,gap=self.spatial(q,targets,orientation,it>=3,coeff)
-            alpha=max(.08,1.-it/19.)
+            alpha=max(.14,1.-it/24.)
             smooth=sp.vstack([D*.004,self.diffs[1]*.051,self.diffs[2]*.095],format="csr")@self.scale
             prior=self.reg**2*1.e-6
             S=smooth.T@smooth*alpha**2
             rhs-=S@x.ravel()+prior*(x-self.prior).ravel()
-            damping=.002*alpha
+            damping=max(.003,.017*alpha)
             H=H+S+sp.diags(prior+(self.scale.diagonal()*damping)**2)
-            # Nonlinear active-set correction on local range and rate bounds.
-            # Resolve with saturated increments held before the hard projection.
             lo=np.maximum(self.lo-x,-self.trust*high)
             hi=np.minimum(self.hi-x,self.trust*high)
-            block=np.zeros_like(x,dtype=bool)
-            at=np.zeros_like(x)
-            dv=np.diff(x,axis=0)
-            L=sp.csc_matrix((0,self.N))
-            miss=np.zeros(0)
-            for rep in range(4):
-                h=H+sp.diags(block.ravel()*15.)+L.T@L*5.
-                r=rhs+(at*block).ravel()*15.+L.T@miss*5.
-                dx=spsolve(h.tocsc(),r,permc_spec="NATURAL").reshape(x.shape)
-                violated=((dx<lo-1.e-7)|(dx>hi+1.e-7))&~block
-                block|=violated
-                at[violated]=np.clip(dx,lo,hi)[violated]
-                dv2=dv+np.diff(dx,axis=0)
-                active=abs(dv2)>self.rate+1.e-5
-                if not violated.any() and not active.any():
-                    break
-                L=D.tocsr()[active.ravel()]
-                miss=(self.rate*np.sign(dv2)-dv)[active]
+            dx=bound_step(H,rhs,D,lo,hi,x,self.rate,self.scale)
             y=project(x+np.clip(dx,lo,hi),self.lo,self.hi,self.rate)
             y[boundary]=self.base[boundary]
             record=dict(iteration=it,peak_foot_m=float(pe[:,:2].max()),
@@ -204,7 +207,7 @@ class ContactWindow:
               clearance_deficit_m=float(gap),peak_body_update_rad=float(abs(y[:,3:]-x[:,3:]).max()),
               peak_root_edit_m=float(np.linalg.norm(y[:,:3]-self.base[:,:3],axis=1).max()))
             hist.append(record)
-            if it%4==0 or it==23:
+            if it%4==0 or it==31:
                 print("SUPPORT_WINDOW",record,flush=True)
             x=y
         q[:,self.idx]=x
