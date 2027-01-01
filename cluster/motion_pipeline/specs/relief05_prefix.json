@@ -1,0 +1,24 @@
+{
+  "prefixes": [
+    {
+      "slot": 19,
+      "end_s": 12.3,
+      "bundle": "~/kevin/eval_videos/residual_tracker6_20261227/relief05_20270101/group0/bundle.json"
+    },
+    {
+      "slot": 14,
+      "end_s": 12.3,
+      "bundle": "~/kevin/eval_videos/residual_tracker6_20261227/relief05_20270101/group0/bundle.json"
+    },
+    {
+      "slot": 11,
+      "end_s": 12.3,
+      "bundle": "~/kevin/eval_videos/residual_tracker6_20261227/relief05_20270101/group0/bundle.json"
+    },
+    {
+      "slot": 20,
+      "end_s": 12.3,
+      "bundle": "~/kevin/eval_videos/residual_tracker6_20261227/relief05_20270101/group0/bundle.json"
+    }
+  ]
+}

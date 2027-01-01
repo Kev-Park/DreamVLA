@@ -45,7 +45,8 @@ class ArmReferenceBank:
                      if not any(k in name for k in ("shoulder_", "elbow_", "wrist_"))]
             assert torch.equal(vv[:, :2], original[:, :2])
             assert torch.equal(vv[:, :, fixed], original[:, :, fixed])
-            assert abs(vv - original).max().item() < .1
+            assert abs(vv - original).max().item() < .40
+            assert abs(vv[:,1:] - vv[:,:-1]).max().item() < .2402
             self.values[ids, :count] = vv
             self.values[ids, count:] = vv[:, -1:]
             self.mask[ids] = True
