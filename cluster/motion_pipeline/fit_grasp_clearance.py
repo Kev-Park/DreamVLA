@@ -107,6 +107,17 @@ def read(path):
     return json.loads(path.read_text())
 
 
+def bounded_drive(motor, df, lo, hi):
+    # The existing compensated reference precedes the controller's soft
+    # clamp. Preserve exact controls outside the edit including saturation.
+    # Only values in the interior can be adjusted. Check BOTH properties.
+    editable=(df!=0.)&(motor>=lo)&(motor<=hi)
+    drive=np.where(editable,np.clip(motor+df,lo,hi),motor)
+    np.testing.assert_array_equal(drive[~editable],motor[~editable])
+    np.testing.assert_array_equal(drive[editable],np.clip(drive,lo,hi)[editable])
+    return drive
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for key in ("assets","spec","output"):
@@ -157,9 +168,8 @@ def main():
             db=np.clip(db,-.395,.395)
             db[:,wp]=np.clip(db[:,wp],-.156,.156)
             path=q+bound_delta(q,db,*bounds.T)
-            drive=np.where(df==0.,motor,np.clip(motor+df,lo,hi))
+            drive=bounded_drive(motor,df,lo,hi)
             assert abs(np.diff(path,axis=0)).max()<.2401 and np.isfinite(drive).all()
-            assert np.allclose(drive,np.clip(drive,lo,hi),atol=2.e-6)
             np.testing.assert_array_equal(path[:2],q[:2])
             np.testing.assert_array_equal(drive[:2],motor[:2])
             body.append(path)

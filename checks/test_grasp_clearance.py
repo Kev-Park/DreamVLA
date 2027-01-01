@@ -1,10 +1,17 @@
 import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
-from cluster.motion_pipeline.fit_grasp_clearance import align, held
+from cluster.motion_pipeline.fit_grasp_clearance import align, held, bounded_drive
 
 
 class TestGraspClearance(unittest.TestCase):
+    def test_bounded_edit_preserves_existing_preclamp_values(self):
+        ref=np.array([[1.003,-1.05,.7,.1],[.89,-.4,.2,.5]])
+        dx=np.array([[0.,-.1,.5,0.],[.2,-.7,0.,-.3]])
+        cmd=bounded_drive(ref,dx,-np.ones(4),np.ones(4))
+        np.testing.assert_allclose(cmd,[[1.003,-1.05,1.,.1],[1.,-1.,.2,.2]])
+        np.testing.assert_array_equal(bounded_drive(ref,dx*0.,-1.,1.),ref)
+
     def test_plane_and_inverted_hinge(self):
         world=Rotation.from_rotvec([.2,-1.,.4]).as_matrix()
         n=world[:,1]
