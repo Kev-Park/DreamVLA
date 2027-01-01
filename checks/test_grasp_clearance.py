@@ -12,7 +12,7 @@ class TestGraspClearance(unittest.TestCase):
         r = Rotation.from_rotvec(np.arange(6)[:,None]*[.13,.02,-.33])
         obj[:,[4,5,6,3]] = r.as_quat()
         a, u = np.array([.14,.01,.12]),np.array([0.,.12,0.])
-        brace = obj[:,:3]+r.apply(np.broadcast_to(a,(6,3)))
+        brace = obj[:,:3]+r.apply(a)
         lever = np.array([.03,-.12,.02])
         wrist = brace-r.as_matrix()@lever
         new, rot = roll_at_contact(wrist, r.as_matrix(), obj, a, u)
