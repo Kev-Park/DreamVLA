@@ -58,6 +58,49 @@ each clip and the assembly receipt before using a batch for training.
 Current module contracts, diagnostic limitations and implementation notes are
 recorded in [the motion-pipeline supplement](cluster/motion_pipeline/GRASP_EXTRACTION_REFINEMENT.md).
 
+### Choosing the next edit
+
+Compare one parent with one candidate at identical **video times**. Begin with
+the last free reach, the first clearly loaded pose and the handoff or held
+endpoint. Scrub adjacent frames at any apparent snap, grazing path, changed
+route or unexpected release, including a view from the far side of the contact.
+Record the video time separately from simulation time. A still image after the
+last recorded frame gives no evidence about the demonstrator's subsequent
+motion. Preserve the original footage and any extra robot settling time.
+
+| Observed failure | Measurement that distinguishes it | Smallest useful edit |
+|---|---|---|
+| A hand slides across an unrelated surface | Minimum gap, dwell near the surface, tangential displacement, hand side in both views | Raise the free route, keep the grasp and check the entire swept hand |
+| A joint snaps into the grip | Onset of the velocity change relative to first contact, arm-only and whole-body forward kinematics | Smooth the transition while protecting the loaded transform. Add waist motion only with evidence that arm-only fitting failed |
+| A loaded pair twists apart | Relative positions and rotations of both tool frames in the object's frame during stable carry | Use the stable pair as a prior through setdown. Verify actual support before relaxing the hold |
+| A surface catches a withdrawing digit | Incoming contact normal and the closest points on the digit and obstacle during exit | Separate along the opening axis until clear, then cross the edge. Check the remaining digits and the opposite hand |
+| A fast segment fails briefly despite plausible geometry | First failure time in the native trace, tool velocity, joint headroom and replay on a slower clock | Resample the affected interval on a common clock. Preserve the rest of the spatial path and report dilation |
+
+Use `prepare_setdown` for the paired landing prior and `refine_supported_route`
+for residual contact or reach errors. The latter regularizes the correction
+over time to preserve working motion. Its reach correction uses measured
+horizontal endpoint error to propose a robot displacement. The object remains
+independent. A wrist translation along a measured normal is a local prediction.
+As soon as contact moves the object, check the full system again. Repeated
+failure on opposite faces of a narrow opening calls for reassessing the grip
+or insertion direction.
+
+Use `contact_clock` to test time changes without a separate solver for each
+clip. Specify a smooth ramp in, plateau and ramp out in seconds on the current
+motion clock, plus a signed number of 30 Hz frames. The map must be monotone.
+It advances root, body, physical fingers, drive commands, independent object
+and source video together. Retain an unmodified control. Check the motor
+response separately if the speed changes under load. Bind the chosen schedule
+to the actual reference file and replay it again at nominal simulation speed.
+
+Report how often the **same commands** complete the task separately from
+the best observed trial. A set of different proposals provides no estimate
+of repeatability. Distinguish geometry measured against the source object
+track from geometry measured against the freely moving simulated object.
+Position differences matter for downstream reference tracking. Check geometry
+at the contact solver and after integration. A small final position error does
+not compensate for an over-limit contact or missing pickup.
+
 ## Inputs and coordinate contract
 
 Keep the source video and timestamps, camera calibration, global scene and
