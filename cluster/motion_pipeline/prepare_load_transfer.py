@@ -50,9 +50,11 @@ def supported_targets(t, s, xyz, orient, width, height, lag, hold):
 
 
 class Transfer:
-    def __init__(self, model, t, Q, O, names, s):
+    def __init__(self, model, t, Q, O, names, s, departure=None):
         self.model, self.names, self.s = model, names, s
-        self.index = np.flatnonzero((t >= s-.83) & (t <= s+1.12))
+        self.departure = departure
+        begin, end = (-.83,1.12) if not departure else (departure["begin_s"]-.08,departure["finish_s"]+.08)
+        self.index = np.flatnonzero((t >= s+begin) & (t <= s+end))
         self.t, self.Q, self.O = t[self.index], Q[self.index], O[self.index]
         self.active = model.clip["active_hands"]
         self.pos,self.R = ends(model,self.Q,self.O,names,self.active)
@@ -61,11 +63,18 @@ class Transfer:
         self.bounds = np.array([model.m.joint(names[j]).range for j in self.cols])
         self.ids = [model.m.body(h+"_wrist_yaw_link").id for h in self.active]
         self.blend = pulse(self.t,s-.76,s-.46,s+.68,s+1.)
+        if departure:
+            self.blend = pulse(self.t-s,departure["begin_s"],departure["full_s"],
+                               departure["leave_s"],departure["finish_s"])
         self.diffs = intervals(len(self.t), len(self.cols))
 
-    def path(self, width_s, height_m, lag_s, hold, reg=1.):
+    def path(self, width_s, height_m, lag_s, hold, reg=1., corridor=None):
         m, d = self.model.m,self.model.d
         p,rot = supported_targets(self.t,self.s,self.pos,self.R,width_s,height_m,lag_s,hold)
+        if corridor is not None:
+            offset = corridor(self.t-self.s,self.pos,self.R)
+            assert offset.shape == self.pos.shape
+            p += offset
         p = self.pos + self.blend[:,None,None]*(p-self.pos)
         base = self.Q[:,7+self.cols]
         current = base.copy()

@@ -1,8 +1,59 @@
 # Video-grounded grasp extraction and refinement
 
-This is the task-agnostic reconstruction procedure in development. It does not
-declare the six December 2026 demonstrations executable: their training gate is
-still closed. Capture-specific results belong in the dated progress journal.
+The procedure below is independent of the object and task. Capture-specific
+results belong in a dated progress journal. Check the signed-off evidence for
+each clip and the assembly receipt before using a batch for training.
+
+## Short procedure for a new demonstration
+
+1. **Recover the interaction in one world frame.** Register the room, moving
+   object and person against the original camera. Use the recorded depth and
+   outline tracks to distinguish a moving object from a static reconstruction.
+   Retarget the dense pose and ground the feet. Keep the source time of each
+   sample through any retiming. Mark the active hands, side of approach, load
+   transfer and whether the object ends held, released or resting on a support.
+2. **Review the route before touching the solver.** For the parent and each
+   candidate show the source, original-camera robot and an oblique robot view
+   at the same instants. Inspect approach, contact and departure plus adjacent
+   frames wherever the wrist or torso changes rapidly. Keep both synchronized
+   videos and contact close-ups. Use a few relative reach and hand-orientation
+   observations when the route is wrong. Use the dense motion everywhere else.
+3. **Find an executable grasp geometry.** Use the object's actual collision
+   surfaces and the articulated hand model. Respect the intended side, approach
+   direction, aperture, opposing normals and available finger travel. Check the
+   entire finger sweep, including disengagement. Preserve physical finger angles
+   separately from position commands that compensate drive load.
+4. **Fit the join over time.** Use `refit_contact_transition` for a jump between
+   free reach and a loaded pose. Give free fingers a positive clearance margin
+   from obstacles and the body. Count time spent within a few millimetres of a
+   surface even when signed distance stays positive. Check position, velocity
+   changes and jerk across both boundaries of the edit. Retain wrist poses
+   under load. Start with the arms. If they cannot counter a torso snap, record
+   the arm-only residual, then allow a small penalized waist adjustment while
+   retaining the other hand, feet, object and scene.
+5. **Localize contact errors in a native replay.** At the first failing instant
+   compare actual side, gap, surface normal and force. A reported separation
+   belongs to the collision solve. Reconstruct its incoming fingers and object
+   with the prescribed body at the preceding command time. The post-step pose
+   may already have separated. Cross-check the geometry against native cooked
+   hulls before acting on a normal. If digit flexion cannot open the measured
+   gap, use the upstream joint Jacobian in `prepare_load_relief`. Preserve the
+   successful prefix and reject a local improvement that causes a later slip.
+6. **Distinguish lifting from release.** Compare object support load with hand
+   load, including the transition when both are active. For a supported finish,
+   `prepare_load_transfer` fits both wrists over one time interval. It can test
+   a slower descent, a shifted finger-opening curve and a smooth exit. If the
+   support is a lattice or handle, check the insertion and exit corridor as
+   well as grip pressure. A change to either hand can affect the other hand.
+7. **Verify independently.** Keep hypotheses in a diagnostic bank. Freeze
+   the selected arm path and motor curve with `freeze_contact_proposal`.
+   Run a fresh ordinary replay with zero residual, free object, gravity, native
+   scene and unchanged actuators. Require the task and contact audits, continuity
+   report and another visual review of that exact replay. Re-evaluate every
+   exported change. Preserve unsuccessful proposals as diagnostics, with no
+   training eligibility. Only the hash-bound assembly of independently reviewed
+   traces can unlock training. Even this test prescribes body tracking and
+   cannot certify free-body balance or learned behavior.
 
 Current module contracts, diagnostic limitations and implementation notes are
 recorded in [the motion-pipeline supplement](cluster/motion_pipeline/GRASP_EXTRACTION_REFINEMENT.md).
