@@ -131,12 +131,22 @@ def main():
     offsets=np.array([spec.get("offset_m",{}).get(s,[0.,0.,0.]) for s in c["active_hands"]])
     assert abs(offsets).max()<=.01
     xyz,ori,move=register(st,*src,so,sample,obj,sbounds,bounds,points,offsets)
-    out,steps,errors,desired,desired_r=fit(model,t,q,obj,names,(xyz,ori),interpolate(sample,st,sq[:,7:36]),spec)
     w=pulse(t,*spec["apply_s"])[:,None]
-    out[:,36:]=q[:,36:]+w*(interpolate(sample,st,sq[:,36:])-q[:,36:])
+    seed=q.copy()
+    seed[:,36:]=q[:,36:]+w*(interpolate(sample,st,sq[:,36:])-q[:,36:])
+    solver=fit
+    if spec.get("support"):
+        from .support_grip_path import support_fit
+        solver=support_fit
+    out,steps,errors,desired,desired_r=solver(model,t,seed,obj,names,(xyz,ori),interpolate(sample,st,sq[:,7:36]),spec)
     motor=arrays["finger_joint_positions"]
     motor=motor+w*(interpolate(sample,st,sa["finger_joint_positions"])-motor)
-    np.testing.assert_array_equal(q[:,:19],out[:,:19])
+    if spec.get("support"):
+        np.testing.assert_array_equal(q[:,3:7],out[:,3:7])
+        assert np.min(out[:,:3]-q[:,:3]-[-.08,-.08,-.06])> -1.e-7
+        assert np.max(out[:,:3]-q[:,:3]-[.08,.08,.04])<1.e-7
+    else:
+        np.testing.assert_array_equal(q[:,:19],out[:,:19])
     np.testing.assert_array_equal(q[:2],out[:2])
     np.testing.assert_array_equal(q[-2:],out[-2:])
     assert abs(np.diff(out[:,7:36],axis=0)).max()<.2402
@@ -144,7 +154,9 @@ def main():
          source_assets_sha256=digest(a.source_assets),source_audit_sha256=digest(a.source_audit),
          donor_reference_sha256=d["reference_sha256"],source_assets=str(a.source_assets.resolve()),
          parent_assets_sha256=digest(a.assets),parent_reference_sha256=c["reference_sha256"],
-         registration_delta_m=move.tolist(),donor_mechanical_pass=proof["mechanical_screen_passed"])
+         registration_delta_m=move.tolist(),donor_mechanical_pass=proof["mechanical_screen_passed"],
+         maximum_root_displacement_m=float(np.linalg.norm(out[:,:3]-q[:,:3],axis=1).max()),
+         scene_and_object_fixed=True)
     export(a.output,b,mf,c,model,t,q,obj,names,arrays,out,motor,details,sample,errors,desired,desired_r)
 
 def export(root,b,mf,c,model,t,q,obj,names,arrays,out,motor,details,sample,errors,xyz,ori):
@@ -153,7 +165,7 @@ def export(root,b,mf,c,model,t,q,obj,names,arrays,out,motor,details,sample,error
     states=root/"states";states.mkdir()
     source=Path(b["reference_dir"])
     np.savez(root/"fit.npz",time=t,source_sample=sample,error_m=errors,target_xyz=xyz,target_R=ori)
-    arrays.update(body_joint_positions=out[:,7:36],finger_joint_positions=motor,
+    arrays.update(root_pose_wxyz=out[:,:7],body_joint_positions=out[:,7:36],finger_joint_positions=motor,
                   finger_physical_joint_positions=out[:,36:])
     for key in ("finger_velocity_feedforward_rad","finger_loaded_motor_offset_fraction"):
         arrays.pop(key,None)
