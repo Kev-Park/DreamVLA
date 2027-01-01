@@ -107,6 +107,18 @@ class Reach:
         self.pos, self.rot = ends(model, q, obj, names, self.sides)
         self.guide = self.pos.copy()
         self.guide[:, :self.nhands] = join_prior(t, self.pos[:, :self.nhands], self.arrival, spec)
+        self.orientation_guide = self.rot.copy()
+        if "preshape_progress" in spec:
+            # Fit the finger direction early enough to enter beside the object.
+            # Preserve the original wrist frames after the preshape.
+            j = self.arrival
+            schedule = np.asarray(spec["preshape_progress"], float)
+            assert np.allclose(schedule[[0, -1]], [[0, 0], [1, 1]])
+            phase = PchipInterpolator(*schedule.T)((t[:j]-t[0])/(t[j]-t[0]))
+            for h in range(self.nhands):
+                a, b = self.rot[[0, j], h]
+                axis = Rotation.from_matrix(b @ a.T).as_rotvec()
+                self.orientation_guide[:j,h] = Rotation.from_rotvec(phase[:,None] * axis).as_matrix() @ a
         self.free = np.arange(len(t)) < (self.arrival if self.arrival else 0)
         self.edit = (np.arange(len(t)) > self.start) & (np.arange(len(t)) < self.end)
         self.room = np.array([i for i, category in enumerate(model.kinds) if category == "room" and model.enabled(i)])
@@ -202,7 +214,7 @@ class Reach:
             pos = self.d.xpos[self.bodies] @ self.model.R.T + self.model.t
             rot = self.model.R @ self.d.xmat[self.bodies].reshape(-1, 3, 3)
             positions.append(pos)
-            angles.append(Rotation.from_matrix(rot @ self.rot[i].transpose(0, 2, 1)).as_rotvec())
+            angles.append(Rotation.from_matrix(rot @ self.orientation_guide[i].transpose(0, 2, 1)).as_rotvec())
             jac = np.zeros((2, len(self.bodies), 3, self.m.nv))
             for h, b in enumerate(self.bodies):
                 mj.mj_jacBody(self.m, self.d, jac[0, h], jac[1, h], b)
@@ -241,6 +253,9 @@ class Reach:
             values.append(np.asarray(value).ravel() * weight)
         add(J, diff, 38. if "approach" in self.spec else 21.)
         add(A, theta, 2.5)
+        if "preshape_progress" in self.spec:
+            preshape = rows[self.free, :self.nhands].ravel()
+            add(A[preshape], theta.ravel()[preshape], 11.)
         if self.waist and self.nhands < len(self.sides):
             passive = rows[:, self.nhands:].ravel()
             add(J[passive], diff.ravel()[passive], 90.)

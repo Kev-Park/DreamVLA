@@ -1,0 +1,24 @@
+{
+  "motions": [
+    {
+      "clip": "clip04",
+      "reason": "Preserve the low reach, remove the approach snap and use arm redundancy to smooth the loaded elbow.",
+      "source_review_s": [
+        4.8,
+        5.13,
+        5.46,
+        5.8,
+        6.1,
+        6.43
+      ],
+      "start_s": 0.25,
+      "end_s": 10.35,
+      "join_s": 0.82,
+      "waist_evidence": {
+        "prior": "reach04_a_20270101",
+        "arm_only_remaining_step_mm": 24.56,
+        "waist_only_step_mm": 70.8
+      }
+    }
+  ]
+}
