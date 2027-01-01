@@ -69,6 +69,8 @@ def main():
             np.testing.assert_array_equal(z["time"],t)
             arrays["body_joint_positions"]=z["body"][slot]
         evidence["arm_variant"]=dict(sha256=arm["sha256"],slot=slot,design=arm["designs"][slot])
+        if "waist_evidence" in arm:
+            evidence["arm_variant"]["waist_evidence"]=arm["waist_evidence"]
     if finger:
         assert digest(finger["path"])==finger["sha256"]
         with np.load(finger["path"]) as z:

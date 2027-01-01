@@ -40,9 +40,16 @@ class ArmReferenceBank:
             assert values.shape == (len(ids), count, 29) and np.isfinite(values).all()
             vv = torch.as_tensor(values, device=env.device, dtype=self.values.dtype)
             original = self.values[ids, :count]
-            # Identical reset and initial velocity. Only upper limbs may vary.
+            # Identical reset and initial velocity. A failed arm-only reach
+            # must be documented before a bounded waist adjustment is allowed.
             fixed = [i for i, name in enumerate(self.lib.joint_names)
                      if not any(k in name for k in ("shoulder_", "elbow_", "wrist_"))]
+            if spec.get("waist_evidence"):
+                assert isinstance(spec["waist_evidence"], str)
+                waist = [i for i in fixed if self.lib.joint_names[i].startswith("waist_")]
+                assert len(waist) == 3
+                assert abs(vv[:,:,waist] - original[:,:,waist]).max().item() < .16
+                fixed = [i for i in fixed if i not in waist]
             assert torch.equal(vv[:, :2], original[:, :2])
             assert torch.equal(vv[:, :, fixed], original[:, :, fixed])
             assert abs(vv - original).max().item() < .40

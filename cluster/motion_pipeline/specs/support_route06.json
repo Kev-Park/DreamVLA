@@ -1,0 +1,49 @@
+{
+  "waist_evidence": "Arm-only paired placement lost hand alignment. At 11.845 s the right elbow is at its bound. The left arm is near a straight-arm singularity. Two-arm least-squares requires about 2.6 rad at the left elbow for a 22 mm endpoint shift. Permit a small waist rotation and preserve stance and root.",
+  "pressure_until_s": 0.48,
+  "opening_span_s": 0.066,
+  "routes": [
+    {
+      "kind": "reach",
+      "gain": 1,
+      "interval_s": [
+        -1.09,
+        -0.36,
+        0.16,
+        0.79
+      ],
+      "range": [
+        0.49,
+        1.03
+      ]
+    },
+    {
+      "kind": "height",
+      "distance_m": 0.004,
+      "interval_s": [
+        -0.52,
+        -0.21,
+        -0.07,
+        0.23
+      ],
+      "range": [
+        -0.65,
+        1.4
+      ]
+    },
+    {
+      "kind": "height",
+      "distance_m": 0.04,
+      "interval_s": [
+        0.52,
+        0.99,
+        1.32,
+        1.79
+      ],
+      "range": [
+        0.4,
+        1.4
+      ]
+    }
+  ]
+}

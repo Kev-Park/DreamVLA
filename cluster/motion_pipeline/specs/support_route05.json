@@ -1,0 +1,51 @@
+{
+  "pressure_until_s": 0.5,
+  "opening_span_s": 0.085,
+  "routes": [
+    {
+      "kind": "apart",
+      "distance_m": 0.027,
+      "interval_s": [
+        0.35,
+        1.14,
+        2.43,
+        3.25
+      ],
+      "range": [
+        0.58,
+        1.38
+      ]
+    },
+    {
+      "kind": "height",
+      "distance_m": 0.004,
+      "interval_s": [
+        -0.52,
+        -0.13,
+        0.18,
+        0.64
+      ],
+      "range": [
+        -0.8,
+        1.15
+      ]
+    },
+    {
+      "kind": "apart",
+      "distance_m": 0.004,
+      "interval_s": [
+        -0.52,
+        -0.09,
+        0.16,
+        0.48
+      ],
+      "range": [
+        -0.8,
+        0.8
+      ]
+    }
+  ],
+  "observations": [
+    "The left index catches a side slat while leaving vertically. Clear sideways while the hand is unloaded, then withdraw over the upper rail."
+  ]
+}

@@ -50,7 +50,7 @@ def supported_targets(t, s, xyz, orient, width, height, lag, hold):
 
 
 class Transfer:
-    def __init__(self, model, t, Q, O, names, s, departure=None):
+    def __init__(self, model, t, Q, O, names, s, departure=None, waist=False):
         self.model, self.names, self.s = model, names, s
         self.departure = departure
         begin, end = (-.83,1.12) if not departure else (departure["begin_s"]-.08,departure["finish_s"]+.08)
@@ -58,7 +58,8 @@ class Transfer:
         self.t, self.Q, self.O = t[self.index], Q[self.index], O[self.index]
         self.active = model.clip["active_hands"]
         self.pos,self.R = ends(model,self.Q,self.O,names,self.active)
-        self.cols = np.array([j for j,x in enumerate(names[:29]) if arm(x)])
+        self.cols = np.array([j for j,x in enumerate(names[:29]) if arm(x) or (waist and x.startswith("waist_"))])
+        self.waist = np.array([names[j].startswith("waist_") for j in self.cols])
         self.dofs = np.array([model.m.jnt_dofadr[model.m.joint(names[j]).id] for j in self.cols])
         self.bounds = np.array([model.m.joint(names[j]).range for j in self.cols])
         self.ids = [model.m.body(h+"_wrist_yaw_link").id for h in self.active]
@@ -68,7 +69,8 @@ class Transfer:
                                departure["leave_s"],departure["finish_s"])
         self.diffs = intervals(len(self.t), len(self.cols))
 
-    def path(self, width_s, height_m, lag_s, hold, reg=1., corridor=None, targets=None):
+    def path(self, width_s, height_m, lag_s, hold, reg=1., corridor=None, targets=None,
+             smooth_edit_only=False):
         m, d = self.model.m,self.model.d
         if targets is None:
             p,rot = supported_targets(self.t,self.s,self.pos,self.R,width_s,height_m,lag_s,hold)
@@ -88,6 +90,7 @@ class Transfer:
         smooth = sp.vstack([.013*d1, .068*d2, .047*d3],format="csr") * reg
         # Fade the correction, not the parent trajectory, at either boundary.
         weights = np.repeat(.005 + .12*(1.-self.blend)**3,len(self.cols))
+        weights.reshape(base.shape)[:,self.waist] *= 2.5
         prior = sp.diags(weights)
         regmat = prior.T@prior + smooth.T@smooth
         for step in range(6):
@@ -106,7 +109,8 @@ class Transfer:
                 block.append(np.vstack([J[0].reshape(-1,len(self.cols)),.17*J[1].reshape(-1,len(self.cols))]))
                 rhs.append(np.r_[(p[i]-cur).ravel(),.17*rv.ravel()])
             J = sp.block_diag(block,format="csr")
-            gradient = J.T@np.concatenate(rhs)-smooth.T@(smooth@current.ravel())-weights**2*(current-base).ravel()
+            item = current-base if smooth_edit_only else current
+            gradient = J.T@np.concatenate(rhs)-smooth.T@(smooth@item.ravel())-weights**2*(current-base).ravel()
             H = J.T@J + regmat + sp.eye(base.size)*(.009 if step<2 else .003)**2
             # Resolve again with outward increments at active bounds locked.
             dx = spsolve(H.tocsc(),gradient).reshape(current.shape)
@@ -118,6 +122,7 @@ class Transfer:
                 dx = spsolve((H+sp.diags(lock.ravel()*1.e4)).tocsc(),gradient).reshape(current.shape)
             proposed = current + np.clip(dx,-.11,.11) - base
             delta = np.clip(proposed,-.38,.38)*self.blend[:,None]
+            delta[:,self.waist] = np.clip(delta[:,self.waist],-.15,.15)
             current = base + bound_delta(base,delta,*self.bounds.T)
         return current - base
 
@@ -130,13 +135,15 @@ def retime(t, motor, s, shift):
     return np.stack([np.interp(clock,t,x) for x in motor.T],1)
 
 
-def export(folder, bundle, manifest, clip, t, names, body, fingers, recipes):
+def export(folder, bundle, manifest, clip, t, names, body, fingers, recipes, waist_evidence=None):
     folder.mkdir(parents=True,exist_ok=False)
     ck = manifest["clips"].index(clip)
     matrix = folder/"proposals.npz"
     np.savez(matrix, body=body, time=t, joint_names=names[:29])
     data = dict(clip=clip["clip"],path=str(matrix.resolve()),sha256=digest(matrix),
                 reference_sha256=clip["reference_sha256"],designs=recipes)
+    if waist_evidence:
+        data["waist_evidence"] = waist_evidence
     trial = copy.deepcopy(bundle)
     trial.pop("full_pickup_validation",None)
     trial["physics_validated"] = False
