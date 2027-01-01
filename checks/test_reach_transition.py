@@ -3,10 +3,24 @@ import unittest
 
 import numpy as np
 
-from cluster.motion_pipeline.refit_contact_transition import join_prior
+from cluster.motion_pipeline.refit_contact_transition import join_prior, released_guide
 
 
 class ReachTransitionTest(unittest.TestCase):
+    def test_withdrawal_does_not_change_the_loaded_motion(self):
+        t = np.arange(121)/30.
+        p = np.zeros((121, 2, 3))
+        p[:31, :, 1] = .5
+        p[62, :, 0] = .3
+        marks = [[0, 0, 0], [.5, .5, .09], [1, 1, 0]]
+        dst = released_guide(t, p, 30, 110, marks)
+        np.testing.assert_array_equal(dst[:31], p[:31])
+        np.testing.assert_array_equal(dst[110:], p[110:])
+        np.testing.assert_allclose(dst[70, 0], [0., .25, .09])
+        self.assertLess(abs(np.diff(dst, axis=0)).max(), .01)
+        with self.assertRaises(ValueError):
+            released_guide(t, p, 30, 110, [*marks[:2], [.7, .4, 0], marks[-1]])
+
     def test_spread_position_jump_and_keep_all_contact_samples(self):
         t = np.arange(91)/30.
         q = np.zeros((len(t), 2, 3))

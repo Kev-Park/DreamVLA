@@ -77,6 +77,27 @@ def intervals(n, width):
     return [sp.kron(difference(n, j), sp.eye(width), format="csr") for j in (1, 2, 3)]
 
 
+def released_guide(times, xyz, start, end, marks):
+    """Guide a reviewed, unloaded return between fixed endpoints.
+
+    Position hints use fractions of the measured displacement and a world
+    height above the chord. The parent, object and source clock stay fixed.
+    """
+    marks = np.asarray(marks, dtype=float)
+    if not (0 <= start < end < len(times) and marks.ndim == 2 and marks.shape[1] == 3
+            and np.isfinite(marks).all() and np.all(np.diff(marks[:, 0]) > 0)
+            and np.all(np.diff(marks[:, 1]) >= 0)
+            and np.allclose(marks[[0, -1]], [[0, 0, 0], [1, 1, 0]])):
+        raise ValueError("Withdrawal must connect the measured endpoints in order")
+    s = slice(start+1, end)
+    u = (times[s] - times[start]) / (times[end] - times[start])
+    progress, rise = PchipInterpolator(marks[:, 0], marks[:, 1:], axis=0)(u).T
+    out = xyz.copy()
+    out[s] = xyz[start] + progress[:, None, None] * (xyz[end] - xyz[start])
+    out[s, :, 2] += rise[:, None]
+    return out
+
+
 class Reach:
     def __init__(self, model, t, q, obj, names, spec):
         self.model, self.t, self.parent, self.obj, self.names = model, t, q, obj, names
@@ -121,6 +142,24 @@ class Reach:
                 self.orientation_guide[:j,h] = Rotation.from_rotvec(phase[:,None] * axis).as_matrix() @ a
         self.free = np.arange(len(t)) < (self.arrival if self.arrival else 0)
         self.edit = (np.arange(len(t)) > self.start) & (np.arange(len(t)) < self.end)
+        self.seed = q.copy()
+        self.withdrawal = "withdrawal" in spec
+        if self.withdrawal:
+            if self.arrival is not None or not spec.get("unloaded_evidence"):
+                raise ValueError("Use a separate, observed unloaded interval after support")
+            self.free = self.edit.copy()
+            self.guide[:, :self.nhands] = released_guide(
+                t, self.pos[:, :self.nhands], self.start, self.end, spec["withdrawal"])
+            # Seed the unloaded arm from this encounter's own two poses.
+            # A prior abrupt reversal between them need not survive the fit.
+            amount = fade((t - t[self.start]) / (t[self.end] - t[self.start]))
+            a, b = q[[self.start, self.end]][:, self.cols]
+            self.seed[np.ix_(self.edit, self.cols)] = a + amount[self.edit, None]*(b-a)
+            for h in range(self.nhands):
+                r0, r1 = self.rot[[self.start, self.end], h]
+                axis = Rotation.from_matrix(r1 @ r0.T).as_rotvec()
+                self.orientation_guide[self.edit, h] = Rotation.from_rotvec(
+                    amount[self.edit, None]*axis).as_matrix() @ r0
         self.room = np.array([i for i, category in enumerate(model.kinds) if category == "room" and model.enabled(i)])
         self.lower = np.array([i for i, category in enumerate(model.kinds)
             if category == "robot" and model.enabled(i) and any(x in
@@ -129,7 +168,7 @@ class Reach:
         self.retention = np.array([self.width(x) for x in self.labels])
         self.diffs = intervals(len(t), self.k)
         self.wdiff = intervals(len(t), self.nhands*3)
-        self.base = self.parent[:, self.cols].ravel()
+        self.base = self.seed[:, self.cols].ravel()
         self.reg = sp.diags(np.tile(1./self.retention, self.n))
         self.qcost = sp.vstack([self.reg, self.diffs[0]*4., self.diffs[1]*46., self.diffs[2]*90.], format="csr")
         self.prev_pairs = {}
@@ -172,6 +211,8 @@ class Reach:
 
     def geometry(self, i, u, update=True):
         alpha = (self.arrival - i - u) if self.arrival else -1.
+        if self.withdrawal:
+            alpha = i + u - self.start
         room_gap = .0006 + (self._table_gap - .0006) * fade(alpha/12)
         obj_gap = .00035 + .003 * fade(alpha/7)
         observed = {}
@@ -257,7 +298,7 @@ class Reach:
         def add(M, value, weight):
             cost.append(M * weight)
             values.append(np.asarray(value).ravel() * weight)
-        add(J, diff, 38. if "approach" in self.spec else 21.)
+        add(J, diff, 38. if "approach" in self.spec or self.withdrawal else 21.)
         add(A, theta, 2.5)
         if "preshape_progress" in self.spec:
             preshape = rows[self.free, :self.nhands].ravel()
@@ -339,6 +380,13 @@ class Reach:
             maximum_loaded_angular_drift_rad=float(Rotation.from_matrix(rel.reshape(-1,3,3)).magnitude().max()),
             approach_room_gap_m=gap, approach_frames_within_5mm=near,
             smallest_room_gap_time=worst_time, smallest_room_gap_pair=worst_pair)
+        if self.withdrawal:
+            i = self.start
+            result.update(departure_frame=int(i),
+                          max_return_wrist_step_m=float(step[i:self.end].max()),
+                          departure_wrist_step_m=float(step[i].max()))
+            for key in ("room_gap_m", "frames_within_5mm"):
+                result["withdrawal_"+key] = result.pop("approach_"+key)
         if self.arrival:
             j = self.arrival
             result.update(arrival_wrist_step_m=float(step[j-1].max()),
@@ -347,7 +395,7 @@ class Reach:
         return result
 
     def solve(self):
-        q = self.parent.copy()
+        q = self.seed.copy()
         history = []
         for it in range(16):
             result = self.step(q, it, it >= 5)

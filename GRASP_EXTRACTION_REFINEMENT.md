@@ -85,6 +85,16 @@ As soon as contact moves the object, check the full system again. Repeated
 failure on opposite faces of a narrow opening calls for reassessing the grip
 or insertion direction.
 
+After a supported release, inspect the whole return in both cameras. A hand
+that returns to the rim or passes through a hip needs a separate unloaded
+window. For `refit_contact_transition`, disable the approach fit and supply
+`unloaded_evidence`, the start and end times, and a `withdrawal` list of
+time fraction, reach progress and rise above the chord in metres. Start after
+the last required contact. Use the recipient's own departing and neutral poses
+as boundaries, keep the loaded prefix unchanged and check the entire swept
+hand against the scene, object and body. Review departure speed and the
+largest subsequent step in addition to contact accuracy.
+
 Use `contact_clock` to test time changes without a separate solver for each
 clip. Specify a smooth ramp in, plateau and ramp out in seconds on the current
 motion clock, plus a signed number of 30 Hz frames. The map must be monotone.
