@@ -101,6 +101,63 @@ Position differences matter for downstream reference tracking. Check geometry
 at the contact solver and after integration. A small final position error does
 not compensate for an over-limit contact or missing pickup.
 
+### Reuse a good grip across related demonstrations
+
+Look for a stable interaction on a similar object when opposite sides of an
+opening keep catching the same finger. Measure the swept finger width against
+the opening before running more variations. In both camera views, check that
+the alternate contact surface permits the same action and the same hands and
+respects the approach side. A different surface can be appropriate even when
+the demonstrator's finger placement is occluded. Reject an alternate grip
+that changes the task or requires a shortcut through an obstacle.
+
+1. Find a donor with measured contact through the unsupported interval. Record
+   its exact reference, audit and source scene. A donor with a good carry and
+   a bad release supplies only a hypothesis. Match the hand calibration, object
+   axes and corresponding **load-bearing surfaces**. The current
+   `replay_registered_grip` accepts bounding-box spans differing by less than
+   five percent along each axis. Similar bounds alone do not prove the surfaces
+   match.
+2. Express the wrists in object coordinates. Register the surface anchors by
+   relative location on the two shapes, keeping the wrist-to-surface distance
+   in metres. Interpolate orientations on the rotation group. Specify a
+   monotone correspondence between observed approach, acquisition, departure
+   from support, next support and release. The donor supplies the grip and
+   opening sequence. Keep the recipient's world path, scene, video clock,
+   stance and independent object measurements. Save physical finger angles
+   and compensated motor commands as separate sequences.
+3. Fit the arm path, then allow waist motion when the arm evidence warrants it.
+   If the elbows reach their bounds and the residual persists, record the
+   unsuccessful fit and use `support_grip_path` on the affected interval.
+   Preserve the root orientation and endpoints. Refit translation and body
+   joints together against the original ankle poses, wrist targets and
+   clearance, solving for joint range and rate bounds simultaneously. Check
+   actual foot displacement, floor contact, endpoint error and continuity
+   after the nonlinear update. Projection of a large step onto independent
+   limits can move a planted foot. Report the largest root shift and inspect
+   both reconstructed views for torso motion and unwanted contacts.
+4. If a digit is still catching, isolate the first erroneous contact. Use
+   `fit_grasp_clearance` with a few physically interpretable adjustments.
+   A narrow opening calls for centering the digit's swept plane. A stable
+   lifted grip that twists during setdown calls for preserving the two wrist
+   transforms from a stable instant. For a load spike at support, try small
+   shifts along the measured normal and relax the implicated finger as the
+   support takes the load. Preserve the control case, clip all editable
+   commands to their limits and record the time intervals and design seed.
+5. Stop varying a parameter when the same physical obstruction recurs. Change
+   the proposed contact surface or reach strategy, or flag the demonstration as
+   unresolved. Revalidate the exact exported commands in an independent full
+   replay. No donor contact, solver residual or diagnostic trial counts as a
+   passing recipient. Review the final departure and held endpoint on video.
+
+For a batch, record the approach side, active hands, support transitions,
+contact patches, timing correspondences, first failing pair and source of
+each decision as data. Use the same solver and audit scripts across clips.
+Retain the chronological parent and candidate comparisons. Report the number
+of passing repeats for a fixed proposal and the number of distinct proposals
+tested separately. If only selected traces received the dense audit, report
+how many were audited and avoid extrapolating their results to other trials.
+
 ## Inputs and coordinate contract
 
 Keep the source video and timestamps, camera calibration, global scene and
@@ -429,9 +486,11 @@ unmaterialized diagnostic shortcut, replay with zero additional hand controls,
 and recheck mechanics and synchronized source fidelity. Equivalent samples do
 not guarantee equivalent contacts. A changed interpolation or environment slot
 can alter a marginal grasp, so preserve replay layout and report repeatability.
-The existing training interface/reward is unchanged: its main fourteen-joint
-field is a motor reference, while the optional physical channel supports audits
-and rendering. Do not silently reinterpret one as the other.
+The main fourteen-joint field supplies the compensated motor reference.
+For the current tracker the approved physical channel supplies the finger
+pose reward target as well as geometry and rendering. Observations and
+actions retain their existing motor convention. The hand and object reward
+weights remain 1 and 2 respectively.
 
 ## Use physics feedback without disguising it
 

@@ -1,15 +1,14 @@
 # Video-conditioned physical grasp refinement: implementation supplement
 
-The [root method document](../../GRASP_EXTRACTION_REFINEMENT.md) is the general
-reconstruction contract; this supplement records implementation and diagnostic
-details.
+The [root method document](../../GRASP_EXTRACTION_REFINEMENT.md) gives the
+general reconstruction procedure. This supplement records the implementation
+and diagnostic checks.
 
 This is the task-agnostic procedure for turning a reconstructed human/object
-interaction into a robot reference. It is a candidate-generation procedure,
-not a claim that every input can be made feasible. The six-motion study remains
-incomplete: four bottle motions have individual full-task feasibility witnesses;
-the two crate motions do not. No new tracker training is authorized by these
-partial results. Historical tracker runs predate this stricter requirement.
+interaction into a robot reference. A dataset's qualification status belongs
+in its dated evidence bundle. For the six-motion study, require an assembled
+`full_pickup_validation.json` and revalidate its digests before training.
+Historical tracker runs predate this stricter requirement.
 
 ## Evidence and immutable inputs
 
@@ -177,11 +176,24 @@ must not bypass the six-motion physical pickup prerequisite.
 - `grasp_motion_targets`: dense world-wrist/physical-finger/motor-target export.
 - `restore_loaded_grasp`: exact target restoration to expose reach obstructions.
 - `fit_supported_grasp` and local/window polishers: body/support/contact fitting.
+- `refit_contact_transition` joins the free approach to a loaded grip. Check
+  both the size of a wrist step and the duration of near-surface travel.
+- `replay_registered_grip` registers corresponding load-bearing patches and
+  event times from a measured donor. `support_grip_path` fits bounded pelvis
+  translation, legs, waist and arms together after attributed reach failure.
+  Inspect `fit.npz`, ankle poses, support and both scene views.
+- `fit_grasp_clearance` tests local passage, load transfer, wrist displacement
+  and motor adjustments. `freeze_contact_proposal` exports one choice for
+  independent replay with all diagnostic controls removed.
 - `restore_reviewed_neutral_return`: explicitly source-reviewed post-release prior.
 - `prepare_collision_feedback_synthesis` / `pickup_collision_feedback`: unqualified
   predictive geometry-projection trial; `materialize_synthesized_body` freezes
   body commands before an independent no-feedback replay.
 - `prepare_worker_review` and `tracker_render`: immutable paired comparison exports.
+- `audit_pickup_repeats` checks an entire group of identical reference replays.
+  It counts task completions, survivors of the native depth check, and those
+  also passing dense geometry. Environment slots in one simulation need not
+  be independent. Treat the counts as descriptive of that run.
 - `tracker_pickup_probe`, native audit modules and `pickup_training_gate`: distinct
   physical measurement, independent screening and fail-closed training admission.
 
