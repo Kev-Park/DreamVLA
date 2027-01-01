@@ -3,10 +3,25 @@ import unittest
 
 import numpy as np
 
-from cluster.motion_pipeline.refit_contact_transition import join_prior, released_guide
+from cluster.motion_pipeline.refit_contact_transition import join_prior, released_guide, route_seed
 
 
 class ReachTransitionTest(unittest.TestCase):
+    def test_released_route_seed_retains_turn_and_removes_pause(self):
+        t = np.linspace(0., 1., 101)
+        wrist = np.zeros((len(t), 2, 3))
+        guide = wrist.copy()
+        guide[:,0,0] = t
+        wrist[:,0,0] = np.maximum(0., 2*t-1.)
+        q = np.column_stack((wrist[:,0,0], np.sin(np.pi*wrist[:,0,0])))
+        new = route_seed(t,wrist,guide,q)
+        np.testing.assert_array_equal(new[[0,-1]],q[[0,-1]])
+        self.assertGreater(new[50,0],.4)
+        self.assertGreater(new[:,1].max(),.99)
+        self.assertTrue((np.diff(new[:,0])>=0.).all())
+        np.testing.assert_allclose(new,route_seed(t,wrist+.4,guide-.7,q),atol=1.e-10)
+        np.testing.assert_allclose(q,route_seed(t,wrist*0.,guide*0.,q))
+
     def test_withdrawal_does_not_change_the_loaded_motion(self):
         t = np.arange(121)/30.
         p = np.zeros((121, 2, 3))

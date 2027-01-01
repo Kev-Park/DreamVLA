@@ -98,6 +98,28 @@ def released_guide(times, xyz, start, end, marks):
     return out
 
 
+def route_seed(times, measured, guide, joints):
+    """Keep the elbow branch and redistribute pauses using both wrist paths.
+
+    Transfer *progress* over the unloaded interval only. A time component
+    keeps stationary stretches invertible. A single progress coordinate
+    preserves bilateral coordination, even if one hand moves very little.
+    """
+    normalized = (times-times[0])/(times[-1]-times[0])
+    if not np.all(np.diff(normalized) > 0.):
+        raise ValueError("Expected increasing motion times")
+    def progress(points):
+        distance = np.linalg.norm(np.diff(points, axis=0).reshape(len(times)-1, -1), axis=1)
+        arc = np.r_[0., distance.cumsum()]
+        if arc[-1] < 1.e-6:
+            return normalized
+        return .18*normalized + .82*arc/arc[-1]
+    old, new = progress(measured), progress(guide)
+    result = np.column_stack([np.interp(new, old, x) for x in joints.T])
+    result[[0,-1]] = joints[[0,-1]]
+    return result
+
+
 class Reach:
     def __init__(self, model, t, q, obj, names, spec):
         self.model, self.t, self.parent, self.obj, self.names = model, t, q, obj, names
@@ -143,6 +165,7 @@ class Reach:
         self.free = np.arange(len(t)) < (self.arrival if self.arrival else 0)
         self.edit = (np.arange(len(t)) > self.start) & (np.arange(len(t)) < self.end)
         self.seed = q.copy()
+        self.seed_report = {}
         self.withdrawal = "withdrawal" in spec
         if self.withdrawal:
             if self.arrival is not None or not spec.get("unloaded_evidence"):
@@ -150,11 +173,34 @@ class Reach:
             self.free = self.edit.copy()
             self.guide[:, :self.nhands] = released_guide(
                 t, self.pos[:, :self.nhands], self.start, self.end, spec["withdrawal"])
-            # Seed the unloaded arm from this encounter's own two poses.
-            # A prior abrupt reversal between them need not survive the fit.
+            # Interpolating two legal poses can put the arm on the wrong side
+            # of an obstacle. Compare this shortcut with the demonstrated
+            # route before local contact linearization fixes a branch.
             amount = fade((t - t[self.start]) / (t[self.end] - t[self.start]))
             a, b = q[[self.start, self.end]][:, self.cols]
             self.seed[np.ix_(self.edit, self.cols)] = a + amount[self.edit, None]*(b-a)
+            s = slice(self.start, self.end+1)
+            via = q.copy()
+            via[s,self.cols] = route_seed(t[s], self.pos[s,:self.nhands],
+                                           self.guide[s,:self.nhands], q[s,self.cols])
+            def overlap(x):
+                depth = 0.
+                for i in np.flatnonzero(self.edit):
+                    model.pose(x[i], obj[i], names)
+                    for hit in self.d.contact:
+                        u,v = int(hit.geom1), int(hit.geom2)
+                        if not (model.enabled(u) and model.enabled(v)):
+                            continue
+                        if "robot" in (model.kinds[u], model.kinds[v]) and any(
+                            arm(self.m.body(self.m.geom_bodyid[g]).name)
+                            or "hand" in self.m.body(self.m.geom_bodyid[g]).name for g in (u,v)):
+                            depth = max(depth, -float(hit.dist))
+                return depth
+            chord, route = overlap(self.seed), overlap(via)
+            if route < chord:
+                self.seed = via
+            self.seed_report = dict(chord_depth_m=chord, route_depth_m=route,
+                                    used_route=route < chord)
             for h in range(self.nhands):
                 r0, r1 = self.rot[[self.start, self.end], h]
                 axis = Rotation.from_matrix(r1 @ r0.T).as_rotvec()
@@ -325,7 +371,9 @@ class Reach:
         high = np.minimum.reduce([np.tile(hi, self.n)-x, self.base+np.tile(widths, self.n)-x, np.full(self.N,trust)])
         low[~self.edit.repeat(self.k)] = high[~self.edit.repeat(self.k)] = 0.
         v = self.diffs[0] @ x
-        limit = np.maximum(7.2*np.diff(self.t).repeat(self.k), abs(self.diffs[0] @ self.base)+1e-8)
+        # A faster initial guess must never authorize a faster final path.
+        parent = self.parent[:,self.cols].ravel()
+        limit = np.maximum(7.2*np.diff(self.t).repeat(self.k), abs(self.diffs[0] @ parent)+1e-8)
         mats = [sp.eye(self.N), self.diffs[0]]
         lower, upper = [low, -limit-v], [high, limit-v]
         if len(loaded):
@@ -442,6 +490,7 @@ def main():
         opt = Reach(m, t, Q, O, names, selected[clip])
         candidate, history = opt.solve()
         details = dict(parent_reference_sha256=digest(path), spec=selected[clip], joint_names=opt.labels,
+                       withdrawal_seed=opt.seed_report,
                        root_feet_object_finger_and_time_channels_preserved=True)
         with np.load(path) as data:
             new = dict(data)

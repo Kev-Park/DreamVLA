@@ -58,6 +58,13 @@ each clip and the assembly receipt before using a batch for training.
 Current module contracts, diagnostic limitations and implementation notes are
 recorded in [the motion-pipeline supplement](cluster/motion_pipeline/GRASP_EXTRACTION_REFINEMENT.md).
 
+For the empty-hand return, compare a joint-space shortcut against the prior
+path traversed at the observed pace. Measure clearance on both before fitting.
+An arm can start and finish clear while the direct route passes through the
+prop. Preserve the safer route as a seed, fit through the entire withdrawal
+and check for recontact, abrupt reversals and hovering after release. Record
+where the source ends and any extra settling motion begins.
+
 ### Choosing the next edit
 
 Compare one parent with one candidate at identical **video times**. Begin with
