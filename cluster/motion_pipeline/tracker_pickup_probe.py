@@ -119,6 +119,13 @@ try:
    assert len(values)==8;profiles.append(dict(label=profile['label'],parameters=values,ramp=timing.get('ramp',False),time_offset_s=timing.get('time_offset_s',0.),ramp_duration_s=timing.get('ramp_duration_s',.65),closure_time_offset_s=timing.get('closure_time_offset_s',timing.get('time_offset_s',0.)),closure_ramp_duration_s=timing.get('closure_ramp_duration_s',timing.get('ramp_duration_s',.65)),diagnostic_body_feedback_gain=profile.get('diagnostic_body_feedback_gain',0.),diagnostic_collision_projection_margin_m=profile.get('per_clip_collision_projection_margin_m',{}).get(manifest['clips'][clip]['clip'],profile.get('diagnostic_collision_projection_margin_m',0.)),velocity_lead_s=timing.get('velocity_lead_s',0.),diagnostic_preload_scale=profile.get('diagnostic_preload_scale',0.),finger_reference_advance_frames=timing.get('finger_reference_advance_frames',0),playback_rate=timing.get('playback_rate',profile.get('playback_rate',1.))))
   for eid,profile in enumerate(profiles):
    profile['diagnostic_finger_contact_projection']=eid in settings.get('finger_contact_projection_env_ids',[])
+  arm_bank=None
+  if settings.get('arm_reference_banks'):
+   assert rounds==1 and not schedule and not body_constraint
+   assert not any(p['diagnostic_body_feedback_gain'] or p['diagnostic_collision_projection_margin_m'] or p['playback_rate']!=1. for p in profiles)
+   from arm_reference_bank import ArmReferenceBank
+   arm_bank=ArmReferenceBank(env,settings['arm_reference_banks'],assignment,groups)
+   r['unmaterialized_arm_reference_variants']=arm_bank.specs
   finger_bank=None
   if any(p.get('finger_reference_variants') for p in settings['profiles']):
    assert (rounds==1 or schedule) and preload_bias is None
@@ -199,7 +206,11 @@ try:
   for step in range(maximum+1):
    stamp=step*dt;clock=torch.minimum(torch.full((nenv,),stamp,device=env.device)*rates,lengths)
    state=env.motion_lib.get_motion_state(env.motion_ids,clock)
-   later=env.motion_lib.get_motion_state(env.motion_ids,torch.minimum(clock+dt*rates,lengths))
+   later_clock=torch.minimum(clock+dt*rates,lengths)
+   later=env.motion_lib.get_motion_state(env.motion_ids,later_clock)
+   if arm_bank:
+    state['dof_pos']=arm_bank.apply(state['dof_pos'],clock)
+    later['dof_pos']=arm_bank.apply(later['dof_pos'],later_clock)
    u=torch.clamp((clock-(starts-durations))/durations,0.,1.);blend=u*u*u*(10+u*(-15+6*u));blend=torch.where(ramp,blend,torch.ones_like(blend))
    release_u=torch.clamp((clock-release_start)/(release_end-release_start),0.,1.)
    blend*=1-release_u**3*(10+release_u*(-15+6*release_u))
