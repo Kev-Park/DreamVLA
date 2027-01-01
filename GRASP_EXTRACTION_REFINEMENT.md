@@ -126,6 +126,15 @@ that changes the task or requires a shortcut through an obstacle.
    opening sequence. Keep the recipient's world path, scene, video clock,
    stance and independent object measurements. Save physical finger angles
    and compensated motor commands as separate sequences.
+   If both videos and pre-contact measurements show that a supported object
+   stays still, inspect small drift in its estimated center. For starts at
+   rest, `rest_correction` subtracts this drift from the registered wrist
+   target in the recipient, accounting for the donor's own estimation drift.
+   Freeze the bias just before load transfer and fade it out during the lift.
+   The independent scoring target and free object are untouched. Reject this
+   correction if the object is intentionally moved or if drift exceeds the
+   small-motion bounds. A failed fit to a shifting guide can otherwise look
+   like a problem with grasp strength.
 3. Fit the arm path, then allow waist motion when the arm evidence warrants it.
    If the elbows reach their bounds and the residual persists, record the
    unsuccessful fit and use `support_grip_path` on the affected interval.

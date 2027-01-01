@@ -74,6 +74,24 @@ def command_clock(t, source_t, sync):
     return np.clip(sample,source_t[0],source_t[-1])
 
 
+def rest_correction(t, pose, interval, limit=.006):
+    """Counter small translational tracking drift while a prop rests.
+
+    Only the wrist guide is corrected. Keep the measured motion intact for
+    task scoring. Use a zero-load, visibly stationary interval in each scene.
+    Freeze the last bias at the beginning of load transfer, then fade it out.
+    """
+    begin,full,leave,end=interval
+    if not (t[0]<=begin<full<leave<end<=t[-1]):
+        raise ValueError("Rest and transfer times must lie within the motion")
+    delta=pose[0,:3]-interpolate(np.minimum(t,leave),t,pose[:,:3])
+    R=rot(pose)
+    angle=Rotation.from_matrix(R[t<=leave]@R[0].T).magnitude()
+    if np.linalg.norm(delta,axis=1).max()>limit or angle.max()>.012:
+        raise ValueError("Motion exceeds static registration tolerance")
+    return pulse(t,*interval)[:,None]*delta
+
+
 def fit(model,t,q,obj,names,desired,source_arm,spec):
     active=model.clip["active_hands"]
     start,full,leave,stop=spec["apply_s"]
@@ -131,6 +149,17 @@ def main():
     offsets=np.array([spec.get("offset_m",{}).get(s,[0.,0.,0.]) for s in c["active_hands"]])
     assert abs(offsets).max()<=.01
     xyz,ori,move=register(st,*src,so,sample,obj,sbounds,bounds,points,offsets)
+    drift=np.zeros((len(t),3))
+    if "rest" in spec:
+        rest=spec["rest"]
+        if not rest.get("evidence"):
+            raise ValueError("Stationary support requires independent evidence")
+        recipient=rest_correction(t,obj,rest["recipient_s"])
+        donor=rest_correction(st,so,rest["donor_s"])
+        local=(donor[:,None,:]@rot(so))[:,0,:]
+        mapped=interpolate(sample,st,local)[:,None,:]@rot(obj).transpose(0,2,1)
+        drift=recipient-mapped[:,0,:]
+        xyz+=drift[:,None,:]
     w=pulse(t,*spec["apply_s"])[:,None]
     seed=q.copy()
     seed[:,36:]=q[:,36:]+w*(interpolate(sample,st,sq[:,36:])-q[:,36:])
@@ -155,6 +184,7 @@ def main():
          donor_reference_sha256=d["reference_sha256"],source_assets=str(a.source_assets.resolve()),
          parent_assets_sha256=digest(a.assets),parent_reference_sha256=c["reference_sha256"],
          registration_delta_m=move.tolist(),donor_mechanical_pass=proof["mechanical_screen_passed"],
+         peak_static_grip_compensation_m=float(np.linalg.norm(drift,axis=1).max()),
          maximum_root_displacement_m=float(np.linalg.norm(out[:,:3]-q[:,:3],axis=1).max()),
          scene_and_object_fixed=True)
     export(a.output,b,mf,c,model,t,q,obj,names,arrays,out,motor,details,sample,errors,desired,desired_r)

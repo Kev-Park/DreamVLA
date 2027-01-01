@@ -1,10 +1,25 @@
 import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
-from cluster.motion_pipeline.replay_registered_grip import register,command_clock,blend_rot
+from cluster.motion_pipeline.replay_registered_grip import register,command_clock,blend_rot,rest_correction
 
 
 class TestRegisteredGrip(unittest.TestCase):
+    def test_stationary_registration(self):
+        t=np.arange(10,dtype=float)
+        obj=np.zeros((len(t),7))
+        obj[:,3]=1.
+        obj[:,2]=.2+t*.0005
+        obj[6:,2]+=.1
+        source=obj.copy()
+        move=rest_correction(t,obj,[1.,2.,5.,7.])
+        np.testing.assert_allclose((obj[:,:3]+move)[2:6,2],.2)
+        self.assertAlmostEqual(move[6,2],-.00125)
+        np.testing.assert_array_equal(move[7:],0.)
+        np.testing.assert_array_equal(source,obj)
+        with self.assertRaises(ValueError):
+            rest_correction(t,obj,[1.,2.,6.,7.])
+
     def test_does_not_scale_hand_or_transfer_world_path(self):
         t=np.linspace(0.,1.,11)
         obj=np.zeros((len(t),7))
