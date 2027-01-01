@@ -122,6 +122,9 @@ class Reach:
         self.free = np.arange(len(t)) < (self.arrival if self.arrival else 0)
         self.edit = (np.arange(len(t)) > self.start) & (np.arange(len(t)) < self.end)
         self.room = np.array([i for i, category in enumerate(model.kinds) if category == "room" and model.enabled(i)])
+        self.lower = np.array([i for i, category in enumerate(model.kinds)
+            if category == "robot" and model.enabled(i) and any(x in
+                self.m.body(self.m.geom_bodyid[i]).name for x in ("hip_", "knee_", "ankle_", "pelvis"))], int)
         self.hand = np.unique(np.concatenate([ids for s in self.active for ids in model.hands[s].values()]))
         self.retention = np.array([self.width(x) for x in self.labels])
         self.diffs = intervals(len(t), self.k)
@@ -157,7 +160,7 @@ class Reach:
 
     def surface_pairs(self, prop):
         # Broad-phase oriented AABBs, including mesh centers and thin planes.
-        others = np.r_[self.room, self.model.object_geoms] if prop else self.room
+        others = np.r_[self.room, self.model.object_geoms, self.lower] if prop else self.room
         ids = np.r_[self.hand, others]
         A = self.d.geom_xmat[ids].reshape(-1, 3, 3)
         x = self.d.geom_xpos[ids] + np.einsum("nij,nj->ni", A, self.m.geom_aabb[ids, :3])
@@ -176,6 +179,8 @@ class Reach:
             for a, b in self.surface_pairs(True):
                 category = self.model.kinds[b]
                 goal = room_gap if category == "room" else obj_gap
+                if category == "robot":
+                    goal = .0006 + self.spec.get("free_digit_allowance_m", .008) * fade(alpha/12)
                 if self.gap(a, b, goal + .012, False)[0] < goal + .012:
                     observed[(int(a), int(b))] = goal
         # Include newly discovered collisions for the entire upper body.
@@ -185,7 +190,8 @@ class Reach:
             if "robot" not in kinds or "object" in kinds and (a in self.hand or b in self.hand):
                 continue
             if hit.dist < 0 and self.model.enabled(a) and self.model.enabled(b):
-                observed.setdefault((a, b), .0006)
+                if (b,a) not in observed:
+                    observed.setdefault((a, b), .0006)
         if update:
             cache = self.prev_pairs.setdefault((i, u), {})
             cache.update(observed)
@@ -261,6 +267,10 @@ class Reach:
             add(J[passive], diff.ravel()[passive], 90.)
         for D, weight in zip(self.wdiff, (18., 220., 380.)):
             add(D @ J[act], D @ pos.ravel()[act], weight)
+        # A wrist equality is local. Penalize the size of late updates to
+        # prevent oscillation between distant redundant arm configurations.
+        if iteration >= 3:
+            add(sp.eye(self.N), np.zeros(self.N), min(180., 6. * 1.6**(iteration-3)))
         B = sp.vstack(cost, format="csr")
         H = B.T @ B
         grad = B.T @ np.concatenate(values)
@@ -414,7 +424,9 @@ def main():
     (states/"report.json").write_text(json.dumps(dict(complete=True, cases=cases, policy_evaluated=False),indent=2))
     bundle.pop("full_pickup_validation",None)
     bundle.update(reference_dir=str(outrefs.resolve()),source_manifest_sha256=digest(outrefs/"manifest.json"),
-                  physics_validated=False, pickup_probe=dict(profiles=[
+                  physics_validated=False, pickup_probe=dict(
+                      record_env_ids=[i for i in range(192) if manifest["clips"][i%6]["clip"] in selected],
+                      profiles=[
                       dict(label=f"fixed_reference_{i}",parameters=[0.]*8, ramp=False, playback_rate=1.) for i in range(32)]))
     validate_six_scene_references(bundle)
     (args.output/"bundle.json").write_text(json.dumps(bundle,indent=2))

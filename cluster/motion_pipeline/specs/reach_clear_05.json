@@ -1,0 +1,19 @@
+{
+  "motions": [
+    {
+      "clip": "clip05",
+      "reason": "Keep the measured two-hand acquisition, then smooth the carry to the tabletop through both grasp handles. Preserve both wrist frames during supported transfer and withdrawal.",
+      "approach_fit": false,
+      "start_s": 7.95,
+      "end_s": 15.37,
+      "source_review_s": [
+        3.87,
+        5.5,
+        6.6,
+        8.1,
+        9.4
+      ],
+      "max_step_rad": 0.082
+    }
+  ]
+}
