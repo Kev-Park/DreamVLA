@@ -84,6 +84,22 @@ def motion_table(arrays):
                                                "finger_joint_positions","object_pose_wxyz")])
 
 
+def recorded_gain(meta):
+    """Read the recipient actuator calibration, including a registered reach."""
+    previous = meta.get("registered_grip_path",{})
+    native = meta.get("native_reference_selection",{})
+    earlier = previous.get("earlier_native_reference_selection",{})
+    available = [meta.get("finger_motor_reference"), native.get("historical_finger_motor_reference"),
+                 previous.get("earlier_finger_motor_reference"), earlier.get("historical_finger_motor_reference")]
+    gains = [np.asarray(x["velocity_feedforward"]["kd_over_kp_seconds"],float)
+             for x in available if x and "velocity_feedforward" in x]
+    if not gains or any(g.shape!=(14,) or not np.isfinite(g).all() or min(g)<=0 for g in gains):
+        raise ValueError("Missing valid recipient hand calibration")
+    for g in gains[1:]:
+        np.testing.assert_array_equal(g,gains[0])
+    return gains[0]
+
+
 def prepare(tgt, bundle, meta, old, designs, gain):
     tgt.mkdir()
     tables = []
@@ -117,10 +133,7 @@ def main():
     meta, = [x for x in mf["clips"] if x["clip"] == inputs["clip"]]
     with np.load(Path(bundle["reference_dir"])/meta["reference"]) as z:
         old = dict(z)
-    prev = meta.get("native_reference_selection",{}).get("historical_finger_motor_reference",
-                meta.get("finger_motor_reference",{}))
-    gain = np.array(prev["velocity_feedforward"]["kd_over_kp_seconds"])
-    assert gain.shape == (14,) and (gain>0.).all()
+    gain = recorded_gain(meta)
     a.output.mkdir(parents=True,exist_ok=False)
     report = dict(complete=False,method=__doc__,source_sha256=digest(a.assets),spec=inputs,groups=[])
     for j,group in enumerate(inputs["groups"]):

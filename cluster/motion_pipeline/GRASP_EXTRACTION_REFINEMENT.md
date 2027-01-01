@@ -183,8 +183,16 @@ must not bypass the six-motion physical pickup prerequisite.
   translation, legs, waist and arms together after attributed reach failure.
   Inspect `fit.npz`, ankle poses, support and both scene views.
 - `fit_grasp_clearance` tests local passage, load transfer, wrist displacement
-  and motor adjustments. `freeze_contact_proposal` exports one choice for
-  independent replay with all diagnostic controls removed.
+  and motor adjustments. When a fingertip rolls off an edge, use the other
+  measured brace as a pivot. Express its anchor in the object frame and
+  compare contact normals before and after the turn. When both wrists
+  accelerate abruptly together, filter their common translation. Always
+  recheck the achieved poses after joint-limited IK.
+- `contact_clock` can redistribute extra settling time after measured release
+  without changing which source frames the robot poses correspond to.
+  Preserve the loaded prefix and verify the original physical/motor channels.
+  `freeze_contact_proposal` exports one choice for independent replay with
+  all diagnostic controls removed.
 - `restore_reviewed_neutral_return`: explicitly source-reviewed post-release prior.
 - `prepare_collision_feedback_synthesis` / `pickup_collision_feedback`: unqualified
   predictive geometry-projection trial; `materialize_synthesized_body` freezes

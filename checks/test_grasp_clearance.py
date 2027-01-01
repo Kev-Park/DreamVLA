@@ -1,10 +1,35 @@
 import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
-from cluster.motion_pipeline.fit_grasp_clearance import align, held, bounded_drive
+from cluster.motion_pipeline.fit_grasp_clearance import (
+    align, held, bounded_drive, roll_at_contact, smooth_carrier)
 
 
 class TestGraspClearance(unittest.TestCase):
+    def test_moving_pivot_in_object_frame(self):
+        obj = np.zeros((6,7))
+        obj[:,:3] = np.arange(18).reshape(6,3)*.01
+        r = Rotation.from_rotvec(np.arange(6)[:,None]*[.13,.02,-.33])
+        obj[:,[4,5,6,3]] = r.as_quat()
+        a, u = np.array([.14,.01,.12]),np.array([0.,.12,0.])
+        brace = obj[:,:3]+r.apply(np.broadcast_to(a,(6,3)))
+        lever = np.array([.03,-.12,.02])
+        wrist = brace-r.as_matrix()@lever
+        new, rot = roll_at_contact(wrist, r.as_matrix(), obj, a, u)
+        np.testing.assert_allclose(new+rot@lever,brace,atol=1.e-12)
+        np.testing.assert_allclose(rot,r.as_matrix()@Rotation.from_rotvec(u).as_matrix(),atol=1.e-12)
+        with self.assertRaises(ValueError):
+            roll_at_contact(wrist, r.as_matrix(), obj, a, [1,0,np.nan])
+
+    def test_common_translation_does_not_spread_grip(self):
+        t = np.arange(70)/30.
+        p = np.stack([t,t*.2,t*.3],axis=1)
+        p[24,2] += .02
+        pair = np.stack([p,p+np.array([.23,.01,-.06])],axis=1)
+        new = smooth_carrier(pair,t,.08)
+        np.testing.assert_allclose(new[:,0]-new[:,1],pair[:,0]-pair[:,1],atol=1.e-12)
+        self.assertLess(np.abs(np.diff(new[10:40],n=2,axis=0)).max(),.002)
+
     def test_bounded_edit_preserves_existing_preclamp_values(self):
         ref=np.array([[1.003,-1.05,.7,.1],[.89,-.4,.2,.5]])
         dx=np.array([[0.,-.1,.5,0.],[.2,-.7,0.,-.3]])

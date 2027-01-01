@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+from scipy.ndimage import gaussian_filter1d
 from scipy.spatial.transform import Rotation
 from scipy.stats import qmc
 
@@ -65,6 +66,34 @@ def held(xyz, ori, obj, k, common):
     return p,D[:,None]@ori[k]
 
 
+def roll_at_contact(pos, rotation, obj, anchor, turn):
+    """Turn a wrist around a measured point in the object's local frame.
+
+    A normal that runs off an edge can turn load into lateral slip. Keep
+    the bracing contact still while changing the angle of the other digit.
+    This defines a wrist goal. It never constrains the physical object.
+    """
+    a, v = np.asarray(anchor, float), np.asarray(turn, float)
+    if a.shape != (3,) or v.shape != (3,) or not np.isfinite([a,v]).all():
+        raise ValueError("Expected a finite contact point and rotation vector")
+    frame = Rotation.from_quat(obj[:,[4,5,6,3]]).as_matrix()
+    pivot = obj[:,:3] + frame @ a
+    delta = frame @ Rotation.from_rotvec(v).as_matrix() @ frame.transpose(0,2,1)
+    new = pivot + np.einsum("ijk,ik->ij", delta, pos-pivot)
+    return new, delta @ rotation
+
+
+def smooth_carrier(pos, t, width_s):
+    """Remove common translation spikes, preserving relative grasp geometry."""
+    dt = np.diff(t)
+    if not 0. < width_s or not np.isfinite(width_s) or min(dt) <= 0.:
+        raise ValueError("A positive width and regular samples are required")
+    np.testing.assert_allclose(dt, np.median(dt), atol=2.e-6)
+    center = pos.mean(axis=1)
+    guide = gaussian_filter1d(center, width_s/np.median(dt), axis=0, mode="nearest")
+    return pos + (guide-center)[:,None,:]
+
+
 def fit(opt, spec):
     w = pulse(opt.t,*spec["interval_s"])
     kind = spec["kind"]
@@ -77,6 +106,14 @@ def fit(opt, spec):
         p,rot = opt.pos.copy(),opt.R.copy()
         for key,shift in spec["offsets_m"].items():
             p[:,opt.active.index(key)] += shift
+    elif kind == "pivot":
+        p,rot = opt.pos.copy(),opt.R.copy()
+        for side,contact in spec["contacts"].items():
+            i = opt.active.index(side)
+            p[:,i],rot[:,i] = roll_at_contact(opt.pos[:,i], opt.R[:,i], opt.O,
+                                              contact["anchor_m"], contact["turn_rad"])
+    elif kind == "carrier":
+        p,rot = smooth_carrier(opt.pos, opt.t, spec["width_s"]),opt.R
     elif kind == "smooth":
         p,rot = opt.pos,opt.R
     else:
