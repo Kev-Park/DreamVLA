@@ -1,0 +1,56 @@
+{
+  "motions": [
+    {
+      "clip": "clip01",
+      "reason": "The hand rises above the near edge, then makes one forward reach. No return to the starting corner. Use normalized visual progress and lift in m relative to the start-to-grip chord.",
+      "source_review_s": [
+        0.3,
+        0.97,
+        1.63,
+        2.3,
+        2.97,
+        3.3,
+        3.63
+      ],
+      "approach": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0.14,
+          0.02,
+          0.02
+        ],
+        [
+          0.27,
+          0.22,
+          0.125
+        ],
+        [
+          0.45,
+          0.54,
+          0.154
+        ],
+        [
+          0.62,
+          0.74,
+          0.115
+        ],
+        [
+          0.84,
+          0.91,
+          0.063
+        ],
+        [
+          1,
+          1,
+          0
+        ]
+      ],
+      "approach_room_gap_m": 0.039,
+      "end_s": 3.8
+    }
+  ]
+}

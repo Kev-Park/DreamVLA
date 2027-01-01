@@ -1,0 +1,17 @@
+{
+  "motions": [
+    {
+      "clip": "clip03",
+      "reason": "Right hand lowers below the edge toward the floor bottle in one continuous motion. Preserve floor support and the loaded wrist.",
+      "source_review_s": [
+        4.8,
+        5.13,
+        5.47,
+        5.8
+      ],
+      "start_s": 2.55,
+      "end_s": 5.5,
+      "join_s": 0.78
+    }
+  ]
+}
