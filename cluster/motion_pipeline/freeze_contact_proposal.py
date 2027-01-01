@@ -1,6 +1,6 @@
 """Freeze one measured arm and/or finger proposal before native re-validation.
 
-Only joint reference arrays can change. No sampled object/root trajectory from
+Only joint references and the common sampling clock can change. No object/root trajectory from
 the trial is copied into the plan. Desired fingers use the observed articulation
 at reference timestamps and bounded physical joint angles. Actuators retain
 the exact tested reference. The unqualified export includes a matched pair of
@@ -52,15 +52,38 @@ def main():
     assert c["clip"]==clip and c["reference_sha256"]==case["reference_sha256"]
     model=RegisteredModel(refs,c)
     t,old,O,names=model.load()
+    original_t=t.copy()
     with np.load(refs/c["reference"]) as z:
         arrays=dict(z)
     settings=bundle["pickup_probe"]
     assert len(settings["profiles"])==32 and case["data"]==f"{clip}_profile{slot}_iteration0.npz"
     arm=next((x for x in settings.get("arm_reference_banks",[]) if x["clip"]==clip),None)
     finger=settings["profiles"][slot].get("finger_reference_variants",{}).get(clip)
-    assert arm or finger
+    timing=settings.get("time_reference_bank")
+    assert arm or finger or timing
     evidence=dict(method=__doc__,source_sha256=digest(probe),case=case["data"],raw_sha256=digest(raw),
                   source_reference_sha256=c["reference_sha256"],motor_variant=finger,arm_variant=None)
+    if timing:
+        from .contact_clock import change,motion_table
+        assert not arm and not finger and timing == d["unmaterialized_time_reference_bank"]
+        assert timing["clip"]==clip and timing["reference_sha256"]==c["reference_sha256"]
+        assert digest(timing["path"])==timing["sha256"]
+        design=timing["designs"][slot]
+        arrays,mapping=change(arrays,design,np.array(timing["kd_over_kp_s"]))
+        t=arrays["time"]
+        with np.load(timing["path"]) as z:
+            assert len(t)==z["lengths"][slot]
+            np.testing.assert_array_equal(motion_table(arrays),z["data"][slot,:len(t)])
+        def frame(i):
+            return int(mapping[i])
+        c.update(frames=len(t),last_timestamp_s=float(t[-1]),contact_interval=[frame(i) for i in c["contact_interval"]])
+        release=c.get("contact_release_evidence",{})
+        if "finger_opening_interval_frames" in release:
+            release["finger_opening_interval_frames"]=[frame(i) for i in release["finger_opening_interval_frames"]]
+        for key in ("neutral_return_frame","revision_start_frame"):
+            if key in release:release[key]=frame(release[key])
+        evidence["time_variant"]=dict(sha256=timing["sha256"],slot=slot,design=design,
+              parent_duration_s=float(original_t[-1]),mapped_duration_s=float(t[-1]),source_video_clock_explicit=True)
     if arm:
         assert arm in d["unmaterialized_arm_reference_variants"]
         assert digest(arm["path"])==arm["sha256"] and arm["reference_sha256"]==c["reference_sha256"]
@@ -117,16 +140,16 @@ def main():
         meta=json.loads((folder/"manifest.json").read_text())["clips"][case["env_id"]%6]
         world=RegisteredModel(folder,meta)
         stamps,q,obj,keys=world.load()
-        np.testing.assert_array_equal(stamps,t)
-        np.testing.assert_array_equal(obj,O)
-        np.testing.assert_array_equal(q[:,:7],old[:,:7])
+        np.testing.assert_array_equal(stamps,t if label=="candidate" else original_t)
+        np.testing.assert_array_equal(obj,arrays["object_pose_wxyz"] if label=="candidate" else O)
+        np.testing.assert_array_equal(q[:,:7],arrays["root_pose_wxyz"] if label=="candidate" else old[:,:7])
         assert keys==names
         path=states/f"{clip}_{label}.npz"
-        np.savez(path,time=t,qpos=q,object_pose_wxyz=obj,joint_names=np.array(names))
+        np.savez(path,time=stamps,qpos=q,object_pose_wxyz=obj,joint_names=np.array(names))
         cases.append(dict(clip=clip,label=label,motion=int(clip[-2:]),data=path.name,data_sha256=digest(path),
             reference_dir=str(folder.resolve()),reference_manifest_sha256=digest(folder/"manifest.json"),
             kinematic_calibration=meta["kinematic_calibration"],termination=["Geometric comparison before native pickup validation"]))
-        metrics[label]=audit(world,t,q,obj,names,True)
+        metrics[label]=audit(world,stamps,q,obj,names,True)
     (states/"report.json").write_text(json.dumps(dict(complete=True,cases=cases,policy_evaluated=False),indent=2))
     (out/"report.json").write_text(json.dumps(dict(complete=True,accepted=False,training_gate_passed=False,
          method=__doc__,clips=[dict(clip=clip,evidence=evidence,metrics=metrics)]),indent=2))

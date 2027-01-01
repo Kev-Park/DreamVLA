@@ -151,6 +151,15 @@ try:
   assert ((leads>=0)&(leads<=.15)).all()
   if (durations<=0).any():raise ValueError('Nonpositive grasp acquisition duration')
   lengths=torch.tensor([manifest['clips'][i]['last_timestamp_s'] for i in assignment],device=env.device)
+  time_bank=None
+  if settings.get('time_reference_bank'):
+   assert not (arm_bank or finger_bank or body_constraint or schedule) and rounds==1
+   assert all(v['parameters']==[0.]*8 and v['playback_rate']==1. and not any(v[k] for k in
+    ('diagnostic_preload_scale','velocity_lead_s','finger_reference_advance_frames','diagnostic_finger_contact_projection',
+     'diagnostic_body_feedback_gain','diagnostic_collision_projection_margin_m')) for v in profiles)
+   from time_reference_bank import TimeReferenceBank
+   time_bank=TimeReferenceBank(env,settings['time_reference_bank'],groups,lengths)
+   r['unmaterialized_time_reference_bank']=time_bank.spec
   rates=torch.tensor([v['playback_rate'] for v in profiles],device=env.device,dtype=robot.data.joint_pos.dtype)
   assert ((rates>=.25)&(rates<=1.)).all()
   if (rates!=1.).any():
@@ -208,6 +217,9 @@ try:
    state=env.motion_lib.get_motion_state(env.motion_ids,clock)
    later_clock=torch.minimum(clock+dt*rates,lengths)
    later=env.motion_lib.get_motion_state(env.motion_ids,later_clock)
+   if time_bank:
+    time_bank.apply(state,clock)
+    time_bank.apply(later,later_clock)
    if arm_bank:
     state['dof_pos']=arm_bank.apply(state['dof_pos'],clock)
     later['dof_pos']=arm_bank.apply(later['dof_pos'],later_clock)
@@ -303,7 +315,10 @@ try:
   r['native_contact_separation_scope']='Minimum SDK contact separation per robot-body filter, in meters; +1 sentinel denotes no contact. Collision-stage data and post-step geometry are distinct diagnostics.'
   for eid,profile in enumerate(profiles):
    if eid not in recorded:continue
-   c=manifest['clips'][int(assignment[eid])];keep=np.array([v['time']<=c['last_timestamp_s']/profile['playback_rate']+2. for v in frames])
+   c=manifest['clips'][int(assignment[eid])]
+   if time_bank:
+    c=dict(c,last_timestamp_s=time_bank.end[eid])
+   keep=np.array([v['time']<=c['last_timestamp_s']/profile['playback_rate']+2. for v in frames])
    data={key:np.stack([v[key][eid] for v in frames])[keep] for key in frames[0] if key!='time'}
    data['time']=np.array([v['time'] for v in frames])[keep];data['joint_names']=np.array(names)
    if eid in pre_history:
@@ -355,6 +370,7 @@ try:
     model=RegisteredModel(Path(doc['reference_dir']),c);_,Q,O,model_names=model.load()
     support_geometries[c['clip']]=SupportGeometry(model,Q,O,model_names)
    key=(c['clip'],len(data['time']),profile['playback_rate'])
+   if time_bank:key+=(eid,)
    if key not in support_cache:support_cache[key]=(data['reference_object'].copy(),support_geometries[c['clip']].mask(data['reference_object']))
    expected_path,supported=support_cache[key];np.testing.assert_array_equal(expected_path,data['reference_object'])
    row['unsupported_carry_task_metrics'],task_pass=task_metrics(data,c,parts,supported)

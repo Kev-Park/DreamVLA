@@ -42,6 +42,7 @@ def validate(assets):
         assert not probe.get('prescribed_body_constraint_diagnostic'),'Artificial body constraints cannot qualify a training reference'
         assert not probe.get('unmaterialized_finger_reference_variants'),'Bake the finger proposal and revalidate without the diagnostic bank'
         assert not probe.get('unmaterialized_arm_reference_variants'),'Bake the arm proposal and revalidate without the diagnostic bank'
+        assert not probe.get('unmaterialized_time_reference_bank'),'Bake the time map and revalidate without the diagnostic bank'
         assert probe.get('articulation_kinematics_flushed_before_step'),'Revalidate after explicit prescribed-state kinematic synchronization'
         assert probe['object_pose_writes_after_initialization']==0 and not probe['artificial_support'] and not probe['disabled_colliders']
         assert probe['gravity']==[0.,0.,-9.81]
