@@ -24,7 +24,7 @@ class TestGraspClearance(unittest.TestCase):
     def test_shared_path(self):
         obj=np.zeros((6,7))
         obj[:,:3]=np.arange(18).reshape(6,3)*.01
-        obj[:,[4,5,6,3]]=Rotation.from_euler("z",np.arange(6)*.12).as_quat()
+        obj[:,[4,5,6,3]]=Rotation.from_rotvec(np.arange(6)[:,None]*[0.,0.,.12]).as_quat()
         wrists=np.linspace([[-.2,.1,.0],[.2,.1,.0]],[[-.34,.35,.2],[.34,.35,.2]],6)
         rot=np.broadcast_to(np.eye(3),(6,2,3,3))
         p,r=held(wrists,rot,obj,0,1.)
