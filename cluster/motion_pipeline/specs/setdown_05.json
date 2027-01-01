@@ -1,0 +1,22 @@
+{
+  "anchor_s": -0.45,
+  "hold_s": 0.34,
+  "return_s": 1.5,
+  "outward_interval_s": [
+    -0.02,
+    0.53,
+    1.5,
+    2.82
+  ],
+  "clearance_interval_s": [
+    0.47,
+    1.15,
+    2.5,
+    3.3
+  ],
+  "lift_m": 0.068,
+  "observations": [
+    "The loaded left distal digit can remain hooked after the digit drive has opened. Let the wrists part before returning over the object.",
+    "The demonstrated release withdraws sooner than the prior reconstruction. Begin raising the hands after disengagement."
+  ]
+}

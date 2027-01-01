@@ -68,9 +68,13 @@ class Transfer:
                                departure["leave_s"],departure["finish_s"])
         self.diffs = intervals(len(self.t), len(self.cols))
 
-    def path(self, width_s, height_m, lag_s, hold, reg=1., corridor=None):
+    def path(self, width_s, height_m, lag_s, hold, reg=1., corridor=None, targets=None):
         m, d = self.model.m,self.model.d
-        p,rot = supported_targets(self.t,self.s,self.pos,self.R,width_s,height_m,lag_s,hold)
+        if targets is None:
+            p,rot = supported_targets(self.t,self.s,self.pos,self.R,width_s,height_m,lag_s,hold)
+        else:
+            p,rot = (np.array(x, copy=True) for x in targets)
+            assert p.shape == self.pos.shape and rot.shape == self.R.shape
         if corridor is not None:
             offset = corridor(self.t-self.s,self.pos,self.R)
             assert offset.shape == self.pos.shape

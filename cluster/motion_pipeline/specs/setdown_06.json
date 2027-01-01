@@ -1,0 +1,22 @@
+{
+  "anchor_s": -0.45,
+  "hold_s": 0.105,
+  "return_s": 0.53,
+  "outward_interval_s": [
+    0.025,
+    0.33,
+    0.62,
+    1.07
+  ],
+  "clearance_interval_s": [
+    0.36,
+    0.93,
+    1.31,
+    1.79
+  ],
+  "lift_m": 0.074,
+  "observations": [
+    "The loaded wrists must not rotate apart during descent. The table supports the object before the hands return.",
+    "The exiting thumb catches the upper edge. Preserve the demonstrated overhead return, with extra elevation over the rim."
+  ]
+}
