@@ -623,3 +623,34 @@ check the approach again even when all early command frames match exactly.
 Evaluate a matched parent, unmodified control and each new cue with
 unchanged motor targets, goal clock and physics. Keep failed paths in the
 trial record. A small wrist interpolation error alone is insufficient.
+
+## Reaching after a measured start displacement
+
+If the initial robot-to-scene transform is available, test whether it helps
+to register the grasp again before issuing the command. Measure sensitivity
+of the fixed command first. Use different starts for the comparison. In
+`registered_reach` the planner receives a known displacement at reset. This
+tests the geometric correction under exact registration. Sensor noise and
+errors in object pose estimation are outside this test.
+
+Translate the center of each active wrist opposite to the planar start
+shift in world coordinates. Blend in the translation before closure and
+retain it through the loaded motion. Compare a regularized, bounded
+Jacobian solve with SSIK at the same wrist targets. For SSIK, sample the
+redundant coordinate near the linear solution and verify each solution by
+forward kinematics. A missing solution contributes no change at that knot.
+Smooth both commands, bound the added joint speeds and accelerations,
+then measure the remaining registration error at frames and half steps.
+Retain the original fingers, stance commands, targets and preview clock.
+Send no displacement estimate to the actor.
+
+```bash
+python -m "$P.registered_reach" "$BUNDLE" "$LOCKED" "$PLACEMENT_JOB" "$REGISTRATION" --seed "$SEED"
+```
+
+Use the four study files in the resulting period directories to compare the
+demonstration, fixed correction, linear registration and SSIK registration.
+Match the slot, start displacement, object and checkpoint across periods.
+Report aligned and shifted starts separately. Recheck the whole episode,
+including the approach before the nominal change, because of preview.
+Keep alternative starts separate from the command-only export.
