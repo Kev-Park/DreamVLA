@@ -53,16 +53,17 @@ def verify(ik, angles, shift, yaw):
 
 def turn(ik, legs, origin, shift, yaw):
     """Rotate about the world vertical through the commanded pelvis."""
-    fixed = (yaw==0.) & ~shift.any(1)
-    assert fixed[:4].all() and not legs[:4].any()
+    assert not yaw[:4].any() and not shift[:4].any() and not legs[:4].any()
     pivot = np.repeat(ik.root[:,:3],2,axis=0)
     base = legs[:,ik.order].reshape(-1,6)
-    # Back off the new motion, preserving the incoming shift and native limits.
-    for scale in .79**np.arange(13):
-        tr = origin+scale*shift
-        if norm(tr).max()>.16:
-            continue
-        rr = -scale*yaw[:,None]*ik.model.R[2]
+    # A loaded crouch may already sit on one joint limit. Back off the
+    # increment smoothly near those frames only. Do not clip individual
+    # joint angles or relax either of the independent ankle tests.
+    scale = np.ones(len(yaw))
+    for attempt in range(16):
+        tr = origin+scale[:,None]*shift
+        fixed = (scale==0.) | ((yaw==0.) & ~shift.any(1))
+        rr = -(scale*yaw)[:,None]*ik.model.R[2]
         rv = np.repeat(rr,2,axis=0)
         Q = Rotation.from_rotvec(rv).as_matrix()
         target = pivot+mv(Q,ik.P-pivot-np.repeat(tr@ik.model.R,2,axis=0))
@@ -80,13 +81,21 @@ def turn(ik, legs, origin, shift, yaw):
             x -= adj/np.maximum(1.,np.max(abs(adj),axis=1,keepdims=True)/.24)
         angles = x.reshape(-1,12)[:,np.argsort(ik.order)]
         angles[fixed] = legs[fixed]
-        if np.any(angles<ik.low-.00001) or np.any(angles>ik.high+.00001):
-            continue
         pos, delta, _ = ik.fk(angles[:,ik.order].reshape(-1,6))
-        if norm(pos-target).max()>.00095 or norm(delta-rv).max()>.0039:
+        fail = (np.any((angles<ik.low-.00001)|(angles>ik.high+.00001),axis=1)
+                |(norm(tr)>.16) | (norm(pos-target).reshape(-1,2).max(1)>.00095)
+                |(norm(delta-rv).reshape(-1,2).max(1)>.0039))
+        if fail.any():
+            if (fail&fixed).any():
+                raise ValueError(("Incoming posture failed verification",np.flatnonzero(fail&fixed)))
+            dist = abs(np.arange(len(yaw))[:,None]-np.flatnonzero(fail)).min(axis=1)
+            drop = .6 if attempt<6 else 0.
+            scale *= drop+(1.-drop)*fade((dist-3)/17.)
             continue
+        if np.max(abs(scale*yaw))<.001:
+            raise ValueError("No measurable turn survived the joint and ankle checks")
         audit = verify(ik,angles,tr,yaw*scale)
-        audit.update(scale=float(scale),predecessor_leg_sha256=leg_hash(legs))
+        audit.update(scale=scale.tolist(),predecessor_leg_sha256=leg_hash(legs))
         return angles,audit
     raise ValueError("No turned posture met the original ankle and leg constraints")
 
@@ -169,11 +178,11 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
         angles,proof = turn(ik,legs,origin,offset,yaw)
         body = b["arms"].astype(float)
         body[:,ik.cols] = angles
-        body[:,waist] = np.where(yaw!=0.,np.clip(body[:,waist]-proof["scale"]*counter*yaw,
+        body[:,waist] = np.where(yaw!=0.,np.clip(body[:,waist]-np.array(proof["scale"])*counter*yaw,
                                                    low,high),body[:,waist])
         save("turn%02d"%i,b,body,proof,dict(start_s=float(begin),retract_m=retract,
                                            requested_rad=sign*rad,waist_fraction=counter))
-    print(clip,"scales",[round(r["scale"],2) for k,r in meta["support_ik"].items()
+    print(clip,"turn_rad",[round(r["max_yaw_rad"],2) for k,r in meta["support_ik"].items()
                          if k.startswith("turn")],flush=True)
     return result,names,meta
 
