@@ -198,7 +198,7 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
     hi = np.minimum(cap,hard[:29,1]-q[:,7:36])
     lower,upper = [np.array(limits[k]) for k in ("lower","upper")]
     base, hand = b["arms"].astype(float),b["hands"].astype(float)
-    stage = "path" if reason in ("elbow","idle") else "route" if len(sides)==1 else "patch"
+    stage = "path" if reason in ("elbow","idle","borrow_reach","borrow_idle") else "route" if len(sides)==1 else "patch"
     header = dict(clip=clip,stage=stage,source=b["root"],source_variant=variant,reason=reason,
                   active_hands=sides,timing=timing,settle_time_s={},support_ik={},parameters={})
     result = {}
@@ -231,6 +231,46 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
         params.update(arm_max=float(abs(a-base).max()),motor_max=float(abs(h-hand).max()))
         save("sec%02d"%i,variant,a,h,params)
 
+    if reason.startswith("borrow_"):
+        # Keep the reliable grasp and the body clock from one source.
+        # Import only the tested segment from a second free execution.
+        other,option = focus.split("/")
+        donor, = [v for v in blocks if v["root"]==other and v["variant"]==option]
+        aux,meta = source(donor)
+        assert all(aux[k]==doc[k] for k in ("seed","physics_dt","checkpoints","observation_noise",
+                                           "manifest_sha256","assets_sha256","sonic_sha256"))
+        assert not any(meta.get("initial_xy_m",{}).get(option,[]))
+        assert timing==meta["timing"]
+        assert np.array_equal(base[:,legs],donor["arms"][:,legs])
+        diff = donor["arms"]-base
+        active = np.array([any(n.startswith(s+"_") for s in sides)
+                           and any(k in n for k in ("wrist","shoulder","elbow")) for n in names[:29]])
+        idle = np.array([any(k in n for k in ("wrist","shoulder","elbow")) for n in names[:29]]) & ~active
+        header.update(other_job=other,other_variant=option,source_cases=[r["data_sha256"] for r,e in b["cases"]],
+                      other_cases=[r["data_sha256"] for r,e in donor["cases"]])
+        if reason in ("borrow_reach","borrow_idle"):
+            assert len(sides)==1
+            cols = idle if reason=="borrow_idle" else active
+            target = np.where(cols,diff,0.)
+            assert np.max(abs(target[t<close]))>.001
+            # Keep the original successful carry. Fade out before closure.
+            # Lookahead can still change balance, so verify all four repeats.
+            gains = (.77,.91,1.,1.07,1.16,1.28) if reason=="borrow_idle" else (.74,1.,1.18,1.42,1.65,1.91)
+            for i,gain in enumerate(gains):
+                taper = fade((close-t)/.43)
+                store(i,gain*target*taper[:,None],0.,dict(gain=gain,role=reason))
+        else:
+            assert reason=="borrow_carry" and not prior["settle_time_s"].get(variant)
+            assert not meta["settle_time_s"].get(option)
+            target = np.where(active,diff,0.)
+            assert np.max(abs(target[t>=lift]))>.001
+            for i,(delay,gain) in enumerate(((.01,.29),(.01,.62),(.01,1.),(.53,.5),(.53,.98),(.27,1.28))):
+                mask = fade((t-lift-delay)/.48)
+                if end<t[-1]-.5:
+                    mask *= fade((end+.55-t)/.6)
+                store(i,gain*target*mask[:,None],0.,dict(gain=gain,delay_s=delay,role=reason))
+        assert len(result)==8
+        return result,names,header
     if reason=="elbow":
         # A broad high arc passed clearance but the arm abducted more than
         # the source in the synchronized approach. Reduce only that excursion.
@@ -273,9 +313,12 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
 def main(assets,records,output,history,pick,seed):
     picks = {c:rest for c,*rest in pick}
     assert len(picks)==len(pick)==6
+    transfer = {v[2].startswith("borrow_") for v in picks.values()}
+    assert len(transfer)==1
     def recipe(*args):
         return propose(picks,*args)
-    run_proposals(assets,records,history,output,seed,recipe,__doc__,early_ramp=True)
+    run_proposals(assets,records,history,output,seed,recipe,__doc__,
+                  pairs=2 if True in transfer else 1,early_ramp=True)
 
 
 if __name__=="__main__":
@@ -284,6 +327,6 @@ if __name__=="__main__":
         parser.add_argument(k,type=Path)
     parser.add_argument("--history",nargs=2,type=Path,action="append",required=True)
     parser.add_argument("--pick",nargs=5,action="append",required=True,
-                        metavar=("CLIP","JOB","VARIANT","REASON","TIME"))
+                        metavar=("CLIP","JOB","VARIANT","REASON","TIME_OR_DONOR"))
     parser.add_argument("--seed",type=int,required=True)
     main(**vars(parser.parse_args()))
