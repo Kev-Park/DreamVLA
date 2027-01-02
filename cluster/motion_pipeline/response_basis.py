@@ -198,7 +198,7 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
     hi = np.minimum(cap,hard[:29,1]-q[:,7:36])
     lower,upper = [np.array(limits[k]) for k in ("lower","upper")]
     base, hand = b["arms"].astype(float),b["hands"].astype(float)
-    stage = "path" if reason in ("elbow","idle","borrow_reach","borrow_idle") else "route" if len(sides)==1 else "patch"
+    stage = "path" if reason in ("elbow","idle","borrow_reach","borrow_idle","sweep_elbow","sweep_free") else "route" if len(sides)==1 else "patch"
     header = dict(clip=clip,stage=stage,source=b["root"],source_variant=variant,reason=reason,
                   active_hands=sides,timing=timing,settle_time_s={},support_ik={},parameters={})
     result = {}
@@ -231,6 +231,16 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
         params.update(arm_max=float(abs(a-base).max()),motor_max=float(abs(h-hand).max()))
         save("sec%02d"%i,variant,a,h,params)
 
+    if reason.startswith("sweep_"):
+        from .swept_correction import changes
+        if reason=="sweep_load":
+            assert not prior.get("settle_time_s",{}).get(variant)
+        info, trials = changes(reason,refs,c,m,names,b,t,close,lift,end)
+        header["sweep"] = info
+        for i,(params,d) in enumerate(trials):
+            store(i,d,0.,params)
+        assert len(result)==8
+        return result,names,header
     if reason.startswith("borrow_"):
         # Keep the reliable grasp and the body clock from one source.
         # Import only the tested segment from a second free execution.
@@ -313,7 +323,7 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
 def main(assets,records,output,history,pick,seed):
     picks = {c:rest for c,*rest in pick}
     assert len(picks)==len(pick)==6
-    transfer = {v[2].startswith("borrow_") for v in picks.values()}
+    transfer = {v[2].startswith(("borrow_","sweep_")) for v in picks.values()}
     assert len(transfer)==1
     def recipe(*args):
         return propose(picks,*args)
