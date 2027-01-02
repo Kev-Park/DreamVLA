@@ -67,14 +67,19 @@ def solve(t, clock, lead, lo, hi, Q, g, walls, margin, strength):
     baseline = loss(zeros)[0]
     opt = minimize(loss, zeros, jac=True, method="L-BFGS-B",
                    bounds=np.stack([lo.ravel(),hi.ravel()],axis=1),
-                   options={"ftol":1.e-9, "gtol":3.e-6, "maxiter":100})
+                   options={"ftol":1.e-9, "gtol":3.e-6, "maxiter":800, "maxcor":16})
     assert np.isfinite(opt.x).all() and opt.fun <= baseline+1.e-7
     assert opt.status in (0,1), opt.message
     data = opt.x.reshape(n,d)
     assert (lo-1.e-6 <= data).all() and (data <= hi+1.e-6).all()
     # Count only genuinely requested changes that encountered the bound.
     active = (abs(data) > 1.e-5) & (np.minimum(hi-data, data-lo) < 1.e-6)
+    grad = opt.jac.reshape(n,d)
+    # At a hard limit a nonzero gradient can point out of the feasible
+    # interval. Report the feasible projected step as an optimality check.
+    projected = np.clip(data-grad, lo, hi)-data
     return data, dict(iterations=int(opt.nit), converged=bool(opt.success),
+        projected_gradient=float(np.max(abs(projected))), termination=str(opt.message),
         decrease=float(baseline-opt.fun), max_step_rad=float(abs(data).max()),
         at_limit=int(active.sum()), max_change_per_frame=float(abs(np.diff(data,axis=0)).max()))
 
