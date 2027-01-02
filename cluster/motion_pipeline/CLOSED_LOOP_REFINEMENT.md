@@ -302,7 +302,67 @@ accepted by the generator.
 ```bash
 # Use the audited bounded calibration job and its own qualification receipt.
 python -m "$P.loaded_support" "$BUNDLE" "$CONTACTS" "$PROPOSALS" --history "$TEST" "$TEST_EVENTS/events.json" --screen "$TEST_AUDIT/screen.json" --selection "$FROZEN/selection.json" --seed "$SEED"
+# After replay and scoring, inspect actual support and root motion.
+python -m "$P.stance_transfer" "$STANCE" "$NEW_JOB" --workers "$WORKERS"
 ```
+
+The support report compares the original ankle and pelvis tracks to the
+physics samples, separately before lift, during loading and during the rise.
+It checks ankle kinematics against the simulator link records and follows
+the instantaneous low point on a sole sphere over each 5 ms interval.
+Near-floor displacement is measured only while that sphere stays within
+5 mm of the floor. Inspect the height and displacement together. An ankle
+can move while stepping. Without measured ground reaction forces this
+does not determine how much the loaded sole slipped.
+
+### Confirm and retain a correction for a particular recording
+
+Choose the clip and calibrated label explicitly before the next free runs.
+`confirm_commands freeze` checks each selection receipt, including the
+actual command digest. A clip must have passed on every calibration repeat
+and cleared the approach screen. The tool never takes an ineligible
+alternative because it was ranked first on a difficult scene.
+It constructs four conditions, randomized over physical slots.
+
+* Control uses the original commands.
+* Body uses only the pose corrections and their optional final hold.
+* Digits uses only the compensated motor correction.
+* Paired uses the exact two components together.
+
+For excluded clips every condition is deliberately identical to control.
+Report them as unchanged. They contribute no evidence on the effect of a
+correction. Report both the selected subset and the complete denominator.
+Save the score, contact events, trace proof, full-rate replay, calibrated
+camera screen and approach sweep for every selected slot. Compare paired
+and original films at the same physical slot. Inspect a failure as well as a
+pass whenever possible. Record limits of the evidence in the review note.
+
+The local adoption rule for the combined command requires more full and
+strict pickups than **each** component alone and control. At least half the
+paired repeats must pass the strict check. This requires a sustained lift,
+the full existing pickup test, zero measured unwanted depth from either
+audit and zero measured joint-limit excess in the continuity record.
+All paired approaches must have more than 2 mm of active hand clearance
+from the room. Retaining a command additionally requires a linked visual
+review. This selection rule leaves the trial score unchanged. It is a
+repeatability criterion for further experiments, not a deployment test.
+Do not infer that every attempt or a new scene will be collision free.
+
+```bash
+# Each --pick names a clip, a qualify_commands output folder and a label.
+python -m "$P.confirm_commands" freeze "$FINAL" --seed "$SEED" --pick "$CLIP" "$FROZEN" first
+# Evaluate the four balanced periods and run the audits before retention.
+# The proof prefix is followed by _JOB/trace.json for each job.
+python -m "$P.confirm_commands" adopt "$FINAL" "$ALL/all_slots.json" "$EVENTS/events.json" "$CAMERA/screen.json" "$SWEEP/sweep.json" "$PROOF_PREFIX" "$OUTPUT" --review "$CLIP" "$VIDEO" "$NOTE"
+```
+
+Put the jobs and audit directories under the same study directory. Use
+the paired video plan with a shared physical slot. Repeat `--review` for
+each retained clip. The resulting `study.json` is opt-in. It replays one
+unchanged control and one selected command per clip, with two originals
+for every excluded clip. Keep the hashed inputs with the archive. The
+command files are not demonstrations or learned weights. They encode no
+change to the training recipe or the default tracker.
 
 ## Interpretation of the six-motion scores
 
