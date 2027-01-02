@@ -31,6 +31,10 @@ def validate(root,output):
             motor=z["finger_joint_positions"]
         with np.load(src) as f:
             cmds=dict(f)
+        first=4 if bank.get("ramp_approach") else 31
+        assert cmds["delta"].shape[1:]==(len(t),29)
+        assert not cmds["delta"][:, :first, :].any()
+        assert not cmds["motor"][:, :31, :].any()
         for row in doc["cases"]:
             if row["clip"]!=name:
                 continue

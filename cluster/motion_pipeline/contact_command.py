@@ -79,7 +79,8 @@ def command_encoder(env, bank, groups, refs, report):
             assert not delta[:,:,keep].any()
             # Pre-grasp body contacts may occur before one second. Preserve
             # the physical reset and smoothly ramp the full lookahead window.
-            assert not delta[:,:,:(4 if approach else 31)].any()
+            reset_frames=4 if approach else 31
+            assert not delta[:, :reset_frames, :].any(), (spec["clip"], "nonzero reset window")
             assert len(spec["variants"])==count and "control" in spec["variants"]
             if "motor" in z:
                 from vla_sonic.digit_control import FINGER_NAMES
