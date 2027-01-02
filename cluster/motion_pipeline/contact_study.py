@@ -90,7 +90,7 @@ class ContactStudy:
                 variants=command_encoder(env, self.spec["command_bank"], groups, refs, report)
             report["checkpoints"][str(ck)]={"path":str(checkpoint),"sha256":digest(checkpoint)}
             active=np.ones(n,dtype=bool)
-            data, motor, ends, link_positions = [], [], {}, []
+            data, motor, ends, link_positions, finger_inputs = [], [], {}, [], []
             report["native_link_names"] = list(robot.body_names)
             origins=raw.scene.env_origins
             def capture():
@@ -128,6 +128,9 @@ class ContactStudy:
             with torch.inference_mode():
                 raw._contact_sample=capture
                 for step in range(int(np.ceil(float(raw.motion_lib._motion_lengths.max())/raw.step_dt))+5):
+                    if report.get("motor_reference_variant"):
+                        t = raw.episode_length_buf*raw.step_dt+raw.start_motion_times
+                        finger_inputs.append(raw.motion_lib.get_motion_state(raw.motion_ids,t)["finger_pos"].clone())
                     actions=policy(obs)
                     if not torch.isfinite(actions).all():
                         raise ValueError("Nonfinite action")
@@ -143,6 +146,7 @@ class ContactStudy:
                 raw._contact_sample=None
             assert len(ends)==n and len(data)==len(motor)*raw.cfg.decimation
             actions=torch.stack(motor).cpu().numpy()
+            sent=torch.stack(finger_inputs).cpu().numpy() if finger_inputs else None
             link_xyz=torch.stack(link_positions).cpu().numpy()
             block=torch.stack(data).cpu().numpy()
             fields={"qpos":50,"object_pose_wxyz":7,"object_hand_force":42,"object_environment_contact_force":3,
@@ -161,6 +165,8 @@ class ContactStudy:
                     span=buf[:,col:col+width]
                     arr[key]=span.reshape(length,14,3) if width==42 and key!="native_contact_min_separation" else span
                     col+=width
+                if sent is not None:
+                    arr["finger_motor_input"]=sent[:length//raw.cfg.decimation,i]
                 np.savez(file,time=(np.arange(length)+1)*dt,actions=actions[:length//raw.cfg.decimation,i],
                          joint_names=np.array(names),native_link_position=link_xyz[:(length+9)//10,i],
                          native_link_index=np.arange(0,length,10),**arr)

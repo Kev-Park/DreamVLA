@@ -14,6 +14,33 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def motor_reference(lib, motor_delta, source, report):
+    """Per-slot diagnostic trajectory. Identical motor channel in observation and actuator."""
+    height, length, dim = motor_delta.shape
+    assert dim==14 and height==source.num_envs and not motor_delta[:,:31].any()
+    tensor = torch.tensor(motor_delta,device=source.device)
+    ids = source.motion_ids.clone()
+    rows = torch.arange(height,device=source.device)
+    table = lib.finger_pos[ids]+tensor
+    assert table.shape==tensor.shape and torch.isfinite(table).all()
+    default = lib.get_motion_state
+    selected = (tensor.abs().amax(dim=(1,2))>0)[:,None]
+    report["motor_reference_variant"] = "Open-loop PD reference and its usual observation. Physical pose target, action law, joint limits, reset and rewards are unchanged."
+    def state(motion_ids,motion_times):
+        out = default(motion_ids,motion_times)
+        # Full environment calls provide the active observation and drive.
+        # The only subset calls are zero-time resets where all commands agree.
+        # Encoder lookahead uses the original body channels exclusively.
+        if motion_ids.shape==ids.shape:
+            i,j,t = lib._calc_frame_blend(motion_times,lib._motion_lengths[motion_ids],
+                            lib._motion_num_frames[motion_ids],lib._motion_dt[motion_ids])
+            active = selected & (motion_ids==ids)[:,None]
+            changed = torch.lerp(table[rows,i],table[rows,j],t[:,None])
+            out["finger_pos"]=torch.where(active,changed,out["finger_pos"])
+        return out
+    lib.get_motion_state=state
+
+
 def command_encoder(env, bank, groups, refs, report):
     path = Path(bank["path"])
     assert sha(path)==bank["sha256"]
@@ -25,6 +52,7 @@ def command_encoder(env, bank, groups, refs, report):
     n = source.num_envs
     count = len(groups[0])
     rows = np.zeros((n,int(lib._motion_num_frames.max().item()),29),np.float32)
+    drives = np.zeros((n,rows.shape[1],14),np.float32)
     labels = ["control"]*n
     covered = set()
     for spec in doc["clips"]:
@@ -42,6 +70,16 @@ def command_encoder(env, bank, groups, refs, report):
             keep=[i for i,name in enumerate(lib.joint_names) if not any(t in name for t in ("shoulder","elbow","wrist"))]
             assert not delta[:,:,keep].any() and not delta[:,:31].any()
             assert len(spec["variants"])==count and "control" in spec["variants"]
+            if "motor" in z:
+                from vla_sonic.digit_control import FINGER_NAMES
+                np.testing.assert_array_equal(z["finger_names"],FINGER_NAMES)
+                motor=z["motor"]
+                assert motor.shape==(count,length,14) and np.isfinite(motor).all()
+                assert not motor[:,:31].any() and abs(motor).max()<=.401
+                for k,idx in enumerate(groups[mid]):
+                    if spec["variants"][k]=="control": assert not motor[k].any()
+                    drives[idx,:length]=motor[k]
+                    drives[idx,length:]=motor[k,-1]
             for k,idx in enumerate(groups[mid]):
                 labels[idx]=spec["variants"][k]
                 if labels[idx]=="control":
@@ -50,6 +88,9 @@ def command_encoder(env, bank, groups, refs, report):
                 rows[idx,length:]=delta[k,-1]
     report["command_bank_sha256"]=bank["sha256"]
     report["command_scope"]="Arm commands only. Frozen encoder and decoder, unchanged physical reference and observations apart from the re-encoded base token."
+    if drives.any():
+        motor_reference(lib,drives,source,report)
+        report["command_scope"]="Diagnostic arm and finger motor references. Same target, observations schema, residual actions, policy, plant and scoring."
     delta = torch.tensor(rows,device=source.device)
     irow = torch.arange(n,device=source.device)[:,None]
     active = (delta.abs().amax(dim=(1,2))>0).view(n,1)
