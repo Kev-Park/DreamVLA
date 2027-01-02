@@ -12,7 +12,7 @@ import json
 import numpy as np
 
 from .paired_physics_audit import block
-from .reference_diagnostics import digest
+from .reference_diagnostics import digest, RegisteredModel
 from .paired_refinement import load
 
 
@@ -72,11 +72,34 @@ def runblock(args):
            dict(job=root.name,clip=c["clip"],slot=r["slot"],env_id=r["env_id"],
                  variant=r["variant"],sha256=r["data_sha256"]) for r in rows]
     compare=video_space(refs,c)
+    if not labels:
+        # Early archives have all joint states but no direct link log.
+        # Reconstruct the reported landmarks from those samples and mark
+        # the origin of the measurement on every result.
+        robot=RegisteredModel(refs,c)
+        landmarks=[f"{s}_{k}_link" for s in ("left","right")
+                   for k in ("wrist_yaw","elbow","knee")]
+        ids=[robot.m.body(n).id for n in landmarks]
     for v,r in zip(out,rows):
+        v["checkpoint"]=r["checkpoint"]
         p=root/"results"/r["data"]
         assert v["sha256"]==digest(p)
         with np.load(p,allow_pickle=False) as z:
-            v["video"]=compare(z,labels,r["preclose_motion_time_s"])
+            if labels:
+                v["video"]=compare(z,labels,r["preclose_motion_time_s"])
+                v["video"]["position_source"]="simulator_link_states"
+            else:
+                assert "native_link_position" not in z
+                names=z["joint_names"].tolist()
+                poses,o=z["qpos"],z["object_pose_wxyz"]
+                idx=np.arange(0,len(poses),10)
+                xyz=[]
+                for j in idx:
+                    robot.pose(poses[j],o[j],names,collisions=False)
+                    xyz.append(robot.d.xpos[ids]@robot.R.T+robot.t)
+                samples=dict(time=z["time"],native_link_index=idx,native_link_position=np.stack(xyz))
+                v["video"]=compare(samples,landmarks,r["preclose_motion_time_s"])
+                v["video"]["position_source"]="calibrated_fk_of_logged_joints"
     return out
 
 
@@ -84,21 +107,38 @@ def screen(jobs,output,workers,video_only):
     summary=dict(method=__doc__,jobs={},cases=[],complete=False,dense_geometry=not video_only)
     work=[]
     for root in jobs:
-        results,score,doc,refs,bank,path=load(root)
+        results=root/"results"
+        doc=json.loads((results/"report.json").read_text())
+        if doc["study"].get("command_bank"):
+            results,score,doc,refs,bank,path=load(root)
+        else:
+            score=json.loads((root/"audit/scores.json").read_text())
+            assert score["complete"] and score["report_sha256"]==digest(results/"report.json")
+            assert doc["protocol"]=="six_contact_trials_v1" and "command_bank_sha256" not in doc
+            refs=Path(doc["reference_dir"])
+            assert doc["manifest_sha256"]==digest(refs/"manifest.json")
+            assert all(r["variant"]=="control" for r in score["rows"])
+            bank=path=None
         assert (doc["complete"] and not doc["body_prescribed"] and not doc["artificial_support"]
             and doc["object_pose_writes_after_initialization"]==0 and not doc["disabled_colliders"])
         assert doc["physics_dt"]==.005 and doc["gravity"]==[0.,0.,-9.81]
         assert root.name not in summary["jobs"]
         summary["jobs"][root.name]=dict(report=digest(results/"report.json"),
-                    audit=digest(root/"audit/scores.json"),bank=digest(path))
+                    audit=digest(root/"audit/scores.json"),bank=digest(path) if path else None)
+        assert len(doc["cases"])==len(score["rows"])
+        assert sorted(x["data_sha256"] for x in doc["cases"])==sorted(x["data_sha256"] for x in score["rows"])
         for c in json.loads((refs/"manifest.json").read_text())["clips"]:
             clip=c["clip"]
             rows=[r for r in score["rows"] if r["clip"]==clip]
-            expected,=[v["variants"] for v in bank["clips"] if v["clip"]==clip]
-            assert len(rows)==len(expected)
+            expected=["control"]*doc["copies_per_clip"]
+            if bank is not None:
+                expected,=[v["variants"] for v in bank["clips"] if v["clip"]==clip]
+            assert len(rows)==len(expected)*len(doc["checkpoints"])
+            assert {(r["checkpoint"],r["slot"]) for r in rows}=={
+                (k,i) for k in doc["checkpoints"] for i in range(len(expected))}
             for r in rows:
-                assert r["variant"]==expected[r["slot"]]
-            work.append(((root,refs,c,rows),doc["native_link_names"],not video_only))
+                assert r["variant"]==expected[r["slot"]] and r["reference_sha256"]==c["reference_sha256"]
+            work.append(((root,refs,c,rows),doc.get("native_link_names"),not video_only))
     output.mkdir(exist_ok=False,parents=True)
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for piece in pool.map(runblock,work):

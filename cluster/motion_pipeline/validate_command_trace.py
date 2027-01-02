@@ -51,6 +51,28 @@ def validate(root,output):
                 assert not cmds["delta"][i].any() and not cmds["motor"][i].any()
             rec=dict(clip=name,slot=i,variant=v,episode_sha256=row["data_sha256"],steps=len(raw),
                      max_finger_input_error_rad=delta)
+            if "command_clock" in doc:
+                trace=z["command_clock_after_step"][:-1]
+                # After-step logs include one auto-reset at termination.
+                actual=np.arange(1,len(raw))*.02
+                np.testing.assert_allclose(trace[:,0],actual,atol=5.e-6)
+                if v in spec.get("settle_time_s",{}):
+                    warped=spec["settle_time_s"][v]
+                    query=np.interp(actual,t,warped)
+                    look=np.interp(actual+.9,t,warped)
+                    np.testing.assert_allclose(trace[:,1],query,atol=1.e-5)
+                    np.testing.assert_allclose(trace[:,2],look,atol=1.e-5)
+                else:
+                    query=actual
+                    np.testing.assert_allclose(trace[:,1],query,atol=5.e-6)
+                cur=np.stack([np.interp(query,t,col) for col in q[:,7:36].T],axis=1)
+                impulse=np.stack([np.interp(query,t,col) for col in cmds["delta"][i].T],axis=1)
+                if bank.get("ramp_approach"):
+                    u=(actual/.28).clip(0.,1.)
+                    impulse*=(u*u*(3.-2.*u))[:,None]
+                err=float(np.max(abs(trace[:,3:]-cur-impulse)))
+                assert err<1.e-4,(name,i,v,err)
+                rec.update(max_base_command_error_rad=err,max_shift_s=float(abs(query-actual).max()))
             if "online" in bank:
                 # Exclude only the auto-reset row in the command clock. The
                 # separate physical score includes the terminal substep.

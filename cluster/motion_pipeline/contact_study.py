@@ -148,6 +148,10 @@ class ContactStudy:
             actions=torch.stack(motor).cpu().numpy()
             sent=torch.stack(finger_inputs).cpu().numpy() if finger_inputs else None
             feedback=None
+            command_trace=None
+            if "command_clock" in report:
+                command_trace=torch.stack(raw._diagnostic_queries).cpu().numpy()
+                assert command_trace.shape==(len(motor),n,32) and np.isfinite(command_trace).all()
             if "servo" in report:
                 feedback=torch.stack(raw._diagnostic_servo.log).cpu().numpy()
                 assert feedback.shape==(len(motor),n,2,19) and np.isfinite(feedback).all()
@@ -173,6 +177,8 @@ class ContactStudy:
                     arr["finger_motor_input"]=sent[:length//raw.cfg.decimation,i]
                 if feedback is not None:
                     arr["servo_after_step"]=feedback[:length//raw.cfg.decimation,i]
+                if command_trace is not None:
+                    arr["command_clock_after_step"]=command_trace[:length//raw.cfg.decimation,i]
                 np.savez(file,time=(np.arange(length)+1)*dt,actions=actions[:length//raw.cfg.decimation,i],
                          joint_names=np.array(names),native_link_position=link_xyz[:(length+9)//10,i],
                          native_link_index=np.arange(0,length,10),**arr)

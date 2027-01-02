@@ -62,6 +62,8 @@ def command_encoder(env, bank, groups, refs, report):
     count = len(groups[0])
     rows = np.zeros((n,int(lib._motion_num_frames.max().item()),29),np.float32)
     drives = np.zeros((n,rows.shape[1],14),np.float32)
+    clocks=np.zeros(rows.shape[:2],np.float32)
+    warp=np.zeros(n,bool)
     labels = ["control"]*n
     covered = set()
     for spec in doc["clips"]:
@@ -111,6 +113,21 @@ def command_encoder(env, bank, groups, refs, report):
                 labels[idx]=spec["variants"][k]
                 if labels[idx]=="control":
                     assert not delta[k].any()
+                if labels[idx] in spec.get("settle_time_s",{}):
+                    assert support and labels[idx] not in ("control","incumbent")
+                    # This command replays intact leg postures only. It
+                    # cannot compound a retime with a fitted squat.
+                    assert not delta[k,:,legs].any()
+                    query=np.asarray(spec["settle_time_s"][labels[idx]],dtype=float)
+                    assert query.shape==(length,) and np.isfinite(query).all()
+                    original_times=np.arange(length)/30.
+                    first=spec["timing"]["first_lift_frame"]
+                    np.testing.assert_allclose(query[:first+1],original_times[:first+1],atol=1e-6)
+                    assert query[-1]<=original_times[-1]+1.e-6
+                    assert np.diff(query).min()>=-1e-6 and np.diff(query).max()<=.1
+                    clocks[idx,:length]=query
+                    clocks[idx,length:]=query[-1]
+                    warp[idx]=True
                 rows[idx,:length]=delta[k]
                 rows[idx,length:]=delta[k,-1]
     report["command_bank_sha256"]=bank["sha256"]
@@ -127,6 +144,14 @@ def command_encoder(env, bank, groups, refs, report):
     delta = torch.tensor(rows,device=source.device)
     irow = torch.arange(n,device=source.device)[:,None]
     active = (delta.abs().amax(dim=(1,2))>0).view(n,1)
+    retime=bool(warp.any())
+    if retime:
+        import isaaclab.utils.math as math_utils
+        query_table=torch.as_tensor(clocks,device=source.device)
+        use_query=torch.as_tensor(warp,device=source.device)[:,None]
+        active=active|use_query
+        source._diagnostic_queries=[]
+        report["command_clock"]="Monotone body cue after target lift. Goals, physics time, tracked object, episode duration and scoring stay on the original clock. Current and last preview time plus commanded joint angles after each step."
     servo = None
     if doc.get("online"):
         from contact_servo import Servo
@@ -142,6 +167,12 @@ def command_encoder(env, bank, groups, refs, report):
         now=source.episode_length_buf*source.step_dt+source.start_motion_times
         f=((now[:,None]+env._future_offsets.reshape(1,10))*30).clamp(0,delta.shape[1]-1)
         lo=f.long()
+        if retime:
+            new_time=torch.lerp(query_table[irow,lo],query_table[irow,(lo+1).clamp_max(delta.shape[1]-1)],f-lo)
+            changed=use_query & ((new_time-f/30.).abs()>1.e-6)
+            new_time=torch.where(changed,new_time,f/30.)
+            f=(new_time*30.).clamp(0,delta.shape[1]-1)
+            lo=f.long()
         dif=torch.lerp(delta[irow,lo],delta[irow,(lo+1).clamp_max(delta.shape[1]-1)],(f-lo).unsqueeze(2))
         if approach:
             u=(now/.28).clamp(0.,1.)
@@ -149,6 +180,17 @@ def command_encoder(env, bank, groups, refs, report):
         window=buf.view(n,10,64)
         original_cmd=window[:,:,:58].reshape(n,580)
         pos=original_cmd[:,:290].reshape(n,10,29).clone()
+        anchor=window[:,:,58:]
+        if retime:
+            # Use exactly the wrapper's G1 state sampler and yaw normalization.
+            # Only the lookahead command uses the new clock. Do not change
+            # the episode time buffer, library reference or observation code.
+            state=lib.get_motion_state(source.motion_ids.repeat_interleave(10),new_time.reshape(-1))
+            pos[...,perm]=torch.where(changed[:,:,None],state["dof_pos"].reshape(n,10,29),pos[...,perm])
+            yaw=math_utils.yaw_quat(source.scene["robot"].data.root_quat_w)
+            rel=math_utils.quat_mul(math_utils.quat_conjugate(yaw.repeat_interleave(10,dim=0)),state["root_rot"])
+            alternate=math_utils.matrix_from_quat(rel)[:,:,:2].reshape(n,10,6)
+            anchor=torch.where(changed[:,:,None],alternate,anchor)
         if servo is not None:
             dif=servo.apply(now,pos[...,perm],dif,lo,f-lo)
         pos[...,perm]+=dif
@@ -157,7 +199,11 @@ def command_encoder(env, bank, groups, refs, report):
         vel[:,0]=(pos[:,1]-pos[:,0])/.1
         vel[:,-1]=(pos[:,-1]-pos[:,-2])/.1
         cmd=torch.cat([pos.reshape(n,-1),vel.reshape(n,-1)],dim=1)
-        packed=torch.cat([cmd.view(n,10,58),window[:,:,58:]],dim=2).reshape(n,640)
+        packed=torch.cat([cmd.view(n,10,58),anchor],dim=2).reshape(n,640)
+        if retime:
+            selected=torch.where(active,packed,buf)
+            first=selected.view(n,10,64)[:,0,:29][:,perm]
+            source._diagnostic_queries.append(torch.cat([now[:,None],new_time[:,[0,-1]],first],1))
         return original(torch.where(active,packed,buf))
     env.encoder=encode
     return labels
