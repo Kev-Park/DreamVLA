@@ -202,7 +202,7 @@ def sections(reason, t, close, lift, end, names, active, idle, diff):
         yield i,change,dict(role=reason,shoulder=s,elbow=e,wrist=w)
 
 
-def propose(picks,refs,c,records,manifest,blocks,limits):
+def propose(picks,refs,c,records,manifest,blocks,limits,registration=None):
     m = RegisteredModel(refs,c)
     t,q,obj,names = m.load()
     clip = c["clip"]
@@ -339,7 +339,7 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
             store(i,d,0.,params)
         assert len(result)==8
         return result,names,header
-    if reason in ("reacquire","measure_again") or reason.startswith(("borrow_","section_")):
+    if reason in ("reacquire","measure_again","align","interpolate") or reason.startswith(("borrow_","section_")):
         # Keep the reliable grasp and the body clock from one source.
         # Import only the tested segment from a second free execution.
         other,option = focus.split("/")
@@ -351,6 +351,41 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
         assert option not in meta.get("starting_stance",{})
         assert timing==meta["timing"]
         shared_support = np.array_equal(base[:,legs],donor["arms"][:,legs])
+        if reason in ("align","interpolate"):
+            from .recover_grasp import align,interpolate
+            source_cases=[r["data_sha256"] for r,e in b["cases"]]
+            other_cases=[r["data_sha256"] for r,e in donor["cases"]]
+            header.update(other_job=other,other_variant=option,
+                          source_cases=source_cases,other_cases=other_cases)
+            assert min(len(source_cases),len(other_cases))>=2
+            assert sum(bool(e["full_event"]) for r,e in donor["cases"])>=2
+            if reason=="interpolate":
+                assert shared_support and sum(bool(e["full_event"]) for r,e in b["cases"])>=2
+                clocks=prior["settle_time_s"][variant],meta["settle_time_s"][option]
+                header["stage"]="path"
+                for i,(change,curl,params,clock) in enumerate(interpolate(b,donor,clocks,t,lift,legs)):
+                    store(i,change,curl,params)
+                    header["settle_time_s"]["sec%02d"%i]=clock
+            else:
+                from .support_margin import stance_evidence
+                assert registration is not None and variant not in prior["settle_time_s"]
+                assert option not in meta["settle_time_s"]
+                evidence=stance_evidence(registration,manifest,clip)
+                assert evidence and len({v["job"] for v in evidence["arm_only"]})>=2
+                links=[s+"_hand_"+link+"_link" for s in sides for link in ("thumb_2","index_1","middle_1")]
+                links+=["left_ankle_roll_link","right_ankle_roll_link"]
+                times=t[(t>=close-.10)&(t<=min(lift,close+.21))]
+                both=[(observe(v,report,links,times),v) for v,report in ((b,doc),(donor,aux))]
+                info,trials=align(links,sides,*both,close,t,lift,end,names,legs)
+                evidence.update(info,fixed_world_target=True,origin_height_unchanged=True)
+                header.update(placement_evidence=evidence)
+                for i,(change,curl,params) in enumerate(trials):
+                    store(i,change,curl,params)
+            if registration is not None:
+                header["initial_xy_m"]={k:(v or {}).get("translation_m",[0.,0.])
+                                         for k,v in header["parameters"].items()}
+            assert len(result)==16
+            return result,names,header
         if reason in ("reacquire","measure_again"):
             from .recover_grasp import proposals
             assert not prior["settle_time_s"].get(variant)
@@ -479,13 +514,15 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
     return result,names,header
 
 
-def main(assets,records,output,history,pick,seed):
+def main(assets,records,output,history,pick,seed,registration=None):
     picks = {c:rest for c,*rest in pick}
     assert len(picks)==len(pick)==6
     transfer = {v[2].startswith(("borrow_","sweep_")) for v in picks.values()}
     assert len(transfer)==1
+    if registration:
+        assert {v[2] for v in picks.values()}<= {"interpolate","align"}
     def recipe(*args):
-        return propose(picks,*args)
+        return propose(picks,*args,registration=registration)
     run_proposals(assets,records,history,output,seed,recipe,__doc__,
                   pairs=2 if True in transfer else 1,early_ramp=True)
 
@@ -498,4 +535,5 @@ if __name__=="__main__":
     parser.add_argument("--pick",nargs=5,action="append",required=True,
                         metavar=("CLIP","JOB","VARIANT","REASON","TIME_OR_DONOR"))
     parser.add_argument("--seed",type=int,required=True)
+    parser.add_argument("--registration",type=Path,help="Initial placement job with verified prior arm failures")
     main(**vars(parser.parse_args()))

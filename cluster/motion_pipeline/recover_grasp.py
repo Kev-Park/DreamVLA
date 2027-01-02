@@ -11,6 +11,78 @@ from .carry_refinement import fade, clamp_vec
 from .coupled_patch import box_step, features, fit_cubic
 
 
+def align(links, active, current, loaded, close, t, lift, end, names, legs):
+    """Compare an approach with better support to a measured acquisition.
+
+    Both are in the same registered world. Estimate a common planar
+    displacement of the grasp from matched digit positions. Preserve the
+    first lower-body command and never impose an object attachment. Keep
+    three unshifted comparisons to isolate the arm/curl contribution.
+    """
+    steps = len(active)*3
+    times = t[(t>=close-.10)&(t<=min(lift,close+.21))]
+    assert len(times)>=4 and len(links)==steps+2
+    def markers(values):
+        assert np.isfinite(values).all() and values.shape[1:]==(len(times),steps+2,3)
+        center=values[:,:,:steps].reshape(len(values),len(times),len(active),3,3).mean(3)
+        feet=values[:,:,steps:]
+        return np.median(center,axis=(0,1)),np.median(feet,axis=(0,1))
+    have,feet=markers(current[0])
+    goal,other_feet=markers(loaded[0])
+    separation=goal-have
+    shift=clamp_vec(np.median(separation[:,:2],axis=0),.099)
+    assert np.linalg.norm(shift)>.005
+    metrics=dict(link_names=links,window_s=times.tolist(),hand_difference_mm=(separation*1e3).tolist(),
+                 foot_difference_mm=((other_feet-feet)*1e3).tolist(),planned_m=shift.tolist(),
+                 estimate="median of the differences in loaded and current digit centroids")
+    base,donor=current[1],loaded[1]
+    change=donor["arms"].astype(float)-base["arms"]
+    change[:,legs]=0.
+    arms=[k for k,n in enumerate(names[:29]) if k not in legs and not n.startswith("waist_")]
+    diff=donor["hands"].astype(float)-base["hands"]
+    reach=fade((t-close+1.78)/1.17)
+    if end<t[-1]-.55:
+        reach*=fade((end+.9-t)/.7)
+    load=fade((t-lift+.06)/.66)
+    # Preserve the approach from the support donor. Late changes are
+    # small near a tucked elbow and never modify the ankle certificate.
+    levels=((0.,.3,.3),(0.,.67,.6),(0.,1.,.86),(.48,0.,0.),(.72,0.,0.),
+            (.89,0.,0.),(1.,0.,0.),(.59,.39,.17),(.84,.39,.17),(1.,.39,.17),
+            (.66,.74,.33),(.92,.74,.33),(1.,.09,.83),(1.,.42,.82))
+    trials=[]
+    for amount,early,late in levels:
+        gate=(early+(late-early)*load)*reach
+        body=np.zeros_like(change)
+        body[:,arms]=gate[:,None]*change[:,arms]
+        trial=dict(translation_m=(amount*shift).tolist(),pre=early,post=late)
+        trials.append((body,gate[:,None]*diff,trial))
+    return metrics,trials
+
+
+def interpolate(base, donor, clocks, t, lift, legs):
+    """Test blends of two confirmed grasps, separately before and after lift.
+
+    Early and late mixes can differ because an arm avoiding an obstacle
+    can change the balance at the end of a carry. Use a convex combination
+    for the time map itself. This keeps it monotone and bounds the preview.
+    """
+    a=donor["arms"].astype(float)-base["arms"]
+    h=donor["hands"].astype(float)-base["hands"]
+    assert not a[:,legs].any()
+    pre,post=map(np.asarray,clocks)
+    assert pre.shape==post.shape==t.shape
+    gate=fade((t-lift+.35)/.68)
+    candidates=[]
+    for early,late in ((.0625,.0625),(.125,.125),(.25,.25),(.375,.375),
+                       (.5,.5),(.625,.625),(.75,.75),(.875,.875),(.95,.95),
+                       (0.,.5),(.5,0.),(0.,1.),(1.,0.),(.75,.25)):
+        f=early+(late-early)*gate
+        clock=(1.-late)*pre+late*post
+        assert np.diff(clock).min()>=-1.e-6 and np.diff(clock).max()<=.1
+        candidates.append((a*f[:,None],h*f[:,None],dict(pre=early,post=late),clock.tolist()))
+    return candidates
+
+
 def proposals(m,c,t,q,obj,names,record,base,donor,close,lift,end,lo,hi):
     sides=c["active_hands"]
     def use(name):

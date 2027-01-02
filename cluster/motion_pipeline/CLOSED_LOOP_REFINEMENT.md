@@ -518,6 +518,20 @@ Keep a repeat with the original command and one with the current parent.
   local Jacobian update for the remaining error. Verify measured contact
   separately from marker error. A retained load can pass through the hip
   when the simulator lacks a collider there.
+  Another option is `align` in `response_basis`. Pick a source with less
+  foot displacement and a second command with at least two measured lifts.
+  Supply `--registration JOB` to link the earlier arm-only failure records.
+  Compare the digit centers in the two free executions over the same
+  closure window. Test a fraction of their common horizontal displacement
+  at reset with and without borrowing the loaded arm cues. Preserve the
+  first leg solution. A large difference between the hands or a large
+  vertical error cannot be corrected by translating on the floor.
+  Compare all adjustments to the unshifted commands and retain the
+  ordinary placement and approach checks.
+  For two loaded grasps with matching lower-body commands and compatible
+  preview clocks, `interpolate` instead blends the upper body and finger
+  cues independently before and after lift. Run through the full tracker,
+  because the quality of the output need not lie between the inputs.
 * **Load or hold lost.** Check the measured digit patches, load duration,
   relative slip, final speed and drift separately. `grip_settling` varies
   finger pressure smoothly with the existing motor limits. `timing` in
