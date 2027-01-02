@@ -46,6 +46,8 @@ def command_encoder(env, bank, groups, refs, report):
     assert sha(path)==bank["sha256"]
     doc = json.loads(path.read_text())
     assert doc["manifest_sha256"]==sha(refs/"manifest.json")
+    approach=doc.get("ramp_approach")
+    assert approach in (None,"after_reset_v1")
     assert env.pt_mode and env.encoder_mode=="g1" and env._future_offsets.numel()==10
     source = env.unwrapped
     lib = source.motion_lib
@@ -68,7 +70,10 @@ def command_encoder(env, bank, groups, refs, report):
             assert delta.shape==(count,length,29)
             assert np.isfinite(delta).all() and np.abs(delta).max()<=.4
             keep=[i for i,name in enumerate(lib.joint_names) if not any(t in name for t in ("shoulder","elbow","wrist"))]
-            assert not delta[:,:,keep].any() and not delta[:,:31].any()
+            assert not delta[:,:,keep].any()
+            # Pre-grasp body contacts may occur before one second. Preserve
+            # the physical reset and smoothly ramp the full lookahead window.
+            assert not delta[:,:,:(4 if approach else 31)].any()
             assert len(spec["variants"])==count and "control" in spec["variants"]
             if "motor" in z:
                 from vla_sonic.digit_control import FINGER_NAMES
@@ -87,6 +92,8 @@ def command_encoder(env, bank, groups, refs, report):
                 rows[idx,:length]=delta[k]
                 rows[idx,length:]=delta[k,-1]
     report["command_bank_sha256"]=bank["sha256"]
+    if approach:
+        report["early_command_ramp_s"]=.28
     report["command_scope"]="Arm commands only. Frozen encoder and decoder, unchanged physical reference and observations apart from the re-encoded base token."
     if drives.any():
         motor_reference(lib,drives,source,report)
@@ -110,6 +117,9 @@ def command_encoder(env, bank, groups, refs, report):
         f=((now[:,None]+env._future_offsets.reshape(1,10))*30).clamp(0,delta.shape[1]-1)
         lo=f.long()
         dif=torch.lerp(delta[irow,lo],delta[irow,(lo+1).clamp_max(delta.shape[1]-1)],(f-lo).unsqueeze(2))
+        if approach:
+            u=(now/.28).clamp(0.,1.)
+            dif=dif*(u*u*(3.-2.*u))[:,None,None]
         window=buf.view(n,10,64)
         original_cmd=window[:,:,:58].reshape(n,580)
         pos=original_cmd[:,:290].reshape(n,10,29).clone()
