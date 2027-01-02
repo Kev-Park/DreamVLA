@@ -9,8 +9,10 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import argparse
 import json
+import mujoco as mj
 import numpy as np
 
+from .contact_score import hand_body
 from .paired_physics_audit import block
 from .reference_diagnostics import digest, RegisteredModel
 from .paired_refinement import load
@@ -46,6 +48,7 @@ def video_space(refs,c):
         b=np.minimum(a+1,len(uv)-1)
         human=uv[a]+(uv[b]-uv[a])*(u-a)[:,None,None]
         result=dict(sample_count=int(valid.sum()),source_frames=len(uv))
+        reach=valid & (ti>=s-2.05) & (ti<s-.32)
         for name,key,index in (("wrist","wrist_yaw",20),("elbow","elbow",18),("knee","knee",4)):
             sides=c["active_hands"] if key!="knee" else ["left","right"]
             ids=[labels.index(d+"_"+key+"_link") for d in sides]
@@ -60,9 +63,45 @@ def video_space(refs,c):
             result[name]=dict(raw_px=float(np.mean(dist[valid])),
                 displacement_px=float(np.mean(change[valid])),
                 p95_px=float(np.percentile(dist[valid],95)),
+                approach_samples=int(reach.sum()),
+                approach_px=float(np.mean(dist[reach])) if reach.any() else None,
+                approach_below_px=float(np.mean(delta[reach,:,1])) if reach.any() else None,
                 near_contact_px=float(np.mean(dist[close])) if close.any() else None)
         return result
     return compare
+
+
+def table_probe(model,c):
+    """Measure the active hand's table separation in the free approach.
+
+    This is a signed geometric gap to the actual collider, including its
+    sides. Near a surface need not imply sliding or bearing a load.
+    """
+    scene=json.loads((Path(model.scene).parent/"collision_scene_receipt.json").read_text())
+    names=[v["geom_name"] for v in scene["parametric_room_proxy_coverage"] if v["node"]=="tabletop"]
+    if not names:
+        return lambda z,s: None
+    tabs=[model.m.geom(n).id for n in names]
+    hand=[i for i in range(model.m.ngeom) if model.enabled(i) and
+          hand_body(model.m.body(model.m.geom_bodyid[i]).name,c)]
+    assert hand
+    def gaps(z,s):
+        ts=z["time"]
+        ids=np.flatnonzero((ts>=s-2.05)&(ts<s-.32))[::4]
+        if not len(ids):
+            return None
+        q,o,order=z["qpos"],z["object_pose_wxyz"],z["joint_names"].tolist()
+        dist=[]
+        for i in ids:
+            model.pose(q[i],o[i],order)
+            dist.append(min(mj.mj_geomDistance(model.m,model.d,a,b,.50,None)
+                         for a in hand for b in tabs))
+        d=np.asarray(dist)*1000
+        return dict(first_s=float(ts[ids[0]]),last_s=float(ts[ids[-1]]),samples=len(ids),
+                    min_mm=float(d.min()),p25_mm=float(np.percentile(d,25)),
+                    median_mm=float(np.median(d)),fraction_below_15mm=float((d<15).mean()),
+                    closest_s=float(ts[ids[np.argmin(d)]]),capped_at_mm=500.)
+    return gaps
 
 
 def runblock(args):
@@ -72,11 +111,12 @@ def runblock(args):
            dict(job=root.name,clip=c["clip"],slot=r["slot"],env_id=r["env_id"],
                  variant=r["variant"],sha256=r["data_sha256"]) for r in rows]
     compare=video_space(refs,c)
+    robot=RegisteredModel(refs,c)
+    gap=table_probe(robot,c)
     if not labels:
         # Early archives have all joint states but no direct link log.
         # Reconstruct the reported landmarks from those samples and mark
         # the origin of the measurement on every result.
-        robot=RegisteredModel(refs,c)
         landmarks=[f"{s}_{k}_link" for s in ("left","right")
                    for k in ("wrist_yaw","elbow","knee")]
         ids=[robot.m.body(n).id for n in landmarks]
@@ -85,6 +125,7 @@ def runblock(args):
         p=root/"results"/r["data"]
         assert v["sha256"]==digest(p)
         with np.load(p,allow_pickle=False) as z:
+            v["table_approach"]=gap(z,r["preclose_motion_time_s"])
             if labels:
                 v["video"]=compare(z,labels,r["preclose_motion_time_s"])
                 v["video"]["position_source"]="simulator_link_states"
