@@ -466,6 +466,14 @@ Keep a repeat with the original command and one with the current parent.
   joint commands. Measure slip and unintended steps with `stance_transfer`
   after the new commands run. Do not pass a rotated solution to a routine
   that assumes a translation-only ankle plan.
+* **Unplanned step.** Compare the first observed ankle departure with
+  the robot's projected mass center and measured sole extent. The
+  `support_margin` check includes the mass of the articulated robot,
+  omitting the object before pickup. It uses a smoothed forward velocity
+  and a constant-height pendulum approximation to propose how far to sit
+  back. Validate each ankle solve. An admissible reference pose does
+  not guarantee a stable step in the free simulation. Report the two
+  results separately.
 * **Load or hold lost.** Check the measured digit patches, load duration,
   relative slip, final speed and drift separately. `grip_settling` varies
   finger pressure smoothly with the existing motor limits. `timing` in
@@ -473,6 +481,13 @@ Keep a repeat with the original command and one with the current parent.
   For a transport that reaches the target, vary the final body cue and
   time available to settle independently. Retain the original object
   trajectory, deadline, digit timing and physical scoring windows.
+  If a carry settles reliably but its approach fails, `borrow_steady`
+  transfers the loaded arm command alone to a parent with a clear approach.
+  Compare the result with the same trials holding the digit motor targets
+  constant near the end. Apply this only when a final hold is intended.
+  For a carry ending in placement, `borrow_loaded_arm` retains the current
+  leg plan and tapers the arm transfer out at release. Recheck both the
+  approach and carry since the controller sees future frames.
 
 Each generator reads a bundle, contact records, a fresh output path, a
 seed and one or more `--history JOB EVENTS_FILE` pairs. For
@@ -480,7 +495,8 @@ seed and one or more `--history JOB EVENTS_FILE` pairs. For
 clip. The detail is a donor `JOB/VARIANT` for section transfer, `auto`
 for a sweep or `settle`, `rise` or `grip` for timing. For `support_turn`,
 use `--pick CLIP JOB VARIANT SIDE`, where the side is the blocked hip or
-knee. Use the same number of alternatives per scene in a batch.
+knee. For `support_margin` omit SIDE. Use the same number of alternatives
+per scene in a batch.
 Evaluate and visualize each shortlisted solution with the procedure above.
 Retain the hashes of all source commands and trials. Report a replay of
 the exported command as an integration test, separate from the matched

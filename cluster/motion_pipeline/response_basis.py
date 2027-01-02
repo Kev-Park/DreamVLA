@@ -326,7 +326,7 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
         assert not any(meta.get("initial_xy_m",{}).get(option,[]))
         assert timing==meta["timing"]
         shared_support = np.array_equal(base[:,legs],donor["arms"][:,legs])
-        assert shared_support or reason=="section_load"
+        assert shared_support or reason in ("section_load","borrow_loaded_arm")
         diff = donor["arms"]-base
         active = np.array([any(n.startswith(s+"_") for s in sides)
                            and any(k in n for k in ("wrist","shoulder","elbow")) for n in names[:29]])
@@ -342,7 +342,33 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
                 store(i,d,0.,params)
             assert len(result)==16
             return result,names,header
-        if reason in ("borrow_reach","borrow_idle"):
+        if reason=="borrow_steady":
+            # Transfer a stable carry from a trial that failed earlier
+            # clearance. Preserve the collision-free approach, idle arm,
+            # lower body and body clock. Independently test removing the
+            # small motor drift at the end. Never delay an intended release.
+            from .grip_settling import tail_error
+            assert end>=t[-1]-.04 and t[-1]>lift+1.1
+            assert variant in prior["settle_time_s"] and option in meta["settle_time_s"]
+            header["stage"] = "path"
+            header["observed_tail"] = {}
+            for source_name,seq in (("parent",b),("donor",donor)):
+                corr = [tail_error(load_episode(seq["path"],r)) for r,_ in seq["cases"]
+                        if r["complete_episode"] and r["end_mechanism"] and r["carry_joint"]>.7]
+                assert corr, (clip,source_name,"no retained carry")
+                header["observed_tail"][source_name] = corr
+            target = np.where(active,diff,0.)*fade((t-lift-.03)/.36)[:,None]
+            assert abs(target).max()>.0001
+            finger = np.array([any(n.startswith(s+"_") for s in sides) for n in names[29:]])
+            command = drive+hand
+            stop = max(lift+.27,t[-1]-1.12)
+            anchor = command[np.argmin(abs(t-stop))]
+            freeze = np.where(finger,anchor-command,0.)*fade((t-stop)/.41)[:,None]
+            assert not freeze[t<=lift].any()
+            for i,(gain,steady) in enumerate(((.5,0.),(1.,0.),(1.32,0.),(0.,1.),(.5,1.),(1.,1.))):
+                store(i,gain*target,steady*freeze,dict(arm_fraction=gain,steady=bool(steady),
+                      motor_anchor_s=float(stop),role=reason))
+        elif reason in ("borrow_reach","borrow_idle"):
             assert len(sides)==1
             cols = idle if reason=="borrow_idle" else active
             target = np.where(cols,diff,0.)
@@ -354,8 +380,9 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
                 taper = fade((close-t)/.43)
                 store(i,gain*target*taper[:,None],0.,dict(gain=gain,role=reason))
         else:
-            assert reason=="borrow_carry" and not prior["settle_time_s"].get(variant)
+            assert reason in ("borrow_carry","borrow_loaded_arm") and not prior["settle_time_s"].get(variant)
             assert not meta["settle_time_s"].get(option)
+            header["shared_support"] = shared_support
             target = np.where(active,diff,0.)
             assert np.max(abs(target[t>=lift]))>.001
             for i,(delay,gain) in enumerate(((.01,.29),(.01,.62),(.01,1.),(.53,.5),(.53,.98),(.27,1.28))):
