@@ -89,8 +89,14 @@ def revise(refs,c,records,manifest,blocks,limits):
     with np.load(records/(c["clip"]+".npz")) as z:
         rec=dict(z)
     lower,upper=[np.array(limits[name]) for name in ("lower","upper")]
-    def bound(x):
-        return np.clip(np.clip(x,-.399,.399)+drive,lower,upper)-drive
+    hard=m.m.jnt_range[[m.m.joint(n).id for n in names[29:]]]
+    live=np.array([name.split("_")[0] in sides for name in names[29:]])
+    def bound(x,original):
+        # Open neutral digits can legitimately lie on a hard stop outside
+        # the drive's soft target band. Leave untouched channels identical.
+        changed=live[None,:] & (abs(x-original)>1e-8)
+        target=np.clip(np.clip(x,-.399,.399)+drive,lower,upper)-drive
+        return np.where(changed,target,original)
     ctrl=dict(b,arms=np.zeros_like(b["arms"]),hands=np.zeros_like(b["hands"]))
     safe,=[p for p in blocks if p["variant"]=="shield"]
     # Exclude aborted records and avoid conflating distinct policies or clips.
@@ -114,7 +120,10 @@ def revise(refs,c,records,manifest,blocks,limits):
         assert abs(a).max()<=.400001 and abs(a[:,waist]).max()<=.2 and abs(h).max()<=.401
         assert np.array_equal(a[:,legs],parent["arms"][:,legs])
         assert (q[:,7:36]+a>=joint_range[:,0]-.001).all() and (q[:,7:36]+a<=joint_range[:,1]+.001).all()
-        assert (drive+h>=lower-.001).all() and (drive+h<=upper+.001).all()
+        assert (drive+h>=hard[:,0]-1.e-6).all() and (drive+h<=hard[:,1]+1.e-6).all()
+        changed=abs(h-parent["hands"])>1.e-8
+        assert not changed[:,~live].any()
+        assert not (changed & ((drive+h<lower-1.e-6)|(drive+h>upper+1.e-6))).any()
         report["support_ik"][key]=certificate(c["clip"],parent,legs)
         opts[key]=(a,h)
         report["parameters"][key]=kw
@@ -131,7 +140,7 @@ def revise(refs,c,records,manifest,blocks,limits):
             if drive_hold:
                 held=np.stack([np.interp(clock,t,col) for col in (drive+h).T],axis=1)
                 on=abs(clock-t)>1.e-7
-                h[on]=bound(held-drive)[on]
+                h[on]=bound(held-drive,h)[on]
             report["settle_time_s"][key]=clock.tolist()
             j=int(np.argmin(abs(t-clock[-1])))
             save(key,b,a,h,quiet=quiet,anchor=anchor,mix=mix,duration=duration,
@@ -221,7 +230,7 @@ def revise(refs,c,records,manifest,blocks,limits):
             h=base.copy()
             if fingershift:
                 shifted=np.stack([np.interp(t+fingershift,t,v) for v in (drive+h).T],axis=1)
-                h=bound(h+(shifted-drive-h)*phase[:,None])
+                h=bound(h+(shifted-drive-h)*phase[:,None],base)
                 h[t<=1.]=0.
             save(key,best,a,h,amount=amount,spread=spread,depth=depth,vertical_weight=roll,
                  pushout=pushout,advance=advance,near=near,load_gain=load_gain,squeeze=squeeze,
