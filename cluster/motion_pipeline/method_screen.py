@@ -104,6 +104,69 @@ def table_probe(model,c):
     return gaps
 
 
+def room_probe(model, c):
+    """All static colliders from reset to closure, sampled at control rate.
+
+    Distance is capped at 50 mm. Travel denotes the distance traveled by the
+    origin of the same closest link while within 2 mm. It is a cue to inspect
+    the original movie, not a measurement of frictional slip.
+    """
+    m, d = model.m, model.d
+    active = np.array([g for g in range(m.ngeom) if model.enabled(g)
+                       and hand_body(m.body(m.geom_bodyid[g]).name,c)],dtype=int)
+    room = np.array([g for g in range(m.ngeom) if model.enabled(g) and model.kinds[g]=="room"],dtype=int)
+    assert len(room) and len(active)
+    label = {v.get("geom_name"):v["node"] for v in json.loads(
+        (Path(model.scene).parent/"collision_scene_receipt.json").read_text())["parametric_room_proxy_coverage"]}
+    reach = m.geom_rbound[active]
+    assert (reach>0).all()
+    dynamic = bool(np.any(m.geom_bodyid[room]!=0))
+    limit = .05
+    def gaps(z,s):
+        ts=z["time"]
+        ids=np.flatnonzero(ts<s)[::4]
+        assert len(ids)>0
+        q,o,order=z["qpos"],z["object_pose_wxyz"],z["joint_names"].tolist()
+        gaps=[]
+        who=[]
+        pts=[]
+        for ix,i in enumerate(ids):
+            model.pose(q[i],o[i],order)
+            if not ix or dynamic:
+                R=d.geom_xmat[room].reshape(-1,3,3)
+                center=d.geom_xpos[room]+(R@m.geom_aabb[room,:3,None])[...,0]
+                extent=(np.abs(R)@m.geom_aabb[room,3:,None])[...,0]
+                lo,hi=center-extent,center+extent
+                planes=m.geom_type[room]==mj.mjtGeom.mjGEOM_PLANE
+            xyz=d.geom_xpos[active,None,:]
+            outside=np.maximum(0.,np.maximum(lo-xyz,xyz-hi))
+            near=(outside**2).sum(-1)<=(reach[:,None]+limit+1.e-7)**2
+            pairs=np.nonzero(near|planes)
+            distance,a,b=min(((mj.mj_geomDistance(m,d,int(active[u]),int(room[v]),limit,None),
+                              int(active[u]),int(room[v])) for u,v in zip(*pairs)),
+                             default=(limit,-1,-1))
+            gaps.append(float(distance*1000))
+            who.append((a,b))
+            pts.append(d.xpos[m.geom_bodyid[active]])
+        t=ts[ids]
+        vals=np.array(gaps)
+        j=int(np.argmin(vals))
+        a,b=who[j]
+        travel=0.
+        pos=np.stack(pts)
+        for i in range(1,len(ids)):
+            if max(vals[i-1],vals[i])<2. and m.geom_bodyid[who[i][0]]==m.geom_bodyid[who[i-1][0]]:
+                k=int(np.flatnonzero(active==who[i][0])[0])
+                travel+=float(np.linalg.norm(pos[i,k]-pos[i-1,k]))*1e3
+        return dict(samples=len(ids),first_s=float(t[0]),last_s=float(t[-1]),min_mm=float(vals[j]),
+                    closest_s=float(t[j]) if vals[j]<limit*1000 else None,
+                    near_2mm_s=float(np.sum(vals<2.)*.02),near_15mm_s=float(np.sum(vals<15.)*.02),
+                    link_travel_near_2mm_mm=travel,capped_at_mm=50,
+                    closest_link=m.body(m.geom_bodyid[a]).name if b>=0 and vals[j]<50 else None,
+                    closest_node=label.get(m.geom(b).name,m.geom(b).name) if b>=0 and vals[j]<50 else None)
+    return gaps
+
+
 def runblock(args):
     task,labels,geometry=args
     root,refs,c,rows=task
@@ -113,6 +176,7 @@ def runblock(args):
     compare=video_space(refs,c)
     robot=RegisteredModel(refs,c)
     gap=table_probe(robot,c)
+    entire=room_probe(robot,c)
     if not labels:
         # Early archives have all joint states but no direct link log.
         # Reconstruct the reported landmarks from those samples and mark
@@ -126,6 +190,7 @@ def runblock(args):
         assert v["sha256"]==digest(p)
         with np.load(p,allow_pickle=False) as z:
             v["table_approach"]=gap(z,r["preclose_motion_time_s"])
+            v["room_approach"]=entire(z,r["preclose_motion_time_s"])
             if labels:
                 v["video"]=compare(z,labels,r["preclose_motion_time_s"])
                 v["video"]["position_source"]="simulator_link_states"
