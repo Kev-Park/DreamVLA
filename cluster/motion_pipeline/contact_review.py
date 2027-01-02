@@ -36,6 +36,9 @@ def build(plan, output):
         assert len(spec)==2 and all(r.get("stills") is True for r in spec.values())
         assert len({tuple(sorted(r["variants"])) for r in spec.values()})==1
         doc.update(stills=True,common_end_s={})
+        a,b=[r.get("inspection_motion_s",{}) for r in spec.values()]
+        assert a==b and set(a)<=set(next(iter(spec.values()))["variants"])
+        doc["inspection_motion_s"]=a
     for label, record in spec.items():
         assert label.isidentifier()
         root = Path(record["job"])
@@ -102,6 +105,10 @@ def build(plan, output):
             assert len(pair)==2
             assert pair[0]["reference_manifest_sha256"]==pair[1]["reference_manifest_sha256"]
             assert pair[0]["contact_review_s"]==pair[1]["contact_review_s"]
+            if clip in doc["inspection_motion_s"]:
+                t=np.array(doc["inspection_motion_s"][clip],float)
+                assert t.shape==(3,) and np.isfinite(t).all() and np.min(np.diff(t))>.034
+                assert t[0]>=0. and t[-1]<=doc["common_end_s"][clip]
     doc["complete"]=True
     (output/"report.json").write_text(json.dumps(doc,indent=2,allow_nan=False))
 

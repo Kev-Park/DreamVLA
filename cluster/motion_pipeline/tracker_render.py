@@ -155,6 +155,10 @@ def main():
             route=indices_at([max(0.,contact_start-dt) for dt in (1.82,1.27,.68)])
             carry=indices_at(np.linspace(min(lift_time+.2,clock[-1]),clock[-1],3))
             requested={"":comparison_indices,".approach":route,".contacts":contact_indices,".carry":carry}
+            inspection=report.get("inspection_motion_s",{}).get(clip)
+            if inspection is not None:
+                requested[".inspection"]=indices_at(inspection)
+                assert len(set(requested[".inspection"]))==3
             if release_indices:requested[".release"]=release_indices
             keep_frames=set(k for group in requested.values() for k in group)
             captured={}
