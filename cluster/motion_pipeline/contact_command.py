@@ -48,6 +48,8 @@ def command_encoder(env, bank, groups, refs, report):
     assert doc["manifest_sha256"]==sha(refs/"manifest.json")
     approach=doc.get("ramp_approach")
     assert approach in (None,"after_reset_v1")
+    coupled=doc.get("coupled")
+    assert coupled in (None,"waist_wrist_v1")
     assert env.pt_mode and env.encoder_mode=="g1" and env._future_offsets.numel()==10
     source = env.unwrapped
     lib = source.motion_lib
@@ -70,6 +72,10 @@ def command_encoder(env, bank, groups, refs, report):
             assert delta.shape==(count,length,29)
             assert np.isfinite(delta).all() and np.abs(delta).max()<=.4
             keep=[i for i,name in enumerate(lib.joint_names) if not any(t in name for t in ("shoulder","elbow","wrist"))]
+            if coupled:
+                waist=[i for i,name in enumerate(lib.joint_names) if name.startswith("waist_")]
+                assert len(waist)==3 and np.max(np.abs(delta[:,:,waist]))<=.20001
+                keep=[i for i in keep if i not in waist]
             assert not delta[:,:,keep].any()
             # Pre-grasp body contacts may occur before one second. Preserve
             # the physical reset and smoothly ramp the full lookahead window.
@@ -98,6 +104,8 @@ def command_encoder(env, bank, groups, refs, report):
     if drives.any():
         motor_reference(lib,drives,source,report)
         report["command_scope"]="Diagnostic arm and finger motor references. Same target, observations schema, residual actions, policy, plant and scoring."
+    if coupled:
+        report["command_scope"]="Arm, bounded waist and digit commands. Unmodified leg commands, reset, actor, decoder, goals, collisions and scoring."
     delta = torch.tensor(rows,device=source.device)
     irow = torch.arange(n,device=source.device)[:,None]
     active = (delta.abs().amax(dim=(1,2))>0).view(n,1)
