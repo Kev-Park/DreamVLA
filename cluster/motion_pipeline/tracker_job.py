@@ -14,11 +14,14 @@ parser.add_argument("--gpu",type=int,required=True)
 parser.add_argument("--sonic",type=Path)
 parser.add_argument("--run-dir",type=Path)
 parser.add_argument("--previous-results",type=Path)
+parser.add_argument("--contact-study",type=Path,help="Paired contact recording protocol for evaluation only")
 parser.add_argument("--evaluation-dir",type=Path)
 parser.add_argument("--native-contact-record",type=Path)
 parser.add_argument("--assets",type=Path,default=Path.home()/"kevin/eval_videos/residual_tracker6_20261227/scenes_analytic_boxes/bundle.json")
 parser.add_argument("--num-envs",type=int,default=768)
 args=parser.parse_args()
+if args.contact_study and (args.mode!="evaluate" or args.previous_results is not None):
+    parser.error("Contact studies require a fresh evaluation.")
 if args.mode!='render':
     from cluster.motion_pipeline.assemble_reference_context import validate_six_scene_references
     validate_six_scene_references(json.loads(args.assets.expanduser().read_text()))
@@ -118,6 +121,8 @@ try:
                  "--sonic",str(args.sonic),"--run-dir",str(args.run_dir),*common]
         if args.previous_results is not None:
             command.extend(["--previous-results",str(args.previous_results)])
+        if args.contact_study:
+            command.extend(["--contact-study",str(args.contact_study.resolve())])
     else:
         if args.sonic is None or not args.sonic.is_file():
             raise ValueError("An existing frozen SONIC checkpoint must be supplied")
@@ -145,7 +150,11 @@ try:
         if args.mode=="geometry-export" and args.native_contact_record:
             query=args.output/"geometry/frozen_native_contact_query.json"
             if not query.is_file() or not json.loads(query.read_text()).get('complete'):result=1
-    if args.mode=="evaluate" and result==0:
+    if args.contact_study and result==0:
+        receipt=args.output/"results/report.json"
+        if not receipt.is_file() or not json.loads(receipt.read_text()).get("complete"):
+            result=1
+    if args.mode=="evaluate" and result==0 and not args.contact_study:
         receipt=args.output/"results/report.json"
         if not receipt.is_file() or not json.loads(receipt.read_text()).get("complete"):
             result=1

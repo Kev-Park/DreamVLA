@@ -15,6 +15,7 @@ parser.add_argument("--run-dir",type=Path,required=True)
 parser.add_argument("--sonic",type=Path,required=True)
 parser.add_argument("--output",type=Path,required=True)
 parser.add_argument("--previous-results",type=Path)
+parser.add_argument("--contact-study",type=Path)
 AppLauncher.add_app_launcher_args(parser)
 args=parser.parse_args()
 os.environ["HS_RECONSTRUCTION_ASSETS"]=str(args.assets.resolve())
@@ -55,6 +56,12 @@ try:
     runner_module.AdapterActorCritic=AdapterActorCritic
 
     class Observer(RecorderTerm):
+        def record_post_physics_decimation_step(self):
+            callback=getattr(self._env,"_contact_sample",None)
+            if callback is not None:
+                callback()
+            return None,None
+
         def record_post_step(self):
             callback=getattr(self._env,"_tracker_review_observer",None)
             if callback is not None:
@@ -67,13 +74,19 @@ try:
         review=RecorderTermCfg(class_type=Observer)
 
     save()
-    cfg=parse_env_cfg("Isaac-Motion-Tracking-Reconstruction-v0",device=args.device,num_envs=6)
+    study=None
+    if args.contact_study:
+        from contact_study import ContactStudy
+        study=ContactStudy(args.contact_study)
+    cfg=parse_env_cfg("Isaac-Motion-Tracking-Reconstruction-v0",device=args.device,num_envs=6 if study is None else study.nenv)
     cfg.seed=0
     cfg.observations.policy.enable_corruption=False
     cfg.recorders=ObserversCfg()
     apply_sonic_physics_overrides(cfg)
     apply_hand_gain_override(cfg)
     apply_29dof_waist_override(cfg)
+    if study:
+        study.add_sensor(cfg)
     dump_yaml(str(args.output/"eval.env.yaml"),cfg)
     env=gym.make("Isaac-Motion-Tracking-Reconstruction-v0",cfg=cfg)
     encoder,decoder=load_sonic_pt(str(args.sonic),args.device,encoder="g1")
@@ -98,6 +111,9 @@ try:
         observation_noise=False,policy="actor mean, checkpoint normalization, no exploration noise",
         body_names=list(HOI_BODY_NAMES),root_alignment="pelvis translation only",
         source_run=str(args.run_dir),assets_path=str(args.assets),assets_sha256=digest(args.assets),sonic_sha256=digest(args.sonic))
+    if study:
+        study.record(args,env,runner,report,save,joint_names,order,digest)
+        raise SystemExit(0)
     if args.previous_results is not None:
         previous=args.previous_results.resolve()
         old=json.loads((previous/"report.json").read_text())
@@ -199,6 +215,9 @@ try:
     report.update(complete=True,finished=time.time())
     save()
     print("TRACKER_EVALUATION_COMPLETE",flush=True)
+except SystemExit as e:
+    if e.code or not report.get("complete"):
+        raise
 except BaseException:
     report.update(error=traceback.format_exc(),finished=time.time())
     print(report["error"],flush=True)
