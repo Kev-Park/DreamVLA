@@ -32,6 +32,10 @@ def build(plan, output):
     output.mkdir(parents=True, exist_ok=False)
     doc = dict(complete=False, cases=[], protocol=__doc__, specification=spec,
                specification_sha256=digest(plan), policy_evaluated=True)
+    if any(r.get("stills") for r in spec.values()):
+        assert len(spec)==2 and all(r.get("stills") is True for r in spec.values())
+        assert len({tuple(sorted(r["variants"])) for r in spec.values()})==1
+        doc.update(stills=True,common_end_s={})
     for label, record in spec.items():
         assert label.isidentifier()
         root = Path(record["job"])
@@ -89,6 +93,15 @@ def build(plan, output):
                 contact_review_s=row["preclose_motion_time_s"],
                 review_note="Free G1 / "+row["checkpoint"]+" / "+row["variant"]+" / slot "+str(row["slot"])))
             print(label,clip,row["slot"],row["variant"],"geometry",dense["passed"],flush=True)
+            if doc.get("stills"):
+                end=float(z["time"][-1])
+                doc["common_end_s"][clip]=min(end,doc["common_end_s"].get(clip,end))
+    if doc.get("stills"):
+        for clip in doc["common_end_s"]:
+            pair=[c for c in doc["cases"] if c["clip"]==clip]
+            assert len(pair)==2
+            assert pair[0]["reference_manifest_sha256"]==pair[1]["reference_manifest_sha256"]
+            assert pair[0]["contact_review_s"]==pair[1]["contact_review_s"]
     doc["complete"]=True
     (output/"report.json").write_text(json.dumps(doc,indent=2,allow_nan=False))
 

@@ -72,6 +72,7 @@ def overlay_reference(image,model,data,R,t,position,axes,K,*,measured_object_onl
 def main():
     report=json.loads((args.evaluation/"report.json").read_text())
     assert report["complete"] and report["cases"]
+    stills=report.get("stills",False)
     references=json.loads((args.references/"manifest.json").read_text())
     args.output.mkdir(parents=True,exist_ok=False)
     receipt=dict(complete=False,started=time.time(),videos=[],evaluation_sha256=digest(args.evaluation/"report.json"),
@@ -109,6 +110,13 @@ def main():
         from review_clock import clocks
         clock,reference_clock,state_clock=clocks(times,rate,source['last_timestamp_s'],freeze)
         source_clock=reference_clock.copy()
+        if stills:
+            assert freeze is None and rate==1.
+            stop=float(report["common_end_s"][clip])
+            assert 0.<stop<=times[-1]
+            keep=clock<=stop+1.e-6
+            clock,reference_clock,source_clock,state_clock=[a[keep] for a in
+                (clock,reference_clock,source_clock,state_clock)]
         root=pose_at(times,q[:,:7],state_clock)
         obj=pose_at(times,objects,state_clock)
         joints=np.stack([np.interp(state_clock,times,q[:,i]) for i in range(7,q.shape[1])],-1)
@@ -138,6 +146,18 @@ def main():
             release_indices=[int(np.argmin(abs(clock-value/30))) for value in release_times]
         comparison_indices=([0,len(clock)//2,len(clock)-1] if freeze is not None else
             [0,int(np.argmin(abs(source_clock-float(source_clock[-1])/2))),len(clock)-1])
+        if stills:
+            assert len(clock)>=3
+            def indices_at(stamps):
+                return [int(np.argmin(abs(clock-value))) for value in stamps]
+            # Approach, closure and carry use reference timing, never observed success.
+            # If the measured pair was cut short, report clipped times explicitly.
+            route=indices_at([max(0.,contact_start-dt) for dt in (1.82,1.27,.68)])
+            carry=indices_at(np.linspace(min(lift_time+.2,clock[-1]),clock[-1],3))
+            requested={"":comparison_indices,".approach":route,".contacts":contact_indices,".carry":carry}
+            if release_indices:requested[".release"]=release_indices
+            keep_frames=set(k for group in requested.values() for k in group)
+            captured={}
         # A supported ending may repeat the final video frame while the robot
         # finishes withdrawal. Show the actual last motion pose, not the first
         # occurrence of that repeated source timestamp.
@@ -179,13 +199,14 @@ def main():
         renderer=mj.Renderer(m,height=480,width=610)
         name=f"tracker6_{label}_{args.output.parent.name}_m{case['motion']}"
         video=args.output/(name+".mp4")
-        process=subprocess.Popen(["ffmpeg","-v","error","-f","rawvideo","-pixel_format","bgr24",
+        process=None if stills else subprocess.Popen(["ffmpeg","-v","error","-f","rawvideo","-pixel_format","bgr24",
             "-video_size","1830x480","-framerate","30","-i","-","-threads","1",
             "-c:v","libx264","-preset","veryfast","-crf","20","-pix_fmt","yuv420p",
             "-movflags","+faststart",str(video)],stdin=subprocess.PIPE)
         sheets=[];contact_sheets={};release_sheets={};depth=[];hand_closeups=[]
         try:
             for i,stamp in enumerate(clock):
+                if stills and i not in keep_frames:continue
                 d.qpos[:7]=root[i];d.qpos[indices]=joints[i]
                 d.mocap_pos[oid]=obj[i,:3];d.mocap_quat[oid]=obj[i,3:]
                 mj.mj_forward(m,d)
@@ -243,13 +264,34 @@ def main():
                         timing=f'{source_clock[i]:.2f}s src/{stamp/rate:.2f}s motion'
                     cv2.putText(panel,f"{clip} {label} | {timing} | {text}",(5,19),0,.45,(255,255,255),1)
                 frame=np.hstack(panels)
+                if stills:
+                    captured[i]=frame
+                    continue
                 process.stdin.write(frame.tobytes())
                 if i in comparison_indices:sheets.append(frame.copy())
                 if i in contact_indices:contact_sheets[i]=frame.copy()
                 if i in release_indices:release_sheets[i]=frame.copy()
         finally:
-            renderer.close();process.stdin.close()
-            result=process.wait(timeout=60)
+            renderer.close()
+            if process is not None:
+                process.stdin.close()
+                result=process.wait(timeout=60)
+        if stills:
+            audit=dict(clip=clip,label=label,termination=case["termination"],
+                source_scene_sha256=digest(scene),raw_state_sha256=case["data_sha256"],
+                reference_sha256=digest(reference_file),full_recorded_end_time_s=float(times[-1]),
+                common_end_s=stop,display_end_time_s=float(clock[-1]),contact_targets_s=contact_times,
+                frames=len(captured),sheets={})
+            for suffix,group in requested.items():
+                path=args.output/(name+suffix+".jpg")
+                assert cv2.imwrite(str(path),np.vstack([captured[k] for k in group]))
+                audit["sheets"][suffix.lstrip(".") or "overview"]=dict(file=path.name,
+                    sha256=digest(path),motion_s=clock[group].tolist(),source_s=source_clock[group].tolist(),
+                    distinct_frames=len(set(group)))
+            receipt.setdefault("stills",[]).append(audit)
+            save()
+            print("STILLS_COMPLETE",name,len(captured),flush=True)
+            continue
         if result:
             raise RuntimeError("Video encoder failed")
         proxies=args.output/"proxies"
