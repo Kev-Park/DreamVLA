@@ -274,6 +274,36 @@ iteration limit, improvement and remaining actuator travel for each proposal.
 python -m "$P.bounded_refinement" "$BUNDLE" "$CONTACTS" "$BOUNDED" --history "$TEST" "$TEST_EVENTS/events.json" --screen "$TEST_AUDIT/screen.json" --selection "$FROZEN/selection.json" --seed "$SEED"
 ```
 
+### When the object and body need the same space
+
+Measure the displacement of the pelvis while the payload should be rising.
+Keep all repeats. If the arm is clear when the wrist is fitted offline but
+hits the hip in execution, compare a small support change by itself with a
+change that compensates at the wrist. `loaded_support` takes the direction
+from the median measured drift. The planned translation is a virtual target
+for joint IK. The simulation starts at the original pose, and there is no
+root or object position command. If a previous foot placement cue exists,
+recover and check it first. Scale only the additional cue back to feasibility.
+Replay the two ankles through independent forward kinematics. Compare the
+feet and camera track from the resulting free rollout, including failed picks.
+
+For an idle hand constrained between a support and the thigh, use the
+room contact normal and the opposite shoulder as two directions. Try small
+smooth detours in both directions together. Score both room and self
+contacts. Correcting the room alone can push a thumb into the hip.
+
+For a two-handed load compare changes in opposing pad span with changes
+in curl at the fingers that bear the load. Preserve a free approach and
+the intended release. For a clear single-hand pickup compare the final
+body hold with measured position corrections. These hypotheses come from
+the previous screen. They are alternatives for calibration and none is
+accepted by the generator.
+
+```bash
+# Use the audited bounded calibration job and its own qualification receipt.
+python -m "$P.loaded_support" "$BUNDLE" "$CONTACTS" "$PROPOSALS" --history "$TEST" "$TEST_EVENTS/events.json" --screen "$TEST_AUDIT/screen.json" --selection "$FROZEN/selection.json" --seed "$SEED"
+```
+
 ## Interpretation of the six-motion scores
 
 * A sustained lift requires at least 200 ms continuously above 1 cm of rise

@@ -75,21 +75,29 @@ class SupportIK:
         rot=Rotation.from_matrix(R).as_rotvec()
         return pos,rot,np.concatenate((linear,.17*axis),axis=2).transpose(0,2,1)
 
-    def solve(self,world,*,reset_frames=31):
+    def solve(self,world,*,reset_frames=31,base_shift=None):
+        """Back off the requested increment while preserving the prior stance."""
         world=world.copy().astype(float)
         assert reset_frames in (4,31)
         assert world.shape==(len(self.q),3) and not world[:reset_frames].any()
         assert np.isfinite(world).all() and norm(world).max()<.16
-        key=(leg_hash(world),reset_frames)
+        prior=np.zeros_like(world) if base_shift is None else np.array(base_shift,dtype=float)
+        assert prior.shape==world.shape and np.isfinite(prior).all()
+        assert not prior[:reset_frames].any()
+        key=(leg_hash(world),reset_frames,leg_hash(prior))
         if key in self.ground:
             return self.ground[key]
-        du=np.repeat(world@self.model.R,2,axis=0)
         gain=1.
         for _ in range(10):
+            combined=prior+gain*world
+            if norm(combined).max()>=.16:
+                gain*=.74
+                continue
+            du=np.repeat(combined@self.model.R,2,axis=0)
             delta=np.zeros((len(self.P),6))
             for j in range(11):
                 pos,rot,J=self.fk(delta)
-                err=np.c_[pos-self.P+gain*du,.17*rot]
+                err=np.c_[pos-self.P+du,.17*rot]
                 if np.max(np.abs(err))<1.e-6:
                     break
                 A=J.transpose(0,2,1)
@@ -99,17 +107,19 @@ class SupportIK:
             y=delta.reshape((-1,12))[:,np.argsort(self.order)]
             y[:reset_frames]=0.
             if ((y>=self.low-.00001).all() and (y<=self.high+.00001).all() and
-                    norm(pos-self.P+gain*du).max()<.00055 and norm(rot).max()<.003):
+                    norm(pos-self.P+du).max()<.00055 and norm(rot).max()<.003):
                 break
             gain*=.74
         else:
             # An infeasible trial must not silently masquerade as a squat.
             raise RuntimeError(("Support IK failed",key,gain))
-        receipt=self.verify(y,world*gain)
+        receipt=self.verify(y,combined)
         receipt.update(scale=float(gain),requested_mm=float(norm(world).max()*1000),
                        reset_frames=reset_frames,
-                       displacement_sha256=leg_hash(world*gain),
-                       displacement_10hz_mm=(1000*world[::3]*gain).round(5).tolist())
+                       displacement_sha256=leg_hash(combined),
+                       displacement_10hz_mm=(1000*combined[::3]).round(5).tolist())
+        if base_shift is not None:
+            receipt.update(base_shift_sha256=leg_hash(prior),increment_sha256=leg_hash(world*gain))
         self.ground[key]=(y,receipt)
         return y,receipt
 
