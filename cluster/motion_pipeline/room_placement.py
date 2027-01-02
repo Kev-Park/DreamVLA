@@ -108,6 +108,15 @@ def candidate(m,c,names,t,q,obj,goals,shift,onset,waist):
     first=int(np.flatnonzero(arrival>0)[0])
     X,_,columns=project_smooth_arms(m,t,X,obj,names,adapted,first,source_width=.4,include_waist=waist,
                                      free_end=True,waist_width=.13)
+    # Preserve the opposite wrist relative to the translating pelvis even
+    # when waist rotation is needed to reach. Without this projection the
+    # opposite thumb can be swept through the hip by a small torso change.
+    passive={s:[(p+m.R.T@shift,A) for p,A in pairs] for s,pairs in goals.items()
+             if s not in c["active_hands"]}
+    if waist and passive:
+        X,_,opposite=project_smooth_arms(m,t,X,obj,names,passive,first,source_width=.3,
+                                         free_end=True,arm_sides=list(passive))
+        columns=np.r_[columns,opposite]
     immutable=[k for k in range(3,X.shape[1]) if k not in columns]
     np.testing.assert_array_equal(X[:,immutable],q[:,immutable])
     np.testing.assert_allclose(X[:,:3]-q[:,:3],np.broadcast_to(shift,X[:,:3].shape),atol=1e-10)

@@ -42,9 +42,11 @@ def dense_wrist_errors(model,t,Q,O,names,targets,first,last):
 
 
 def project_smooth_arms(model,t,Q,O,names,targets,first,source_width=.35,include_waist=False,
-                        *,free_end=False,waist_width=.04):
+                        *,free_end=False,waist_width=.04,arm_sides=None):
     """Project wrist frames. Keep the source endpoints unless the grasp lasts to the end."""
-    columns=np.array([7+j for j,n in enumerate(names[:29]) if (include_waist and n.startswith('waist_')) or any(n.startswith(s+'_') for s in model.clip['active_hands']) and any(v in n for v in ['shoulder','elbow','wrist'])])
+    sides=model.clip['active_hands'] if arm_sides is None else arm_sides
+    assert sides and set(sides)<=set(targets)
+    columns=np.array([7+j for j,n in enumerate(names[:29]) if (include_waist and n.startswith('waist_')) or any(n.startswith(s+'_') for s in sides) and any(v in n for v in ['shoulder','elbow','wrist'])])
     joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints]
     ranges=model.m.jnt_range[joints];last=len(t)-1;result=Q.copy();history=[]
     waist=np.array([names[j-7].startswith('waist_') for j in columns]);widths=np.where(waist,waist_width,source_width);regularization=np.where(waist,10.,1.)

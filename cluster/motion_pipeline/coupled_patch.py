@@ -202,6 +202,14 @@ def plan(refs,c,records,manifest,best,limits):
     return variants,names,info
 
 def run(assets, records, history, output, seed):
+    def propose(refs,c,records,manifest,blocks,limits):
+        best=min(blocks,key=rank)
+        return plan(refs,c,records,manifest,best,limits)
+    run_proposals(assets,records,history,output,seed,propose,__doc__)
+
+
+def run_proposals(assets,records,history,output,seed,proposal,method):
+    """Verify archive identity, mirror slot order and seal each command bank."""
     sources=[dataset(job,json.loads(evt.read_text())) for job,evt in history]
     doc,refs,_=sources[0]
     assert all(r==refs and all(d[k]==doc[k] for k in ("manifest_sha256","checkpoints","sonic_sha256"))
@@ -211,19 +219,20 @@ def run(assets, records, history, output, seed):
     proof=bundle["full_pickup_validation"]
     assert digest(proof["path"])==proof["sha256"]
     checks=json.loads(Path(proof["path"]).read_text())
-    result=dict(complete=False,method=__doc__,seed=seed,clips=[],manifest_sha256=doc["manifest_sha256"],
+    result=dict(complete=False,method=method,seed=seed,clips=[],manifest_sha256=doc["manifest_sha256"],
                 coupled="waist_wrist_v1",history=[dict(job=str(p),scores=digest(p/"audit/scores.json"),
                  events=digest(e)) for p,e in history])
     output.mkdir(parents=True,exist_ok=False)
     rng=np.random.default_rng(seed)
     for c in json.loads((refs/"manifest.json").read_text())["clips"]:
         clip=c["clip"]
-        best=min([item for _,_,motions in sources for item in motions[clip].values()],key=rank)
+        blocks=[item for _,_,motions in sources for item in motions[clip].values()]
         item,=[r for r in checks["clips"] if r["clip"]==clip]
         p=Path(item["probe_report"]["path"])
         assert digest(p)==item["probe_report"]["sha256"]
         limits=json.loads(p.read_text())["finger_target_limits_rad"]
-        choices,names,info=plan(refs,c,records,doc["manifest_sha256"],best,limits)
+        choices,names,info=proposal(refs,c,records,doc["manifest_sha256"],blocks,limits)
+        assert "control" in choices and 1<=len(choices)<=16
         perm=rng.permutation(len(choices))
         order=[list(choices)[i] for i in np.r_[perm,perm[::-1]]]
         target=output/(clip+".npz")
@@ -231,7 +240,7 @@ def run(assets, records, history, output, seed):
                  delta=np.stack([choices[k][0] for k in order]),motor=np.stack([choices[k][1] for k in order]))
         info.update(file=target.name,sha256=digest(target),variants=order)
         result["clips"].append(info)
-        print(clip,info["source_variant"],np.round(info["waist_pose_at_grip"]["coupled"],3),flush=True)
+        print(clip,info["source_variant"],len(order),flush=True)
     result["complete"]=True
     file=output/"bank.json"
     file.write_text(json.dumps(result,indent=2,allow_nan=False))
