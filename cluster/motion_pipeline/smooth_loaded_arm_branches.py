@@ -41,17 +41,18 @@ def dense_wrist_errors(model,t,Q,O,names,targets,first,last):
                 scope='Quarter-video-frame joint interpolation relative to the same source wrist poses; native integration and true swept collision are separate checks')
 
 
-def project_smooth_arms(model,t,Q,O,names,targets,first,source_width=.35,include_waist=False):
-    """Project a smooth branch onto supplied wrist frames; other coordinates fixed."""
+def project_smooth_arms(model,t,Q,O,names,targets,first,source_width=.35,include_waist=False,
+                        *,free_end=False,waist_width=.04):
+    """Project wrist frames. Keep the source endpoints unless the grasp lasts to the end."""
     columns=np.array([7+j for j,n in enumerate(names[:29]) if (include_waist and n.startswith('waist_')) or any(n.startswith(s+'_') for s in model.clip['active_hands']) and any(v in n for v in ['shoulder','elbow','wrist'])])
     joints=np.array([model.m.joint(names[j-7]).id for j in columns]);dofs=model.m.jnt_dofadr[joints]
     ranges=model.m.jnt_range[joints];last=len(t)-1;result=Q.copy();history=[]
-    waist=np.array([names[j-7].startswith('waist_') for j in columns]);widths=np.where(waist,.04,source_width);regularization=np.where(waist,10.,1.)
+    waist=np.array([names[j-7].startswith('waist_') for j in columns]);widths=np.where(waist,waist_width,source_width);regularization=np.where(waist,10.,1.)
     for sweep in [1,-1]:
         filtered=gaussian_filter1d(result[:,columns],.12/np.median(np.diff(t)),axis=0,mode='nearest')
         weight=smooth((t-t[first-1])/.4)*(1-smooth((t-(t[-1]-.4))/.4))
         guide=Q[:,columns]+weight[:,None]*(filtered-Q[:,columns])
-        order=range(first,last) if sweep==1 else range(last-1,first-1,-1)
+        order=range(first,last+int(free_end)) if sweep==1 else range(last-1,first-1,-1)
         for i in order:
             neighbor=i-sweep;second=i-2*sweep
             prediction=result[neighbor,columns].copy()
@@ -59,9 +60,9 @@ def project_smooth_arms(model,t,Q,O,names,targets,first,source_width=.35,include
             lo=np.maximum(ranges[:,0]+1e-8,Q[i,columns]-widths);hi=np.minimum(ranges[:,1]-1e-8,Q[i,columns]+widths)
             width=np.maximum(7.2*abs(t[i]-t[neighbor]),abs(Q[i,columns]-Q[neighbor,columns])+1e-7)
             lo=np.maximum(lo,result[neighbor,columns]-width);hi=np.minimum(hi,result[neighbor,columns]+width)
-            # Both immutable ends must remain continuous after either sweep,
-            # including the end opposite to the current traversal direction.
-            for boundary in [first-1,last]:
+            # A held grasp has a prescribed final wrist pose, not a fixed
+            # final arm configuration. Reuse the forward endpoint on return.
+            for boundary in ([first-1] if free_end else [first-1,last]):
                 if abs(i-boundary)==1:
                     edge=np.maximum(7.2*abs(t[i]-t[boundary]),abs(Q[i,columns]-Q[boundary,columns])+1e-7)
                     lo=np.maximum(lo,Q[boundary,columns]-edge);hi=np.minimum(hi,Q[boundary,columns]+edge)

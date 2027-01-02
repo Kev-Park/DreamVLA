@@ -95,7 +95,8 @@ def candidate(m,c,names,t,q,obj,goals,shift,onset,waist):
     adapted={s:[(p+(1.-arrival[i])*(m.R.T@shift),A) for i,(p,A) in enumerate(goals[s])]
              for s in c["active_hands"]}
     first=int(np.flatnonzero(arrival>0)[0])
-    X,_,columns=project_smooth_arms(m,t,X,obj,names,adapted,first,source_width=.4,include_waist=waist)
+    X,_,columns=project_smooth_arms(m,t,X,obj,names,adapted,first,source_width=.4,include_waist=waist,
+                                     free_end=True,waist_width=.13)
     immutable=[k for k in range(3,X.shape[1]) if k not in columns]
     np.testing.assert_array_equal(X[:,immutable],q[:,immutable])
     np.testing.assert_allclose(X[:,:3]-q[:,:3],np.broadcast_to(shift,X[:,:3].shape),atol=1e-10)
@@ -143,9 +144,17 @@ def run(assets,records,output,name,history):
           revision=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip())
     output.mkdir(parents=True,exist_ok=False)
     selected=None
-    for step in [target,target*.8,target*.6,target*.4]:
+    tangent=np.cross([0.,0.,1.],direction)
+    if tangent@(obj[timing["closure_frame"],:3]-q[timing["closure_frame"],:3])<0:
+        tangent=-tangent
+    # Try a short component toward the object along the obstacle, which
+    # can recover reach at an otherwise nearly straight elbow.
+    tests=[(target*r,s) for r in [1.,.8,.6,.4] for s in [0.,.015,.03]]
+    for step,slide in tests:
+        shift=direction*step+tangent*slide
+        if np.linalg.norm(shift)>.05:
+            continue
         for waist in [False,True]:
-            shift=direction*step
             X,info=candidate(m,c,names,t,q,obj,goals,shift,onset,waist)
             result["trials"].append(info)
             (output/"progress.json").write_text(json.dumps(result,indent=2,allow_nan=False))
