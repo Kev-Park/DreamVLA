@@ -325,7 +325,13 @@ def propose(review, scores, refs, c, records, manifest, blocks, limits):
         for i,(dist,lead,preserve,carry,span,bend,wall) in enumerate(trials):
             size = min(.142,dist*np.linalg.norm(drift[:2]))
             motion = fade((t-lift+lead)/.72)
-            if end<t[-1]-.5:
+            if stage=="patch":
+                # The first loss happens at load transfer. Restore the
+                # original gait before the later step onto the support.
+                # Extending a squat through placement can force one knee
+                # out of range even for a very small displacement.
+                motion *= fade((min(end,lift+2.55)-t)/.94)
+            elif end<t[-1]-.5:
                 motion *= fade((end+1.-t)/1.05)
             shift = motion[:,None]*(-direction*size-np.array([0.,0.,.28*size]))
             a = source.copy()
