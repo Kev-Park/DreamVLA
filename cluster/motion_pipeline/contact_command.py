@@ -94,6 +94,13 @@ def command_encoder(env, bank, groups, refs, report):
     delta = torch.tensor(rows,device=source.device)
     irow = torch.arange(n,device=source.device)[:,None]
     active = (delta.abs().amax(dim=(1,2))>0).view(n,1)
+    servo = None
+    if doc.get("online"):
+        from contact_servo import Servo
+        servo = Servo(source,doc,path,labels,report)
+        active = active | servo.active
+        source._diagnostic_servo = servo
+        report["command_scope"]="Bounded encoder arm commands with live wrist feedback and identified open-loop finger reference. Frozen controller and actor."
     perm = env._ref_to_sonic_perm
     original = env.encoder
 
@@ -106,6 +113,8 @@ def command_encoder(env, bank, groups, refs, report):
         window=buf.view(n,10,64)
         original_cmd=window[:,:,:58].reshape(n,580)
         pos=original_cmd[:,:290].reshape(n,10,29).clone()
+        if servo is not None:
+            dif=servo.apply(now,pos[...,perm],dif,lo,f-lo)
         pos[...,perm]+=dif
         vel=torch.empty_like(pos)
         vel[:,1:-1]=(pos[:,2:]-pos[:,:-2])/.2
