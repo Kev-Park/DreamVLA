@@ -1,0 +1,119 @@
+"""Compare exploratory playback with the complete collision model and source camera.
+
+Read-only measurement. No process gets a pass for being the least bad in a
+group. Source-pixel error uses the saved human joint estimates as a diagnostic
+of motion, not ground truth robot poses. Keep raw and displacement error
+separate to expose embodiment and registration differences.
+"""
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+import argparse
+import json
+import numpy as np
+
+from .paired_physics_audit import block
+from .reference_diagnostics import digest
+from .paired_refinement import load
+
+
+def video_space(refs,c):
+    def verified(name):
+        p,=[Path(k) for k in c["capture_inputs"] if Path(k).name==name]
+        assert digest(p)==c["capture_inputs"][str(p)]
+        return p
+    camera=json.loads(verified("audit.json").read_text())["camera"]
+    eye=np.array(camera["position"])
+    R=np.array(camera["camera_to_world_rotation"])
+    K=np.array(camera["intrinsics"])
+    with np.load(verified("view_inputs.npz"),allow_pickle=False) as x:
+        observed=x["camera_joints"].astype(float)
+        calibration=x["K"].astype(float)
+    assert observed.shape[1:]==(22,3)
+    p=observed@calibration.transpose(0,2,1)
+    assert np.isfinite(p).all() and p[:,:,2].min()>.01
+    uv=p[:,:,:2]/p[:,:,2:3]
+    with np.load(refs/c["reference"]) as x:
+        t=x["time"]
+        source=x["source_video_time_s"] if "source_video_time_s" in x else t
+    assert np.min(np.diff(source))>=-1.e-5 and source[0]>=-1.e-5
+    def compare(z,labels,s):
+        ti=z["time"][z["native_link_index"]]
+        u=np.interp(ti,t,source)*30.
+        # Skip extra terminal hold, avoiding reads beyond the camera sequence.
+        valid=(u<=len(uv)-1+.01)&(ti<=t[-1]+.01)
+        u=u.clip(0,len(uv)-1)
+        a=np.floor(u).astype(int)
+        b=np.minimum(a+1,len(uv)-1)
+        human=uv[a]+(uv[b]-uv[a])*(u-a)[:,None,None]
+        result=dict(sample_count=int(valid.sum()),source_frames=len(uv))
+        for name,key,index in (("wrist","wrist_yaw",20),("elbow","elbow",18),("knee","knee",4)):
+            sides=c["active_hands"] if key!="knee" else ["left","right"]
+            ids=[labels.index(d+"_"+key+"_link") for d in sides]
+            h=human[:,[index+int(d=="right") for d in sides]]
+            camera=(z["native_link_position"][:,ids]-eye)@R@K.T
+            assert camera[:,:,2].min()>.005
+            robot=camera[:,:,:2]/camera[:,:,2:3]
+            delta=robot-h
+            dist=np.linalg.norm(delta,axis=2)
+            change=np.linalg.norm(delta-delta[:1],axis=2)
+            close=valid & (abs(ti-s)<.37)
+            result[name]=dict(raw_px=float(np.mean(dist[valid])),
+                displacement_px=float(np.mean(change[valid])),
+                p95_px=float(np.percentile(dist[valid],95)),
+                near_contact_px=float(np.mean(dist[close])) if close.any() else None)
+        return result
+    return compare
+
+
+def runblock(args):
+    task,labels,geometry=args
+    root,refs,c,rows=task
+    out=block(task) if geometry else [
+           dict(job=root.name,clip=c["clip"],slot=r["slot"],env_id=r["env_id"],
+                 variant=r["variant"],sha256=r["data_sha256"]) for r in rows]
+    compare=video_space(refs,c)
+    for v,r in zip(out,rows):
+        p=root/"results"/r["data"]
+        assert v["sha256"]==digest(p)
+        with np.load(p,allow_pickle=False) as z:
+            v["video"]=compare(z,labels,r["preclose_motion_time_s"])
+    return out
+
+
+def screen(jobs,output,workers,video_only):
+    summary=dict(method=__doc__,jobs={},cases=[],complete=False,dense_geometry=not video_only)
+    work=[]
+    for root in jobs:
+        results,score,doc,refs,bank,path=load(root)
+        assert (doc["complete"] and not doc["body_prescribed"] and not doc["artificial_support"]
+            and doc["object_pose_writes_after_initialization"]==0 and not doc["disabled_colliders"])
+        assert doc["physics_dt"]==.005 and doc["gravity"]==[0.,0.,-9.81]
+        assert root.name not in summary["jobs"]
+        summary["jobs"][root.name]=dict(report=digest(results/"report.json"),
+                    audit=digest(root/"audit/scores.json"),bank=digest(path))
+        for c in json.loads((refs/"manifest.json").read_text())["clips"]:
+            clip=c["clip"]
+            rows=[r for r in score["rows"] if r["clip"]==clip]
+            expected,=[v["variants"] for v in bank["clips"] if v["clip"]==clip]
+            assert len(rows)==len(expected)
+            for r in rows:
+                assert r["variant"]==expected[r["slot"]]
+            work.append(((root,refs,c,rows),doc["native_link_names"],not video_only))
+    output.mkdir(exist_ok=False,parents=True)
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        for piece in pool.map(runblock,work):
+            summary["cases"].extend(piece)
+            cleared=sum(v.get("geometry",{}).get("passed",False) for v in piece) if not video_only else "-"
+            print(piece[0]["job"],piece[0]["clip"],"trials",len(piece),"geometry",cleared,flush=True)
+            (output/"progress.json").write_text(json.dumps(summary,allow_nan=False))
+    summary["complete"]=True
+    (output/"screen.json").write_text(json.dumps(summary,allow_nan=False))
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("output",type=Path)
+    p.add_argument("jobs",nargs="+",type=Path)
+    p.add_argument("--workers",type=int,required=True)
+    p.add_argument("--video-only",action="store_true",help="Supplement a separately verified dense audit")
+    screen(**vars(p.parse_args()))
