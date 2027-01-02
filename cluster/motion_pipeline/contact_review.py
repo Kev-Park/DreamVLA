@@ -1,0 +1,82 @@
+"""Prepare fixed-slot, fully measured free-body video pairs for tracker_render.
+
+The first recorded PhysX state is at +5 ms. Supply exactly the commanded
+initial condition for frame zero in the display. Every subsequent frame is
+interpolated from measured poses. Score only the original measured samples.
+"""
+from pathlib import Path
+import argparse
+import json
+import numpy as np
+from .contact_score import geometry, load_episode
+from .reference_diagnostics import RegisteredModel, digest
+
+
+def build(plan, output):
+    spec = json.loads(plan.read_text())
+    output.mkdir(parents=True, exist_ok=False)
+    doc = dict(complete=False, cases=[], protocol=__doc__, specification=spec,
+               specification_sha256=digest(plan), policy_evaluated=True)
+    for label, record in spec.items():
+        assert label.isidentifier()
+        root = Path(record["job"])
+        results = root/"results"
+        audit = root/"audit"/"scores.json"
+        scores = json.loads(audit.read_text())
+        assert scores["complete"] and scores["report_sha256"] == digest(results/"report.json")
+        raw = json.loads((results/"report.json").read_text())
+        refs = Path(raw["reference_dir"])
+        assert raw["manifest_sha256"] == digest(refs/"manifest.json")
+        for c in json.loads((refs/"manifest.json").read_text())["clips"]:
+            clip = c["clip"]
+            if clip not in record["variants"]:
+                continue
+            eligible = [r for r in scores["rows"] if r["clip"] == clip and
+                        r["checkpoint"] == record["checkpoint"] and r["variant"] == record["variants"][clip]]
+            row = sorted(eligible, key=lambda r:r["slot"])[record.get("repeat",0)]
+            z = load_episode(results,row)
+            m = RegisteredModel(refs,c)
+            t, q, o, names = m.load()
+            with np.load(refs/c["reference"]) as original:
+                q[0,36:] = original["finger_joint_positions"][0]
+            order = [names.index(n)+7 for n in z["joint_names"].tolist()]
+            reset = np.r_[q[0,:7], q[0,order]]
+            assert t[0]==0. and abs(z["time"][0]-.005)<1.e-6
+            path = output/(clip+"_"+label+".npz")
+            np.savez(path,time=np.r_[0.,z["time"]],qpos=np.vstack((reset,z["qpos"])),
+                     object_pose_wxyz=np.vstack((o[0],z["object_pose_wxyz"])),joint_names=z["joint_names"])
+            dense = geometry(m,z["time"],z["qpos"],z["object_pose_wxyz"],z["joint_names"].tolist(),c)
+            # Numerical continuity on the same 50 Hz physical control clock for all trials.
+            y = z["qpos"][3::4,7:].astype(float)
+            joints = z["joint_names"].tolist()
+            jid = [m.m.joint(n).id for n in joints]
+            a,b = m.m.jnt_range[jid].T
+            iarm = [k for k,n in enumerate(joints) if any(s in n for s in ["elbow","wrist","shoulder"])]
+            dynamics = {}
+            for region,ids in [("arm",iarm),("leg_torso",[k for k in range(29) if k not in iarm]),
+                               ("finger",list(range(29,43)))]:
+                p = y[:,ids]
+                v = np.diff(p,axis=0)*50
+                acc = np.diff(v,axis=0)*50
+                jerk = np.diff(acc,axis=0)*50
+                rms = lambda x:float(np.sqrt(np.mean(x*x)))
+                over = np.maximum(a[ids]-p,p-b[ids])
+                dynamics[region] = dict(max_speed_rad_s=float(abs(v).max()),rms_speed_rad_s=rms(v),
+                    rms_acceleration_rad_s2=rms(acc),rms_jerk_rad_s3=rms(jerk),
+                    limit_excess_rad=float(max(0,over.max())),control_samples=len(v)+1)
+            doc["cases"].append(dict(label=label, clip=clip, motion=row["motion"], data=path.name,
+                data_sha256=digest(path), raw_case=row, audit_sha256=digest(audit),
+                reference_dir=str(refs), reference_manifest_sha256=raw["manifest_sha256"],
+                measured_collisions=dense, actual_motion=dynamics, termination=row["termination"],
+                review_note="Free G1 / "+row["checkpoint"]+" / "+row["variant"]+" / slot "+str(row["slot"])))
+            print(label,clip,row["slot"],row["variant"],"geometry",dense["passed"],flush=True)
+    doc["complete"]=True
+    (output/"report.json").write_text(json.dumps(doc,indent=2,allow_nan=False))
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("plan",type=Path)
+    parser.add_argument("output",type=Path)
+    args=parser.parse_args()
+    build(args.plan,args.output)

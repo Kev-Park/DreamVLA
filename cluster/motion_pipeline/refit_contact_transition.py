@@ -131,7 +131,7 @@ class Reach:
         self.bodies = [self.m.body(s + "_wrist_yaw_link").id for s in self.sides]
         self.arrival = None
         if spec.get("approach_fit", True):
-            a = model.clip["grasp_motion_targets"]
+            a = model.clip.get("grasp_motion_targets") or model.clip["approach_refit"]["historical_grasp_motion_targets"]
             assert digest(a["path"]) == a["sha256"]
             md = json.loads(Path(a["metadata"]).read_text())
             self.arrival = int(md["wrist_arrival_frame"])
@@ -149,7 +149,14 @@ class Reach:
         self.N = self.k * self.n
         self.pos, self.rot = ends(model, q, obj, names, self.sides)
         self.guide = self.pos.copy()
-        self.guide[:, :self.nhands] = join_prior(t, self.pos[:, :self.nhands], self.arrival, spec)
+        self.video_path = None
+        if spec.get("video_path"):
+            from .video_approach import VideoPath
+            assert "approach" not in spec and self.arrival is not None
+            self.video_path = VideoPath(model.clip, self.pos[:, :self.nhands], t, self.arrival)
+            self.guide[:, :self.nhands] = self.video_path.guide
+        else:
+            self.guide[:, :self.nhands] = join_prior(t, self.pos[:, :self.nhands], self.arrival, spec)
         self.orientation_guide = self.rot.copy()
         if "preshape_progress" in spec:
             # Fit the finger direction early enough to enter beside the object.
@@ -344,7 +351,7 @@ class Reach:
         def add(M, value, weight):
             cost.append(M * weight)
             values.append(np.asarray(value).ravel() * weight)
-        add(J, diff, 38. if "approach" in self.spec or self.withdrawal else 21.)
+        add(J, diff, 38. if "approach" in self.spec or self.video_path is not None or self.withdrawal else 21.)
         add(A, theta, 2.5)
         if "preshape_progress" in self.spec:
             preshape = rows[self.free, :self.nhands].ravel()
@@ -440,6 +447,8 @@ class Reach:
             result.update(arrival_wrist_step_m=float(step[j-1].max()),
                 largest_wrist_step_within_400ms_m=float(step[max(0,j-12):j+12].max()),
                 approach_path_m=float(step[:j].sum()), arrival_frame=j)
+        if self.video_path is not None:
+            result["video_path"] = self.video_path.diagnostics(pos)
         return result
 
     def solve(self):
@@ -496,6 +505,11 @@ def main():
             new = dict(data)
         new["body_joint_positions"] = candidate[:, 7:36]
         np.savez(dest, **new)
+        if "approach_refit" in c:
+            details["previous_fit"] = c["approach_refit"]
+            old = c["approach_refit"].get("historical_grasp_motion_targets")
+            if old:
+                details["historical_grasp_motion_targets"] = old
         c.update(reference_sha256=digest(dest), approach_refit=details)
         for key in ("native_tracking_clearance", "grasp_motion_targets", "local_repair_dofs"):
             if key in c:
