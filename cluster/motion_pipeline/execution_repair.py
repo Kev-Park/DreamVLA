@@ -10,6 +10,7 @@ import argparse
 import json
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from .carry_refinement import fade, clamp_vec
 from .coupled_patch import run_proposals, features, fit_cubic, box_step
