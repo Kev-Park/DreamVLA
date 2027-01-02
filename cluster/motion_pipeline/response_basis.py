@@ -1,0 +1,289 @@
+"""Correct repeated contact errors using the effects of earlier command changes.
+
+Each column is a measured finite change under one *entire* earlier command.
+Solve for a small combination that preserves the acquisition point, pulls
+the pelvis back and keeps the hands near the demonstrated carry. Reuse the
+certified ankle trajectory. An inactive hand grazing the room gets a separate
+finger-only correction. Run and evaluate new rollouts before retaining any
+change. There is no simulator-state feedback at execution.
+"""
+import argparse
+from pathlib import Path
+import json
+import hashlib
+import numpy as np
+from scipy.optimize import lsq_linear
+
+from .carry_refinement import fade
+from .contact_score import load_episode
+from .coupled_patch import run_proposals
+from .grip_clock import measured_grip
+from .reference_diagnostics import RegisteredModel, digest
+from .support_ik import leg_hash
+
+
+def source(b):
+    doc = json.loads((b["path"]/"report.json").read_text())
+    path = Path(doc["study"]["command_bank"]["path"])
+    assert digest(path)==doc["command_bank_sha256"]
+    bank = json.loads(path.read_text())
+    assert bank["ramp_approach"]=="after_reset_v1" and not bank.get("online")
+    clip = b["cases"][0][0]["clip"]
+    meta, = [s for s in bank["clips"] if s["clip"]==clip]
+    return doc,meta
+
+
+def observe(b,doc,links,times):
+    """Use actual free poses in metres. Require the whole diagnostic window."""
+    ix = [doc["native_link_names"].index(k) for k in links]
+    ys = []
+    for r,_ in b["cases"]:
+        z = load_episode(b["path"],r)
+        ticks = z["time"][z["native_link_index"]]
+        if ticks[-1] < times[-1]-.06:
+            return None
+        pos = z["native_link_position"][:,ix,:]
+        assert np.isfinite(pos).all()
+        y = np.column_stack([np.interp(times,ticks,v) for v in pos.reshape(len(ticks),-1).T])
+        ys.append(y.reshape(len(times),len(ix),3))
+    return np.array(ys)
+
+
+def weighted_correction(A,g,sigma,penalty,ridge):
+    """Small regularized least squares in the span of measured edits."""
+    Y = A.reshape(len(A),-1).T
+    assert Y.shape[0]==g.size
+    diag = np.sqrt(sigma**2+(ridge*penalty)**2)
+    result = lsq_linear(np.vstack([Y,np.diag(diag)]),np.r_[g.ravel(),np.zeros(len(A))],
+                        bounds=(-.45,.65),method="bvls")
+    assert result.success and np.isfinite(result.x).all()
+    return result.x/max(1.,np.abs(result.x).sum()/2.8)
+
+
+def identify(m,t,q,obj,names,c,blocks,b,doc,legs,close,lift,end):
+    """Ignore scans with an edited placement or a different lower-body solution."""
+    sides = c["active_hands"]
+    markers = ["wrist_yaw","hand_thumb_2","hand_index_1","hand_middle_1"]
+    links = ["pelvis","left_ankle_roll_link","right_ankle_roll_link"]
+    links += [s+"_"+k+"_link" for s in sides for k in markers]
+    # Compare the pelvis, both feet and the actual grasp from before load
+    # to body recovery, with denser observations around acquisition.
+    times = np.unique(np.r_[np.linspace(max(1.,close-.88),close,6),
+                            np.linspace(close,lift+.15,6),np.linspace(lift+.21,
+                            min(end,t[-1]-.06,lift+3.3),18)])
+    base = observe(b,doc,links,times)
+    if base is None:
+        raise ValueError("selected observation is truncated")
+    gathered = []
+    seen = set()
+    archive = {}
+    leg_id = leg_hash(b["arms"][:,legs])
+    for v in blocks:
+        if v is b or v["variant"]=="control":
+            continue
+        if leg_hash(v["arms"][:,legs])!=leg_id:
+            continue
+        if v["root"] not in archive:
+            archive[v["root"]] = source(v)
+        aux,spec = archive[v["root"]]
+        assert all(aux[k]==doc[k] for k in ("seed","physics_dt","observation_noise",
+                                           "manifest_sha256","assets_sha256","sonic_sha256"))
+        if (v["variant"] in spec.get("settle_time_s",{})
+            or any(spec.get("initial_xy_m",{}).get(v["variant"],[]))):
+            continue
+        if len(v["cases"]) < 2:
+            continue
+        d = v["arms"].astype(float)-b["arms"]
+        motor = v["hands"].astype(float)-b["hands"]
+        if np.max(abs(d))<.006:
+            continue
+        key = hashlib.sha256(np.asarray(d,dtype="<f4").tobytes()).digest()
+        if key in seen:
+            continue
+        seen.add(key)
+        effect = observe(v,aux,links,times)
+        if effect is None:
+            continue
+        if np.abs(effect.mean(0)-base.mean(0)).max()>.56:
+            continue
+        pressure = np.linalg.norm(motor)/np.sqrt(len(t))
+        size = np.linalg.norm(d)/np.sqrt(len(t))
+        gathered.append((v,d,effect.mean(0)-base.mean(0),effect.std(0),size,pressure))
+    if len(gathered)<4:
+        raise ValueError((c["clip"],"not enough different edits",len(gathered)))
+    data = [it[0] for it in gathered]
+    motion,Y,spread,size,pressure = [np.stack([it[j] for it in gathered]) for j in range(1,6)]
+    assert not motion[:,:,legs].any()
+    mean = base.mean(0)
+    peak = np.max(np.linalg.norm(Y,axis=-1),axis=(1,2))
+    penalty = 1.+size/.36+pressure/.42+peak/.30
+    ref = []
+    bodies = [m.m.body(k).id for k in links]
+    for j in np.argmin(abs(t[:,None]-times),axis=0):
+        m.pose(q[j],obj[j],names,collisions=False)
+        ref.append(m.d.xpos[bodies]@m.R.T+m.t)
+    ref = np.array(ref)
+    gap = ref-mean
+    info = dict(times=times.tolist(),links=links,base=mean.tolist(),nominal=ref.tolist(),
+                leading_cases=[r["data_sha256"] for r,_ in b["cases"]],sources=[
+                    dict(job=v["root"],variant=v["variant"],cases=[r["data_sha256"] for r,_ in v["cases"]])
+                    for v in data])
+
+    def solve(retreat,hold,follow,stance,ridge=.03):
+        acquiring = fade((times-close+.48)/.38)*fade((lift+.31-times)/.21)
+        loaded = fade((times-lift-.05)/.75)
+        desired = np.zeros_like(gap)
+        # Make room between the legs and the grasp. Don't ask the body to
+        # rise to the human height while support still needs a deep bend.
+        desired[:,:3,:2] = retreat*gap[:,:3,:2]
+        desired[:,:3,2] = .35*retreat*gap[:,:3,2]*loaded[:,None]
+        goal = gap[:,3:]
+        # Hold a successful acquisition pose. Pull the loaded wrist back
+        # toward the reference after takeoff. Prevent a collapsing span.
+        if len(sides)==2:
+            span = goal.reshape(len(times),2,4,3).mean(axis=2)
+            bias = (span-span.mean(1,keepdims=True))
+            desired[:,3:] = stance*acquiring[:,None,None]*bias.repeat(4,axis=1)
+        desired[:,3:] += follow*loaded[:,None,None]*goal
+        weight = np.ones_like(gap)
+        weight[:,0] *= 1.5
+        weight[:,1:3] *= .46
+        weight[:,3:] *= ((.48 + hold*acquiring + .4*loaded)/len(sides)**.5)[:,None,None]
+        weight[:,3::4] *= 1.45
+        goal = desired*weight
+        sigma = np.linalg.norm((spread*weight).reshape(len(Y),-1),axis=1)
+        coeff = weighted_correction(Y*weight,goal,sigma,penalty,ridge)
+        before = float(np.linalg.norm(goal))
+        after = float(np.linalg.norm(goal-np.tensordot(coeff,Y,axes=1)*weight))
+        return np.tensordot(coeff,motion,axes=1), dict(retreat=retreat,hold=hold,follow=follow,
+            stance=stance,ridge=ridge,predicted_ratio=after/max(before,1e-8),weights=coeff.tolist())
+    return solve, info
+
+
+def response_trials(bimanual):
+    # Change distance and regularization separately. In a bilateral grasp
+    # include a span-only change before mixing it with a balance correction.
+    common = [(.65,5.,.15,0.,.026),(1.,5.,.24,0.,.026),
+              (1.3,5.,.28,0.,.026),(1.7,5.,.38,0.,.026),
+              (1.,2.,.15,0.,.018),(.6,3.,.0,0.,.075),
+              (.0,5.,.70,0.,.023),(.87,4.,.82,0.,.023)]
+    if bimanual:
+        return common+[(s,3.,.32,k,.022) for s in (0.,.74) for k in (-.45,.52,1.)]
+    return common+[(s,8.,.31,0.,r) for s in (.48,.85,1.3) for r in (.004,.081)]
+
+
+def propose(picks,refs,c,records,manifest,blocks,limits):
+    m = RegisteredModel(refs,c)
+    t,q,obj,names = m.load()
+    clip = c["clip"]
+    sides = c["active_hands"]
+    job,variant,reason,focus = picks[clip]
+    b, = [v for v in blocks if v["root"]==job and v["variant"]==variant]
+    control, = [v for v in blocks if v["root"]==job and v["variant"]=="control"]
+    assert all(v["names"]==names for v in blocks)
+    doc,prior = source(b)
+    assert not any(prior.get("initial_xy_m",{}).get(variant,[]))
+    timing = measured_grip(records,manifest,c,t,obj)
+    assert timing==prior["timing"]
+    close,lift = [t[timing[k]] for k in ("closure_frame","first_lift_frame")]
+    with np.load(records/(clip+".npz"),allow_pickle=False) as z:
+        end = t[np.flatnonzero(z["carry"])[-1]]
+    with np.load(refs/c["reference"],allow_pickle=False) as z:
+        drive = z["finger_joint_positions"].astype(float)
+        assert z["finger_joint_names"].tolist()==names[29:]==limits["names"]
+    legs = [i for i,n in enumerate(names[:29]) if any(v in n for v in ("hip_","ankle_","knee_"))]
+    hard = m.m.jnt_range[[m.m.joint(n).id for n in names]]
+    cap = np.array([.199 if n.startswith("waist_") else .399 for n in names[:29]])
+    lo = np.maximum(-cap,hard[:29,0]-q[:,7:36])
+    hi = np.minimum(cap,hard[:29,1]-q[:,7:36])
+    lower,upper = [np.array(limits[k]) for k in ("lower","upper")]
+    base, hand = b["arms"].astype(float),b["hands"].astype(float)
+    stage = "path" if reason in ("elbow","idle") else "route" if len(sides)==1 else "patch"
+    header = dict(clip=clip,stage=stage,source=b["root"],source_variant=variant,reason=reason,
+                  active_hands=sides,timing=timing,settle_time_s={},support_ik={},parameters={})
+    result = {}
+    def save(label,origin,a,h,params):
+        key = leg_hash(a[:,legs])
+        if "support_ik" in prior:
+            proof = prior["support_ik"][origin]
+        else:
+            assert not a[:,legs].any()
+            proof = dict(leg_sha256=key,max_position_mm=0.,max_rotation_rad=0.,
+                         peak_virtual_translation_mm=0.,max_leg_change_rad=0.)
+        assert key==proof["leg_sha256"]
+        assert not a[:4].any() and not h[:31].any()
+        assert np.isfinite(a).all() and np.isfinite(h).all()
+        assert abs(a).max()<=.400001 and abs(h).max()<=.401
+        assert (a>=lo-.0011).all() and (a<=hi+.0011).all()
+        assert (drive+h>=hard[29:,0]-.00001).all() and (drive+h<=hard[29:,1]+.00001).all()
+        header["support_ik"][label] = proof
+        header["parameters"][label] = params
+        if origin in prior.get("settle_time_s",{}):
+            header["settle_time_s"][label] = prior["settle_time_s"][origin]
+        result[label] = a,h
+    save("control","control",control["arms"],control["hands"],None)
+    save("parent",variant,base,hand,None)
+    def store(i,d,dh,params):
+        a = np.where(np.abs(d)>1.e-7,np.clip(base+d,lo,hi),base)
+        floor,ceil = np.minimum(lower,drive+hand),np.maximum(upper,drive+hand)
+        h = np.clip(drive+np.clip(hand+dh,-.399,.399),floor,ceil)-drive
+        h = np.where(np.abs(dh)>1.e-7,h,hand)
+        params.update(arm_max=float(abs(a-base).max()),motor_max=float(abs(h-hand).max()))
+        save("sec%02d"%i,variant,a,h,params)
+
+    if reason=="elbow":
+        # A broad high arc passed clearance but the arm abducted more than
+        # the source in the synchronized approach. Reduce only that excursion.
+        for i,k in enumerate((.035,.065,.10,.152,.214,.28,.40)*2):
+            gates = fade((t-(float(focus)-.82))/.55)*fade((float(focus)+1.20-t)/.72)
+            chosen = [names.index(s+"_shoulder_"+v+"_joint") for s in sides
+                      for v in (("roll",) if i<7 else ("roll","yaw"))]
+            d = np.zeros_like(base)
+            d[:,chosen] = -k*gates[:,None]*base[:,chosen]
+            store(i,d,0.,dict(elbow_gate_s=float(focus),reduce=k,joints=chosen))
+    elif reason=="idle":
+        # Do not extrapolate wrist rotation or disturb the other arm.
+        # Test bending the free index across its two joints, separately
+        # from spreading the adjacent finger. The active hand is unedited.
+        side, = {"left","right"}-set(sides)
+        idx = [names[29:].index(side+"_hand_"+v+"_joint") for v in
+               ("index_0","index_1","middle_0","middle_1")]
+        for i,(curl,tip,other,width) in enumerate([
+                (k,k,0.,1.) for k in (.09,.15,.23,.31,.39)] + [
+                (k,.39,0.,.97) for k in (.13,.20,.285,.34)] + [
+                (.36,.22,.09,1.),(.39,.37,.16,1.),(.39,.39,.08,1.35),
+                (.385,.16,0.,1.37),(.23,.36,0.,1.5)]):
+            u = float(focus)
+            gate = fade((t-u+width)/(.62*width))*fade((u+.75-t)/.49)
+            gate[:31] = 0.
+            dh = np.zeros_like(hand)
+            dh[:,idx] = gate[:,None]*np.array([curl,tip,other,other])*(-1 if side=="left" else 1)
+            store(i,0.,dh,dict(side=side,peak_s=u,curl=curl,tip=tip,other=other,width=width))
+
+    else:
+        assert reason=="approach" and not prior.get("settle_time_s",{}).get(variant)
+        solve,header["evidence"] = identify(m,t,q,obj,names,c,blocks,b,doc,legs,close,lift,end)
+        for i,options in enumerate(response_trials(len(sides)==2)):
+            d,report = solve(*options)
+            store(i,d,0.,report)
+    assert len(result)==16
+    return result,names,header
+
+
+def main(assets,records,output,history,pick,seed):
+    picks = {c:rest for c,*rest in pick}
+    assert len(picks)==len(pick)==6
+    def recipe(*args):
+        return propose(picks,*args)
+    run_proposals(assets,records,history,output,seed,recipe,__doc__,early_ramp=True)
+
+
+if __name__=="__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for k in ("assets","records","output"):
+        parser.add_argument(k,type=Path)
+    parser.add_argument("--history",nargs=2,type=Path,action="append",required=True)
+    parser.add_argument("--pick",nargs=5,action="append",required=True,
+                        metavar=("CLIP","JOB","VARIANT","REASON","TIME"))
+    parser.add_argument("--seed",type=int,required=True)
+    main(**vars(parser.parse_args()))
