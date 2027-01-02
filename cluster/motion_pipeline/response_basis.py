@@ -261,6 +261,50 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
         params.update(arm_max=float(abs(a-base).max()),motor_max=float(abs(h-hand).max()))
         save("sec%02d"%i,variant,a,h,params)
 
+    if reason=="timing":
+        from .execution_refinement import hold_clock
+        header.update(source_cases=[r["data_sha256"] for r,e in b["cases"]])
+        if focus=="settle":
+            query = np.asarray(prior["settle_time_s"][variant])
+            stop = t[-1]-t[np.flatnonzero(abs(query-query[-1])<1.e-7)[0]]
+            anchor = t[-1]-query[-1]
+            header["stage"] = "path"
+            # Sweep the end pose separately from the time allowed to settle.
+            # The physical episode and reference always end on the old clock.
+            for i,(dq,da) in enumerate(((0.,-.15),(0.,-.09),(0.,-.04),
+                    (0.,.04),(0.,.09),(0.,.15),(-.13,-.066),(-.13,0.),(-.13,.085),
+                    (.11,-.07),(.11,0.),(.11,.079),(.17,-.02),(.17,.135))):
+                quiet = min(t[-1]-lift-.62,stop+dq)
+                hold = np.clip(anchor+da,.045,quiet-.01)
+                grid = hold_clock(t,lift,quiet,hold)
+                assert not base[t>=lift-.04,:][:,legs].any()
+                assert np.max(abs(grid-query))>.001
+                store(i,0.,0.,dict(quiet_s=float(quiet),anchor_s=float(hold)))
+                header["settle_time_s"]["sec%02d"%i] = grid.tolist()
+        else:
+            # Vary the phase of the arm motion relative to the body. Do
+            # not move object release, hip trajectory or the finger clock.
+            assert focus in ("rise","grip") and not prior["settle_time_s"].get(variant)
+            cols = [k for k,x in enumerate(names[:29])
+                    if any(x.startswith(s+"_") for s in sides)
+                    and any(w in x for w in ("shoulder","wrist","elbow"))]
+            path = q[:,7+np.array(cols)] + base[:,cols]
+            active = fade((end+.60-t)/.72) if end<t[-1]-.6 else np.ones(len(t))
+            for i,amt in enumerate((-.19,-.12,-.075,-.04,.04,.075,.12,.19,
+                                    -.135,-.069,-.032,.033,.07,.135)):
+                onset = lift if focus=="rise" else close-.89
+                if i>=8:
+                    onset += .59
+                envelope = fade((t-onset)/.47)*active
+                if focus=="grip":
+                    envelope *= fade((lift+1.07-t)/.77)
+                read = t+amt*envelope
+                assert np.min(np.diff(read))>0.
+                d = np.zeros_like(base)
+                d[:,cols] = np.stack([np.interp(read,t,x) for x in path.T],axis=1)-path
+                store(i,d,0.,dict(onset_s=float(onset),advance_s=amt))
+        assert len(result)==16
+        return result,names,header
     if reason.startswith("sweep_"):
         from .swept_correction import changes
         if reason=="sweep_load":

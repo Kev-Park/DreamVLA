@@ -431,3 +431,58 @@ unshifted command qualification, even when their automatic scores pass.
   contacts from robot penetration counts. Inspect support separately. Sample
   every physics step, state the step rate, and retain all failures. A successful
   example alone is insufficient to replace an approved trajectory.
+
+## Separating a blocked route from grip and timing errors
+
+First compare the parent and candidate at the same source times. Include
+the first obstructed pose, a point just before contact and one after the
+load transfers. Use the alternate camera for hidden surfaces. Check the
+whole motion at the physics rate. A cue to the wrist may move a hip even
+before the wrist starts moving because the controller previews the motion.
+Keep a repeat with the original command and one with the current parent.
+
+* **Arm or payload blocked.** In `response_basis`, estimate a bounded linear
+  combination of earlier arm edits from measured changes in hands, ankles
+  and pelvis. Use only matching input data and stance plans. Reject a fit
+  that relies on a single unstable repeat. When the estimate mixes too many
+  changes, transfer the approach of an idle hand or a carry segment alone.
+  The `section` modes separate shoulder, elbow and wrist contributions.
+  A fitted response is useful for choosing the next test. It is never a
+  substitute for the subsequent simulation.
+* **Local overlap.** `swept_correction` uses the actual contacting link and
+  surface normal from multiple rollouts. A small, smooth joint displacement
+  moves an idle fingertip in that direction. Check the opposite side of the
+  hand against the body. For a payload, use samples with measured load in
+  each required hand. Fit both wrists to the same displacement and penalize
+  changes of span. Check the new grip, the release and the support surface.
+  Do not route the body after an object it has already dropped.
+* **Body in the way.** When the obstruction starts before closure, check
+  where the hips and knees went. `support_turn` tests a virtual turn about
+  the vertical, with either sign and several amounts of waist compensation.
+  Solve for both ankle frames independently and taper the turn near joint
+  limits. Record the full virtual translation and angle curves and verify
+  them with native forward kinematics. Reject an infeasible turn. Keep the
+  physical reset unchanged. The free simulation receives only ordinary
+  joint commands. Measure slip and unintended steps with `stance_transfer`
+  after the new commands run. Do not pass a rotated solution to a routine
+  that assumes a translation-only ankle plan.
+* **Load or hold lost.** Check the measured digit patches, load duration,
+  relative slip, final speed and drift separately. `grip_settling` varies
+  finger pressure smoothly with the existing motor limits. `timing` in
+  `response_basis` can instead vary the arm lead around contact or a lift.
+  For a transport that reaches the target, vary the final body cue and
+  time available to settle independently. Retain the original object
+  trajectory, deadline, digit timing and physical scoring windows.
+
+Each generator reads a bundle, contact records, a fresh output path, a
+seed and one or more `--history JOB EVENTS_FILE` pairs. For
+`response_basis`, supply one `--pick CLIP JOB VARIANT REASON DETAIL` per
+clip. The detail is a donor `JOB/VARIANT` for section transfer, `auto`
+for a sweep or `settle`, `rise` or `grip` for timing. For `support_turn`,
+use `--pick CLIP JOB VARIANT SIDE`, where the side is the blocked hip or
+knee. Use the same number of alternatives per scene in a batch.
+Evaluate and visualize each shortlisted solution with the procedure above.
+Retain the hashes of all source commands and trials. Report a replay of
+the exported command as an integration test, separate from the matched
+comparison. Recheck the same commands on another checkpoint when available.
+Differences there expose controller dependence even on the same video.
