@@ -172,6 +172,36 @@ def response_trials(bimanual):
     return common+[(s,8.,.31,0.,r) for s in (.48,.85,1.3) for r in (.004,.081)]
 
 
+def sections(reason, t, close, lift, end, names, active, idle, diff):
+    """Keep the grip, separate the elbow and wrist from shoulder swing.
+
+    Do not import another solution's ankle plan, torso or motor reference.
+    An early reach and a loaded reroute need different blend intervals.
+    Carry edits start after lift but can still affect earlier balance through
+    the preview. Never infer repeatability from the nominal blend alone.
+    """
+    is_load = reason=="section_load"
+    joint = idle if reason=="section_idle" else active
+    shoulder, elbow, wrist = [np.array([u in n for n in names[:29]])&joint
+                              for u in ("shoulder","elbow","wrist")]
+    assert np.array_equal(shoulder|elbow|wrist,joint) and joint.any()
+    if is_load:
+        gate = fade((t-lift-.14)/.51)
+        if end<t[-1]-.55:
+            gate *= fade((end+.52-t)/.63)
+    else:
+        gate = fade((close-.08-t)/.43)
+    groups = ((.24,0.,0.),(.51,0.,0.),(.82,0.,0.),(1.,0.,0.),
+              (.48,.48,0.),(.78,.78,0.),(.94,.94,0.),(1.,1.,0.),
+              (.88,.44,.88),(.88,.18,.48),(.41,.23,.65),
+              (.0,.72,.52),(.0,.32,.87),(.0,.0,.86))
+    assert abs(gate[:,None]*diff[:,joint]).max()>.001
+    for i,(s,e,w) in enumerate(groups):
+        scale = s*shoulder+e*elbow+w*wrist
+        change = gate[:,None]*scale[None]*diff
+        yield i,change,dict(role=reason,shoulder=s,elbow=e,wrist=w)
+
+
 def propose(picks,refs,c,records,manifest,blocks,limits):
     m = RegisteredModel(refs,c)
     t,q,obj,names = m.load()
@@ -241,7 +271,7 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
             store(i,d,0.,params)
         assert len(result)==8
         return result,names,header
-    if reason.startswith("borrow_"):
+    if reason.startswith(("borrow_","section_")):
         # Keep the reliable grasp and the body clock from one source.
         # Import only the tested segment from a second free execution.
         other,option = focus.split("/")
@@ -251,13 +281,23 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
                                            "manifest_sha256","assets_sha256","sonic_sha256"))
         assert not any(meta.get("initial_xy_m",{}).get(option,[]))
         assert timing==meta["timing"]
-        assert np.array_equal(base[:,legs],donor["arms"][:,legs])
+        shared_support = np.array_equal(base[:,legs],donor["arms"][:,legs])
+        assert shared_support or reason=="section_load"
         diff = donor["arms"]-base
         active = np.array([any(n.startswith(s+"_") for s in sides)
                            and any(k in n for k in ("wrist","shoulder","elbow")) for n in names[:29]])
         idle = np.array([any(k in n for k in ("wrist","shoulder","elbow")) for n in names[:29]]) & ~active
         header.update(other_job=other,other_variant=option,source_cases=[r["data_sha256"] for r,e in b["cases"]],
                       other_cases=[r["data_sha256"] for r,e in donor["cases"]])
+        if reason.startswith("section_"):
+            assert reason in ("section_idle","section_load","section_elbow")
+            assert not prior.get("settle_time_s",{}).get(variant) or reason!="section_load"
+            header.update(shared_support=shared_support,stage="path" if reason!="section_load" else stage)
+            for i,d,params in sections(reason,t,close,lift,end,names,active,idle,diff):
+                assert not d[:,legs].any()
+                store(i,d,0.,params)
+            assert len(result)==16
+            return result,names,header
         if reason in ("borrow_reach","borrow_idle"):
             assert len(sides)==1
             cols = idle if reason=="borrow_idle" else active
