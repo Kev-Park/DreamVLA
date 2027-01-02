@@ -14,6 +14,21 @@ from .reference_diagnostics import RegisteredModel, digest
 
 def build(plan, output):
     spec = json.loads(plan.read_text())
+    # A crossover may put a condition in a different replica index within
+    # its treatment group. Select without looking at any rollout outcome.
+    matched = {}
+    if any(r.get("match_slot") for r in spec.values()):
+        assert len(spec)==2 and all(r.get("match_slot") for r in spec.values())
+        groups = []
+        for rec in spec.values():
+            path = Path(rec["job"])/rec.get("audit","audit")/"scores.json"
+            source = json.loads(path.read_text())
+            groups.append({clip:{(r["slot"],r["env_id"]) for r in source["rows"]
+                     if r["clip"]==clip and r["variant"]==value and r["checkpoint"]==rec["checkpoint"]}
+                     for clip,value in rec["variants"].items()})
+        a,b = groups
+        assert a.keys()==b.keys()
+        matched = {clip:min(a[clip]&b[clip]) for clip in a}
     output.mkdir(parents=True, exist_ok=False)
     doc = dict(complete=False, cases=[], protocol=__doc__, specification=spec,
                specification_sha256=digest(plan), policy_evaluated=True)
@@ -33,7 +48,10 @@ def build(plan, output):
                 continue
             eligible = [r for r in scores["rows"] if r["clip"] == clip and
                         r["checkpoint"] == record["checkpoint"] and r["variant"] == record["variants"][clip]]
-            row = sorted(eligible, key=lambda r:r["slot"])[record.get("repeat",0)]
+            if matched:
+                row, = [r for r in eligible if (r["slot"],r["env_id"])==matched[clip]]
+            else:
+                row = sorted(eligible, key=lambda r:r["slot"])[record.get("repeat",0)]
             z = load_episode(results,row)
             m = RegisteredModel(refs,c)
             t, q, o, names = m.load()
