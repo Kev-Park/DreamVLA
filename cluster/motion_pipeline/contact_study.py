@@ -48,6 +48,7 @@ class ContactStudy:
     def add_sensor(self, cfg):
         self.filters = add_filtered_object(cfg)
         self.placement = None
+        self.stance = None
         bank = self.spec.get("command_bank")
         if bank:
             file = Path(bank["path"])
@@ -59,6 +60,11 @@ class ContactStudy:
                 self.placement = offsets(doc, self.copies)
                 cfg.events.reset.params = {**cfg.events.reset.params,
                                            "initial_robot_xy":self.placement.tolist()}
+            if any("starting_stance" in v for v in doc["clips"]):
+                from placement_table import stance_table
+                self.stance = stance_table(doc,file.parent,self.copies)
+                cfg.events.reset.params = {**cfg.events.reset.params,
+                                           "initial_robot_stance":self.stance}
 
     def record(self, args, env, runner, report, save, names, order, digest):
         raw = env.unwrapped
@@ -112,6 +118,16 @@ class ContactStudy:
                 report["motor_reference_variant"] = (
                     "Same bounded motor reference in the observation and actuator. "
                     "No finger displacement at reset.")
+            if self.stance is not None:
+                from placement_table import verify_stance
+                starts = robot.data.root_pos_w - raw.scene.env_origins
+                objects = obj.data.root_pos_w - raw.scene.env_origins
+                report["initial_stance"] = verify_stance(
+                    refs,clips,groups,self.stance,starts.cpu().numpy(),objects.cpu().numpy(),
+                    robot.data.joint_pos.cpu().numpy(),robot.joint_names)
+                report["command_scope"] = (
+                    "Planted-foot reference stance, initialized from the first two leg and pelvis samples. "
+                    "Original object, goals, episode clock, contact model, controller and scoring.")
             report["checkpoints"][str(ck)]={"path":str(checkpoint),"sha256":digest(checkpoint)}
             active=np.ones(n,dtype=bool)
             data, motor, ends, link_positions, finger_inputs = [], [], {}, [], []

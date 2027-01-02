@@ -5,6 +5,7 @@ on their original transforms. A free-body rollout must test the response.
 The extrapolated center is a planar heuristic, not a balance certificate.
 """
 import argparse
+import json
 from pathlib import Path
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
@@ -14,7 +15,7 @@ from .carry_refinement import fade
 from .coupled_patch import run_proposals
 from .grip_clock import measured_grip
 from .loaded_support import preshift
-from .reference_diagnostics import RegisteredModel
+from .reference_diagnostics import RegisteredModel, digest
 from .response_basis import observe, source
 from .support_ik import SupportIK, leg_hash, norm
 
@@ -53,13 +54,39 @@ def summarize(x,t,close):
                 curve_5hz_mm=np.round(x[::6]*1000,2).tolist())
 
 
-def propose(picks,refs,c,records,manifest,blocks,limits):
+def stance_evidence(job,manifest,clip):
+    """Use only earlier arm-only failures tied to this room and these files."""
+    record=job/"results/report.json"
+    doc=json.loads(record.read_text())
+    bank=Path(doc["study"]["command_bank"]["path"])
+    assert doc["complete"] and doc.get("initial_placement") and doc["manifest_sha256"]==manifest
+    assert digest(bank)==doc["command_bank_sha256"]
+    review=json.loads(bank.read_text())
+    assert review["complete"] and review["manifest_sha256"]==manifest
+    entry,=[r for r in review["clips"] if r["clip"]==clip]
+    evidence=entry.get("placement_evidence",{}).get("arm_only")
+    if not evidence:
+        return {}
+    for trial in sorted({v["job"] for v in evidence}):
+        cases=[r for r in evidence if r["job"]==trial]
+        path=job.parent/trial/"results/report.json"
+        h=digest(path)
+        raw=json.loads(path.read_text())
+        assert raw["complete"] and raw["manifest_sha256"]==manifest
+        assert raw["command_scope"].startswith("Arm commands only.")
+        hashes={r["data_sha256"] for r in raw["cases"] if r["clip"]==clip}
+        assert all(not r["passed"] and r["report"]==h and r["case"] in hashes for r in cases)
+    return dict(arm_only=evidence,source_report_sha256=digest(record),source_bank_sha256=digest(bank))
+
+
+def propose(picks,refs,c,records,manifest,blocks,limits,initial=None):
     clip = c["clip"]
     job,key = picks[clip]
     b, = [u for u in blocks if u["root"]==job and u["variant"]==key]
     ctrl, = [u for u in blocks if u["root"]==job and u["variant"]=="control"]
     doc,spec = source(b)
     assert not any(spec.get("initial_xy_m",{}).get(key,[]))
+    assert not spec.get("starting_stance",{}).get(key)
     assert spec["support_ik"][key].get("virtual_turn_rad") is None
     m = RegisteredModel(refs,c)
     t,q,obj,names = m.load()
@@ -92,8 +119,17 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
     lo = np.maximum(-.199,low-q[:,7+waist])
     hi = np.minimum(.199,high-q[:,7+waist])
     result = {}
+    refit = False
+    if initial is not None:
+        proof=stance_evidence(initial,manifest,clip)
+        meta.update(starting_stance={},placement_evidence=proof)
+        refit=bool(proof)
     def save(label,v,body,proof,params):
-        assert not body[:4].any() and abs(body).max()<=.400001
+        assert abs(body).max()<=.400001
+        if label in meta.get("starting_stance",{}):
+            assert not np.delete(body[:4],ik.cols,axis=1).any()
+        else:
+            assert not body[:4].any()
         assert (body[:,waist]>=lo-.0011).all() and (body[:,waist]<=hi+.0011).all()
         assert leg_hash(body[:,ik.cols])==proof["leg_sha256"]
         if v["variant"] in spec["settle_time_s"]:
@@ -117,14 +153,35 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
         end = fade((stop-t)/(.63 if until<0 else 1.22))
         cue = gaussian_filter1d(np.clip(com+velocity*(xcom-com)-target,0.,.116),6.4)
         curve = onset*end
-        shift = -(cue*curve)[:,None]*(f+np.array([0.,0.,dip]))
-        delta,proof = ik.solve(shift,reset_frames=4,base_shift=prior)
+        leg_weight=cue*curve
+        if refit:
+            # Match the first two samples for an unchanged root velocity.
+            # The body cue decays into the original command without moving
+            # either ankle, or writing positions after the normal reset.
+            assert not prior[:4].any()
+            leg_weight=cue*end
+            leg_weight[0:2]=min(.093,float(leg_weight[0]))
+        shift = -leg_weight[:,None]*(f+np.array([0.,0.,dip]))
+        delta,proof = ik.solve(shift,reset_frames=0 if refit else 4,base_shift=prior)
         body = b["arms"].astype(float)
         body[:,ik.cols] = delta
         body[:,waist] = np.where(curve>0,
                  np.clip(body[:,waist]+pitch*curve,lo,hi),body[:,waist])
         actual_shift = prior+shift*proof["scale"]
         _,planned,speed,_ = project(m,t,q,obj,names,body,actual_shift)
+        if refit:
+            start=q[0].copy()
+            start[:3]+=actual_shift[0]
+            start[7:36]+=body[0]
+            m.pose(start,obj[0],names)
+            sole=[1000*v["min_z_m"] for v in m.feet_state().values()]
+            assert np.array_equal(actual_shift[0],actual_shift[1])
+            assert norm(actual_shift[0])<=.101 and -1.<=min(sole)<=max(sole)<=5.
+            assert np.max(abs(np.diff(delta[:4],axis=0)))<.15
+            meta["starting_stance"]["bias%02d"%i]=dict(
+                translation_m=actual_shift[0].tolist(),fixed_feet=True,sole_mm=sole,
+                initial_motion_delta_rad=delta[0].tolist(),early_speed_change_rad_s=
+                    float(np.max(abs(np.diff(delta[:4],axis=0)))*30.))
         save("bias%02d"%i,b,body,proof,dict(target_m=target,velocity_fraction=velocity,
                   return_s=float(stop),dip=dip,pitch_rad=pitch,
                   peak_increment_mm=float(norm(shift*proof["scale"]).max()*1000),
@@ -134,12 +191,17 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
     return result,names,meta
 
 
-def main(assets,records,output,history,pick,seed):
+def main(assets,records,output,history,pick,seed,initial=None):
     picks = {k:v for k,*v in pick}
     assert len(picks)==len(pick)==6
     def recipe(*args):
-        return propose(picks,*args)
+        return propose(picks,*args,initial=initial)
     run_proposals(assets,records,history,output,seed,recipe,__doc__,early_ramp=True)
+    if initial is not None:
+        from .placement_table import stance_table
+        bank = json.loads((output/"bank.json").read_text())
+        assert any(r["starting_stance"] for r in bank["clips"])
+        stance_table(bank,output,len(bank["clips"][0]["variants"]))
 
 
 if __name__=="__main__":
@@ -149,4 +211,5 @@ if __name__=="__main__":
     p.add_argument("--history",nargs=2,action="append",required=True,type=Path)
     p.add_argument("--pick",nargs=3,action="append",required=True,metavar=("CLIP","JOB","VARIANT"))
     p.add_argument("--seed",type=int,required=True)
+    p.add_argument("--initial",type=Path,help="Prior failed reach study with arm-only evidence. Otherwise preserve the reset.")
     main(**vars(p.parse_args()))

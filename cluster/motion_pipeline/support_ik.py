@@ -78,7 +78,9 @@ class SupportIK:
     def solve(self,world,*,reset_frames=31,base_shift=None):
         """Back off the requested increment while preserving the prior stance."""
         world=world.copy().astype(float)
-        assert reset_frames in (4,31)
+        # Zero is reserved for an explicitly authored initial stance.
+        # Ordinary encoder-only studies still lock the reset window.
+        assert reset_frames in (0,4,31)
         assert world.shape==(len(self.q),3) and not world[:reset_frames].any()
         assert np.isfinite(world).all() and norm(world).max()<.16
         prior=np.zeros_like(world) if base_shift is None else np.array(base_shift,dtype=float)

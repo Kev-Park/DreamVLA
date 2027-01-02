@@ -1,8 +1,9 @@
 """Place bounded motion-command corrections before the G1 encoder at evaluation.
 
-The actor, physical reward targets, episode clock, initial pose and decoder
-remain unchanged. A control row traverses the original encoder. Extension to
-the leg commands requires a specific, audited ankle IK receipt for each row.
+The actor, physical reward targets, episode clock and decoder remain
+unchanged. A control row traverses the original encoder. Leg commands
+require a specific ankle IK receipt. A changed starting stance also needs
+the separately verified, explicitly initialized reference.
 """
 from pathlib import Path
 import json
@@ -62,6 +63,7 @@ def command_encoder(env, bank, groups, refs, report):
     count = len(groups[0])
     rows = np.zeros((n,int(lib._motion_num_frames.max().item()),29),np.float32)
     drives = np.zeros((n,rows.shape[1],14),np.float32)
+    initial_legs = np.zeros((n,29),bool)
     clocks=np.zeros(rows.shape[:2],np.float32)
     warp=np.zeros(n,bool)
     labels = ["control"]*n
@@ -92,14 +94,20 @@ def command_encoder(env, bank, groups, refs, report):
                     assert check["leg_sha256"]==hashlib.sha256(d.tobytes()).hexdigest()
                     assert check["max_position_mm"]<1. and check["max_rotation_rad"]<.004
                     leg_reset=check.get("reset_frames",31)
-                    assert leg_reset==31 or (leg_reset==4 and approach=="after_reset_v1")
+                    if label in spec.get("starting_stance",{}):
+                        assert leg_reset==0 and approach=="after_reset_v1"
+                        assert hasattr(source,"_reconstruction_refit")
+                        initial_legs[groups[mid][i],legs]=True
+                    else:
+                        assert leg_reset==31 or (leg_reset==4 and approach=="after_reset_v1")
                     assert np.max(np.abs(d))<=.395 and not d[:leg_reset].any()
                 keep=[]
             assert not delta[:,:,keep].any()
             # Pre-grasp body contacts may occur before one second. Preserve
             # the physical reset and smoothly ramp the full lookahead window.
             reset_frames=4 if approach else 31
-            assert not delta[:, :reset_frames, :].any(), (spec["clip"], "nonzero reset window")
+            exempt=initial_legs[groups[mid]][:,None,:]
+            assert not np.where(exempt,0.,delta[:, :reset_frames, :]).any(), (spec["clip"], "nonzero reset window")
             assert len(spec["variants"])==count and "control" in spec["variants"]
             if "motor" in z:
                 from vla_sonic.digit_control import FINGER_NAMES
@@ -144,6 +152,7 @@ def command_encoder(env, bank, groups, refs, report):
     if support:
         report["command_scope"]="Bounded ankle-IK, waist, arm and digit commands. Unmodified reset, actor, decoder, goals, collisions and scoring. Planned pelvis displacements are not imposed on the robot."
     delta = torch.tensor(rows,device=source.device)
+    immediate = torch.tensor(initial_legs[:,None,:],device=source.device) if initial_legs.any() else None
     irow = torch.arange(n,device=source.device)[:,None]
     active = (delta.abs().amax(dim=(1,2))>0).view(n,1)
     retime=bool(warp.any())
@@ -178,7 +187,8 @@ def command_encoder(env, bank, groups, refs, report):
         dif=torch.lerp(delta[irow,lo],delta[irow,(lo+1).clamp_max(delta.shape[1]-1)],(f-lo).unsqueeze(2))
         if approach:
             u=(now/.28).clamp(0.,1.)
-            dif=dif*(u*u*(3.-2.*u))[:,None,None]
+            scaled=dif*(u*u*(3.-2.*u))[:,None,None]
+            dif=scaled if immediate is None else torch.where(immediate,dif,scaled)
         window=buf.view(n,10,64)
         original_cmd=window[:,:,:58].reshape(n,580)
         pos=original_cmd[:,:290].reshape(n,10,29).clone()

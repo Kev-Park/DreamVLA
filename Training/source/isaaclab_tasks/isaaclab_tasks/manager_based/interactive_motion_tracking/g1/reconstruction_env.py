@@ -79,7 +79,7 @@ def object_reward(env):
     return torch.exp(-distance/.1**2-angle.square()/.5**2)
 
 
-def reset_reconstruction(env, env_ids, initial_robot_xy=None):
+def reset_reconstruction(env, env_ids, initial_robot_xy=None, initial_robot_stance=None):
     if not hasattr(env,"motion_lib"):
         return
     if env.num_envs%6:
@@ -103,6 +103,30 @@ def reset_reconstruction(env, env_ids, initial_robot_xy=None):
     zero=torch.zeros(len(ids),device=env.device)
     state=env.motion_lib.get_motion_state(ids,zero)
     later=env.motion_lib.get_motion_state(ids,zero+env.step_dt)
+    if initial_robot_stance is not None:
+        # Diagnostic reference data only. Initialize through the same reset
+        # as every other clip. No extra step, pose write, or applied force.
+        if initial_robot_xy is not None or not 0.<env.step_dt<=1./30.:
+            raise ValueError("A refitted stance requires a single 30 Hz source")
+        if not hasattr(env,"_reconstruction_refit"):
+            table=torch.as_tensor(initial_robot_stance["first_two_frames"],
+                    dtype=state["dof_pos"].dtype,device=env.device)
+            joints=initial_robot_stance["joints"]
+            allowed=[n for n in env.motion_lib.joint_names if any(k in n for k in ("hip_","knee_","ankle_"))]
+            if (joints!=allowed or len(joints)!=12 or table.shape!=(6,env.num_envs//6,2,15)
+                    or not torch.isfinite(table).all() or table[...,3:].abs().max()>.39501
+                    or torch.linalg.norm(table[...,:3],dim=-1).max()>.10101):
+                raise ValueError("Invalid leg or pelvis reference at reset")
+            starts=torch.empty((env.num_envs,2,15),device=env.device,dtype=table.dtype)
+            for m,entry in enumerate(table):
+                starts[env._reconstruction_assignment==m]=entry
+            env._reconstruction_refit=(starts,[env.motion_lib.joint_names.index(n) for n in joints])
+        starts,cols=env._reconstruction_refit
+        delta=starts[env_ids]
+        for sample,inc in ((state,delta[:,0]),(later,torch.lerp(delta[:,0],delta[:,1],30.*env.step_dt))):
+            sample["root_pos"]=sample["root_pos"]+inc[:,:3]
+            sample["dof_pos"]=sample["dof_pos"].clone()
+            sample["dof_pos"][:,cols]+=inc[:,3:]
     body_idx=[robot.joint_names.index(n) for n in env.motion_lib.joint_names]
     fingers=finger_ids(env)
     pos=robot.data.default_joint_pos[env_ids].clone()

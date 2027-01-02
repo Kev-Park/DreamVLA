@@ -19,6 +19,12 @@ def validate(root,output):
     if placed:
         from .placement_table import offsets
         initial=offsets(bank,doc["copies_per_clip"])
+    planted=any("starting_stance" in x for x in bank["clips"])
+    assert planted==("initial_stance" in doc)
+    if planted:
+        from .placement_table import stance_table
+        stance=stance_table(bank,b.parent,doc["copies_per_clip"])
+        assert doc["initial_stance"]["verified"] and not placed
     refs=Path(doc["reference_dir"])
     assert digest(refs/"manifest.json")==doc["manifest_sha256"]==bank["manifest_sha256"]
     result=dict(complete=False,report_sha256=digest(data/"report.json"),command_sha256=digest(b),
@@ -38,7 +44,8 @@ def validate(root,output):
             cmds=dict(f)
         first=4 if bank.get("ramp_approach") else 31
         assert cmds["delta"].shape[1:]==(len(t),29)
-        assert not cmds["delta"][:, :first, :].any()
+        if not planted:
+            assert not cmds["delta"][:, :first, :].any()
         assert not cmds["motor"][:, :31, :].any()
         for row in doc["cases"]:
             if row["clip"]!=name:
@@ -56,6 +63,17 @@ def validate(root,output):
                 assert not cmds["delta"][i].any() and not cmds["motor"][i].any()
             rec=dict(clip=name,slot=i,variant=v,episode_sha256=row["data_sha256"],steps=len(raw),
                      max_finger_input_error_rad=delta)
+            immediate=[]
+            if planted:
+                sample=doc["initial_stance"]["cases"][name][i]
+                offset=stance["first_two_frames"][row["motion"]-1][i][0]
+                assert sample["env_id"]==row["env_id"]
+                np.testing.assert_allclose(sample["robot"],q[0,:3]+offset[:3],atol=1e-5,rtol=0)
+                np.testing.assert_allclose(sample["body"],q[0,7:36]+cmds["delta"][i,0],atol=2e-5,rtol=0)
+                np.testing.assert_allclose(sample["object"],obj[0,:3],atol=1e-5,rtol=0)
+                rec["initial_shift_m"]=float(np.linalg.norm(offset[:3]))
+                if v in spec["starting_stance"]:
+                    immediate=[names.index(n) for n in stance["joints"]]
             if placed:
                 start=doc["initial_placement"]["cases"][name][i]
                 xy=initial[row["motion"]-1,i]
@@ -83,7 +101,9 @@ def validate(root,output):
                 impulse=np.stack([np.interp(query,t,col) for col in cmds["delta"][i].T],axis=1)
                 if bank.get("ramp_approach"):
                     u=(actual/.28).clip(0.,1.)
-                    impulse*=(u*u*(3.-2.*u))[:,None]
+                    ramp=np.broadcast_to((u*u*(3.-2.*u))[:,None],impulse.shape).copy()
+                    ramp[:,immediate]=1.
+                    impulse*=ramp
                 err=float(np.max(abs(trace[:,3:]-cur-impulse)))
                 assert err<1.e-4,(name,i,v,err)
                 rec.update(max_base_command_error_rad=err,max_shift_s=float(abs(query-actual).max()))

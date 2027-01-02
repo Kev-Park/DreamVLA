@@ -474,6 +474,15 @@ Keep a repeat with the original command and one with the current parent.
   back. Validate each ankle solve. An admissible reference pose does
   not guarantee a stable step in the free simulation. Report the two
   results separately.
+  If arm-only attempts have failed and initial placement is authorized,
+  `--initial` takes the earlier placement experiment containing that
+  evidence. It moves the pelvis in the first pose and re-solves the legs
+  around the original sole positions. Keep the original pelvis velocity
+  and derive leg velocities from the first two refitted samples. Apply
+  them only in the ordinary episode initialization. Verify the starting
+  joints, root and free object against the new pose and old scene. The
+  IK cue transitions into the original command. Treat this as a different
+  initial condition. Never merge it into a command-only result.
 * **Load or hold lost.** Check the measured digit patches, load duration,
   relative slip, final speed and drift separately. `grip_settling` varies
   finger pressure smoothly with the existing motor limits. `timing` in
