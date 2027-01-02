@@ -611,3 +611,15 @@ decompositions separately. Each describes the same object.
 These are kinematic contributions to observed motion, not causal effects.
 Relative motion includes rotation in the grasp and compliance. Test a new
 cue in simulation before concluding that a change would improve stability.
+
+When an arm dominates the measured movement, try `loaded_swivel`. It uses
+SSIK to sample both directions of the redundant arm coordinate during the
+lift or terminal hold. The input is an earlier free trial with sustained
+contact. Check the wrist target after smoothing and enforcing limits,
+including half steps. Record solved samples and the remaining angular,
+position and speed changes. A wrist target can stay fixed while an elbow
+changes the whole-body response. These edits are to a previewed motion, so
+check the approach again even when all early command frames match exactly.
+Evaluate a matched parent, unmodified control and each new cue with
+unchanged motor targets, goal clock and physics. Keep failed paths in the
+trial record. A small wrist interpolation error alone is insufficient.
