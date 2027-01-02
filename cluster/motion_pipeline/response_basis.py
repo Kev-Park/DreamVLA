@@ -213,6 +213,7 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
     assert all(v["names"]==names for v in blocks)
     doc,prior = source(b)
     assert not any(prior.get("initial_xy_m",{}).get(variant,[]))
+    assert variant not in prior.get("starting_stance",{})
     timing = measured_grip(records,manifest,c,t,obj)
     assert timing==prior["timing"]
     close,lift = [t[timing[k]] for k in ("closure_frame","first_lift_frame")]
@@ -315,7 +316,7 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
             store(i,d,0.,params)
         assert len(result)==8
         return result,names,header
-    if reason.startswith(("borrow_","section_")):
+    if reason=="reacquire" or reason.startswith(("borrow_","section_")):
         # Keep the reliable grasp and the body clock from one source.
         # Import only the tested segment from a second free execution.
         other,option = focus.split("/")
@@ -324,8 +325,25 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
         assert all(aux[k]==doc[k] for k in ("seed","physics_dt","checkpoints","observation_noise",
                                            "manifest_sha256","assets_sha256","sonic_sha256"))
         assert not any(meta.get("initial_xy_m",{}).get(option,[]))
+        assert option not in meta.get("starting_stance",{})
         assert timing==meta["timing"]
         shared_support = np.array_equal(base[:,legs],donor["arms"][:,legs])
+        if reason=="reacquire":
+            from .recover_grasp import proposals
+            assert not prior["settle_time_s"].get(variant)
+            assert not meta["settle_time_s"].get(option)
+            with np.load(records/(clip+".npz"),allow_pickle=False) as z:
+                record=dict(z)
+            header.update(other_job=other,other_variant=option,
+                          source_cases=[r["data_sha256"] for r,e in b["cases"]],
+                          other_cases=[r["data_sha256"] for r,e in donor["cases"]])
+            info,trials=proposals(m,c,t,q,obj,names,record,b,donor,close,lift,end,lo,hi)
+            header["reacquisition"]=info
+            for i,(params,d) in enumerate(trials):
+                assert not d[:,legs].any()
+                store(i,d,0.,params)
+            assert len(result)==16
+            return result,names,header
         assert shared_support or reason in ("section_load","borrow_loaded_arm")
         diff = donor["arms"]-base
         active = np.array([any(n.startswith(s+"_") for s in sides)

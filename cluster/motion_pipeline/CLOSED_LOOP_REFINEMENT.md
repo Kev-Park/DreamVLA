@@ -483,6 +483,16 @@ Keep a repeat with the original command and one with the current parent.
   joints, root and free object against the new pose and old scene. The
   IK cue transitions into the original command. Treat this as a different
   initial condition. Never merge it into a command-only result.
+* **The step shrank but the hand stopped short.** Compare the observed
+  wrist frame and three distal finger links with a rollout that actually
+  loaded the object. Use `reacquire` in `response_basis` with that trial
+  as the donor. Subtract marker errors in the fixed scene, then use
+  bounded Jacobian steps and a temporal spline to recover the grasp from
+  the new posture. Give a two-hand grasp an additional relative-span
+  check. Fade the donor away after acquisition and follow the original
+  demonstrated carry. Recheck collisions at every simulation substep,
+  including the approach and the turn away from the knees. A physical
+  load is evidence for the local target, not for the donor's full path.
 * **Load or hold lost.** Check the measured digit patches, load duration,
   relative slip, final speed and drift separately. `grip_settling` varies
   finger pressure smoothly with the existing motor limits. `timing` in
