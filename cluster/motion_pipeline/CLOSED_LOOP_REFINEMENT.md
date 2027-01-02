@@ -138,6 +138,60 @@ checkpoint label and per-clip variant. Enable `match_slot` for two conditions
 with a shared slot. Label deliberately selected examples and report group
 counts alongside them.
 
+## When a clear arm path still fails in closed loop
+
+Use the earliest measured error to choose a correction. A visually accurate
+wrist path can coexist with an unintended step or a dragging fingertip.
+
+* Check the whole approach against every room proxy, including edge strips,
+  rails and legs. `method_screen` reports proximity and link-origin travel at
+  the control rate. `surface_travel` instead checks every physics sample from
+  reset to the demonstrated closure. For each interval it follows one point
+  fixed in the digit's coordinates relative to the same obstacle and measures
+  displacement in the starting tangent plane. It counts motion only when
+  that pair stays inside the band at both ends. Inspect overlap, distance
+  under 2 mm and distance under 15 mm separately. These geometric estimates
+  do not measure friction or the normal load on the table.
+* If a digit approaches a surface too closely, use the local surface normal
+  and distal-point Jacobian. Test both clearance along the normal and a
+  vertical detour. Blend the displacement out before the grasp. For a carry
+  error, estimate the discrepancy between the free payload and the recorded
+  path only while all intended hands support it. `free_execution_ik` fits
+  a smooth local correction to these observations. It leaves failed drops in
+  the score and excludes detached flight from the fitting target.
+* Check whether the desired payload path intersects the **executed** body.
+  `support_envelope` reports deviations of both ankles and the pelvis. It
+  also recomputes clearance after a hypothetical horizontal registration of
+  the base. Use that counterfactual only to diagnose where to intervene.
+  The simulation never receives the corrected base transform.
+* When a balance shift explains the obstruction, `pregrasp_balance` tries
+  short lower-body cues computed from the two ankle targets. Measure the
+  resulting foot motion. A quieter base may leave the wrist short by the
+  full distance of the prevented step. `refit_balance` ranks stances across
+  all complete repeats and solves again for object-relative palm and digit
+  markers at the measured posture. Keep the independent stance and original
+  reach as controls. Reject variants that rely on a new step, a change in
+  approach side or unsupported object motion.
+
+```bash
+python -m "$P.surface_travel" "$SWEEP" "$JOB" --workers "$WORKERS"
+python -m "$P.support_envelope" "$CONTACTS" "$FEET" "$JOB" --variants $CONDITIONS --workers "$WORKERS"
+python -m "$P.freeze_commands" "$FROZEN" --seed "$SEED" --history "$JOB" "$EVENTS/events.json" "$AUDIT/screen.json" "$COMMAND_PROOF/trace.json"
+```
+
+For a multi-run selection supply one history tuple per calibration job.
+Check the resulting source labels and command hashes. If two conditions for
+a clip have identical command hashes, they are repeated measurements of the
+same intervention. Keep their labels and avoid counting them as different
+methods. Freeze the selection and allocation before the next evaluation.
+
+For a rapid visual diagnosis, set `stills` to true on **both** entries in
+the paired review plan. This writes synchronized three-panel sheets for
+approach, closure, carry and overview, plus release when available. Check
+the saved source and motion times, count of distinct frames and common end
+time. An early termination can truncate a review and repeat its last frame.
+Render the full movies for shortlisted changes before adopting a trajectory.
+
 ## Interpretation of the six-motion scores
 
 * A sustained lift requires at least 200 ms continuously above 1 cm of rise
