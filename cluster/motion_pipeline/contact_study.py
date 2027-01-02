@@ -159,7 +159,7 @@ class ContactStudy:
                     col+=width
                 np.savez(file,time=(np.arange(length)+1)*dt,actions=actions[:length//raw.cfg.decimation,i],
                          joint_names=np.array(names),**arr)
-                report["cases"].append(dict(clip=c["clip"],motion=mid+1,env_id=i,slot=slot,label=f"m{ck}s{slot:02}",
+                report["cases"].append(dict(clip=c["clip"],motion=mid+1,env_id=int(i),slot=slot,label=f"m{ck}s{slot:02}",
                     checkpoint=str(ck),variant=variants[i],termination=terms,frames=length,duration_s=length*dt,
                     reference_duration_s=float(raw.motion_lib._motion_lengths[mid]),reference_sha256=c["reference_sha256"],
                     data=file.name,data_sha256=digest(file)))
