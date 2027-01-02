@@ -251,6 +251,29 @@ leave the other references unchanged. An outcome conditional on one
 checkpoint and six videos is insufficient evidence for a new training
 default on unseen scenes.
 
+### When individual joints run out of travel
+
+Compare object-local hand span just before closure to the measured physical
+grasp. If the shoulder is already at its allowed adjustment limit, solving a
+free joint increment and clipping afterward can discard most of the useful
+correction. `bounded_refinement` places the absolute joint and command
+bounds inside a sequence solve. It maps each measured state back through
+the command clock, including held positions. The two arms share a residual
+on their relative wrist and pad positions. For a hand that is free, use
+nearby obstacle surfaces and the full approach, including idle fingers.
+
+Use the selection receipt from the previous step. The solver reads every
+repeat of the identified command and enforces a soft, one-sided preference
+for clearance using the measured normals. A local linear model can predict
+motion of a held object only while the hands carry it. Rotations, balance
+and contact can all change after applying the cue. Repeat the same physics,
+continuity, camera and visual checks after running it. Inspect the recorded
+iteration limit, improvement and remaining actuator travel for each proposal.
+
+```bash
+python -m "$P.bounded_refinement" "$BUNDLE" "$CONTACTS" "$BOUNDED" --history "$TEST" "$TEST_EVENTS/events.json" --screen "$TEST_AUDIT/screen.json" --selection "$FROZEN/selection.json" --seed "$SEED"
+```
+
 ## Interpretation of the six-motion scores
 
 * A sustained lift requires at least 200 ms continuously above 1 cm of rise
