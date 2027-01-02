@@ -676,3 +676,24 @@ when the wrist position error is at most 0.01 mm and orientation error
 at most 0.00001 radians. Report solve time separately from checking,
 smoothing and physical execution. This diagnostic stores no replacement
 trajectory and cannot establish collision avoidance or grasp success.
+
+### Test the chosen commands on fresh starts
+
+Treat placements used to choose a reach as development data. Once two
+exports pass review, use `python -m cluster.motion_pipeline.compare_exports
+PRIMARY NARROW REGISTRATION OUTPUT` to seal a separate test. Check that
+the accepted clips, actor, assets, timing and physics match. Preserve
+each command's body angles, digit targets, clock and foot support proof.
+Translate only the robot at reset, in the plane of the floor. Verify the
+simulated initial poses and object independently of the requested shifts.
+
+Each accepted clip has 30 new starts in a 9 mm disk. Pair the same
+physical slot across two launches and balance which command runs first.
+Keep two unshifted control slots and run the original commands on the
+other clips. Commit to the two video examples by radius and order before
+simulation. Inspect both camera views against the source at approach,
+contact and carry. Score every pair with the previous strict and full
+criteria. Report wins, losses and ties, including any missed carries or
+near collisions. Keep the development and fresh counts separate. These
+starts probe sensitivity to placement within a clip and do not test a
+new scene, actor seed or demonstration.
