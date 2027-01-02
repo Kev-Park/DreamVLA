@@ -75,11 +75,12 @@ class SupportIK:
         rot=Rotation.from_matrix(R).as_rotvec()
         return pos,rot,np.concatenate((linear,.17*axis),axis=2).transpose(0,2,1)
 
-    def solve(self,world):
+    def solve(self,world,*,reset_frames=31):
         world=world.copy().astype(float)
-        assert world.shape==(len(self.q),3) and not world[:31].any()
+        assert reset_frames in (4,31)
+        assert world.shape==(len(self.q),3) and not world[:reset_frames].any()
         assert np.isfinite(world).all() and norm(world).max()<.16
-        key=leg_hash(world)
+        key=(leg_hash(world),reset_frames)
         if key in self.ground:
             return self.ground[key]
         du=np.repeat(world@self.model.R,2,axis=0)
@@ -96,7 +97,7 @@ class SupportIK:
                 delta-=step/np.maximum(1.,np.max(np.abs(step),axis=1,keepdims=True)/.24)
             pos,rot,_=self.fk(delta)
             y=delta.reshape((-1,12))[:,np.argsort(self.order)]
-            y[:31]=0.
+            y[:reset_frames]=0.
             if ((y>=self.low-.00001).all() and (y<=self.high+.00001).all() and
                     norm(pos-self.P+gain*du).max()<.00055 and norm(rot).max()<.003):
                 break
@@ -106,6 +107,7 @@ class SupportIK:
             raise RuntimeError(("Support IK failed",key,gain))
         receipt=self.verify(y,world*gain)
         receipt.update(scale=float(gain),requested_mm=float(norm(world).max()*1000),
+                       reset_frames=reset_frames,
                        displacement_sha256=leg_hash(world*gain),
                        displacement_10hz_mm=(1000*world[::3]*gain).round(5).tolist())
         self.ground[key]=(y,receipt)

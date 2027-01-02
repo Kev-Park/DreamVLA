@@ -91,7 +91,9 @@ def command_encoder(env, bank, groups, refs, report):
                     d=np.ascontiguousarray(delta[i,:,legs].T,dtype="<f8")
                     assert check["leg_sha256"]==hashlib.sha256(d.tobytes()).hexdigest()
                     assert check["max_position_mm"]<1. and check["max_rotation_rad"]<.004
-                    assert np.max(np.abs(d))<=.395 and not d[:31].any()
+                    leg_reset=check.get("reset_frames",31)
+                    assert leg_reset==31 or (leg_reset==4 and approach=="after_reset_v1")
+                    assert np.max(np.abs(d))<=.395 and not d[:leg_reset].any()
                 keep=[]
             assert not delta[:,:,keep].any()
             # Pre-grasp body contacts may occur before one second. Preserve
@@ -115,13 +117,13 @@ def command_encoder(env, bank, groups, refs, report):
                     assert not delta[k].any()
                 if labels[idx] in spec.get("settle_time_s",{}):
                     assert support and labels[idx] not in ("control","incumbent")
-                    # This command replays intact leg postures only. It
-                    # cannot compound a retime with a fitted squat.
-                    assert not delta[k,:,legs].any()
+                    # A pre-grasp balance cue may finish before lift. No
+                    # time-shifted sample may contain a fitted leg delta.
                     query=np.asarray(spec["settle_time_s"][labels[idx]],dtype=float)
                     assert query.shape==(length,) and np.isfinite(query).all()
                     original_times=np.arange(length)/30.
                     first=spec["timing"]["first_lift_frame"]
+                    assert first>1 and not delta[k,first-1:,legs].any()
                     np.testing.assert_allclose(query[:first+1],original_times[:first+1],atol=1e-6)
                     assert query[-1]<=original_times[-1]+1.e-6
                     assert np.diff(query).min()>=-1e-6 and np.diff(query).max()<=.1
