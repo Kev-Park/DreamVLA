@@ -568,3 +568,28 @@ Retain the hashes of all source commands and trials. Report a replay of
 the exported command as an integration test, separate from the matched
 comparison. Recheck the same commands on another checkpoint when available.
 Differences there expose controller dependence even on the same video.
+
+## Checking small placement errors and replaying an export
+
+Use `confirm_commands stress` with one or three locked comparison folders
+and the earlier placement job. It keeps a common initial translation per
+simulator slot across periods. The selected motions start at the reference
+or 3, 6 and 9 mm away in eight evenly spaced directions. The others are
+unchanged controls. Use `validate_command_trace` and `method_screen` on
+every period. Verify the measured initial positions, input arrays and
+per-slot condition coverage before comparing these results. Use the test
+to report sensitivity only. It is excluded from command selection.
+
+An exported command package holds the arm and motor offsets, preview times
+and the decision record. The scene, reference data and both checkpoints
+are external. If the package changes location, create a new study file
+that points to the verified local bank. Keep all the original files.
+
+```bash
+python -m cluster.motion_pipeline.confirm_commands rebind \
+    "$EXPORT" "$BUNDLE" "$TRAINED_RUN" "$SONIC" "$NEW_STUDY"
+```
+
+Use `$NEW_STUDY` as the contact study for evaluation. The two slots per
+clip verify that the commands load correctly. They do not replace a
+balanced performance comparison.

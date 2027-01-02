@@ -57,6 +57,8 @@ def quality(row, screen, event):
 
 def freeze(job, events, screen, proof, output, seed):
     raw, audit, report, _, src, path = load(job)
+    if src.get("placement_stress"):
+        raise ValueError("The matched displacement test is reserved for robustness measurement")
     if any(v.get("starting_stance") for v in src["clips"]):
         raise ValueError("An initial stance is not interchangeable with a command-only export")
     assert not src.get("online") and src["complete"] and not report["body_prescribed"]
