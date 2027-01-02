@@ -208,7 +208,7 @@ def run(assets, records, history, output, seed):
     run_proposals(assets,records,history,output,seed,propose,__doc__)
 
 
-def run_proposals(assets,records,history,output,seed,proposal,method):
+def run_proposals(assets,records,history,output,seed,proposal,method,*,pairs=1,early_ramp=False):
     """Verify archive identity, mirror slot order and seal each command bank."""
     sources=[dataset(job,json.loads(evt.read_text())) for job,evt in history]
     doc,refs,_=sources[0]
@@ -222,6 +222,8 @@ def run_proposals(assets,records,history,output,seed,proposal,method):
     result=dict(complete=False,method=method,seed=seed,clips=[],manifest_sha256=doc["manifest_sha256"],
                 coupled="waist_wrist_v1",history=[dict(job=str(p),scores=digest(p/"audit/scores.json"),
                  events=digest(e)) for p,e in history])
+    if early_ramp:
+        result["ramp_approach"]="after_reset_v1"
     output.mkdir(parents=True,exist_ok=False)
     rng=np.random.default_rng(seed)
     for c in json.loads((refs/"manifest.json").read_text())["clips"]:
@@ -233,7 +235,8 @@ def run_proposals(assets,records,history,output,seed,proposal,method):
         limits=json.loads(p.read_text())["finger_target_limits_rad"]
         choices,names,info=proposal(refs,c,records,doc["manifest_sha256"],blocks,limits)
         assert "control" in choices and 1<=len(choices)<=16
-        perm=rng.permutation(len(choices))
+        assert pairs>=1 and len(choices)*pairs<=16
+        perm=np.concatenate([rng.permutation(len(choices)) for _ in range(pairs)])
         order=[list(choices)[i] for i in np.r_[perm,perm[::-1]]]
         target=output/(clip+".npz")
         np.savez(target,names=np.array(names[:29]),finger_names=np.array(names[29:]),
