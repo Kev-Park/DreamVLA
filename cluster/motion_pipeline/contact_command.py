@@ -1,7 +1,8 @@
-"""Place smooth arm-only feed-forward corrections before the G1 encoder at evaluation.
+"""Place bounded motion-command corrections before the G1 encoder at evaluation.
 
-The actor, physical reward targets, episode clock, initial pose, decoder and
-finger commands remain unchanged. A control row traverses the original encoder.
+The actor, physical reward targets, episode clock, initial pose and decoder
+remain unchanged. A control row traverses the original encoder. Extension to
+the leg commands requires a specific, audited ankle IK receipt for each row.
 """
 from pathlib import Path
 import json
@@ -50,6 +51,10 @@ def command_encoder(env, bank, groups, refs, report):
     assert approach in (None,"after_reset_v1")
     coupled=doc.get("coupled")
     assert coupled in (None,"waist_wrist_v1")
+    support=any("support_ik" in c for c in doc["clips"])
+    if support:
+        assert coupled and approach and not doc.get("online")
+        assert all("support_ik" in c for c in doc["clips"])
     assert env.pt_mode and env.encoder_mode=="g1" and env._future_offsets.numel()==10
     source = env.unwrapped
     lib = source.motion_lib
@@ -76,6 +81,16 @@ def command_encoder(env, bank, groups, refs, report):
                 waist=[i for i,name in enumerate(lib.joint_names) if name.startswith("waist_")]
                 assert len(waist)==3 and np.max(np.abs(delta[:,:,waist]))<=.20001
                 keep=[i for i in keep if i not in waist]
+            if support:
+                legs=[i for i,n in enumerate(lib.joint_names) if any(k in n for k in ("hip_","knee_","ankle_"))]
+                assert len(legs)==12 and sorted(legs)==sorted(keep)
+                for i,label in enumerate(spec["variants"]):
+                    check=spec["support_ik"][label]
+                    d=np.ascontiguousarray(delta[i,:,legs].T,dtype="<f8")
+                    assert check["leg_sha256"]==hashlib.sha256(d.tobytes()).hexdigest()
+                    assert check["max_position_mm"]<1. and check["max_rotation_rad"]<.004
+                    assert np.max(np.abs(d))<=.395 and not d[:31].any()
+                keep=[]
             assert not delta[:,:,keep].any()
             # Pre-grasp body contacts may occur before one second. Preserve
             # the physical reset and smoothly ramp the full lookahead window.
@@ -107,6 +122,8 @@ def command_encoder(env, bank, groups, refs, report):
         report["command_scope"]="Diagnostic arm and finger motor references. Same target, observations schema, residual actions, policy, plant and scoring."
     if coupled:
         report["command_scope"]="Arm, bounded waist and digit commands. Unmodified leg commands, reset, actor, decoder, goals, collisions and scoring."
+    if support:
+        report["command_scope"]="Bounded ankle-IK, waist, arm and digit commands. Unmodified reset, actor, decoder, goals, collisions and scoring. Planned pelvis displacements are not imposed on the robot."
     delta = torch.tensor(rows,device=source.device)
     irow = torch.arange(n,device=source.device)[:,None]
     active = (delta.abs().amax(dim=(1,2))>0).view(n,1)
