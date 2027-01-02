@@ -377,6 +377,39 @@ for every excluded clip. Keep the hashed inputs with the archive. The
 command files are not demonstrations or learned weights. They encode no
 change to the training recipe or the default tracker.
 
+## Distinguish an unintended step from an arm error
+
+Use the ankles and pelvis in the measured free rollout, the desired body in
+the same room coordinates and the native object path. `stance_transfer.py`
+checks the detailed ankle poses against simulator observations. It compares
+foot and pelvis offsets before, during and after takeoff. Travel of the
+lowest material point near the floor can reveal a sliding foot but cannot
+establish normal load. Record sustained loss of floor proximity separately.
+
+If the plate or crate intersects a knee, check where that knee was before
+the hands touched the object. If an unwanted step happened first, correct
+the approach before tightening the grip. `borrow_cues.py` groups repeated
+commands across earlier screens and compares a command that transfers
+load with one that kept the feet near their intended locations. Recompute
+leg IK for intermediate virtual pelvis trajectories, then verify each
+ankle transform. Compare different amounts of arm correction as the object
+comes under load. For a reach that already transports the object, vary
+the arm path and the ease into the final body cue while leaving the physical
+target clock fixed. Check the endpoint velocity, especially after a fast
+arrival. Keep both parents as control conditions.
+
+When arm-only attempts have demonstrably failed and placement adaptation
+is authorized, `reach_placement.py` can test a small planar robot translation
+opposing the measured drift. The shift is bounded by 10 cm in this diagnostic.
+Every trial stores the attempted arm corrections and the planned translation.
+The simulator places the entire articulated body once at reset with the
+original height, orientation and velocity. Check both the robot and the
+object against their time-zero poses before acting. The original camera,
+room, target and commanded world path remain fixed. Never force a root
+location during control. Report the resulting change in camera error,
+foot motion, object transport and collisions. Keep shifted cases out of
+unshifted command qualification, even when their automatic scores pass.
+
 ## Interpretation of the six-motion scores
 
 * A sustained lift requires at least 200 ms continuously above 1 cm of rise
