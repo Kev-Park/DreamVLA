@@ -262,6 +262,29 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
         params.update(arm_max=float(abs(a-base).max()),motor_max=float(abs(h-hand).max()))
         save("sec%02d"%i,variant,a,h,params)
 
+    if reason=="counter_drift":
+        from .terminal_hold import counter_drift
+        assert variant in prior["settle_time_s"] and end>=t[-1]-.04 and focus=="auto"
+        query=np.asarray(prior["settle_time_s"][variant])
+        similar=[b]
+        for v in blocks:
+            if (v is b or not np.array_equal(v["arms"],b["arms"]) or
+                    not np.array_equal(v["hands"],b["hands"])):
+                continue
+            aux,meta=source(v)
+            if (aux.get("initial_stance") or aux.get("initial_placement") or
+                    not np.array_equal(meta.get("settle_time_s",{}).get(v["variant"]),query)):
+                continue
+            assert all(aux[k]==doc[k] for k in ("seed","physics_dt","observation_noise",
+                                                 "manifest_sha256","assets_sha256","sonic_sha256"))
+            similar.append(v)
+        info,trials=counter_drift(m,c,t,q,names,similar,query,lo,hi,legs)
+        header.update(stage="path",drift=info)
+        for i,(params,d,clock) in enumerate(trials):
+            store(i,d,0.,params)
+            header["settle_time_s"]["sec%02d"%i]=clock.tolist()
+        assert len(result)==16
+        return result,names,header
     if reason=="timing":
         from .execution_refinement import hold_clock
         header.update(source_cases=[r["data_sha256"] for r,e in b["cases"]])
@@ -316,7 +339,7 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
             store(i,d,0.,params)
         assert len(result)==8
         return result,names,header
-    if reason=="reacquire" or reason.startswith(("borrow_","section_")):
+    if reason in ("reacquire","measure_again") or reason.startswith(("borrow_","section_")):
         # Keep the reliable grasp and the body clock from one source.
         # Import only the tested segment from a second free execution.
         other,option = focus.split("/")
@@ -328,7 +351,7 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
         assert option not in meta.get("starting_stance",{})
         assert timing==meta["timing"]
         shared_support = np.array_equal(base[:,legs],donor["arms"][:,legs])
-        if reason=="reacquire":
+        if reason in ("reacquire","measure_again"):
             from .recover_grasp import proposals
             assert not prior["settle_time_s"].get(variant)
             assert not meta["settle_time_s"].get(option)
@@ -337,7 +360,14 @@ def propose(picks,refs,c,records,manifest,blocks,limits):
             header.update(other_job=other,other_variant=option,
                           source_cases=[r["data_sha256"] for r,e in b["cases"]],
                           other_cases=[r["data_sha256"] for r,e in donor["cases"]])
-            info,trials=proposals(m,c,t,q,obj,names,record,b,donor,close,lift,end,lo,hi)
+            args=(m,c,t,q,obj,names,record,b,donor,close,lift,end,lo,hi)
+            if reason=="measure_again":
+                from .measured_reach import corrections
+                assert not prior.get("settle_time_s") and not prior.get("initial_xy_m")
+                assert not prior.get("starting_stance")
+                info,trials=corrections(*args,blocks,doc,observe)
+            else:
+                info,trials=proposals(*args)
             header["reacquisition"]=info
             for i,(params,d) in enumerate(trials):
                 assert not d[:,legs].any()

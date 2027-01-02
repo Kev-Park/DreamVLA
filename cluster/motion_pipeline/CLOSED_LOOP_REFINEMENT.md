@@ -493,6 +493,14 @@ Keep a repeat with the original command and one with the current parent.
   demonstrated carry. Recheck collisions at every simulation substep,
   including the approach and the turn away from the knees. A physical
   load is evidence for the local target, not for the donor's full path.
+  If free balance moves the shoulders during this correction, use
+  `measure_again` with the same donor and the return experiment as its
+  history. Fit the responses of both feet, pelvis, wrists and digits from
+  repeated perturbations with identical stance and drive. Penalize noisy
+  directions and large steps. Compare this prediction with an optional
+  local Jacobian update for the remaining error. Verify measured contact
+  separately from marker error. A retained load can pass through the hip
+  when the simulator lacks a collider there.
 * **Load or hold lost.** Check the measured digit patches, load duration,
   relative slip, final speed and drift separately. `grip_settling` varies
   finger pressure smoothly with the existing motor limits. `timing` in
@@ -507,12 +515,20 @@ Keep a repeat with the original command and one with the current parent.
   For a carry ending in placement, `borrow_loaded_arm` retains the current
   leg plan and tapers the arm transfer out at release. Recheck both the
   approach and carry since the controller sees future frames.
+  For a steady hold only, `counter_drift` estimates translation and rotation
+  over the terminal interval from repeated loaded carries of the same
+  command. Fit a small opposing arm motion at the recorded wrist posture.
+  Use the unused tail of a paused preview clock to express it. Include a
+  timing control and a reversed correction. Report the change in the
+  sampled leg reference and retain the original episode horizon and tests.
+  Never fit against an intended release, a fall or a single best trial.
 
 Each generator reads a bundle, contact records, a fresh output path, a
 seed and one or more `--history JOB EVENTS_FILE` pairs. For
 `response_basis`, supply one `--pick CLIP JOB VARIANT REASON DETAIL` per
-clip. The detail is a donor `JOB/VARIANT` for section transfer, `auto`
-for a sweep or `settle`, `rise` or `grip` for timing. For `support_turn`,
+clip. The detail is a donor `JOB/VARIANT` for section transfer, reacquisition
+or measured refitting, `auto` for a sweep or drift correction, or `settle`,
+`rise` or `grip` for timing. For `support_turn`,
 use `--pick CLIP JOB VARIANT SIDE`, where the side is the blocked hip or
 knee. For `support_margin` omit SIDE. Use the same number of alternatives
 per scene in a batch.
