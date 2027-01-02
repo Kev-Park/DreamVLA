@@ -491,6 +491,15 @@ Keep a repeat with the original command and one with the current parent.
   Keep the feet on the same plane, audit the actual step in free playback
   and render frame zero from that slot's verified initial pose. A virtual
   root displacement used to solve ankle IK has a different meaning.
+  A tracking policy may step *toward* a barrier when initialized farther
+  away. Pass the first translation experiment to the same generator with
+  `--previous JOB` to measure a signed response. Check that its unshifted
+  parent has the same commands, settle clock and input hashes. Use offsets
+  along and across the nearest support edge for elevated targets, or the
+  approach heading for floor targets. Compare both signs with the same
+  joint and motor arrays. Only the unshifted case qualifies for the
+  command-only exporter. Inspect the approach and both feet at the new
+  locations, including during the first balance correction.
 * **The step shrank but the hand stopped short.** Compare the observed
   wrist frame and three distal finger links with a rollout that actually
   loaded the object. Use `reacquire` in `response_basis` with that trial

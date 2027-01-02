@@ -14,6 +14,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .carry_refinement import fade
+from .contact_score import load_episode
 from .coupled_patch import box_step, features, fit_cubic, run_proposals
 from .grip_clock import measured_grip
 from .reach_placement import arm_evidence
@@ -67,7 +68,82 @@ def directions(c, q, obj, close, drift, tabletop):
                 yield mm*(.69*rear+.31*sign*side),1.,.04
 
 
-def propose(picks, failures, refs,c,records,manifest,blocks,limits):
+def probe_response(previous, meta, parent, fingers, model, names, q, obj, near_table):
+    """Probe both signs while holding *all* commands equal to the parent.
+
+    A body controller can undo a translation or step in the reverse
+    direction. Use the support edge or approach frame for a small central
+    stencil. Save the actual baseline and previous uncompensated responses
+    rather than inferring hand clearance from the reset displacement.
+    """
+    job = previous / "results"
+    report = json.loads((job/"report.json").read_text())
+    assert report["complete"] and report.get("initial_placement") and not report["body_prescribed"]
+    assert not report["disabled_colliders"] and not report["object_pose_writes_after_initialization"]
+    spec = report["study"]["command_bank"]
+    path = Path(spec["path"])
+    assert digest(path)==spec["sha256"]
+    doc = json.loads(path.read_text())
+    assert report["manifest_sha256"]==doc["manifest_sha256"]==digest(model.references/"manifest.json")
+    old, = [x for x in doc["clips"] if x["clip"]==meta["clip"]]
+    for key in ("source","source_variant","timing","active_hands"):
+        assert old[key]==meta[key]
+    assert old["placement_evidence"]["source_report"]==meta["placement_evidence"]["source_report"]
+    assert old["settle_time_s"].get("parent")==meta["settle_time_s"].get("parent")
+    data=path.parent/old["file"]
+    assert digest(data)==old["sha256"]
+    with np.load(data,allow_pickle=False) as f:
+        assert list(f["names"])+list(f["finger_names"])==names
+        same=(f["delta"]==parent).all(axis=(1,2)) & (f["motor"]==fingers).all(axis=(1,2))
+    assert all(same[i] for i,k in enumerate(old["variants"]) if k=="parent")
+    mid=meta["timing"]["closure_frame"]
+    if near_table:
+        model.pose(q[0],obj[0],names,collisions=False)
+        scene=json.loads((Path(model.scene).parent/"collision_scene_receipt.json").read_text())
+        top=next(r["geom_name"] for r in scene["parametric_room_proxy_coverage"] if r["node"]=="tabletop")
+        points=model.vertices(model.m.geom(top).id)[:,:2]
+        center=points.mean(axis=0)
+        local=points-center
+        basis=np.linalg.svd(local,full_matrices=False)[2]
+        relative=(q[0,:2]-center)@basis.T
+        j=np.argmax(abs(relative)-abs(local@basis.T).max(axis=0))
+        axis=-np.sign(relative[j])*basis[j]
+        scale=1.
+    else:
+        axis=Rotation.from_quat(q[mid,[4,5,6,3]]).as_matrix()[:2,0]
+        axis/=np.linalg.norm(axis)
+        scale=2.
+    assert abs(np.linalg.norm(axis)-1.)<1.e-6
+    transverse=np.array([-axis[1],axis[0]])
+    samples=[]
+    for r in report["cases"]:
+        if r["clip"]!=old["clip"] or not same[r["slot"]]:
+            continue
+        label=r["variant"]
+        assert label==old["variants"][r["slot"]]
+        initial=report["initial_placement"]["cases"][old["clip"]][r["slot"]]
+        assert initial["env_id"]==r["env_id"]
+        np.testing.assert_allclose(initial["translation_xy_m"],old["initial_xy_m"][label],rtol=0.,atol=1.e-7)
+        if old["settle_time_s"].get(label)!=old["settle_time_s"].get("parent"):
+            continue
+        z=load_episode(job,r)
+        ts=z["time"]
+        # Compare the closest approach to the obstacle before closure.
+        idx=ts<=mid/30.
+        u=z["qpos"][idx,:2]
+        samples.append(dict(case=r["data_sha256"],variant=label,slot=r["slot"],
+            shift_m=old["initial_xy_m"][label],peak_along_axis_m=float((u@axis).max()),
+            reached_closure=bool(ts[-1]>=mid/30.),last_xy_m=u[-1].tolist()))
+    assert sum(x["variant"]=="parent" for x in samples)>=2
+    meta["placement_evidence"]["response"]=dict(source_report=digest(job/"report.json"),
+        source_bank=spec["sha256"],axis=axis.tolist(),samples=samples,unchanged_commands=True,
+        origin="nearest support edge" if near_table else "heading at closure")
+    for forward,lateral in ((3,0),(8,0),(15,0),(0,8),(5,5),(5,-5),(11,3)):
+        for sign in (1,-1):
+            yield sign*scale*(axis*forward+transverse*lateral),0.,0.
+
+
+def propose(picks, failures, refs,c,records,manifest,blocks,limits,previous=None):
     clip=c["clip"]
     prior_job, tag=picks[clip]
     options={x["variant"]:x for x in blocks if x["root"]==prior_job}
@@ -135,8 +211,15 @@ def propose(picks, failures, refs,c,records,manifest,blocks,limits):
     save("control","control",options["control"]["arms"],np.zeros(2),None)
     save("parent",tag,a,np.zeros(2),None)
     tabletop=tag in src.get("settle_time_s",{}) and obj[0,2]>.45
-    for i,(mm,gain,lead) in enumerate(directions(c,q,obj,close,drift,tabletop)):
+    probes=(directions(c,q,obj,close,drift,tabletop) if previous is None else
+            probe_response(previous,meta,a,options[tag]["hands"],m,names,q,obj,tabletop))
+    for i,(mm,gain,lead) in enumerate(probes):
         shift=mm*.001
+        if previous is not None:
+            assert gain==lead==0.
+            info=dict(mm=mm.tolist(),grasp_fraction=0.,lead_s=0.,max_correction_rad=0.)
+            save("move%02d"%i,tag,a,shift,info)
+            continue
         rhs=np.zeros(M.shape[:2])
         rhs[:,:21*len(sides)]=np.tile(-np.r_[shift,0.]*gain,len(sides)*7)
         step=box_step(M,rhs,lo,hi,.065)
@@ -152,13 +235,13 @@ def propose(picks, failures, refs,c,records,manifest,blocks,limits):
     return out,names,meta
 
 
-def main(assets,records,output,history,pick,seed,archive,arms):
+def main(assets,records,output,history,pick,seed,archive,arms,previous=None):
     choices={c:(j,v) for c,j,v in pick}
     assert len(choices)==len(pick)==6
     bundle=json.loads(assets.read_text())
     failures=arm_evidence(archive,arms,digest(Path(bundle["reference_dir"])/"manifest.json"))
     def recipe(*args):
-        return propose(choices,failures,*args)
+        return propose(choices,failures,*args,previous=previous)
     run_proposals(assets,records,history,output,seed,recipe,__doc__,early_ramp=True)
 
 
@@ -169,6 +252,7 @@ if __name__=="__main__":
     p.add_argument("--history",nargs=2,type=Path,action="append",required=True)
     p.add_argument("--pick",nargs=3,action="append",required=True,metavar=("CLIP","JOB","VARIANT"))
     p.add_argument("--archive",type=Path,required=True)
+    p.add_argument("--previous",type=Path,help="First translation job. Probe both signs without any arm refit.")
     p.add_argument("--arms",type=Path,nargs="+",required=True)
     p.add_argument("--seed",type=int,required=True)
     main(**vars(p.parse_args()))
