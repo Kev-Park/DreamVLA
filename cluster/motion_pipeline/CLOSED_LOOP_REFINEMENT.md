@@ -593,3 +593,21 @@ python -m cluster.motion_pipeline.confirm_commands rebind \
 Use `$NEW_STUDY` as the contact study for evaluation. The two slots per
 clip verify that the commands load correctly. They do not replace a
 balanced performance comparison.
+
+## Distinguishing an unstable grip from an unstable stance
+
+For a carried object that must remain in the hand, run
+`measured_hold "$OUTPUT" "$JOB" ... --variant "$LABEL" --clips "$CLIP"`
+as a module under `cluster.motion_pipeline`. This analyzes the final 0.4 s
+of completed transports, including those that fail the settling check.
+On each physics step, ask how far the previous object center would travel
+if it followed the measured pelvis, the torso or the wrist for that step.
+Differences separate base motion, waist rotation, arm motion and movement
+of the object relative to the wrist. They sum to the measured displacement.
+Use the projections along peak velocity to identify large movements and
+the opposing corrections that cancel them. For two hands, read the two
+decompositions separately. Each describes the same object.
+
+These are kinematic contributions to observed motion, not causal effects.
+Relative motion includes rotation in the grasp and compliance. Test a new
+cue in simulation before concluding that a change would improve stability.
