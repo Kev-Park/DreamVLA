@@ -91,7 +91,18 @@ def evidence(m,c,names,manifest,history,start):
 def candidate(m,c,names,t,q,obj,goals,shift,onset,waist):
     X=q.copy()
     X[:,:3]+=shift
-    arrival=fade((t-max(.1,onset-2.25))/1.35)
+    # Unclosed fingers can first cross the object well before the measured
+    # load. Return to the demonstrated approach before that swept region.
+    end=onset-.9
+    for k in np.flatnonzero(t<end):
+        m.pose(X[k],obj[k],names)
+        if any(hit["category"] in ("object_robot","robot_room") and
+               any(hand_body(s,c) for s in hit["bodies"]) for hit in m.collisions()):
+            end=min(end,t[k]-.25)
+            break
+    end=max(.4,end)
+    begin=max(.1,end-1.4)
+    arrival=fade((t-begin)/(end-begin))
     adapted={s:[(p+(1.-arrival[i])*(m.R.T@shift),A) for i,(p,A) in enumerate(goals[s])]
              for s in c["active_hands"]}
     first=int(np.flatnonzero(arrival>0)[0])
@@ -101,6 +112,7 @@ def candidate(m,c,names,t,q,obj,goals,shift,onset,waist):
     np.testing.assert_array_equal(X[:,immutable],q[:,immutable])
     np.testing.assert_allclose(X[:,:3]-q[:,:3],np.broadcast_to(shift,X[:,:3].shape),atol=1e-10)
     depth=hand=pos=ang=0.
+    conflict={}
     for i,row in enumerate(X):
         m.pose(row,obj[i],names)
         for side,target in adapted.items():
@@ -114,14 +126,19 @@ def candidate(m,c,names,t,q,obj,goals,shift,onset,waist):
                 continue
             if h["category"]=="object_robot" and any(hand_body(s,c) for s in h["bodies"]):
                 hand=max(hand,h["depth_m"])
+                kind="hand"
             else:
                 depth=max(depth,h["depth_m"])
+                kind="unwanted"
+            if kind not in conflict or conflict[kind]["depth_m"]<h["depth_m"]:
+                conflict[kind]=dict(**h,time_s=float(t[i]))
     dense=dense_wrist_errors(m,t,X,obj,names,adapted,int(np.searchsorted(t,onset-.6)),len(t)-1)
     dv=float(abs(np.diff(X[:,columns],n=2,axis=0)).max()*900.)
     dd=float(np.max(abs(X[:,columns]-q[:,columns])))
     return X,dict(shift_m=shift.tolist(),waist=waist,wrist_m=pos,wrist_rad=ang,
            max_unwanted_m=depth,max_hand_m=hand,peak_acceleration=dv,peak_delta_rad=dd,
-           dense_wrist=dense,screen=bool(pos<.00035 and ang<.002 and depth<.001 and hand<.003))
+           dense_wrist=dense,conflict=conflict,arrival_window_s=[float(begin),float(end)],
+           screen=bool(pos<.00035 and ang<.002 and depth<.001 and hand<.003))
 
 def run(assets,records,output,name,history):
     bundle=json.loads(assets.read_text())
