@@ -109,12 +109,24 @@ def freeze(job, events, screen, proof, output, seed):
                                  full=sum(x["full"] for x in samples), count=len(samples),
                                  rank_score=float(.5 * (values.min() + values.mean())),
                                  command_sha256=keys.pop(), trials=samples)
+            if "initial_xy_m" in case:
+                offset = case["initial_xy_m"][name]
+                ranking[name]["initial_xy_m"] = offset
+                if any(offset):
+                    # A command tested with a shifted stance must never be
+                    # promoted or replayed as an unshifted prescription.
+                    ranking[name]["eligible"] = False
         def priority(label):
             row = ranking[label]
-            return (row["eligible"], row["full"] / row["count"], row["rank_score"], label)
+            clear = all(x["largest_overlap_mm"]==0 for x in row["trials"])
+            return (row["eligible"], row["eligible"] and clear,
+                    row["full"] / row["count"], row["rank_score"], label)
         chosen = LABELS[:2]
+        assert all(not any(ranking[v].get("initial_xy_m",[])) for v in chosen)
         seen = {ranking[v]["command_sha256"] for v in chosen}
         for name in sorted(ranking, key=priority, reverse=True):
+            if any(ranking[name].get("initial_xy_m",[])):
+                continue
             key = ranking[name]["command_sha256"]
             if key in seen:
                 continue

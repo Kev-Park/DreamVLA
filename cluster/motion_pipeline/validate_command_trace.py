@@ -14,6 +14,11 @@ def validate(root,output):
     b=Path(cmd["path"])
     assert cmd["sha256"]==digest(b)
     bank=json.loads(b.read_text())
+    placed=any("initial_xy_m" in x for x in bank["clips"])
+    assert placed==("initial_placement" in doc)
+    if placed:
+        from .placement_table import offsets
+        initial=offsets(bank,doc["copies_per_clip"])
     refs=Path(doc["reference_dir"])
     assert digest(refs/"manifest.json")==doc["manifest_sha256"]==bank["manifest_sha256"]
     result=dict(complete=False,report_sha256=digest(data/"report.json"),command_sha256=digest(b),
@@ -51,6 +56,15 @@ def validate(root,output):
                 assert not cmds["delta"][i].any() and not cmds["motor"][i].any()
             rec=dict(clip=name,slot=i,variant=v,episode_sha256=row["data_sha256"],steps=len(raw),
                      max_finger_input_error_rad=delta)
+            if placed:
+                start=doc["initial_placement"]["cases"][name][i]
+                xy=initial[row["motion"]-1,i]
+                np.testing.assert_array_equal(start["translation_xy_m"],xy)
+                np.testing.assert_allclose(start["initial_robot_m"],q[0,:3]+np.r_[xy,0.],atol=1.e-5)
+                np.testing.assert_allclose(start["initial_object_m"],obj[0,:3],atol=1.e-5)
+                assert row["env_id"]==start["env_id"]
+                rec.update(translation_xy_m=xy.tolist(),initial_robot_m=start["initial_robot_m"],
+                           initial_object_m=start["initial_object_m"])
             if "command_clock" in doc:
                 trace=z["command_clock_after_step"][:-1]
                 # After-step logs include one auto-reset at termination.

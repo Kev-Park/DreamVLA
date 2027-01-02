@@ -79,7 +79,7 @@ def object_reward(env):
     return torch.exp(-distance/.1**2-angle.square()/.5**2)
 
 
-def reset_reconstruction(env, env_ids):
+def reset_reconstruction(env, env_ids, initial_robot_xy=None):
     if not hasattr(env,"motion_lib"):
         return
     if env.num_envs%6:
@@ -115,6 +115,21 @@ def reset_reconstruction(env, env_ids):
     def root(asset, pose, next_pose):
         actual=pose.clone()
         actual[:,:3]+=env.scene.env_origins[env_ids]
+        if asset is robot and initial_robot_xy is not None:
+            # Explicit placement trials only. Apply the same translation to
+            # the entire articulated robot at creation of each episode.
+            # The reference velocities, floor height and object are fixed.
+            if not hasattr(env, "_reconstruction_reset_xy"):
+                table=torch.as_tensor(initial_robot_xy,dtype=actual.dtype,device=env.device)
+                if table.shape!=(6,env.num_envs//6,2) or not torch.isfinite(table).all():
+                    raise ValueError("Expected a finite initial XY table per motion and copy")
+                if torch.linalg.norm(table,dim=-1).max()>.10001:
+                    raise ValueError("Diagnostic placement exceeds 10 cm")
+                xy=torch.empty((env.num_envs,2),device=env.device,dtype=actual.dtype)
+                for m,placements in enumerate(table):
+                    xy[env._reconstruction_assignment==m]=placements
+                env._reconstruction_reset_xy=xy
+            actual[:,:2]+=env._reconstruction_reset_xy[env_ids]
         linear=(next_pose[:,:3]-pose[:,:3])/env.step_dt
         delta=math_utils.quat_mul(next_pose[:,3:],math_utils.quat_conjugate(pose[:,3:]))
         angular=math_utils.axis_angle_from_quat(delta)/env.step_dt

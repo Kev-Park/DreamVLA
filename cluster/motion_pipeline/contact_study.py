@@ -1,8 +1,8 @@
 """Matched free-body pickup traces. All measurements precede simulator auto-reset.
 
-The reference, residual checkpoint and physics remain the ordinary six-scene
-ones. An optional bounded joint-command table edits only the motion sent to
-the frozen G1 encoder. Never overwrite the goal, reset, pose or object state.
+Keep the original goals, policy and physics. An explicit diagnostic placement
+table can translate the robot in the floor plane at reset. Capture both initial
+poses and require a zero-offset control. No state edits during the episode.
 """
 import hashlib
 import json
@@ -47,6 +47,18 @@ class ContactStudy:
 
     def add_sensor(self, cfg):
         self.filters = add_filtered_object(cfg)
+        self.placement = None
+        bank = self.spec.get("command_bank")
+        if bank:
+            file = Path(bank["path"])
+            if sha(file) != bank["sha256"]:
+                raise ValueError("Command bank changed before environment construction")
+            doc = json.loads(file.read_text())
+            if any("initial_xy_m" in v for v in doc["clips"]):
+                from placement_table import offsets
+                self.placement = offsets(doc, self.copies)
+                cfg.events.reset.params = {**cfg.events.reset.params,
+                                           "initial_robot_xy":self.placement.tolist()}
 
     def record(self, args, env, runner, report, save, names, order, digest):
         raw = env.unwrapped
@@ -88,6 +100,18 @@ class ContactStudy:
                 from contact_command import command_encoder
                 assert len(self.spec["checkpoints"])==1
                 variants=command_encoder(env, self.spec["command_bank"], groups, refs, report)
+            if self.placement is not None:
+                from placement_table import verify_reset
+                starts = robot.data.root_pos_w - raw.scene.env_origins
+                objects = obj.data.root_pos_w - raw.scene.env_origins
+                report["initial_placement"] = verify_reset(
+                    refs, clips, groups, self.placement, starts.cpu().numpy(), objects.cpu().numpy())
+                report["command_scope"] = (
+                    "Bounded body and motor commands, plus listed initial planar robot translations. "
+                    "Original floor, object, camera, goals, time, physics, policy and scoring.")
+                report["motor_reference_variant"] = (
+                    "Same bounded motor reference in the observation and actuator. "
+                    "No finger displacement at reset.")
             report["checkpoints"][str(ck)]={"path":str(checkpoint),"sha256":digest(checkpoint)}
             active=np.ones(n,dtype=bool)
             data, motor, ends, link_positions, finger_inputs = [], [], {}, [], []
