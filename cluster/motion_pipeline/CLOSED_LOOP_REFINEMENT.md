@@ -315,6 +315,19 @@ Near-floor displacement is measured only while that sphere stays within
 can move while stepping. Without measured ground reaction forces this
 does not determine how much the loaded sole slipped.
 
+### Make a smaller change after a whole-arm correction fails
+
+`local_response` uses the same inputs as `loaded_support`. If an idle
+finger touches the room, moving its whole arm can change the opposite grip.
+Replay the exact troublesome state and project its separating normal onto
+the idle digit joints. Test that local change with a smooth onset and
+release. If instead the approach is already clear, reduce the earlier
+correction toward the original route. Compare the calibrated camera and
+the physical margin. During loaded motion, test relaxing saturated arm
+cues separately from bringing the shoulder forward. For two-handed
+grasps compare the expected and executed duty of individual load pads.
+Check for a tilted or tossed object even on large measured rises.
+
 ### Confirm and retain a correction for a particular recording
 
 Choose the clip and calibrated label explicitly before the next free runs.

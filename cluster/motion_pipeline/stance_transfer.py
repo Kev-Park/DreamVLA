@@ -107,7 +107,10 @@ def part(data):
     for s in sides:
         body = model.ankles[s]
         ids = [g for g in model.feet[s] if m.geom_type[g]==mj.mjtGeom.mjGEOM_SPHERE]
-        assert len(ids)>=3 and all(m.geom_bodyid[g]==body for g in ids)
+        # The sole spheres can have individual link names. They share
+        # the ankle's rigid frame only when their weld IDs also match.
+        assert len(ids)>=3
+        assert all(m.body_weldid[m.geom_bodyid[g]]==m.body_weldid[body] for g in ids)
         center = (d.geom_xpos[ids]-d.xpos[body])@d.xmat[body].reshape(3,3)
         markers[s] = (center,m.geom_size[ids,0])
     target = (t,q,o,names,np.array(feet),markers,t[info["timing"]["first_lift_frame"]])
