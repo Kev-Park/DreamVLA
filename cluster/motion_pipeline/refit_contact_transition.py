@@ -226,6 +226,12 @@ class Reach:
         self.qcost = sp.vstack([self.reg, self.diffs[0]*4., self.diffs[1]*46., self.diffs[2]*90.], format="csr")
         self.prev_pairs = {}
         self._table_gap = spec.get("approach_room_gap_m", .01)
+        self.guard = None
+        if "measured_guard" in spec:
+            from .approach_guard import margin
+            assert self.arrival is not None
+            self.guard, self.seed_report["guard"] = margin(
+                spec["measured_guard"], model, t, q, obj, names, self.arrival)
 
     def width(self, name):
         if name.startswith("waist_"):
@@ -259,7 +265,10 @@ class Reach:
         size = np.einsum("nij,nj->ni", abs(A), self.m.geom_aabb[ids, 3:])
         n = len(self.hand)
         nearby = abs(x[:n, None] - x[None, n:]) - size[:n, None] - size[None, n:]
-        ii, jj = np.nonzero(np.max(nearby, axis=2) < max(.065, self._table_gap + .02))
+        span = max(.065, self._table_gap+.02)
+        if prop and self.guard is not None:
+            span = max(.108,span)
+        ii, jj = np.nonzero(np.max(nearby, axis=2) < span)
         return zip(self.hand[ii], others[jj])
 
     def geometry(self, i, u, update=True):
@@ -268,6 +277,9 @@ class Reach:
             alpha = i + u - self.start
         room_gap = .0006 + (self._table_gap - .0006) * fade(alpha/12)
         obj_gap = .00035 + .003 * fade(alpha/7)
+        if self.guard is not None and alpha > 0:
+            width = (1.-u)*self.guard[i]+u*self.guard[i+1]
+            obj_gap += width*fade(alpha/21)
         observed = {}
         if alpha > 0:
             for a, b in self.surface_pairs(True):
@@ -449,6 +461,16 @@ class Reach:
                 approach_path_m=float(step[:j].sum()), arrival_frame=j)
         if self.video_path is not None:
             result["video_path"] = self.video_path.diagnostics(pos)
+        if self.guard is not None:
+            before = self.t[self.arrival]-.40
+            distance = []
+            for i in np.flatnonzero(self.t < before):
+                self.at(Q,i,0.)
+                distance.append(min([self.gap(a,b,.15,False)[0] for a,b in self.surface_pairs(True)
+                                     if self.model.kinds[b]=="object"]+[.108]))
+            result["early_approach"] = dict(before_s=float(before), samples=len(distance),
+                minimum_object_gap_m=float(min(distance)), below_25_mm=int((np.array(distance)<.025).sum()),
+                worst_time_s=float(self.t[np.argmin(distance)]),distance_ceiling_m=.108)
         return result
 
     def solve(self):
