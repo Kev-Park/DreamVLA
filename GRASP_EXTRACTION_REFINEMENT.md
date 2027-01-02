@@ -4,6 +4,12 @@ The procedure below is independent of the object and task. Capture-specific
 results belong in a dated progress journal. Check the signed-off evidence for
 each clip and the assembly receipt before using a batch for training.
 
+Once a free tracker is available, follow
+[Refining a demonstrated pickup for a free humanoid tracker](cluster/motion_pipeline/CLOSED_LOOP_REFINEMENT.md).
+It separates controller commands from physical targets and checks hand
+clearance, loaded transport, settling and the complete robot geometry across
+paired executions. Keep diagnostic command banks separate from training data.
+
 ## Short procedure for a new demonstration
 
 1. **Recover the interaction in one world frame.** Register the room, moving

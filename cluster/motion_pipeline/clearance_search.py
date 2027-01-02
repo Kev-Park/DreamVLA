@@ -64,17 +64,24 @@ def directions(model,c,t,names,q,obj,b,record,ids,pos,grasp,lift):
     # Estimate a vertical image correction at measured depth, independent
     # of sideways compensation for differences in arm span.
     points=[]
+    distal=[]
     wrists=[model.m.body(s+"_wrist_yaw_link").id for s in ("left","right")]
+    indices=[[model.m.body(s+"_hand_"+digit+"_1_link").id for digit in ("index","middle")]
+             for s in ("left","right")]
     for a,o in zip(meas["q"],meas["o"]):
         model.pose(a,o,names,collisions=False)
         points.append(model.d.xpos[wrists]@model.R.T+model.t)
+        distal.append(model.d.xpos[indices].mean(1)@model.R.T+model.t)
     uv=(np.asarray(points)-eye)@R@K.T
     error=uv[:,:,1]/uv[:,:,2]-human[:,:,1][:,[20,21]]
     vertical=smooth(np.clip(error*uv[:,:,2]/K[1,1],-.11,.14))
     idle=np.zeros((n,h))
     arc=idle.copy()
+    level=idle.copy()
+    tuck=idle.copy()
     wide=idle.copy()
     push=idle.copy()
+    axes=np.zeros((3,n,h))
     transfer=idle.copy()
     offset=idle.copy()
     attitude=idle.copy()
@@ -94,6 +101,18 @@ def directions(model,c,t,names,q,obj,b,record,ids,pos,grasp,lift):
             push+=reach(forward*.059,forward*.032)
             arc+=reach(vertical[:,j,None]*z)
             offset+=reach(np.broadcast_to(z*.088,(n,3)))
+            # A raised wrist can still drag vertically hanging fingers.
+            # Express the lever at the measured distal phalanges in world
+            # coordinates, then lift those links without flexing the digits.
+            lever=(np.asarray(distal)-np.asarray(points))[:,j]
+            pad_jac=J+np.cross(kin[:,3:].transpose(0,2,1),lever[:,None,:]).transpose(0,2,1)
+            dy=np.clip(-lever[:,2]-.014,0.,.123)
+            level+=solve(np.concatenate([pad_jac,J*.78,E[:,j]*.29],axis=1),
+                         np.c_[z*(dy+.023)[:,None],z*np.full((n,1),.023)*.78,
+                               np.zeros((n,3))],.045)
+            tuck+=reach(-forward*.04+z*.04)
+            for a,axis in enumerate(np.eye(3)):
+                axes[a]+=reach(np.broadcast_to(.07*axis,(n,3)))
             # The carried object's measured velocity and load remain free.
             # This is a linearized target, never a fixed grasp transform.
             D=meas["P"][:,S.index(s)]
@@ -130,6 +149,8 @@ def directions(model,c,t,names,q,obj,b,record,ids,pos,grasp,lift):
     basis={
         "idle":place(idle,clock),
         "rise":place(arc,free),
+        "level":place(level,free*fade((t-grasp+2.88)/.67)),
+        "tuck":place(tuck,free*fade((t-grasp+2.88)/.67)),
         "high":place(offset,free*before+free*fade((t-grasp+2.55)/.67)*(1.-before)),
         "open":place(wide,corridor),
         "outer":place(wide,lift_window),
@@ -143,6 +164,9 @@ def directions(model,c,t,names,q,obj,b,record,ids,pos,grasp,lift):
         "extend":place(push,window),
         "payload":place(transfer,lift_window)
     }
+    for sign,x in zip("xyz",axes):
+        basis["capture_"+sign]=place(x,window)
+        basis["hold_"+sign]=place(x,lift_window)
     summary=dict(measured_slot=int(meas["rep"]),measured_sha256=meas["rep_sha"],
           conflicts=meas["conflicts"],directions={key:float(abs(v).max()) for key,v in basis.items()})
     return basis,summary
@@ -273,7 +297,7 @@ def fit(refs,c,records,manifest,blocks,limits,custom=None):
     assert len(designs)==13
     for k,x in designs.items():
         assert k not in opts and set(x)<=set(dirs)|{"quiet","anchor"}
-        assert all(abs(v)<=3. for v in x.values())
+        assert all(np.isfinite(v) and abs(v)<=3. for v in x.values())
         a=base["arms"].astype(float)
         delta=sum(v*x.get(label,0.) for label,v in dirs.items())
         a[:,cols]=np.clip(a[:,cols]+delta,lo,hi)

@@ -1,0 +1,161 @@
+# Refining a demonstrated pickup for a free humanoid tracker
+
+Start with a registered scene, the source movie, a camera and source clock,
+and an articulated motion with a verified physical pickup. This is a second
+test with a freely balancing robot. Keep the original body, desired physical
+finger angles, compensated motor targets and object motion as separate
+channels. Retain their original files and hashes.
+
+## What to measure
+
+1. **Route and timing.** For each comparison export two synchronized movies,
+   parent and candidate. Each shows the source frame, the reconstruction from
+   the source camera and an oblique view. Use the original map from motion time
+   to video time. Compare approach, first sustained contact and loaded motion.
+   Scrub around each clearance minimum, abrupt change or loss of contact.
+   Inspect the moving object, legs and inactive arm in both views. Watch for
+   a change of side, a shortcut through a support or a reach that ends at a
+   different part of the object. Check surrounding frames even on a full pass.
+2. **Physical transfer.** Record the first episode in every slot, including
+   failed grasps and the last physics substep before automatic reset. Log
+   contact forces, actual link transforms, free object states, controls, policy
+   revision, termination cause and time. Confirm gravity, no attached object,
+   no pose writes after initialization and the intended mass and materials.
+3. **Geometry coverage.** Compare the simulator collision manifest to the
+   detailed link model. A link can move in the simulator without having a
+   collider. Register the detailed geometry to the recorded links, verify
+   forward kinematics against their measured positions, and replay **every**
+   physics substep. Check self contact, the room, the object, active digits
+   and non-grasping fingers. Report peak depth, the offending pair, time and
+   exposure. State which contacts the audit excludes. A replay can veto a
+   collision. It cannot add a missing force to a previous rollout.
+4. **Continuity and visual fit.** Review peak joint speed and limit excess,
+   acceleration and jerk at a common sample rate. Measure loaded foot motion
+   separately from stepping. Project the executed wrist and elbow through the
+   calibrated camera at the same original video instants. A human wrist is a
+   useful warning for gross deviations. It cannot certify a robot grip.
+   Examine finger orientation and separation from the supporting surface even
+   when the wrist is high. A short geometric gap alone does not prove sliding.
+
+## Pick the first failure to repair
+
+| Observation | Local intervention | Regression check |
+|---|---|---|
+| An elbow blocks an otherwise plausible reach | Enumerate arm configurations for the same wrist frame. Check FK, limits and swept clearance, then fit a smooth connection to the parent. | Reject branch jumps or a route on the wrong side of the obstacle. |
+| The arm clears a table in the planner but skims it in execution | Measure distal finger leverage, link-to-table distance and the projected hand path. Lift or rotate the free hand and blend out the change before closure. | Check both the minimum gap and time near the surface. Keep the approach side and aperture. |
+| The body shifts in response to an arm edit | Measure shoulder drift separately from wrist error relative to the moving shoulder. Probe world-frame and arm-local corrections separately. | Recheck stance, hip, idle arm and the opposing hand. A seemingly local command can change whole-body balance. |
+| The hand arrives at the right place but misses the grasp | Reconstruct object-local contact patches, opposing normals, digit load and the timing of finger closure. Test arm and motor changes separately and in combination. | Check that both required hands bear load and the initial support unloads. Measure premature displacement and tipping. |
+| A loaded object tilts, drops or passes through the body | Use the measured in-hand offset and surfaces to estimate a corrective arm displacement. Preserve the relative hand span for a bilateral grip. | Check the payload against both knees throughout the carry. A predicted rigid transform is never imposed on the object. |
+| The object arrives but is moving at timeout | Ease the controller's body cue toward a demonstrated final posture after lift. Retain the demonstration, episode clock and evaluation targets. | Audit the true cue, including lookahead. Measure drift and velocities in the original final window without extra time. |
+
+Protect the previous successes. Keep an unmodified control, a replay of the
+best existing command and the parent of the current change. Use a small set of
+smooth perturbations, group all repeats of a command, and reserve fresh
+rollouts for confirmation. Never select an individual good frame or simulator
+slot as the training trajectory. If the arm cannot resolve a conflict, record
+the failed arm attempts before changing the stance. Preserve world targets and
+foot support and record all changes to the initial root.
+
+## How this implementation works
+
+* [SSIK](https://personalrobotics.cs.washington.edu/ssik/) supplies alternate
+  seven-axis IK solutions in `ssik_arms.py` and `collision_routes.py`. Use the
+  calibrated G1 chain and verify candidates with a separate FK calculation.
+  The sampled joint-lock solver does not certify that an empty sample means
+  unreachable. Keep the numerical parent as a competing proposal.
+* [Keep In Touch](https://arxiv.org/abs/2612.37691) motivates the surface and
+  load records in `kit_load_check.py`, `grip_clock.py` and `grip_events.py`.
+  The sampled force balance uses aggregate link contacts, assumed friction
+  and limited effort. Its feasible and infeasible counts are diagnostics.
+  Native dynamics, opposing digit loads and actual transport decide a pickup.
+* [ATLAS](https://arxiv.org/abs/2611.39194) motivates separating the
+  demonstration from the commands in `contact_command.py`. Each intervention
+  passes through the same controller. An offset to the encoder input or the
+  motor reference stays out of the physical target and evaluation clock.
+* [SIMON](https://arxiv.org/abs/2612.35514) motivates using execution feedback
+  to choose the next change. `execution_probes.py`, `execution_refinement.py`
+  and `clearance_search.py` use measured poses, contact normals, camera
+  evidence and local Jacobians. These are project-specific adaptations of
+  the ideas in the three papers. Only SSIK runs as an upstream solver.
+
+`clearance_design.py` groups trials by command and fits a regularized local
+response from whole groups. Its ranking prioritizes the first failed part of
+the pickup. It explores a few nearby combinations and repeats the leader.
+The ranking is only for choosing proposals. It never changes the learner,
+the simulator, the scoring thresholds or the acceptance test. If the proposal
+search has been calibrated on the test motions, describe the results as
+repeatability on those motions. Require new demonstrations before claiming
+transfer.
+
+## Replaying an experiment
+
+These modules run from the repository root in the approved simulator
+environment. A run needs the original data, controller dependencies and
+checkpoint supplied separately. Use a fresh output directory for each stage.
+The reference implementation expects six motions and a G1 with two
+DreamControl hands. The same decisions apply to new tasks after adapting the
+contact roles, support geometry, loader and completion criteria.
+
+```bash
+P=cluster.motion_pipeline
+python -m "$P.ssik_arms" "$REFERENCE_DIR" "$IK_AUDIT"
+python -m "$P.kit_load_check" "$BUNDLE" "$CONTACTS"
+python -m "$P.tracker_job" evaluate "$JOB" --assets "$BUNDLE" \
+  --run-dir "$TRAINED_RUN" --sonic "$SONIC" --gpu "$GPU" --contact-study "$STUDY"
+python -m "$P.contact_score" "$JOB/results" "$JOB/audit" --contacts "$CONTACTS"
+python -m "$P.grip_events" "$CONTACTS" "$BUNDLE" "$JOB" --output "$EVENTS"
+python -m "$P.validate_command_trace" "$JOB" "$COMMAND_PROOF"
+python -m "$P.method_screen" "$AUDIT" "$JOB" --workers "$WORKERS"
+```
+
+The study file specifies the checkpoint labels, copies per clip and an optional
+hashed command bank. Omit the command trace step for a study without a bank.
+A command bank contains per-clip arrays of body offsets, finger drive offsets,
+joint names, variant assignment and supporting evidence. Derive it from a
+complete prior run, and verify its manifest and data hashes before reusing it.
+
+`clearance_search` consumes three prior groups via repeated `--history` pairs
+of job directory and `events.json`. These are the measured refinement,
+the exterior route probe and the camera probe, all with the same incumbent.
+For a subsequent round, pass each calibrated run to `clearance_design` with
+`--history JOB EVENTS_JSON SCREEN_JSON TRACE_JSON`. Give the resulting JSON
+to `clearance_search --design` alongside the same three prior groups.
+Freeze commands before the following randomized crossover.
+
+```bash
+python -m "$P.balanced_commands" "$BANK" "$PLAN" --seed "$SEED" --choices control incumbent replay trial03
+# Evaluate each period's study.json as above. Supply jobs in plan order.
+python -m "$P.paired_physics_audit" "$PLAN/plan.json" "$JOB1" "$JOB2" "$JOB3" "$JOB4" "$AUDIT_ALL" --workers "$WORKERS"
+python -m "$P.contact_review" "$VIDEO_PLAN" "$TRACES"
+python -m "$P.tracker_job" render "$RENDER" --assets "$BUNDLE" --evaluation-dir "$TRACES" --gpu "$GPU"
+```
+
+The example labels refer to a particular search. Use the frozen bank's labels
+for a new comparison. Each condition occurs once in each physical slot and
+equally often per launch. A slot is a matching key. It is not an independent
+demonstration. In the review plan map each panel label to a job directory,
+checkpoint label and per-clip variant. Enable `match_slot` for two conditions
+with a shared slot. Label deliberately selected examples and report group
+counts alongside them.
+
+## Interpretation of the six-motion scores
+
+* A sustained lift requires at least 200 ms continuously above 1 cm of rise
+  with over 3 mm of support separation, upward environment force no greater
+  than 10% of weight and digit load over 0.1 N on each required hand.
+  This event can occur outside the intended carry interval.
+* The timed task requires a complete episode, no geometric support for at
+  least 90% of the target carry, required contacts for at least 80%, position
+  within 5 cm for at least 80%, final error below 5 cm and the expected support
+  or hold. During the final 0.4 seconds require peak linear speed below
+  5 cm/s, angular speed below 0.25 rad/s and drift below 1 cm.
+* Report the two flags separately. A timed task pass can have a brief
+  interruption in load that precludes a continuous lift. Require both for a
+  demonstrated pickup. Also require native and detailed geometric checks.
+  The current tolerances are below 1 mm for unintended contacts and below
+  3 mm at an active hand against the object. These allow simulation tolerances.
+  They do not certify zero intersection.
+* The detailed audit excludes ankle to room contacts and object to room
+  contacts from robot penetration counts. Inspect support separately. Sample
+  every physics step, state the step rate, and retain all failures. A successful
+  example alone is insufficient to replace an approved trajectory.
