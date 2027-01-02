@@ -90,7 +90,8 @@ class ContactStudy:
                 variants=command_encoder(env, self.spec["command_bank"], groups, refs, report)
             report["checkpoints"][str(ck)]={"path":str(checkpoint),"sha256":digest(checkpoint)}
             active=np.ones(n,dtype=bool)
-            data, motor, ends = [], [], {}
+            data, motor, ends, link_positions = [], [], {}, []
+            report["native_link_names"] = list(robot.body_names)
             origins=raw.scene.env_origins
             def capture():
                 # This callback runs *before* scene.update. Read live PhysX views
@@ -99,6 +100,8 @@ class ContactStudy:
                 r=rv.get_root_transforms()
                 o=obj.root_physx_view.get_transforms()
                 q=rv.get_dof_positions()[:,order]
+                if len(data)%10==0:
+                    link_positions.append(rv.get_link_transforms()[:,:,:3]-origins[:,None,:])
                 net=sensor._view_rows(view.get_net_contact_forces(dt=dt),3)[:,0]
                 forces=sensor._view_rows(view.get_contact_force_matrix(dt=dt),nf,3)[:,0]
                 _,points,normals,d,counts,starts=view.get_contact_data(dt=dt)
@@ -140,6 +143,7 @@ class ContactStudy:
                 raw._contact_sample=None
             assert len(ends)==n and len(data)==len(motor)*raw.cfg.decimation
             actions=torch.stack(motor).cpu().numpy()
+            link_xyz=torch.stack(link_positions).cpu().numpy()
             block=torch.stack(data).cpu().numpy()
             fields={"qpos":50,"object_pose_wxyz":7,"object_hand_force":42,"object_environment_contact_force":3,
                     "native_contact_min_separation":nf,"contact_point":42,"contact_normal":42,"finger_torque":14}
@@ -158,7 +162,8 @@ class ContactStudy:
                     arr[key]=span.reshape(length,14,3) if width==42 and key!="native_contact_min_separation" else span
                     col+=width
                 np.savez(file,time=(np.arange(length)+1)*dt,actions=actions[:length//raw.cfg.decimation,i],
-                         joint_names=np.array(names),**arr)
+                         joint_names=np.array(names),native_link_position=link_xyz[:(length+9)//10,i],
+                         native_link_index=np.arange(0,length,10),**arr)
                 report["cases"].append(dict(clip=c["clip"],motion=mid+1,env_id=int(i),slot=slot,label=f"m{ck}s{slot:02}",
                     checkpoint=str(ck),variant=variants[i],termination=terms,frames=length,duration_s=length*dt,
                     reference_duration_s=float(raw.motion_lib._motion_lengths[mid]),reference_sha256=c["reference_sha256"],

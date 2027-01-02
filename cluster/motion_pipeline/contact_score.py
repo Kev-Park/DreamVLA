@@ -78,6 +78,25 @@ def load_episode(folder,r):
         return {k:z[k] for k in z.files}
 
 
+def measured_link_error(model,doc,z):
+    if "native_link_index" not in z:
+        return None
+    lookup = {model.m.body(i).name:i for i in range(model.m.nbody)}
+    pairs = [(k,lookup[s]) for k,s in enumerate(doc["native_link_names"]) if s in lookup]
+    assert len(pairs)>=30
+    src,dst = np.array(pairs).T
+    delta = []
+    names = z["joint_names"].tolist()
+    for i,actual in zip(z["native_link_index"],z["native_link_position"]):
+        model.pose(z["qpos"][i],z["object_pose_wxyz"][i],names,collisions=False)
+        delta.append(np.linalg.norm(model.d.xpos[dst]@model.R.T+model.t-actual[src],axis=1))
+    delta = np.array(delta)*1000
+    i,j = np.unravel_index(delta.argmax(),delta.shape)
+    return dict(maximum_mm=float(delta.max()),p95_mm=float(np.percentile(delta,95)),
+                worst_time_s=float(z["time"][z["native_link_index"][i]]),
+                worst_body=doc["native_link_names"][src[j]],matched=len(pairs),samples=len(delta))
+
+
 def errors(m,names,t,q,obj,row,z,c):
     # Sample the same times with commanded FK, measured FK and the actual
     # object. Keep the independent source object in the desired frame.
@@ -162,7 +181,8 @@ def evaluate(folder, doc, model, c, case, target):
                 end_mechanism=end,end_stable=stable,end_error_m=float(error[-1]),
                 maximum_hand_depth_mm=1000*hand,maximum_other_depth_mm=1000*other,
                 lift_m=float((poses[:,2]-obj[0,2]).max()),reference_lift_m=float(np.ptp(obj[:,2])),
-                dense=dense,preclose=errors(model,names,t,q,obj,case,z,c),
+                dense=dense,native_to_replay=measured_link_error(model,doc,z),
+                preclose=errors(model,names,t,q,obj,case,z,c),
                 preclose_motion_time_s=float(t[start]),carry_samples=total)
 
 def analyze(folder):
