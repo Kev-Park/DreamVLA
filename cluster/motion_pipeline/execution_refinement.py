@@ -90,11 +90,11 @@ def revise(refs,c,records,manifest,blocks,limits):
         rec=dict(z)
     lower,upper=[np.array(limits[name]) for name in ("lower","upper")]
     hard=m.m.jnt_range[[m.m.joint(n).id for n in names[29:]]]
-    live=np.array([name.split("_")[0] in sides for name in names[29:]])
+    active_digits=np.array([name.split("_")[0] in sides for name in names[29:]],dtype=bool)
     def bound(x,original):
         # Open neutral digits can legitimately lie on a hard stop outside
         # the drive's soft target band. Leave untouched channels identical.
-        changed=live[None,:] & (abs(x-original)>1e-8)
+        changed=active_digits[None,:] & (abs(x-original)>1e-8)
         target=np.clip(np.clip(x,-.399,.399)+drive,lower,upper)-drive
         return np.where(changed,target,original)
     ctrl=dict(b,arms=np.zeros_like(b["arms"]),hands=np.zeros_like(b["hands"]))
@@ -122,7 +122,7 @@ def revise(refs,c,records,manifest,blocks,limits):
         assert (q[:,7:36]+a>=joint_range[:,0]-.001).all() and (q[:,7:36]+a<=joint_range[:,1]+.001).all()
         assert (drive+h>=hard[:,0]-1.e-6).all() and (drive+h<=hard[:,1]+1.e-6).all()
         changed=abs(h-parent["hands"])>1.e-8
-        assert not changed[:,~live].any()
+        assert not changed[:,~active_digits].any()
         assert not (changed & ((drive+h<lower-1.e-6)|(drive+h>upper+1.e-6))).any()
         report["support_ik"][key]=certificate(c["clip"],parent,legs)
         opts[key]=(a,h)
