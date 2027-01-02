@@ -298,7 +298,7 @@ def propose(review, scores, refs, c, records, manifest, blocks, limits):
                 anchor = np.clip(tail+da,.015,quiet-.03)
                 read = hold_clock(t,lift,quiet,anchor,1.30)
             a,receipt = fit_arm(t,q,m,cols,names,source,sources,np.zeros((len(t),3)),
-                        .115,read,clock,0.,0.,gain,.015,w)
+                        .115,read,clock,0.,0.,gain,.015,w,pads)
             save("test%02d"%i,a,fingers_in,prior["support_ik"][leader],read,
                  dict(carry=gain,quiet_delta=dq,anchor_delta=da,clearance_penalty=w,fit=receipt))
     else:
@@ -337,7 +337,7 @@ def propose(review, scores, refs, c, records, manifest, blocks, limits):
             fit = None
             if any((preserve,carry,span,wall)):
                 a,fit = fit_arm(t,q,m,cols,names,a,sources,shift,.115,None,clock,
-                                 preserve,span,carry,.016,wall)
+                                 preserve,span,carry,.016,wall,pads)
             h = fingers_in
             if bend:
                 # Compare stronger and weaker curl of the actual load pads.
