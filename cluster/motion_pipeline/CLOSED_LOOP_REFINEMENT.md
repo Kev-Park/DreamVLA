@@ -192,6 +192,65 @@ the saved source and motion times, count of distinct frames and common end
 time. An early termination can truncate a review and repeat its last frame.
 Render the full movies for shortlisted changes before adopting a trajectory.
 
+## From a repeatable miss to a tested command
+
+Use the synchronized video and the first measured miss to choose an
+intervention. Keep the recorded hand and object trajectories as fixed
+scoring targets. A correction changes the cue provided to the existing
+tracker. It is conditional on that controller and its timing.
+
+* **The elbow is too high or crosses the body.** In `ssik_sequence`, sample
+  the measured free reach at 0.2 s intervals. For each sample, compute the
+  null space of the wrist Jacobian. Lock its strongest joint at several nearby
+  angles and compare SSIK with a local numerical solve on the same locks.
+  Test FK, joint bounds and detailed geometry before connecting the options
+  in time. A dynamic program trades projected elbow error against abrupt
+  changes of joint corrections. Recheck the interpolated curve at the
+  reference frame rate. Fade it out before the first observed touch. Only
+  the subsequent free rollout determines whether balance and grip survived.
+* **Hand or payload misses its route.** `execution_repair` derives a parent
+  from the distribution of prior rollouts. With a stable grip, fit the
+  remaining payload displacement using the measured arm Jacobian. Compare
+  a mid-carry correction with a full correction and a change in the final
+  body hold. A path error can change sign during a lift. Averaging it into
+  one translation can hide the error.
+* **The obstruction or contact comes first.** For a deeply obstructed reach
+  try paths forward and laterally around the body in its measured frame.
+  For acquisition errors measure the distal pads relative to the object
+  before lift, distinguish hand span from common translation and test the
+  finger drive separately. Do not follow a falling payload with a moving
+  target. A short lift or a quiet ending after a drop cannot qualify.
+
+Run these tools on calibration trials only. The following examples expect a
+completed calibration job, its event and command records and a dense screen.
+The SSIK comparison uses the exact parents identified during repair. It
+requires the tested SSIK 9.4.1 package and the registered G1 axes.
+
+```bash
+python -m "$P.execution_repair" "$BUNDLE" "$CONTACTS" "$REPAIRS" --history "$CAL" "$EVENTS/events.json" --screen "$AUDIT/screen.json" --trace "$COMMAND_PROOF/trace.json" --seed "$SEED"
+python -m "$P.ssik_sequence" "$BUNDLE" "$CONTACTS" "$ELBOW" --parents "$REPAIRS/bank.json" --history "$CAL" "$EVENTS/events.json" --seed "$SEED"
+# Run and audit the repair bank as a new calibration job first.
+python -m "$P.qualify_commands" "$TEST" "$TEST_EVENTS/events.json" "$TEST_AUDIT/screen.json" "$TEST_PROOF/trace.json" "$FROZEN" --seed "$SEED"
+```
+
+The last step ranks distinct candidates by repeated pickup and clearance
+first. It uses task, route, rest, camera and smoothness statistics to break
+ties. Eligibility requires a full pickup on every calibration repeat and
+over 2 mm of sampled room clearance on approach. This is a filter for
+selecting a command to study, separate from the unchanged pickup metric.
+The plan under `balanced/` contains the original, the parent and two
+challengers. On a hard clip the highest-ranked challenger can still be
+ineligible. Keep that label in the measurements. Never silently promote
+the best failure.
+
+Use all allocated slots to compare the frozen commands. Inspect both
+views at earlier clearance minima, look for lost grasp or a change of
+approach side, and run the full-rate surface check. Where only a subset of
+scenes improves, keep a per-scene decision with the command digest and
+leave the other references unchanged. An outcome conditional on one
+checkpoint and six videos is insufficient evidence for a new training
+default on unseen scenes.
+
 ## Interpretation of the six-motion scores
 
 * A sustained lift requires at least 200 ms continuously above 1 cm of rise
