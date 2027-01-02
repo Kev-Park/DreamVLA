@@ -85,6 +85,13 @@ def directions(model,c,t,names,q,obj,b,record,ids,pos,grasp,lift):
     transfer=idle.copy()
     offset=idle.copy()
     attitude=idle.copy()
+    compress=idle.copy()
+    if len(S)==2:
+        # Follow the demonstrated line between the two grasp frames even
+        # as the hands move above the feet and rotate with the payload.
+        axis=record["wrist_xyz"][:,0]-record["wrist_xyz"][:,1]
+        span=Rotation.from_quat(obj[:,[4,5,6,3]]).apply(axis)
+        span/=np.maximum(.06,np.linalg.norm(span,axis=1,keepdims=True))
     for j,s in enumerate(("left","right")):
         is_active=s in S
         J=W[:,j]
@@ -113,6 +120,8 @@ def directions(model,c,t,names,q,obj,b,record,ids,pos,grasp,lift):
             tuck+=reach(-forward*.04+z*.04)
             for a,axis in enumerate(np.eye(3)):
                 axes[a]+=reach(np.broadcast_to(.07*axis,(n,3)))
+            if len(S)==2:
+                compress+=reach(span*(2*j-1)*.022)
             # The carried object's measured velocity and load remain free.
             # This is a linearized target, never a fixed grasp transform.
             D=meas["P"][:,S.index(s)]
@@ -148,6 +157,7 @@ def directions(model,c,t,names,q,obj,b,record,ids,pos,grasp,lift):
         return lead(x*a[:,None])*clock[:,None]
     basis={
         "idle":place(idle,clock),
+        "free_side":place(idle,window),
         "rise":place(arc,free),
         "level":place(level,free*fade((t-grasp+2.88)/.67)),
         "tuck":place(tuck,free*fade((t-grasp+2.88)/.67)),
@@ -167,6 +177,10 @@ def directions(model,c,t,names,q,obj,b,record,ids,pos,grasp,lift):
     for sign,x in zip("xyz",axes):
         basis["capture_"+sign]=place(x,window)
         basis["hold_"+sign]=place(x,lift_window)
+    if len(S)==2:
+        basis["span"]=place(compress,lift_window)
+        basis["seat"]=place(compress,window)
+        basis["retain"]=place(compress,lift_window*fade((t-lift-.66)/.56))
     summary=dict(measured_slot=int(meas["rep"]),measured_sha256=meas["rep_sha"],
           conflicts=meas["conflicts"],directions={key:float(abs(v).max()) for key,v in basis.items()})
     return basis,summary
@@ -264,6 +278,22 @@ def fit(refs,c,records,manifest,blocks,limits,custom=None):
         drive=z["finger_joint_positions"]
         assert list(z["finger_joint_names"])==names[29:]==limits["names"]
     hard=m.m.jnt_range[[m.m.joint(n).id for n in names[29:]]]
+    lower,upper=[np.asarray(limits[n]) for n in ("lower","upper")]
+    active=rec["carry"].astype(bool)
+    finish=t[np.flatnonzero(active)[-1]]
+    close_gate=fade((t-lift+.09)/.39)
+    if finish<t[-1]-.55:
+        close_gate*=fade((finish+.30-t)/.50)
+    closing=np.zeros(14)
+    for i,n in enumerate(names[29:]):
+        side,_,digit,part,_=n.split("_")
+        if side not in c["active_hands"] or digit=="thumb":
+            continue
+        j=rec["body_names"].tolist().index(f"{side}_hand_{digit}_1_link")
+        # Use only the digits that bore load in the calibrated witness.
+        if rec["contact_fraction"][active,j].mean()>=.25:
+            closing[i]=(1. if side=="right" else -1.)*(.60 if part=="0" else 1.)
+    info["hook_drive_factors"]=closing.tolist()
     opts={}
     def save(k,p,a=None,h=None,warp=None,params=None):
         if a is None:
@@ -296,7 +326,7 @@ def fit(refs,c,records,manifest,blocks,limits,custom=None):
     designs=pilot(goal) if custom is None else custom[c["clip"]]
     assert len(designs)==13
     for k,x in designs.items():
-        assert k not in opts and set(x)<=set(dirs)|{"quiet","anchor"}
+        assert k not in opts and set(x)<=set(dirs)|{"quiet","anchor","hook"}
         assert all(np.isfinite(v) and abs(v)<=3. for v in x.values())
         a=base["arms"].astype(float)
         delta=sum(v*x.get(label,0.) for label,v in dirs.items())
@@ -305,7 +335,13 @@ def fit(refs,c,records,manifest,blocks,limits,custom=None):
         warp=None
         if goal=="settle":
             warp=hold_clock(t,lift,x["quiet"],x["anchor"],1.04)
-        save(k,base,a=a,warp=warp,params=x)
+        h=base["hands"]
+        if x.get("hook"):
+            assert abs(x["hook"])<=.20 and closing.any()
+            change=close_gate[:,None]*closing[None,:]*x["hook"]
+            target=np.clip(drive+np.clip(h+change,-.399,.399),lower,upper)
+            h=np.where(abs(change)>1.e-7,target-drive,h)
+        save(k,base,a=a,h=h,warp=warp,params=x)
     return opts,names,info
 
 

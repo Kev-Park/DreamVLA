@@ -125,7 +125,7 @@ Freeze commands before the following randomized crossover.
 ```bash
 python -m "$P.balanced_commands" "$BANK" "$PLAN" --seed "$SEED" --choices control incumbent replay trial03
 # Evaluate each period's study.json as above. Supply jobs in plan order.
-python -m "$P.paired_physics_audit" "$PLAN/plan.json" "$JOB1" "$JOB2" "$JOB3" "$JOB4" "$AUDIT_ALL" --workers "$WORKERS"
+python -m "$P.paired_physics_audit" "$PLAN/plan.json" "$AUDIT_ALL" "$JOB1" "$JOB2" "$JOB3" "$JOB4" --workers "$WORKERS"
 python -m "$P.contact_review" "$VIDEO_PLAN" "$TRACES"
 python -m "$P.tracker_job" render "$RENDER" --assets "$BUNDLE" --evaluation-dir "$TRACES" --gpu "$GPU"
 ```

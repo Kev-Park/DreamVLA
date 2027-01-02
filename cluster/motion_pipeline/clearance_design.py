@@ -101,13 +101,17 @@ def read_calibration(job,events,screen,proof):
                                 events=digest(events),screen=digest(screen))
 
 
-def proposals(rows,stage,rng,generation):
+def proposals(rows,stage,rng,generation,bilateral):
     # x has engineering units. The two clock coordinates are seconds. All
     # others scale a bounded, smoothed change computed by clearance_search.
     scale=dict(start=.17,stop=.18,arc=.29,idle=.23,rise=.35,high=.45,open=.3,outer=.27,
          away=.31,elbow=.23,project=.28,pose=.25,inside=.19,height=.24,
          lift=.32,extend=.27,payload=.44,level=.45,tuck=.29,
          capture_x=.23,capture_y=.22,capture_z=.23,hold_x=.26,hold_y=.26,hold_z=.26)
+    if bilateral:
+        scale.update(span=.44,seat=.29,retain=.45,hook=.046)
+    else:
+        scale.update(free_side=.25)
     if stage=="settle":
         scale.update(quiet=.12,anchor=.17)
     cols=list(scale)
@@ -116,6 +120,8 @@ def proposals(rows,stage,rng,generation):
         return np.array([z.get(k,0.) for k in cols])/widths
     def bound(a):
         x=dict(zip(cols,(a*widths).clip(-2.35,2.35).tolist()))
+        if "hook" in x:
+            x["hook"]=float(np.clip(x["hook"],-.09,.19))
         if stage=="settle":
             x["quiet"]=float(np.clip(x["quiet"],.67,1.30))
             x["anchor"]=float(np.clip(x["anchor"],.025,min(.99,x["quiet"]-.015)))
@@ -125,7 +131,20 @@ def proposals(rows,stage,rng,generation):
     def value(r,weight):
         scores=r["metric"]@weight
         return float(scores.mean()-.25*scores.std())
-    rows=sorted(rows,key=lambda r:-value(r,w))
+    # A repeated recipe must carry the weight of its misses in earlier
+    # batches. Avoid treating the luckiest batch as a new command.
+    combined=defaultdict(list)
+    for row in rows:
+        combined[tuple(normal(row["params"]).round(7))].append(row)
+    def collapse(group):
+        return dict(group[0],metric=np.concatenate([s["metric"] for s in group]),
+               hashes=[v for s in group for v in s["hashes"]],
+               miss=np.median([s["miss"] for s in group],axis=0),
+               hold=np.median([s["hold"] for s in group],axis=0),
+               gap=float(np.mean([s["gap"] for s in group])),
+               completion=sum(u["completion"] for u in group),
+               contact=sum(u["contact"] for u in group))
+    rows=sorted([collapse(g) for g in combined.values()],key=lambda r:-value(r,w))
     first=rows[0]
     selected={}
     def propose(name,proposal):
@@ -140,7 +159,26 @@ def proposals(rows,stage,rng,generation):
     # much additional reach the NEW equilibrium needs, in the world frame.
     # Preserve the change of approach and vary near-contact motion only.
     weak=len(groups)<.25*len(rows)
-    if weak:
+    if bilateral and generation==2:
+        # Isolate contact span, loaded-digit flexion and delayed narrowing
+        # of the hands. Preserve the approach and arm channel for the
+        # digit-only condition. Zero is the unmodified motor trajectory.
+        for j,(span,seat,late,hook) in enumerate([
+                (.67,0.,0.,0.),(1.22,0.,0.,0.),(1.78,0.,0.,0.),
+                (0.,0.,0.,.14),(0.,0.,.93,0.),(.85,0.,.73,0.),
+                (.81,0.,0.,.14),(1.21,0.,.52,.14),
+                (.78,.61,0.,.0),(1.23,1.02,0.,.09)]):
+            propose("grip%02d"%j,dict(params,span=span,seat=seat,retain=late,hook=hook))
+    elif stage=="settle" and weak and generation==2 and not bilateral:
+        # Moving the non-reaching arm throughout an approach can translate
+        # the loaded shoulder. Localize the change to the grasp window.
+        for j,(amount,free,x) in enumerate([
+              (.61,0.,0.),(.61,.32,0.),(.61,.67,0.),(.61,1.,0.),
+              (.51,.52,.17),(.68,.52,.09),(.74,.34,.22),
+              (.82,.47,.34),(.64,.29,-.12),(.57,.45,.35)]):
+            propose("local%02d"%j,dict(start=.88*amount,arc=amount,stop=.57*amount,
+                  free_side=free,capture_x=x,quiet=1.05,anchor=.58))
+    elif weak and generation<3:
         misses=[r for r in rows if r["completion"]>=1 and not r["contact"]]
         pick=min(misses or rows,key=lambda r:-value(r,np.array([.2,.2,.25,1.,.27,4.])))
         residual=-np.median([r["miss"] for r in misses or rows],axis=0)/70.
@@ -165,17 +203,24 @@ def proposals(rows,stage,rng,generation):
     if first["gap"]<50 and stage=="settle":
         # A pitched hand can scrape a table while its wrist is above the
         # human wrist. Test the lever about the wrist independently.
-        for j,beta in enumerate([.40,.88,1.55]):
+        for j,beta in enumerate([.40,.88,1.55] if generation<=2 else []):
             z=dict(params)
             z["level"]=z.get("level",0.)+beta
             z["tuck"]=z.get("tuck",0.)+.16*beta
             propose("level%d"%j,z)
-        for j,beta in enumerate([.27,.55,.92]):
+        for j,beta in enumerate([.27,.55,.92] if generation<=2 else []):
             z=dict(params)
             for dim,a in zip("xyz",np.clip(-first["hold"]/.070,-.82,.82)):
                 z["hold_"+dim]=z.get("hold_"+dim,0.)+beta*a
             propose("bring%d"%j,z)
-    if stage!="settle":
+        if generation==2:
+            for j,angle in enumerate([.62,.89,1.15]):
+                z=dict(params)
+                z.update(level=angle,tuck=.14,quiet=.92,anchor=.65)
+                z["away"]=z.get("away",0.)-.13
+                z["capture_x"]=z.get("capture_x",0.)-.12
+                propose("arc%d"%j,z)
+    if stage!="settle" and not bilateral and generation<=2:
         # Allow the carry to change without putting acquisition at risk.
         for j,label in enumerate(("lift","payload","away")):
             x=dict(params)
@@ -248,7 +293,7 @@ def design(history,output,seed):
                 inputs=inputs,choices={},details={})
     rng=np.random.default_rng(seed)
     for clip,block in spec.items():
-        pick,info=proposals(rows[clip],block["stage"],rng,len(inputs))
+        pick,info=proposals(rows[clip],block["stage"],rng,len(inputs),len(block["active_hands"])==2)
         result["choices"][clip]=pick
         result["details"][clip]=info
         best=info["ranked"][0]
