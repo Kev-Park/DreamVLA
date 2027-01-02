@@ -654,3 +654,25 @@ Match the slot, start displacement, object and checkpoint across periods.
 Report aligned and shifted starts separately. Recheck the whole episode,
 including the approach before the nominal change, because of preview.
 Keep alternative starts separate from the command-only export.
+
+### Diagnose an IK miss
+
+Run `python -m "$P.registration_probe" "$BUNDLE" "$LOCKED" "$PROBE"`
+to compare candidate generators before investing in another rollout group.
+It checks closure, the midpoint of grasp and first lift in the same world
+frame. The zero offset is an identity check. The nonzero positions probe
+all directions. Run numerical IK both with the command bounds and with
+physical joint limits alone. A solution under the latter can still be
+ineligible for use in a command. A numerical miss cannot prove that an
+exact solution is impossible.
+
+Compare the seven-axis solver with two factorizations. Locking shoulder
+pitch moves the target into the frame of that shoulder. Locking the
+terminal wrist rotation removes its rotation from the tool frame. Each
+case keeps a six-axis chain fixed across samples, so preparation can be
+reused. Check both factorizations at the parent configuration. Verify
+every proposed pose with the articulated model and count a match only
+when the wrist position error is at most 0.01 mm and orientation error
+at most 0.00001 radians. Report solve time separately from checking,
+smoothing and physical execution. This diagnostic stores no replacement
+trajectory and cannot establish collision avoidance or grasp success.
