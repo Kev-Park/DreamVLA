@@ -12,6 +12,39 @@ from .contact_score import geometry, load_episode
 from .reference_diagnostics import RegisteredModel, digest
 
 
+def reset_pose(raw, row, pose, obj, names, reference_order):
+    """Rebuild frame zero from the same slot's verified pre-physics state.
+
+    A stance experiment may change the initial root translation and leg
+    angles. The original articulation is still the overlay, not this frame.
+    """
+    out = pose.copy()
+    proof = dict(source="reference", translation_m=[0., 0., 0.])
+    keys = [k for k in ("initial_placement", "initial_stance") if k in raw]
+    if not keys:
+        return out, proof
+    key, = keys
+    start = raw[key]["cases"][row["clip"]][row["slot"]]
+    assert start["env_id"] == row["env_id"]
+    if key == "initial_stance":
+        assert raw[key]["verified"]
+        delta = np.asarray(start["translation_m"])
+        robot, target = start["robot"], start["object"]
+        order = [names.index(n) + 7 for n in reference_order]
+        assert len(set(order)) == 29 and len(start["body"]) == 29
+        out[order] = start["body"]
+    else:
+        delta = np.r_[start["translation_xy_m"], 0.]
+        robot, target = start["initial_robot_m"], start["initial_object_m"]
+    np.testing.assert_allclose(robot, pose[:3] + delta, atol=1.e-5, rtol=0)
+    np.testing.assert_allclose(target, obj[:3], atol=1.e-5, rtol=0)
+    out[:3] = robot
+    assert np.isfinite(out).all()
+    proof.update(source=key, translation_m=delta.tolist(),
+                 max_body_change_rad=float(np.max(abs(out[7:36]-pose[7:36]))))
+    return out, proof
+
+
 def build(plan, output):
     spec = json.loads(plan.read_text())
     # A crossover may put a condition in a different replica index within
@@ -64,8 +97,10 @@ def build(plan, output):
             t, q, o, names = m.load()
             with np.load(refs/c["reference"]) as original:
                 q[0,36:] = original["finger_joint_positions"][0]
+                first, proof = reset_pose(raw, row, q[0], o[0], names,
+                                          original["body_joint_names"].tolist())
             order = [names.index(n)+7 for n in z["joint_names"].tolist()]
-            reset = np.r_[q[0,:7], q[0,order]]
+            reset = np.r_[first[:7], first[order]]
             assert t[0]==0. and abs(z["time"][0]-.005)<1.e-6
             path = output/(clip+"_"+label+".npz")
             np.savez(path,time=np.r_[0.,z["time"]],qpos=np.vstack((reset,z["qpos"])),
@@ -91,6 +126,7 @@ def build(plan, output):
                     limit_excess_rad=float(max(0,over.max())),control_samples=len(v)+1)
             doc["cases"].append(dict(label=label, clip=clip, motion=row["motion"], data=path.name,
                 data_sha256=digest(path), raw_case=row, audit_sha256=digest(audit),
+                frame_zero=proof,
                 reference_dir=str(refs), reference_manifest_sha256=raw["manifest_sha256"],
                 measured_collisions=dense, actual_motion=dynamics, termination=row["termination"],
                 contact_review_s=row["preclose_motion_time_s"],
