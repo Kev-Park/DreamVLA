@@ -185,7 +185,7 @@ def evaluate(folder, doc, model, c, case, target):
                 preclose=errors(model,names,t,q,obj,case,z,c),
                 preclose_motion_time_s=float(t[start]),carry_samples=total)
 
-def analyze(folder):
+def analyze(folder,contacts=None):
     doc=json.loads((folder/"report.json").read_text())
     assert doc["complete"] and doc["protocol"]=="six_contact_trials_v1" and not doc["body_prescribed"]
     refs=Path(doc["reference_dir"])
@@ -196,6 +196,11 @@ def analyze(folder):
     for c in json.loads((refs/"manifest.json").read_text())["clips"]:
         model=RegisteredModel(refs,c)
         t,q,obj,names=model.load()
+        if contacts is not None:
+            from .grip_clock import measured_grip
+            timing=measured_grip(contacts,doc["manifest_sha256"],c,t,obj)
+            result.setdefault("measured_grip",{})[c["clip"]]=timing
+            c=dict(c,contact_interval=[timing["closure_frame"],c["contact_interval"][1]])
         n=int(np.ceil((t[-1]+.025)/doc["physics_dt"]))
         ti=(np.arange(n)+1)*doc["physics_dt"]
         expected=interp(ti,t,obj)
@@ -232,6 +237,7 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("folder",type=Path)
     p.add_argument("output",type=Path)
+    p.add_argument("--contacts",type=Path)
     a=p.parse_args()
     a.output.mkdir(exist_ok=False,parents=True)
-    (a.output/"scores.json").write_text(json.dumps(analyze(a.folder),indent=2,allow_nan=False))
+    (a.output/"scores.json").write_text(json.dumps(analyze(a.folder,a.contacts),indent=2,allow_nan=False))

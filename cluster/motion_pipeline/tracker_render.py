@@ -127,7 +127,7 @@ def main():
             physical=z['finger_physical_joint_positions'] if 'finger_physical_joint_positions' in z else z['finger_joint_positions']
             refvalues=np.c_[z["body_joint_positions"],physical]
             refjoints=np.stack([np.interp(reference_clock,z["time"],refvalues[:,refnames.index(n)]) for n in joint_names],-1)
-            contact_start=source['contact_interval'][0]/30
+            contact_start=case.get("contact_review_s",source['contact_interval'][0]/30)
             height=z['object_pose_wxyz'][:,2]-z['object_pose_wxyz'][0,2]
             lifted=np.flatnonzero(height>=.75*height.max())
             lift_time=float(z['time'][lifted[0]]) if len(lifted) else contact_start+.5

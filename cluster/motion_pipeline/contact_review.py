@@ -21,7 +21,7 @@ def build(plan, output):
         assert label.isidentifier()
         root = Path(record["job"])
         results = root/"results"
-        audit = root/"audit"/"scores.json"
+        audit = root/record.get("audit","audit")/"scores.json"
         scores = json.loads(audit.read_text())
         assert scores["complete"] and scores["report_sha256"] == digest(results/"report.json")
         raw = json.loads((results/"report.json").read_text())
@@ -68,6 +68,7 @@ def build(plan, output):
                 data_sha256=digest(path), raw_case=row, audit_sha256=digest(audit),
                 reference_dir=str(refs), reference_manifest_sha256=raw["manifest_sha256"],
                 measured_collisions=dense, actual_motion=dynamics, termination=row["termination"],
+                contact_review_s=row["preclose_motion_time_s"],
                 review_note="Free G1 / "+row["checkpoint"]+" / "+row["variant"]+" / slot "+str(row["slot"])))
             print(label,clip,row["slot"],row["variant"],"geometry",dense["passed"],flush=True)
     doc["complete"]=True

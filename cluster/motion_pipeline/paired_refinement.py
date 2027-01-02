@@ -136,13 +136,15 @@ def observations(context, c, m, names, clock, cols, dofs, want, onset, carry):
                            ranking=float(np.mean(group["ranking"])+.15*np.std(group["ranking"]))))
     return output
 
-def refine(contexts,c,info,rng):
+def refine(contexts,c,info,rng,records):
     refs = contexts[0][3]
     m = RegisteredModel(refs,c)
     t,q,obj,names = m.load()
-    onset,release = (t[k] for k in c["contact_interval"])
-    carry = t[np.flatnonzero(obj[:,2]-obj[0,2]>.01)[0]]
-    assert onset-.05<=carry<onset+3
+    from .grip_clock import measured_grip
+    proof = measured_grip(records,contexts[0][2]["manifest_sha256"],c,t,obj)
+    onset = t[proof["closure_frame"]]
+    carry = t[proof["first_lift_frame"]]
+    info["measured_grip"] = proof
     edit = (t>=max(1.0,onset-1.65))&(t<min(t[-1]-.01,carry+1.4))
     clock = t[edit]
     use = lambda n: any(n.startswith(s+"_") for s in c["active_hands"]) and any(
@@ -234,7 +236,7 @@ def refine(contexts,c,info,rng):
     return full,labels,names[:29]
 
 
-def build(roots,output,seed):
+def build(roots,output,seed,records):
     contexts = [load(p) for p in roots]
     base = contexts[0][2]
     assert all(x[2]["manifest_sha256"]==base["manifest_sha256"] and
@@ -248,7 +250,7 @@ def build(roots,output,seed):
     clips = json.loads((contexts[0][3]/"manifest.json").read_text())["clips"]
     for c in clips:
         info = dict(clip=c["clip"])
-        full,labels,names = refine(contexts,c,info,rng)
+        full,labels,names = refine(contexts,c,info,rng,records)
         perm = rng.permutation(len(labels))
         order = np.r_[perm,perm[::-1]]
         path = output/(c["clip"]+".npz")
@@ -268,5 +270,6 @@ if __name__=="__main__":
     p.add_argument("jobs",type=Path,nargs="+")
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--seed",type=int,required=True)
+    p.add_argument("--contacts",type=Path,required=True)
     a=p.parse_args()
-    build(a.jobs,a.output,a.seed)
+    build(a.jobs,a.output,a.seed,a.contacts)
