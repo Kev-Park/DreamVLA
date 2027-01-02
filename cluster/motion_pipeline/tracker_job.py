@@ -10,7 +10,7 @@ import time
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("mode",choices=("preflight","pilot","train","evaluate","support-check","grasp-check","grasp-hold","grasp-search","pickup-check","kinematics-check","geometry-export","render"))
 parser.add_argument("output",type=Path)
-parser.add_argument("--gpu",type=int,required=True)
+parser.add_argument("--gpu",type=int,help="Required for simulation. Omit for CPU-only rendering via OSMesa.")
 parser.add_argument("--sonic",type=Path)
 parser.add_argument("--run-dir",type=Path)
 parser.add_argument("--previous-results",type=Path)
@@ -20,6 +20,9 @@ parser.add_argument("--native-contact-record",type=Path)
 parser.add_argument("--assets",type=Path,default=Path.home()/"kevin/eval_videos/residual_tracker6_20261227/scenes_analytic_boxes/bundle.json")
 parser.add_argument("--num-envs",type=int,default=768)
 args=parser.parse_args()
+software = args.mode=="render" and args.gpu is None
+if not software and (args.gpu is None or args.gpu<0):
+    parser.error("A physical GPU index is required except for software rendering.")
 if args.contact_study and (args.mode!="evaluate" or args.previous_results is not None):
     parser.error("Contact studies require a fresh evaluation.")
 if args.mode!='render':
@@ -59,17 +62,19 @@ if args.mode=="pickup-check":
 # Full six-scene/48-environment pickup probes measured about 3.4GiB. Retain
 # over twice that footprint rather than reserving 12GiB for this bounded mode.
 # GPU/account reviews remain mandatory; this does not enforce or change caps.
-state['reservation_mb']=reservation_mb;save()
+state['reservation_mb']=0 if software else reservation_mb
+if args.mode=="render":
+    state['render_backend']="osmesa" if software else "egl"
+save()
 reserve=[sys.executable,str(slots),"reserve","--owner",str(os.getpid()),
          "--count","1","--mb",str(reservation_mb),"--gpu",str(args.gpu)]
-selected=subprocess.check_output(reserve,text=True).strip()
-if selected!=str(args.gpu):
+if not software and subprocess.check_output(reserve,text=True).strip()!=str(args.gpu):
     state.update(status="no_reservation",finished=time.time())
     save()
     raise SystemExit(4)
 try:
     env=os.environ.copy()
-    env.update(CUDA_VISIBLE_DEVICES=str(args.gpu),XLA_PYTHON_CLIENT_PREALLOCATE="false",
+    env.update(CUDA_VISIBLE_DEVICES="" if software else str(args.gpu),XLA_PYTHON_CLIENT_PREALLOCATE="false",
                OPENBLAS_NUM_THREADS="1",OMP_NUM_THREADS="1",MKL_NUM_THREADS="1",
                PYTHONUNBUFFERED="1",PYTHONDONTWRITEBYTECODE="1",
                HS_RECONSTRUCTION_ASSETS=str(assets))
@@ -105,7 +110,12 @@ try:
     elif args.mode=="render":
         if args.evaluation_dir is None:
             raise ValueError("Rendering requires an existing evaluation directory")
-        env.update(MUJOCO_GL="egl",MUJOCO_EGL_DEVICE_ID=str(args.gpu))
+        if software:
+            env.update(MUJOCO_GL="osmesa",PYOPENGL_PLATFORM="osmesa",
+                       LP_NUM_THREADS=str(min(4,len(os.sched_getaffinity(0)))))
+            env.pop("MUJOCO_EGL_DEVICE_ID",None)
+        else:
+            env.update(MUJOCO_GL="egl",MUJOCO_EGL_DEVICE_ID=str(args.gpu))
         command=[sys.executable,str(repo/"cluster/motion_pipeline/tracker_render.py"),
                  "--evaluation",str(args.evaluation_dir),
                  "--references",json.loads(assets.read_text())["reference_dir"],
@@ -179,7 +189,8 @@ except Exception as error:
     save()
     raise
 finally:
-    subprocess.run([sys.executable,str(slots),"release","--owner",str(os.getpid()),
-                    "--gpu",str(args.gpu)],check=True)
+    if not software:
+        subprocess.run([sys.executable,str(slots),"release","--owner",str(os.getpid()),
+                        "--gpu",str(args.gpu)],check=True)
 if state.get("exit_code",0):
     raise SystemExit(state["exit_code"])
