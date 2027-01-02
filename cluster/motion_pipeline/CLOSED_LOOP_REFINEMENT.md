@@ -483,6 +483,14 @@ Keep a repeat with the original command and one with the current parent.
   joints, root and free object against the new pose and old scene. The
   IK cue transitions into the original command. Treat this as a different
   initial condition. Never merge it into a command-only result.
+  For a grasp sharing a corridor with an obstacle, `approach_translation`
+  also tests small planar offsets along and across the approach. For
+  single-hand floor grasps it moves the hip away from the carrying side.
+  For a wide payload it uses the common displacement of the pelvis. Record
+  translated trials with and without a compensating reach when applicable.
+  Keep the feet on the same plane, audit the actual step in free playback
+  and render frame zero from that slot's verified initial pose. A virtual
+  root displacement used to solve ankle IK has a different meaning.
 * **The step shrank but the hand stopped short.** Compare the observed
   wrist frame and three distal finger links with a rollout that actually
   loaded the object. Use `reacquire` in `response_basis` with that trial
